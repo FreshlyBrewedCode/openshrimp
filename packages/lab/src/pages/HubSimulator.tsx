@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { describeLink, hubUrl } from "../device/hub-url.ts";
 import { servedByHub } from "../device/served.ts";
+import { canvasMeasure } from "../render/measure.ts";
 import { withAnswer } from "../render/answered.ts";
 import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
@@ -8,6 +9,7 @@ import { frameAt, layersAt } from "../sim/motion.ts";
 import {
   ContentMotionPicker,
   SceneInfo,
+  TouchHelp,
   Screens,
   SourceSwitch,
   useContentMotion,
@@ -16,13 +18,40 @@ import {
 } from "../sim/parts.tsx";
 import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
+import { Overlay } from "../sim/Overlay.tsx";
+import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
+import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
+import { EMPTY_SCENE } from "../device/state.ts";
+import {
+  begin,
+  createOverlay,
+  hear,
+  hubTalk,
+  isOpen,
+  lost,
+  poll,
+  press,
+  shows,
+  secondPress,
+  stop as stopOverlay,
+  touch as touchOverlay,
+  welcome,
+  windowPassed,
+  type DoublePress,
+  type OverlayEvent,
+  type OverlayState,
+} from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 
 /**
  * The simulator as a real device: scenes and widgets come from the hub (`../device/`), the
  * three buttons and touches go to it as events, and nothing is played locally. The hub decides
- * everything the person sees, so there are no playback controls here; an empty screen is simply
- * black (principle 9: black when calm; the shrimp is for endings and for asking).
+ * everything the person sees, so there are no playback controls here. Before and between the
+ * hub's scenes it shows the device's own moments as the board does (#147, `sim/splash.ts`): the
+ * title card while it connects ("Connected" held 1.2 s, then the first pane grows over it), the
+ * pairing screens, the celebration and "Here I am.", the "Reconnecting" strip, the sleeping card,
+ * and with no widget at all the empty state's small shrimp.
  */
 export function HubSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const url = useMemo(
@@ -43,12 +72,15 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // watch a transition (the hub's clock and time values are not slowed).
   const [speed, setSpeed] = useState(1);
   const [anim, setAnim] = useState(0);
+  // Real time for the overlay (its timers are the device's: never slowed).
+  const [wall, setWall] = useState(0);
   useEffect(() => {
     let last = performance.now();
     let raf = requestAnimationFrame(function frame(t) {
       const dt = Math.min(250, t - last) * speed;
       last = t;
       setAnim((a) => a + dt);
+      setWall(t);
       raf = requestAnimationFrame(frame);
     });
     return () => cancelAnimationFrame(raf);
@@ -62,16 +94,237 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       ),
     [state.widgets],
   );
-  const motion = useMotion(state.scene, widgets, anim, reduced);
-  const onButton = (button: DeviceButton, press: Press) => client.press(button, press);
+  // The device's own moments (#147), stepped by the page's timer (`sim/splash.ts`
+  // `stepSplash`): the view, the card the first pane grows over, the hand-over and its shrimp.
+  const [sp, setSp] = useState(() => splashStart(0));
+  const [large, setLarge] = useState(false);
+  const view: SplashView = sp.view;
+  const devNow = sp.now;
+  const handingNow = handing(sp, devNow);
+  // The hub's scene only once the splash gives way (so its first pane grows over the card).
+  const shownScene = view.kind === "scene" && !handingNow ? state.scene : EMPTY_SCENE;
+  // The overlay (below) for drawing: while the shrimp is up, the scene underneath changes as a
+  // cut under the dim (the board's cheap path), and moves again once it has sunk.
+  const [ov, setOv] = useState<OverlayState>(createOverlay);
+  const motion = useMotion(shownScene, widgets, anim, reduced || shows(ov, wall));
+  const [sentence, setSentenceState] = useState("");
+  const sentenceRef = useRef("");
+  const setSentence = (v: string) => {
+    sentenceRef.current = v;
+    setSentenceState(v);
+  };
+
+  // The shrimp overlay (#118): the hub's talk state, the device's own step ahead of it, its
+  // timers and the double press, as the board does it (`shrimp_core::overlay`). Real time.
+  // `ovRef` is the truth (handlers read it at once); `ov` follows it for drawing.
+  const ovRef = useRef(ov);
+  const double = useRef<{ first: DoublePress; swallow: boolean }>({ first: null, swallow: false });
+  const toHub = (e: OverlayEvent | null) => {
+    if (!e) return;
+    if (e.kind === "listen-start") client.listenStart();
+    else if (e.kind === "listen-end") {
+      client.listenEnd(sentenceRef.current.trim() || undefined);
+      setSentence("");
+    } else client.answerTalk(e.answer, e.approval, e.rev);
+  };
+  const step = (f: (o: OverlayState) => [OverlayState, OverlayEvent | null]) => {
+    const [next, e] = f(ovRef.current);
+    ovRef.current = next;
+    setOv(next);
+    toHub(e);
+  };
+  // The hub's talk; when it turns this device's exchange to listening (a reply that awaits),
+  // the device listens again by itself (`listen-start`), as after its own double press.
+  // A `welcome` carries the talk state as it is (#100): the truth at once, but a link-lost
+  // bubble stays its 5 s when the hub says idle (an older hub's welcome: idle, `named` false).
+  useEffect(() => {
+    const now = performance.now();
+    if (state.talkVia === "welcome")
+      step((o) => [welcome(o, state.named ? state.talk : null, now, canvasMeasure), null]);
+    else step((o) => hubTalk(o, state.talk, now, canvasMeasure));
+  }, [state.talk]);
+  // The hub's `stop`: a listen of this device ends at once (busy and cap: the dots).
+  useEffect(() => {
+    const s = state.stopped;
+    if (s) step((o) => [stopOverlay(o, s.reason, performance.now(), canvasMeasure), null]);
+  }, [state.stopped]);
+  // The link dropped: listening or thinking, the overlay says so and closes by itself.
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    const connected = state.link === "connected";
+    if (wasConnected.current && !connected) {
+      const next = lost(ovRef.current, performance.now(), canvasMeasure);
+      ovRef.current = next;
+      setOv(next);
+    }
+    wasConnected.current = connected;
+  }, [state.link]);
+  useEffect(() => {
+    const next = hear(ovRef.current, sentence.trim() !== "", performance.now());
+    ovRef.current = next;
+    setOv(next);
+  }, [sentence]);
+  // The device's timers: the double press's window, no speech, an error bubble. One interval
+  // for the page's life (the page renders every animation frame): it calls the latest `tick`.
+  const tick = useRef(() => {});
+  useEffect(() => {
+    tick.current = () => {
+      const now = performance.now();
+      const d = double.current;
+      if (windowPassed(d.first, now)) {
+        d.first = null;
+        if (!isOpen(ovRef.current)) client.press("middle", "short");
+      }
+      // The device's own moments: one step on the device's clock (#147).
+      const tr = motion.transition;
+      setSp((m) => {
+        const devNow = client.deviceNow();
+        const start = m.start === 0 ? splashStart(devNow) : m;
+        const n = stepSplash(start, {
+          link: state.link,
+          pairing: state.pairing,
+          hub: client.pinned?.hub ?? null,
+          clockOffset: state.clockOffset,
+          large,
+          moving: anim < tr.start + tr.ms,
+          now: devNow,
+          wall: now,
+          measure: canvasMeasure,
+        });
+        return { ...n, now: devNow };
+      });
+      if (large && !(sp.view.kind === "pair" && sp.view.screen.kind === "large")) {
+        if (!(sp.view.kind === "pair" && sp.view.screen.kind === "code")) setLarge(false);
+      }
+      const [next, e] = poll(ovRef.current, now);
+      if (next !== ovRef.current) {
+        ovRef.current = next;
+        setOv(next);
+      }
+      toHub(e);
+    };
+  });
+  useEffect(() => {
+    const id = setInterval(() => tick.current(), 25);
+    return () => clearInterval(id);
+  }, []);
+
+  const onButtonDown = (button: DeviceButton) => {
+    const d = double.current;
+    if (button !== "middle" || !secondPress(d.first, performance.now())) return;
+    // The second press of a double press: the overlay opens as it goes down.
+    d.first = null;
+    d.swallow = true;
+    step((o) => begin(o, performance.now()));
+  };
+  const onButton = (button: DeviceButton, kind: Press) => {
+    const d = double.current;
+    if (button === "middle" && d.swallow) {
+      d.swallow = false;
+      return;
+    }
+    if (isOpen(ovRef.current)) {
+      // The overlay takes every press while it is open (a long one too: a hold means nothing
+      // there, so its release is a short press on the device).
+      if (button !== "middle" || kind === "short") step((o) => press(o, button, performance.now()));
+      return;
+    }
+    // The code screen: middle shows the QR code alone, larger; any button goes back.
+    if (view.kind === "pair" && (view.screen.kind === "large" || view.screen.kind === "code")) {
+      if (view.screen.kind === "large" || (button === "middle" && kind === "short"))
+        return setLarge(!large);
+    }
+    if (button === "middle" && kind === "short" && state.link === "connected") {
+      // A double press means something here: the single press waits for the window.
+      d.first = performance.now();
+      return;
+    }
+    client.press(button, kind);
+  };
   const onTouch = (w: WidgetInput) =>
     w.event === "choose"
       ? client.choose(w.widget, w.element, String(w.value))
       : client.toggle(w.widget, w.element, w.value === true);
-  const pressed = useButtonKeys(onButton);
-
+  // Touch (#145): the device's rule set on what is drawn now. Options answer only once the
+  // scene has been at rest for LIVE_MS (on the animation clock).
+  const [touchNote, setTouchNote] = useState("");
+  const onGesture = (t: Touch) => {
+    if (t.kind === "down" || t.kind === "cancel") return;
+    const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
+    if (state.pairing?.step === "stopped" && t.kind === "tap") {
+      setTouchNote(`${what}: asks to pair again`);
+      return client.press("middle", "short");
+    }
+    // The device's own moments (#147): a tap on the code shows it larger and back.
+    if (view.kind === "pair") {
+      const s = view.screen;
+      if (t.kind === "tap" && (s.kind === "large" || (s.kind === "code" && t.y < 148))) {
+        setLarge(!large);
+        return setTouchNote(`${what}: the QR code ${large ? "with the digits" : "larger"}`);
+      }
+      if (t.kind === "tap" && s.kind === "cant-verify")
+        return setTouchNote(`${what}: This shrimp (the control centre, on the device)`);
+      return setTouchNote(`${what}: nothing`);
+    }
+    if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
+    if (isOpen(ovRef.current)) {
+      setTouchNote(`${what}: the overlay's`);
+      return step((o) => touchOverlay(o, t, performance.now()));
+    }
+    const tr = motion.transition;
+    const live = anim >= tr.start + tr.ms + LIVE_MS;
+    const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
+    switch (a.kind) {
+      case "none":
+        return setTouchNote(`${what}: nothing`);
+      case "tap":
+        setTouchNote(`${what}: ${a.widget} (tap)`);
+        return client.tap(a.widget);
+      case "answer":
+        setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
+        return client.choose(a.widget, a.element, a.value);
+      case "step":
+        setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);
+        return onButton(a.button, "short");
+      case "dismiss":
+        setTouchNote(`${what}: dismisses ${a.widget}`);
+        return client.dismiss(a.widget);
+      case "tiles":
+        return setTouchNote(`${what} from the top edge: the tiles (on the device)`);
+    }
+  };
+  const pressed = useButtonKeys(onButton, undefined, onButtonDown);
+  const talk = state.talk;
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
+  const moving = anim < motion.transition.start + motion.transition.ms;
+  // A move that began on an empty screen: the empty state's shrimp stays under the first pane.
+  const fromEmpty =
+    moving && frameAt(motion.transition, motion.transition.start).panes.length === 0;
+  // Over the screen: a pairing screen, the hand-over, the strip, or the hub's overlay.
+  const overlay = handingNow ? (
+    <>
+      <PairView screen={{ kind: "paired", hub: sp.pairedWith }} />
+      <Overlay overlay={sp.hello} now={wall} />
+    </>
+  ) : view.kind === "pair" ? (
+    <PairView screen={view.screen} />
+  ) : (
+    <>
+      {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
+      <Overlay overlay={ov} now={wall} />
+    </>
+  );
+  // Under the panes: the card (the first pane grows over it), or with no widget at all the
+  // empty state's shrimp, stepping by the device's clock.
+  const under =
+    view.kind === "card" ? (
+      <CardView card={view.card} />
+    ) : view.kind === "scene" && moving && sp.lastCard && frame.panes.length > 0 ? (
+      <CardView card={sp.lastCard} />
+    ) : view.kind === "scene" && !view.strip && (frame.panes.length === 0 || fromEmpty) ? (
+      <EmptyMark step={emptyStep(devNow - sp.start)} />
+    ) : null;
   const screens = (
     <Screens
       frame={frame}
@@ -80,9 +333,13 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       now={client.now()}
       pressed={pressed}
       onButton={onButton}
+      onButtonDown={onButtonDown}
       onTouch={onTouch}
+      onGesture={onGesture}
       contentMotion={contentMotion}
       bare={bare}
+      overlay={overlay}
+      under={under}
     />
   );
   if (bare) return <div className="sim-bare">{screens}</div>;
@@ -97,10 +354,48 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           <i aria-hidden="true" />
           <span>{link.text}</span>
         </output>
+        {client.pinned && (
+          <p className="desc sim-pair">
+            Paired with {client.pinned.hub} as “{client.pinned.name}” (this browser keeps the key).{" "}
+            <button type="button" className="sim-forget" onClick={() => client.forgetHub()}>
+              Forget hub
+            </button>
+          </p>
+        )}
         <p className="desc">
           The screen shows what the hub sends. Buttons and touches go back to it. Agents, MCP tools
           and the HTTP API change it; see docs/agents/hub.md.
         </p>
+        <form
+          className="talk-say"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const text = sentence.trim();
+            if (!text) return;
+            // Listening: this is what was said (the middle button sends it, so does Enter).
+            if (ov.talk.state === "listening")
+              return step((o) => press(o, "middle", performance.now()));
+            client.say(text);
+            setSentence("");
+          }}
+        >
+          <input
+            value={sentence}
+            onChange={(e) => setSentence(e.target.value)}
+            placeholder="Say something to the shrimp"
+            aria-label="Say something to the shrimp"
+            maxLength={500}
+          />
+          <button type="submit" disabled={state.link !== "connected"}>
+            Say
+          </button>
+        </form>
+        <p className="desc talk-help">
+          Talking: press the middle button twice to open the shrimp; type here (it stands in for
+          your voice), then the middle button sends it. Left dismisses; on a question left is No and
+          right is Yes. {talk.state !== "idle" ? `The shrimp: ${talk.state}.` : ""}
+        </p>
+        <TouchHelp note={touchNote} />
         <label className="sim-row">
           <span>Motion speed</span>
           <select

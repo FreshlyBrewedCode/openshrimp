@@ -35,6 +35,28 @@ export const APP_GRANTS = ["screen", "store", "schedule"] as const;
 export type AppGrant = (typeof APP_GRANTS)[number];
 /** Tools every function has without a grant: calling the app's own functions. */
 export const FREE_TOOLS = ["call"] as const;
+/**
+ * `tools.mcp.call("<connection>", "<tool>", args)`: a tool of one of the hub's connections
+ * (ADR 0008, #139). Each connection and tool the code names is a grant of its own,
+ * `mcp:<connection>/<tool>`, never approved automatically. The names must be string literals so
+ * the grant can be read from the code.
+ */
+export const MCP_TOOL = "mcp";
+/** A connection's name (as the hub's connections file has it). */
+export const MCP_CONNECTION = /^[a-z][a-z0-9-]{0,31}$/;
+/** A tool's name on its server. */
+export const MCP_TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+/** `mcp:mail/list_unread`. */
+export const MCP_GRANT = /^mcp:([a-z][a-z0-9-]{0,31})\/([A-Za-z0-9_.-]{1,64})$/;
+export type McpGrant = `mcp:${string}/${string}`;
+/** Every grant: a tool namespace, or one tool of a connection. */
+export type Grant = AppGrant | McpGrant;
+
+/** `mcp:mail/list_unread` → `{ connection: "mail", tool: "list_unread" }`; null for any other grant. */
+export function mcpGrant(g: string): { connection: string; tool: string } | null {
+  const m = MCP_GRANT.exec(g);
+  return m ? { connection: m[1]!, tool: m[2]! } : null;
+}
 
 export const MAX_CODE_CHARS = 16_000;
 export const MAX_FUNCTIONS = 40;
@@ -85,6 +107,14 @@ const Code = z
 const Sample = z
   .record(z.string(), z.unknown())
   .describe("Params for the test run when the app is saved.");
+
+/** What `tools.mcp.call` gives back in a test run when the tool is not called for real. */
+export const McpSample = z
+  .strictObject({
+    data: z.unknown().optional().describe("The structured result (or the text as JSON)."),
+    text: z.string().max(65_536).optional().describe("The result's text."),
+  })
+  .describe("A tool's result for test runs: { data?, text? }, as tools.mcp.call returns it.");
 
 export const FunctionDef = z.strictObject({
   code: Code,
@@ -143,7 +173,16 @@ export const AppManifestSchema = z.strictObject({
       'Device events on the app\'s widgets: "<template>.<choose|toggle|dismiss>" → function.',
     ),
   arrangement: z.string().min(1).max(32).optional().describe("Not applied yet."),
-  grants: z.array(z.enum(APP_GRANTS)).optional().describe("Derived from the code when saved."),
+  mcpSamples: z
+    .record(z.string(), McpSample)
+    .optional()
+    .describe(
+      'Per "<connection>/<tool>": what tools.mcp.call returns in a test run when the tool is not called for real.',
+    ),
+  grants: z
+    .array(z.union([z.enum(APP_GRANTS), z.string().regex(MCP_GRANT)]))
+    .optional()
+    .describe("Derived from the code when saved."),
 });
 export type AppManifest = z.infer<typeof AppManifestSchema>;
 
@@ -183,6 +222,26 @@ export function usedTools(code: string): { names: string[]; dynamic: boolean } {
   for (const m of code.matchAll(/\btools\s*\??\.\s*([A-Za-z_$][\w$]*)/g)) names.add(m[1]!);
   const dynamic = /\btools\s*\??\.?\s*\[/.test(code);
   return { names: [...names].sort(), dynamic };
+}
+
+/**
+ * The connections' tools some code calls (`tools.mcp.call("mail", "list_unread", …)` →
+ * `mcp:mail/list_unread`), and every use of `tools.mcp` that does not name both as string
+ * literals (`tools.mcp.call(name, …)`, `const m = tools.mcp`): the hub could not see what such
+ * code reaches, so it is refused.
+ */
+export function usedMcp(code: string): { grants: McpGrant[]; unreadable: number } {
+  const grants = new Set<McpGrant>();
+  let readable = 0;
+  const literal =
+    /\btools\s*\??\.\s*mcp\s*\??\.\s*call\s*\(\s*(["'])([^"'\\\n]*)\1\s*,\s*(["'])([^"'\\\n]*)\3/g;
+  for (const m of code.matchAll(literal))
+    if (MCP_CONNECTION.test(m[2]!) && MCP_TOOL_NAME.test(m[4]!)) {
+      readable++;
+      grants.add(`mcp:${m[2]}/${m[4]}`);
+    }
+  const uses = [...code.matchAll(/\btools\s*\??\.\s*mcp\b/g)].length;
+  return { grants: [...grants].sort(), unreadable: uses - readable };
 }
 
 /** The elements of a template that answer an event. */
@@ -355,6 +414,7 @@ export function checkManifest(input: unknown): ManifestCheck {
 
   // Grants, from the code.
   const used = new Set<string>();
+  const mcp = new Set<McpGrant>();
   for (const [kind, defs] of [
     ["functions", m.functions ?? {}],
     ["actions", m.actions ?? {}],
@@ -368,14 +428,33 @@ export function checkManifest(input: unknown): ManifestCheck {
         );
       for (const n of u.names) {
         if ((APP_GRANTS as readonly string[]).includes(n)) used.add(n);
-        else if (!(FREE_TOOLS as readonly string[]).includes(n))
+        else if (n === MCP_TOOL) {
+          const c = usedMcp(def.code);
+          for (const g of c.grants) mcp.add(g);
+          if (c.unreadable > 0)
+            error(
+              ptr(kind, name, "code"),
+              `${kind}.${name} uses tools.mcp without naming the connection and the tool as plain strings; write tools.mcp.call("mail", "list_unread", { … }) (lower-case connection name, the tool's own name) so the hub can see what the app reaches.`,
+            );
+        } else if (!(FREE_TOOLS as readonly string[]).includes(n))
           error(
             ptr(kind, name, "code"),
-            `${kind}.${name} uses tools.${n}, which does not exist; a function has tools.${[...APP_GRANTS, ...FREE_TOOLS].join(", tools.")}.`,
+            `${kind}.${name} uses tools.${n}, which does not exist; a function has tools.${[...APP_GRANTS, MCP_TOOL, ...FREE_TOOLS].join(", tools.")}.`,
           );
       }
     }
-  const grants = APP_GRANTS.filter((g) => used.has(g));
+  for (const key of Object.keys(m.mcpSamples ?? {}))
+    if (!mcp.has(`mcp:${key}` as McpGrant))
+      (MCP_GRANT.test(`mcp:${key}`) ? warn : error)(
+        ptr("mcpSamples", key),
+        MCP_GRANT.test(`mcp:${key}`)
+          ? `mcpSamples has ${q(key)}, which no function calls (tools.mcp.call(${key
+              .split("/")
+              .map((x) => JSON.stringify(x))
+              .join(", ")}, …)).`
+          : `mcpSamples keys are "<connection>/<tool>", like "mail/list_unread", not ${q(key)}.`,
+      );
+  const grants: Grant[] = [...APP_GRANTS.filter((g) => used.has(g)), ...[...mcp].sort()];
   if (m.grants && [...m.grants].sort().join() !== [...grants].sort().join())
     warn(
       "/grants",

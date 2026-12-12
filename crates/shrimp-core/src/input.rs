@@ -29,6 +29,9 @@ pub struct ButtonChoice {
     pub key: String,
     /// The options as the buttons take them, top first: (index, value).
     pub options: [(u8, String); 2],
+    /// The widget's revision when it was picked (a press names it, #100: a held button answers
+    /// what was on screen when it went down).
+    pub rev: u32,
 }
 
 /// The Choice the buttons answer in `frame` (at rest): the one unanswered Choice whose buttons
@@ -85,6 +88,7 @@ pub fn button_choice<'w>(
                 (hits[0].option, hits[0].value.clone()),
                 (hits[1].option, hits[1].value.clone()),
             ],
+            rev: w.rev,
         });
     }
     found
@@ -116,8 +120,13 @@ impl Pending {
     }
 
     fn keep_ms(&self) -> Ms {
-        match self.event {
-            Event::Button { .. } => BUTTON_KEEP_MS,
+        match &self.event {
+            // A press, and talking: news only now (an approval's answer keeps like a choice's).
+            Event::Button { .. }
+            | Event::Tap { .. }
+            | Event::ListenStart { .. }
+            | Event::ListenEnd { .. } => BUTTON_KEEP_MS,
+            Event::Talk { answer, .. } if *answer == "dismiss" => BUTTON_KEEP_MS,
             _ => ANSWER_KEEP_MS,
         }
     }
@@ -137,6 +146,11 @@ impl Outbox {
             next: first,
             pending: Vec::new(),
         }
+    }
+
+    /// The number the next [`Outbox::push`] gives its event.
+    pub fn next_number(&self) -> u32 {
+        self.next
     }
 
     /// Numbers `event` and keeps it. `live`: it goes on the wire now (count it as sent);
@@ -165,11 +179,17 @@ impl Outbox {
 
     /// After a `welcome`: the events to put on the wire again, oldest first. Each event goes
     /// out at most twice: once when it happened (or at the first `welcome` after it, if the link
-    /// was down), and once more after the next reconnect.
+    /// was down), and once more after the next reconnect. A `listen-start` never goes again
+    /// (the device review): the capture it started ended with the link, so the hub would open a
+    /// listen nothing streams to; it stays only until its `ack` or its time.
     pub fn resend(&mut self, now: Ms) -> Vec<String> {
         self.expire(now);
         let mut out = Vec::new();
-        for p in self.pending.iter_mut().filter(|p| p.sends < 2) {
+        for p in self
+            .pending
+            .iter_mut()
+            .filter(|p| p.sends < 2 && !matches!(p.event, Event::ListenStart { .. }))
+        {
             p.sends += 1;
             out.push(p.json());
         }
@@ -308,6 +328,7 @@ mod tests {
             widget: "ask".into(),
             element: "pick".into(),
             value: "yes".into(),
+            rev: None,
         }
     }
 
@@ -348,6 +369,18 @@ mod tests {
         assert_eq!(o.resend(ANSWER_KEEP_MS).len(), 1);
         assert_eq!(o.expire(ANSWER_KEEP_MS + 1), alloc::vec![choose()]);
         assert!(o.pending().is_empty());
+    }
+
+    #[test]
+    fn a_listen_start_is_never_sent_again_after_a_reconnect() {
+        let mut o = Outbox::new(1);
+        // Sent live, never acknowledged; and one made while the link was down.
+        o.push(Event::ListenStart { audio: None }, 0, true);
+        o.push(Event::ListenStart { audio: None }, 10, false);
+        o.push(button(), 20, false);
+        let again = o.resend(1_000);
+        assert_eq!(again.len(), 1);
+        assert!(again[0].contains("\"kind\":\"button\""), "{again:?}");
     }
 
     #[test]

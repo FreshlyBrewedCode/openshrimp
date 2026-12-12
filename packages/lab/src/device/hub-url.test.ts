@@ -52,8 +52,11 @@ describe("describeLink", () => {
     const up = receive(s0, { t: "welcome", v: 1, hub: "0.1.0", now: 1 }, 1);
     expect(describeLink(up, url)).toEqual({
       ok: true,
-      text: "Connected to the hub 0.1.0 · 0 widgets",
+      text: "Connected to the hub 0.1.0 · not encrypted · 0 widgets",
     });
+    expect(describeLink({ ...up, encrypted: true }, url).text).toBe(
+      "Connected to the hub 0.1.0 · encrypted · 0 widgets",
+    );
     expect(describeLink(closed(up), url).text).toContain("reconnecting");
     const refused = receive(
       up,

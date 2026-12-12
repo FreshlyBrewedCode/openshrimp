@@ -153,6 +153,10 @@ enum Raw {
         now: i64,
         #[serde(default, rename = "utcOffset")]
         utc_offset: Option<i32>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default, deserialize_with = "lenient_talk")]
+        talk: Option<Talk>,
     },
     Define {
         id: String,
@@ -188,8 +192,170 @@ enum Raw {
         #[serde(default)]
         fatal: bool,
     },
+    Talk(RawTalk),
+    Stop {
+        reason: String,
+    },
+    Pairing {
+        open: bool,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// Why the hub tells the device to stop capturing audio (`stop`, voice, epic #102).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// 30 s reached: the audio so far is kept, the press still sends it.
+    Cap,
+    /// This link may not talk (`--remote-talk`, until the link is encrypted).
+    Refused,
+    /// Voice is not set up on the hub.
+    Unavailable,
+    /// The shrimp is still on the last sentence (the hub's talk state says what to show).
+    Busy,
+}
+
+impl StopReason {
+    pub fn from_name(s: &str) -> Option<StopReason> {
+        Some(match s {
+            "cap" => StopReason::Cap,
+            "refused" => StopReason::Refused,
+            "unavailable" => StopReason::Unavailable,
+            "busy" => StopReason::Busy,
+            _ => return None,
+        })
+    }
+}
+
+/// What the shrimp overlay shows, as the hub's `talk` message says (the talk flow, #108;
+/// drawn by [`crate::overlay`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TalkState {
+    /// No overlay.
+    #[default]
+    Idle,
+    /// The shrimp waits for the person's sentence (the level of their voice).
+    Listening,
+    /// The sentence is with the brain (the dots).
+    Thinking,
+    /// The shrimp answers: it ends the exchange, or `awaits` the person's next sentence.
+    Reply,
+    /// The shrimp asks before it acts: No / Yes.
+    Approval,
+    /// A short calm bubble (no brain, resting, a refusal).
+    Error,
+}
+
+impl TalkState {
+    pub fn from_name(s: &str) -> Option<TalkState> {
+        Some(match s {
+            "idle" => TalkState::Idle,
+            "listening" => TalkState::Listening,
+            "thinking" => TalkState::Thinking,
+            "reply" => TalkState::Reply,
+            "approval" => TalkState::Approval,
+            "error" => TalkState::Error,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TalkState::Idle => "idle",
+            TalkState::Listening => "listening",
+            TalkState::Thinking => "thinking",
+            TalkState::Reply => "reply",
+            TalkState::Approval => "approval",
+            TalkState::Error => "error",
+        }
+    }
+}
+
+/// The hub's `talk` message: the overlay's state, one per hub.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Talk {
+    pub state: TalkState,
+    /// The reply, the approval's question or the error.
+    pub text: Option<String>,
+    /// A reply that waits for the person's next sentence (listening follows).
+    pub awaits: bool,
+    /// The approval's id: an answer names it.
+    pub approval: Option<String>,
+    /// The approval's two labels (No / Yes when absent).
+    pub no: Option<String>,
+    pub yes: Option<String>,
+    /// Whether this device owns the exchange (talk ownership, #100): the hub says so per
+    /// device. None from a hub before that (the overlay then guesses from what it sent last).
+    pub mine: Option<bool>,
+    /// The talk state's revision (#100): answers name it. None from a hub before that.
+    pub rev: Option<u32>,
+}
+
+/// A `talk` as it comes (also inside `welcome`).
+#[derive(Deserialize)]
+struct RawTalk {
+    state: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    awaits: bool,
+    #[serde(default)]
+    approval: Option<String>,
+    #[serde(default)]
+    no: Option<String>,
+    #[serde(default)]
+    yes: Option<String>,
+    #[serde(default)]
+    mine: Option<bool>,
+    #[serde(default)]
+    rev: Option<u32>,
+}
+
+impl RawTalk {
+    /// The talk state, or None in a state this core does not know.
+    fn talk(self) -> Option<Talk> {
+        Some(Talk {
+            state: TalkState::from_name(&self.state)?,
+            text: self.text,
+            awaits: self.awaits,
+            approval: self.approval,
+            no: self.no,
+            yes: self.yes,
+            mine: self.mine,
+            rev: self.rev,
+        })
+    }
+}
+
+/// `welcome`'s talk state, or None when it does not read (a newer hub's state, a broken field):
+/// the welcome itself still counts.
+fn lenient_talk<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Talk>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value::<RawTalk>(v)
+        .ok()
+        .and_then(RawTalk::talk))
+}
+
+impl Talk {
+    pub fn idle() -> Talk {
+        Talk::default()
+    }
+
+    pub fn of(state: TalkState) -> Talk {
+        Talk {
+            state,
+            ..Talk::default()
+        }
+    }
+
+    pub fn with_text(state: TalkState, text: &str) -> Talk {
+        Talk {
+            state,
+            text: Some(text.into()),
+            ..Talk::default()
+        }
+    }
 }
 
 /// A message from the hub.
@@ -208,6 +374,12 @@ pub enum HubMessage {
         now: i64,
         /// The hub's time zone at `now`, minutes east of UTC (#94); None from an older hub.
         utc_offset: Option<i32>,
+        /// The device's name in the hub's device list (#147); None from an older hub.
+        name: Option<String>,
+        /// The talk state now, for this device (#100), also when idle: a device that comes back
+        /// shows the truth at once. Its presence says the hub reads `rev` on answers. None from
+        /// an older hub.
+        talk: Option<Talk>,
     },
     Define(Widget),
     Patch {
@@ -227,6 +399,17 @@ pub enum HubMessage {
         message: String,
         fatal: bool,
     },
+    /// What the shrimp overlay shows (a `talk` in a state this core does not know is
+    /// [`HubMessage::Unknown`]).
+    Talk(Talk),
+    /// Stop capturing audio (voice, epic #102; a reason this core does not know is
+    /// [`HubMessage::Unknown`]).
+    Stop(StopReason),
+    /// A pairing window opened (`open`) or closed on the hub (#132): sent on a version 2 link
+    /// only, so a device paired the old way (no pinned hub key) asks to pair now (ADR 0010).
+    Pairing {
+        open: bool,
+    },
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -242,12 +425,17 @@ impl HubMessage {
                 hub,
                 now,
                 utc_offset,
+                name,
+                talk,
             } => HubMessage::Welcome {
                 v,
                 hub,
                 now,
                 // Out of the zones there are: as if none were sent.
                 utc_offset: utc_offset.filter(|m| (-720..=840).contains(m)),
+                // A name the screens can carry: at most 64 characters, none empty.
+                name: name.filter(|n| !n.trim().is_empty() && n.chars().count() <= 64),
+                talk,
             },
             Raw::Define {
                 id,
@@ -291,6 +479,11 @@ impl HubMessage {
                 message,
                 fatal,
             },
+            Raw::Talk(t) => t.talk().map_or(HubMessage::Unknown, HubMessage::Talk),
+            Raw::Stop { reason } => StopReason::from_name(&reason)
+                .map(HubMessage::Stop)
+                .unwrap_or(HubMessage::Unknown),
+            Raw::Pairing { open } => HubMessage::Pairing { open },
             Raw::Unknown => HubMessage::Unknown,
         })
     }
@@ -345,6 +538,21 @@ impl<'a> Hello<'a> {
     }
 }
 
+/// The audio a `listen-start` announces: the frames' payload format and its sample rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub format: &'static str,
+    pub rate: u32,
+}
+
+impl AudioFormat {
+    /// Raw PCM, the device's format so far ([`crate::audio`]).
+    pub const PCM16: AudioFormat = AudioFormat {
+        format: crate::audio::FORMAT,
+        rate: crate::audio::RATE,
+    };
+}
+
 /// Something the user did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -352,10 +560,14 @@ pub enum Event {
         button: &'static str,
         long: bool,
     },
+    /// An ask answered. `rev`: the widget's revision the device showed when the finger landed
+    /// or the button went down (#100); sent only to a hub that reads it (its `welcome` carried
+    /// `talk`): an older hub refuses an event with a field it does not know.
     Choose {
         widget: String,
         element: String,
         value: String,
+        rev: Option<u32>,
     },
     Toggle {
         widget: String,
@@ -364,6 +576,31 @@ pub enum Event {
     },
     Dismiss {
         widget: String,
+    },
+    /// A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched
+    /// (it opens; the open pane goes full screen; full screen goes back to the stack).
+    Tap {
+        widget: String,
+    },
+    /// The shrimp overlay opened, listening (the double press, or the middle button on a reply
+    /// that awaits): the hub can warm up speech to text. `audio`: the device streams audio
+    /// frames in this format until `listen-end` (voice, #119; [`crate::audio`]); without it the
+    /// device types (the simulator's stand-in).
+    ListenStart {
+        audio: Option<AudioFormat>,
+    },
+    /// The middle button sent what was said. `text`: the typed stand-in for speech (the
+    /// simulator); without it and without audio nothing was said.
+    ListenEnd {
+        text: Option<String>,
+    },
+    /// The overlay was answered: `dismiss` closes it (and cancels the shrimp's work), `yes` /
+    /// `no` answer the approval `approval` names. `rev`: the hub's talk state the device showed
+    /// (#100; None when the hub sent none).
+    Talk {
+        answer: &'static str,
+        approval: Option<String>,
+        rev: Option<u32>,
     },
 }
 
@@ -388,11 +625,15 @@ impl Event {
                 widget,
                 element,
                 value,
+                rev,
             } => {
                 put("kind", "choose".into());
                 put("widget", widget.as_str().into());
                 put("element", element.as_str().into());
                 put("value", value.as_str().into());
+                if let Some(r) = rev {
+                    put("rev", (*r).into());
+                }
             }
             Event::Toggle {
                 widget,
@@ -408,9 +649,108 @@ impl Event {
                 put("kind", "dismiss".into());
                 put("widget", widget.as_str().into());
             }
+            Event::Tap { widget } => {
+                put("kind", "tap".into());
+                put("widget", widget.as_str().into());
+            }
+            Event::ListenStart { audio } => {
+                put("kind", "listen-start".into());
+                if let Some(a) = audio {
+                    put("format", a.format.into());
+                    put("rate", a.rate.into());
+                }
+            }
+            Event::ListenEnd { text } => {
+                put("kind", "listen-end".into());
+                if let Some(t) = text {
+                    put("text", t.as_str().into());
+                }
+            }
+            Event::Talk {
+                answer,
+                approval,
+                rev,
+            } => {
+                put("kind", "talk".into());
+                put("answer", (*answer).into());
+                if let Some(a) = approval {
+                    put("approval", a.as_str().into());
+                }
+                if let Some(r) = rev {
+                    put("rev", (*r).into());
+                }
+            }
         }
         Value::Object(m).to_string()
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Version 3 (ADR 0010; packages/protocol/README.md, "Link" and "Pairing")
+
+/// The protocol version of the encrypted link (`shrimp_link::VERSION`).
+pub const LINK_PROTOCOL_VERSION: u32 = 3;
+
+/// The payload of the hub's handshake message (frame 2): who the hub is. `hub_id` is unpadded
+/// base64url, as on the wire.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct HubIntro {
+    t: String,
+    pub v: u32,
+    #[serde(rename = "hubId")]
+    pub hub_id: String,
+    pub name: String,
+}
+
+impl HubIntro {
+    /// Parses frame 2's payload; None unless it is a `hub` message with a name.
+    pub fn parse(bytes: &[u8]) -> Option<HubIntro> {
+        let m: HubIntro = serde_json::from_slice(bytes).ok()?;
+        (m.t == "hub" && !m.name.is_empty()).then_some(m)
+    }
+}
+
+/// A pairing message from the hub, inside a pair-mode (`NX`) link. Binary fields are unpadded
+/// base64url, as on the wire.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "t", rename_all = "kebab-case")]
+pub enum PairHubMessage {
+    /// SPAKE2 side A, from the code the person typed (`via` is `code` or `qr`).
+    PakeStart { via: String, m: String },
+    /// The hub checked the device's mac: its own.
+    PakeConfirm { mac: String },
+    /// The device's mac did not check out: a wrong code.
+    PakeFail,
+    /// The hub stored the device under this name: pin the hub and reconnect.
+    Paired { name: String },
+}
+
+impl PairHubMessage {
+    pub fn parse(json: &str) -> Result<PairHubMessage, String> {
+        serde_json::from_str(json).map_err(|e| e.to_string())
+    }
+}
+
+/// `pake-reply`: the device's SPAKE2 message and its confirmation (base64url).
+pub fn pake_reply_json(m: &str, mac: &str) -> String {
+    let mut o = Map::new();
+    o.insert("t".into(), "pake-reply".into());
+    o.insert("m".into(), m.into());
+    o.insert("mac".into(), mac.into());
+    Value::Object(o).to_string()
+}
+
+/// `pair`: the device's identity, after it checked the hub's mac (`key` and `sig` base64url).
+pub fn pair_json(device: &str, firmware: &str, key: &str, sig: &str) -> String {
+    let mut o = Map::new();
+    o.insert("t".into(), "pair".into());
+    o.insert("v".into(), LINK_PROTOCOL_VERSION.into());
+    o.insert("device".into(), device.into());
+    o.insert("profile".into(), crate::tokens::profile::ID.into());
+    o.insert("firmware".into(), firmware.into());
+    o.insert("key".into(), key.into());
+    o.insert("sig".into(), sig.into());
+    Value::Object(o).to_string()
 }
 
 #[cfg(test)]
@@ -418,6 +758,153 @@ mod tests {
     use super::*;
     use crate::time::{TimeFormat, TimeText};
     use crate::widget::{Kind, Text};
+
+    #[test]
+    fn parses_the_pairing_notice_and_the_version_3_messages() {
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"pairing","open":true}"#).unwrap(),
+            HubMessage::Pairing { open: true }
+        );
+        let intro =
+            HubIntro::parse(br#"{"t":"hub","v":3,"hubId":"AAECAwQFBgcICQoLDA0ODw","name":"Den"}"#)
+                .unwrap();
+        assert_eq!((intro.v, intro.name.as_str()), (3, "Den"));
+        assert_eq!(intro.hub_id, "AAECAwQFBgcICQoLDA0ODw");
+        assert!(HubIntro::parse(br#"{"t":"welcome","v":3,"hubId":"x","name":"Den"}"#).is_none());
+        assert!(HubIntro::parse(b"not json").is_none());
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"pake-start","via":"code","m":"AA"}"#).unwrap(),
+            PairHubMessage::PakeStart {
+                via: "code".into(),
+                m: "AA".into()
+            }
+        );
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"pake-fail"}"#).unwrap(),
+            PairHubMessage::PakeFail
+        );
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"paired","name":"desk"}"#).unwrap(),
+            PairHubMessage::Paired {
+                name: "desk".into()
+            }
+        );
+        assert!(PairHubMessage::parse(r#"{"t":"welcome"}"#).is_err());
+        let v: Value =
+            serde_json::from_str(&pair_json("shrimp-c6", "0.1.0+abc", "K", "S")).unwrap();
+        assert_eq!(v["t"], "pair");
+        assert_eq!(v["v"], 3);
+        assert_eq!(v["profile"], crate::tokens::profile::ID);
+        let v: Value = serde_json::from_str(&pake_reply_json("M", "C")).unwrap();
+        assert_eq!(
+            (v["t"].as_str(), v["m"].as_str(), v["mac"].as_str()),
+            (Some("pake-reply"), Some("M"), Some("C"))
+        );
+    }
+
+    #[test]
+    fn parses_the_talk_state() {
+        let m = HubMessage::parse(
+            r#"{"t":"talk","state":"approval","text":"Run git push?","approval":"a1","no":"No","yes":"Yes"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            m,
+            HubMessage::Talk(Talk {
+                state: TalkState::Approval,
+                text: Some("Run git push?".into()),
+                awaits: false,
+                approval: Some("a1".into()),
+                no: Some("No".into()),
+                yes: Some("Yes".into()),
+                mine: None,
+                rev: None,
+            })
+        );
+        // Talk ownership (#100): whose exchange it is, and the revision answers name.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"listening","mine":true,"rev":4000000000}"#)
+                .unwrap(),
+            HubMessage::Talk(Talk {
+                mine: Some(true),
+                rev: Some(4_000_000_000),
+                ..Talk::of(TalkState::Listening)
+            })
+        );
+        let m = HubMessage::parse(r#"{"t":"talk","state":"reply","text":"Hm?","awaits":true}"#);
+        assert!(matches!(m, Ok(HubMessage::Talk(Talk { awaits: true, .. }))));
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"idle"}"#).unwrap(),
+            HubMessage::Talk(Talk::idle())
+        );
+        // A state a newer hub knows: ignored, like any message this core does not know.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"talk","state":"singing"}"#).unwrap(),
+            HubMessage::Unknown
+        );
+    }
+
+    #[test]
+    fn parses_the_hubs_stop() {
+        for (name, reason) in [
+            ("cap", StopReason::Cap),
+            ("refused", StopReason::Refused),
+            ("unavailable", StopReason::Unavailable),
+            ("busy", StopReason::Busy),
+        ] {
+            let json = alloc::format!(r#"{{"t":"stop","reason":"{name}"}}"#);
+            assert_eq!(HubMessage::parse(&json).unwrap(), HubMessage::Stop(reason));
+        }
+        // A reason a newer hub knows: ignored.
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"stop","reason":"tired"}"#).unwrap(),
+            HubMessage::Unknown
+        );
+    }
+
+    #[test]
+    fn writes_the_talk_events() {
+        assert_eq!(
+            Event::ListenStart { audio: None }.to_json(Some(3)),
+            r#"{"kind":"listen-start","n":3,"t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenStart {
+                audio: Some(AudioFormat::PCM16)
+            }
+            .to_json(Some(4)),
+            r#"{"format":"pcm16","kind":"listen-start","n":4,"rate":16000,"t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenEnd { text: None }.to_json(None),
+            r#"{"kind":"listen-end","t":"event"}"#
+        );
+        assert_eq!(
+            Event::ListenEnd {
+                text: Some("hi".into())
+            }
+            .to_json(None),
+            r#"{"kind":"listen-end","t":"event","text":"hi"}"#
+        );
+        assert_eq!(
+            Event::Talk {
+                answer: "yes",
+                approval: Some("a1".into()),
+                rev: None,
+            }
+            .to_json(None),
+            r#"{"answer":"yes","approval":"a1","kind":"talk","t":"event"}"#
+        );
+        assert_eq!(
+            Event::Talk {
+                answer: "dismiss",
+                approval: None,
+                rev: Some(12),
+            }
+            .to_json(None),
+            r#"{"answer":"dismiss","kind":"talk","rev":12,"t":"event"}"#
+        );
+    }
 
     #[test]
     fn parses_a_define_with_time_values_and_unknown_elements() {
@@ -522,9 +1009,35 @@ mod tests {
                 v: 1,
                 hub: "0.1".into(),
                 now: 5,
-                utc_offset: None
+                utc_offset: None,
+                name: None,
+                talk: None,
             }
         );
+        // #100: the talk state now, for this device; one that does not read is none (the
+        // welcome still counts).
+        assert!(matches!(
+            HubMessage::parse(
+                r#"{"t":"welcome","v":3,"hub":"0.1","now":5,"talk":{"t":"talk","state":"reply","text":"Hi","mine":true,"rev":9}}"#
+            ),
+            Ok(HubMessage::Welcome { talk: Some(t), .. })
+                if t.state == TalkState::Reply && t.mine == Some(true) && t.rev == Some(9)
+        ));
+        for odd in [
+            r#""thinking""#,
+            r#"{"t":"talk","state":"singing"}"#,
+            r#"{"t":"talk","state":"idle","rev":-1}"#,
+        ] {
+            let json =
+                alloc::format!(r#"{{"t":"welcome","v":3,"hub":"0.1","now":5,"talk":{odd}}}"#);
+            assert!(
+                matches!(
+                    HubMessage::parse(&json),
+                    Ok(HubMessage::Welcome { talk: None, .. })
+                ),
+                "{odd}"
+            );
+        }
         // #94: the hub's time zone; one out of range counts as none.
         assert_eq!(
             HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":60}"#)
@@ -533,9 +1046,20 @@ mod tests {
                 v: 2,
                 hub: "0.1".into(),
                 now: 5,
-                utc_offset: Some(60)
+                utc_offset: Some(60),
+                name: None,
+                talk: None,
             }
         );
+        // #147: the device's name in the hub's list, for its own screens; an empty one is none.
+        assert!(matches!(
+            HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"0.1","now":5,"name":"kitchen"}"#),
+            Ok(HubMessage::Welcome { name: Some(n), .. }) if n == "kitchen"
+        ));
+        assert!(matches!(
+            HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"0.1","now":5,"name":" "}"#),
+            Ok(HubMessage::Welcome { name: None, .. })
+        ));
         assert!(matches!(
             HubMessage::parse(r#"{"t":"welcome","v":2,"hub":"0.1","now":5,"utcOffset":9999}"#),
             Ok(HubMessage::Welcome {
@@ -584,10 +1108,22 @@ mod tests {
             widget: "w".into(),
             element: "choice".into(),
             value: "yes".into(),
+            rev: None,
         };
         assert_eq!(
             e.to_json(Some(7)),
             r#"{"element":"choice","kind":"choose","n":7,"t":"event","value":"yes","widget":"w"}"#
+        );
+        // #100: the widget's revision the device answered, to a hub that reads it.
+        let e = Event::Choose {
+            widget: "w".into(),
+            element: "choice".into(),
+            value: "yes".into(),
+            rev: Some(3),
+        };
+        assert_eq!(
+            e.to_json(None),
+            r#"{"element":"choice","kind":"choose","rev":3,"t":"event","value":"yes","widget":"w"}"#
         );
     }
 }

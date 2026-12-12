@@ -40,6 +40,9 @@ function os(init: Parameters<typeof createState>[0] = {}) {
     press(button: "top" | "middle" | "bottom", press: "short" | "long" = "short") {
       return api.do({ type: "button", button, press });
     },
+    tap(widget: string) {
+      return api.do({ type: "tap", widget });
+    },
     tick(t: number) {
       now = t;
       return api.do({ type: "tick" });
@@ -329,11 +332,11 @@ describe("surfaces", () => {
   test("a pane keeps its surface when it opens or grows to full screen", () => {
     const o = os().add("pasta").add("api").add("web").status("api", "notice");
     expect(o.panes).toEqual(["pasta:third:black", "api:third:white", "web:third:black"]);
-    o.press("top").press("bottom");
+    o.press("bottom").press("bottom");
     expect(o.panes[1]).toBe("api:half:white*");
     o.press("middle");
     expect(o.panes).toEqual(["api:full:white"]);
-    const p = many(3).press("top").press("bottom").press("middle");
+    const p = many(3).press("bottom").press("bottom").press("middle");
     expect(p.panes).toEqual(["w2:full:calm2"]);
   });
 
@@ -392,7 +395,7 @@ describe("surfaces", () => {
     expect(f.state.peek).toBeNull();
     expect(f.panes).toEqual(["pasta:half:black", "q:half:calm2"]);
     // A long top on it (looked at full screen) marks it seen.
-    f.press("bottom").press("top", "long");
+    f.press("top").press("top", "long");
     expect(f.state.widgets.map((w) => w.id)).toEqual(["pasta"]);
   });
 
@@ -565,34 +568,163 @@ describe("position dots (#81)", () => {
   });
 });
 
-describe("buttons (left = top = up, right = bottom = down)", () => {
-  test("from an even split top opens the first pane, bottom the last", () => {
-    const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);
-    expect(open(many(3).press("top"))).toBe(0);
-    expect(open(many(3).press("bottom"))).toBe(2);
-    expect(open(many(2).press("top"))).toBe(0);
-    expect(open(many(2).press("bottom"))).toBe(1);
+describe("touch (#145): a tap is the middle button on the thing touched", () => {
+  const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);
+
+  test("a tap opens a pane, a tap on the open pane focuses it, a tap at full screen goes back", () => {
+    const o = many(3);
+    o.tap("w2");
+    expect(open(o)).toBe(1);
+    o.tap("w3");
+    expect(open(o)).toBe(2);
+    o.tap("w3");
+    expect(o.panes).toEqual(["w3:full:black"]);
+    o.tap("w3");
+    expect(o.scene.layout).not.toBe("focus");
+    expect(open(o)).toBe(2);
+    // A split of two: the tapped half opens, then it goes full screen.
+    const two = many(2).tap("w1");
+    expect(open(two)).toBe(0);
+    two.tap("w1");
+    expect(two.panes).toEqual(["w1:full:black"]);
   });
+
+  test("a tap in an accordion opens the strip touched", () => {
+    const o = many(6).tap("w2");
+    expect(o.scene.panes[1]!.open).toBe(true);
+    expect(o.state.open).toEqual({ widget: "w2", by: "user" });
+  });
+
+  test("a tap on a rising peek looks at it; a tap on the pane under it settles it", () => {
+    const o = os().add("timer", "working").add("ask", "needs-you");
+    expect(o.scene.peek?.widget).toBe("ask");
+    o.tap("ask");
+    expect(o.panes).toEqual(["ask:full:orange"]);
+    const p = os().add("timer", "working").add("ask", "needs-you").tap("timer");
+    expect(p.scene.peek).toBeUndefined();
+    expect(p.scene.layout).toBe("stack");
+  });
+
+  test("a tap does nothing with one widget, on a widget off screen or unknown", () => {
+    const one = os().add("pasta");
+    const before = one.state;
+    expect(one.tap("pasta").state).toBe(before);
+    expect(one.tap("nobody").state).toBe(before);
+    const full = many(7);
+    const parked = full.state.widgets.find((w) => w.parked)!.id;
+    const was = full.state;
+    expect(full.tap(parked).state).toBe(was);
+  });
+
+  test("at full screen a tap on another widget's id does nothing (it is not on screen)", () => {
+    const o = many(3).press("middle");
+    const before = o.state;
+    expect(o.tap("w2").state).toBe(before);
+  });
+
+  test("a tap counts as the user's press for the calm period", () => {
+    const o = many(3).at(5000).tap("w1");
+    expect(o.state.touched).toBe(5000);
+  });
+});
+
+describe("seeing and dismissing (round 7)", () => {
+  test("a notice opened and then left goes quiet and keeps its place; its mark stays its own", () => {
+    const o = many(3).status("w2", "notice");
+    expect(o.panes[1]).toBe("w2:third:white");
+    o.tap("w2").tap("w2");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    // Paging on leaves it: seen.
+    o.press("bottom");
+    expect(o.panes).toEqual(["w3:full:black"]);
+    const w2 = o.state.widgets.find((w) => w.id === "w2")!;
+    expect(w2.quiet).toBe(true);
+    expect(w2.status).toBe("notice");
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["w1", "w2", "w3"]);
+    o.press("middle");
+    expect(o.panes.map((p) => p.split(":")[2])).not.toContain("white");
+  });
+
+  test("going back to the stack with it open is not leaving it; opening another pane is", () => {
+    const o = many(3).status("w2", "notice").tap("w2").tap("w2").tap("w2");
+    expect(o.state.open).toEqual({ widget: "w2", by: "user" });
+    expect(o.state.widgets.find((w) => w.id === "w2")!.quiet).toBe(false);
+    o.tap("w1");
+    expect(o.state.widgets.find((w) => w.id === "w2")!.quiet).toBe(true);
+  });
+
+  test("a notice the user never opened stays news when the user moves elsewhere", () => {
+    const o = many(3).status("w3", "notice").tap("w1").tap("w2");
+    expect(o.state.widgets.find((w) => w.id === "w3")!.quiet).toBe(false);
+  });
+
+  test("the buttons see the same way: a notice focused with middle and left is seen", () => {
+    const o = many(2).status("w2", "notice").press("middle");
+    expect(o.panes).toEqual(["w2:full:white"]);
+    o.press("bottom");
+    expect(o.state.widgets.find((w) => w.id === "w2")!.quiet).toBe(true);
+  });
+});
+
+describe("buttons (left = top = up, right = bottom = down)", () => {
+  // The user's rule (2026-12-11): from an even split right (bottom) selects the first widget and
+  // every further press the next; left (top) the other way round. Under #60's rule each button
+  // opened the pane at its own end, so its next press was already past the end: a toggle.
+  test("from an even split bottom opens the first pane, top the last", () => {
+    const open = (o: ReturnType<typeof many>) => o.scene.panes.findIndex((p) => p.open);
+    expect(open(many(3).press("bottom"))).toBe(0);
+    expect(open(many(3).press("top"))).toBe(2);
+    expect(open(many(2).press("bottom"))).toBe(0);
+    expect(open(many(2).press("top"))).toBe(1);
+  });
+
+  for (const n of [2, 3]) {
+    test(`${n} widgets: bottom steps through every pane, past the last back to the even split`, () => {
+      const o = many(n);
+      const open = () => o.scene.panes.findIndex((p) => p.open);
+      for (let i = 0; i < n; i++) {
+        o.press("bottom");
+        expect(open()).toBe(i);
+      }
+      o.press("bottom");
+      expect(o.scene.layout).toBe("stack");
+      expect(open()).toBe(-1);
+      o.press("bottom");
+      expect(open()).toBe(0);
+    });
+
+    test(`${n} widgets: top steps back through every pane, past the first back to the even split`, () => {
+      const o = many(n);
+      const open = () => o.scene.panes.findIndex((p) => p.open);
+      for (let i = n - 1; i >= 0; i--) {
+        o.press("top");
+        expect(open()).toBe(i);
+      }
+      o.press("top");
+      expect(o.scene.layout).toBe("stack");
+      expect(open()).toBe(-1);
+      o.press("top");
+      expect(open()).toBe(n - 1);
+    });
+  }
 
   test("top moves up and bottom down; past the end the stack is equal again", () => {
     const o = many(3);
     const open = () => o.scene.panes.findIndex((p) => p.open);
-    o.press("top");
+    o.press("bottom");
     expect(open()).toBe(0);
     o.press("bottom");
     expect(open()).toBe(1);
-    o.press("bottom");
-    expect(open()).toBe(2);
-    o.press("bottom");
-    expect(o.scene.layout).toBe("stack");
-    expect(open()).toBe(-1);
-    o.press("bottom");
-    expect(open()).toBe(2);
     o.press("top");
-    expect(open()).toBe(1);
-    o.press("top").press("top");
-    expect(open()).toBe(-1);
+    expect(open()).toBe(0);
+    o.press("top");
     expect(o.scene.layout).toBe("stack");
+    expect(open()).toBe(-1);
+    o.press("top");
+    expect(open()).toBe(2);
+    o.press("bottom");
+    expect(o.scene.layout).toBe("stack");
+    expect(open()).toBe(-1);
   });
 
   test("an accordion always keeps a pane open: moving stops at the ends", () => {
@@ -606,7 +738,7 @@ describe("buttons (left = top = up, right = bottom = down)", () => {
   });
 
   test("middle focuses the open pane; again goes back to the stack with it open", () => {
-    const o = many(4).press("top").press("bottom");
+    const o = many(4).press("bottom").press("bottom");
     o.press("middle");
     expect(o.panes).toEqual(["w2:full:calm2"]);
     o.press("middle");
@@ -644,7 +776,7 @@ describe("buttons (left = top = up, right = bottom = down)", () => {
     expect(ask.panes).toEqual(["docs:full:orange"]);
     const calm = os().add("pasta").press("top", "long");
     expect(calm.panes).toEqual(["pasta:full:black"]);
-    const acc = many(4).status("w2", "notice").press("top").press("bottom").press("top", "long");
+    const acc = many(4).status("w2", "notice").press("bottom").press("bottom").press("top", "long");
     expect(acc.scene.panes.map((p) => p.widget)).toEqual(["w1", "w3", "w4"]);
   });
 
@@ -822,7 +954,7 @@ describe("arrange (the hub's attention order, #86)", () => {
 
   test("held while the user moves through the stack (a pane they opened)", () => {
     // Also back from full screen among three: the pane the user looked at stays open.
-    const o = many(3).press("top");
+    const o = many(3).press("bottom");
     expect(o.state.open).toEqual({ widget: "w1", by: "user" });
     arrange(o, "w3", "w1");
     expect(order(o)).toEqual(["w1", "w2", "w3"]);
@@ -877,7 +1009,7 @@ describe("arrange (the hub's attention order, #86)", () => {
     const hinted = os({ focus: "w1" }).add("w1").add("w2");
     expect(hinted.scene.layout).toBe("focus");
     expect(orderHold(hinted.state, 0)).toBeNull();
-    const opened = many(3).at(500).press("top");
+    const opened = many(3).at(500).press("bottom");
     expect(opened.state.open).toEqual({ widget: "w1", by: "user" });
     expect(orderHold(opened.state, 500)).toEqual({ until: 500 + ORDER_CALM_MS });
   });

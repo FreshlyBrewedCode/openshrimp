@@ -308,15 +308,45 @@
       "minLength": 1,
       "maxLength": 32
     },
+    "mcpSamples": {
+      "description": "Per \"<connection>/<tool>\": what tools.mcp.call returns in a test run when the tool is not called for real.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "description": "The structured result (or the text as JSON)."
+          },
+          "text": {
+            "description": "The result's text.",
+            "type": "string",
+            "maxLength": 65536
+          }
+        },
+        "additionalProperties": false,
+        "description": "A tool's result for test runs: { data?, text? }, as tools.mcp.call returns it."
+      }
+    },
     "grants": {
       "description": "Derived from the code when saved.",
       "type": "array",
       "items": {
-        "type": "string",
-        "enum": [
-          "screen",
-          "store",
-          "schedule"
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "screen",
+              "store",
+              "schedule"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^mcp:([a-z][a-z0-9-]{0,31})\\/([A-Za-z0-9_.-]{1,64})$"
+          }
         ]
       }
     }

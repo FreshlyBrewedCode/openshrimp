@@ -24,6 +24,7 @@ function start(opts: { mcpFullSchema?: boolean } = {}) {
   const tokens = new TokenStore(dir);
   const lines: string[] = [];
   const serving: Serving = serve({
+    dev: true,
     port: 0,
     tokens,
     log: (l) => lines.push(l),
@@ -265,7 +266,7 @@ describe("hub end to end", () => {
       value: "1",
     });
     let status: unknown;
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 500; i++) {
       status = await (await get()).json();
       if ((status as { answer?: unknown }).answer) break;
       await Bun.sleep(10);

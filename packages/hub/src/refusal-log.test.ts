@@ -62,7 +62,7 @@ describe("a flood of refused connections in the hub", () => {
   test("one line per refusal until the limit, then a notice and a summary a minute", () => {
     const clock = new ManualClock();
     const lines: string[] = [];
-    const hub = new Hub({ clock, log: (l) => lines.push(l) });
+    const hub = new Hub({ dev: true, clock, log: (l) => lines.push(l) });
     const stranger = deviceKey();
     const refuse = () => {
       const d = new FakeDevice(hub, { lan: true, remote: "192.0.2.7" });

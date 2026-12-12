@@ -6,6 +6,7 @@ import { generatedFiles } from "./json-schema.ts";
 import {
   encode,
   parseDeviceMessage,
+  parseHubIntro,
   parseHubMessage,
   PROTOCOL_VERSION,
   type DeviceMessage,
@@ -14,6 +15,7 @@ import {
 import {
   formatFingerprint,
   fromBase64url,
+  PAIRING_CONTEXT,
   SIGN_IN_PAYLOAD_BYTES,
   signInPayload,
   toBase64url,
@@ -43,6 +45,15 @@ const deviceMessages: DeviceMessage[] = [
   { t: "event", n: 7, kind: "choose", widget: "w-1", element: "choice", value: "yes" },
   { t: "event", kind: "toggle", widget: "w-1", element: "lamp", value: true },
   { t: "event", kind: "dismiss", widget: "w-1" },
+  { t: "event", kind: "tap", widget: "w-1" },
+  { t: "event", n: 8, kind: "say", text: "Remind me to call the dentist at five" },
+  { t: "event", kind: "talk", answer: "yes", approval: "ap-1" },
+  { t: "event", kind: "talk", answer: "dismiss" },
+  { t: "event", n: 9, kind: "listen-start" },
+  { t: "event", kind: "listen-start", format: "ima-adpcm", rate: 16000 },
+  { t: "event", kind: "listen-start", format: "pcm16" },
+  { t: "event", n: 10, kind: "listen-end" },
+  { t: "event", kind: "listen-end", text: "Set a pasta timer for twelve minutes" },
 ];
 
 const hubMessages: HubMessage[] = [
@@ -86,6 +97,19 @@ const hubMessages: HubMessage[] = [
   },
   { t: "forget", id: "agent-1" },
   { t: "ack", n: 7 },
+  { t: "talk", state: "idle" },
+  { t: "talk", state: "thinking" },
+  { t: "talk", state: "reply", text: "For how long?", awaits: true },
+  {
+    t: "talk",
+    state: "approval",
+    text: "Create a new app?",
+    approval: "ap-1",
+    no: "No",
+    yes: "Yes",
+  },
+  { t: "stop", reason: "cap" },
+  { t: "stop", reason: "refused" },
   { t: "error", code: "version", message: "speak version 1", fatal: true },
   { t: "error", code: "not-paired", message: "not paired: key 21fe-31df-a154", fatal: true },
 ];
@@ -116,6 +140,10 @@ describe("rejects", () => {
   test("extra fields (strict, so typos show)", () => {
     bad(encode({ ...hello, colour: 1 } as never));
   });
+  test("a listen-start with an unknown format or rate", () => {
+    bad(`{"t":"event","kind":"listen-start","format":"opus"}`);
+    bad(`{"t":"event","kind":"listen-start","format":"pcm16","rate":8000}`);
+  });
   test("a device id with spaces", () => {
     bad(encode({ ...hello, device: "my desk" }));
   });
@@ -125,6 +153,19 @@ describe("rejects", () => {
     bad(encode({ ...hello, key: "11qYAYKxCrfVS+7TyWQHOg7hcvPapiMlrwIaaPcHURo" } as never));
     // The last character carries stray bits: not canonical, refused.
     bad(encode({ ...hello, key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURp" } as never));
+  });
+  test("a sentence that is empty or too long, a talk answer that is not one", () => {
+    bad(`{"t":"event","kind":"say","text":""}`);
+    bad(`{"t":"event","kind":"listen-end","text":""}`);
+    bad(encode({ t: "event", kind: "listen-end", text: "x".repeat(501) } as never));
+    bad(encode({ t: "event", kind: "say", text: "x".repeat(501) } as never));
+    bad(`{"t":"event","kind":"talk","answer":"maybe"}`);
+  });
+  test("a talk text over the limit, a talk state that is not one", () => {
+    expect(
+      parseHubMessage(encode({ t: "talk", state: "reply", text: "x".repeat(141) } as never)).ok,
+    ).toBe(false);
+    expect(parseHubMessage(`{"t":"talk","state":"singing"}`).ok).toBe(false);
   });
   test("an event with the wrong value type", () => {
     bad(`{"t":"event","kind":"toggle","widget":"w","element":"t","value":"on"}`);
@@ -264,5 +305,47 @@ describe("sign-in (the README's test vector)", () => {
     expect(fromBase64url("AA==")).toBeNull();
     expect(fromBase64url("+/8")).toBeNull();
     expect(fromBase64url("AAECAw", 3)).toBeNull();
+  });
+});
+
+// Version 3 (README, "The signed payload, version 3"): the same layout with `h` in the nonce's
+// place, checked against the link crate's vectors (crates/shrimp-link/tests/vectors.json).
+describe("sign-in, version 3 (the link crate's vectors)", () => {
+  const v = JSON.parse(
+    readFileSync(
+      new URL("../../../crates/shrimp-link/tests/vectors.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<string, string>;
+  const bytes = (k: string) => Uint8Array.from(Buffer.from(v[k]!, "hex"));
+  const priv = createPrivateKey({
+    key: Buffer.from(`302e020100300506032b657004220420${v["device seed"]}`, "hex"),
+    format: "der",
+    type: "pkcs8",
+  });
+
+  for (const [mode, context] of [
+    ["nk", undefined],
+    ["pair", PAIRING_CONTEXT],
+  ] as const) {
+    test(`${mode}: the payload over h, and its signature`, () => {
+      const payload = signInPayload({
+        v: PROTOCOL_VERSION,
+        hubId: bytes("hub id"),
+        nonce: bytes(mode === "nk" ? "nk h" : "nx h"),
+        key: bytes("device public key"),
+        ...(context ? { context } : {}),
+      });
+      expect(Buffer.from(payload).toString("hex")).toBe(v[`${mode} signed payload`]!);
+      expect(sign(null, payload, priv).toString("hex")).toBe(v[`${mode} signature`]!);
+    });
+  }
+
+  test("the hub message of frame 2 and the hello of frame 3 parse", () => {
+    const intro = parseHubIntro(v["hub payload"]!);
+    expect(intro.ok && intro.message.hubId).toBe("oKGio6SlpqeoqaqrrK2urw");
+    const hello = parseDeviceMessage(v["nk hello"]!);
+    expect(hello.ok && hello.message.t === "hello" && hello.message.v).toBe(3);
+    expect(parseHubIntro('{"t":"hub","v":3,"hubId":"short","name":"x"}').ok).toBe(false);
   });
 });

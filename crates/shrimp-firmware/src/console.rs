@@ -1,16 +1,29 @@
 //! Commands over the USB serial port (the one `flash.sh` logs from), one per line. The log
 //! itself stays on ESP-IDF's console; this only reads what the host types.
 //!
-//! - `forget-hub`: forget the hub this board is bound to (the key stays), so it can be paired
-//!   with another hub. The same as holding KEY for 3 s at boot.
+//! - `forget-hub`: forget the hub this board is bound to and the hub it pinned at pairing (the
+//!   key stays): it goes back to version 2 and can be paired again or with another hub. The
+//!   same as holding KEY for 3 s at boot.
+//! - `pair-code`: print the pairing code, only while the pairing screen shows it (for the owner
+//!   at the cable: the cable is physical access to the device, ADR 0010). Otherwise it says
+//!   there is none.
 //! - `key`: print the public key line again (the one `flash.sh` reads).
 //! - `press <button> [long|hold=<ms>]`: a press of `top`, `middle` or `bottom` (also `left`,
 //!   `right`, `up`, `down`, `select`, or the pins `boot`, `pwr`, `key`): the button goes down
 //!   now and up after the hold (the main loop times the up edge) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), as the same two
 //!   edges a real button sends (`top` is the left button): for testing asks and the hold without
 //!   hands. Like a real press, the first one on a dimmed or dark screen only wakes it.
+//! - `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge`: a gesture as the
+//!   touch panel's recogniser would say it (#145; design units, the 240 square; a flick starts
+//!   at the screen's middle unless given, `edge` is a flick down from the top band): a contact
+//!   down, then the gesture. For the rules and the latency from a gesture to its first frame
+//!   without a finger; the first one on a dimmed or dark screen only wakes it, as a touch.
 //! - `wifi-drop <seconds>`: disconnect the Wi-Fi station for that long (1 to 600 s), then let it
 //!   rejoin: for testing link loss without touching the network.
+//! - Setup over USB (`shrimp_core::setup`, ADR 0010 section 4): `setup ssid=<hex> pass=<hex>
+//!   hub=<hex> crc=<crc32>` (new Wi-Fi, tried and kept once it joins; `hub=` alone changes the
+//!   hub's address), `setup-status`, `wifi-scan`, `setup-clear`. Their replies are `SETUP|…`
+//!   lines on stdout; the line itself is never logged or echoed (it carries the password).
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
 //!   battery).
 //! - `tune key=value …`: the settings a person keeps (`speed`, `ease`, `dim_after`,
@@ -20,6 +33,18 @@
 //! - `bench`: render what is on screen again (not to the panel), timed by kind of command.
 //! - `preview 480 480 <crc32>`: an image for the panel follows, as binary chunks
 //!   (`shrimp_core::preview`, sent by `preview.sh`); `preview off` ends a preview.
+//! - `press middle double`: a double press (down, up after 60 ms, down again 150 ms after the
+//!   first, up 60 ms later): the shrimp overlay opens as it does by hand.
+//! - Measuring the overlay and voice capture (#123) without a hub that plays along: `talk
+//!   <state> [text]` and `talk-stop <reason>` (the hub's `talk` and `stop`, made on the board,
+//!   [`crate::bench`]), `scene <name>` (bench widgets and scenes for moves), `mic <seconds>
+//!   [null|tcp]` (a capture into a sink that is not the hub; `mic stop` ends it,
+//!   [`crate::audio`]).
+//!
+//! - Safe mode (#105, [`crate::boot`], handled on this thread before the table below):
+//!   `safe-mode` (the boot line), `safe-mode next` (the next boot in safe mode),
+//!   `safe-mode clear`, `safe-mode fail <stage> [boots]` / `safe-mode fail off` (a test
+//!   failure), `reboot` (from safe mode or a halt: one normal try).
 //!
 //! All of them stay in release builds: they are harmless, and the playtest guide uses them.
 //!
@@ -44,6 +69,10 @@ use crate::{now_us, Event};
 pub const DRAIN_QUIET_MS: i64 = 200;
 /// The receive buffer: the chunks the host may send unanswered, and room for a line.
 const RX_BUFFER: usize = preview::WINDOW * (preview::CHUNK_MAX + preview::CHUNK_OVERHEAD) + 512;
+
+/// The longest command line (`setup` with its three values in hex). A longer line is dropped
+/// whole, never cut and run.
+const LINE_MAX: usize = shrimp_core::setup::LINE_MAX;
 
 /// Set by the main loop when it ends a preview whose bytes still arrive.
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -75,6 +104,8 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
         .stack_size(4096)
         .spawn(move || {
             let mut line = Vec::<u8>::new();
+            // The line went over `LINE_MAX`: it is dropped when it ends.
+            let mut overflow = false;
             let mut buf = [0u8; 256];
             let mut mode = Mode::Line;
             let mut last_rx = 0i64;
@@ -114,31 +145,61 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                         },
                         Mode::Line => {
                             if b != b'\n' && b != b'\r' {
-                                if line.len() < 64 {
+                                if line.len() < LINE_MAX {
                                     line.push(b);
+                                } else {
+                                    overflow = true;
                                 }
                                 continue;
                             }
-                            let cmd = String::from_utf8_lossy(&line).trim().to_string();
-                            line.clear();
-                            let Some(ev) = parse(&cmd) else {
-                                if !cmd.is_empty() {
-                                    log::warn!("console: unknown command ({} bytes)", cmd.len());
+                            if std::mem::take(&mut overflow) {
+                                let setup = shrimp_core::setup::is_setup(&line);
+                                line.clear();
+                                log::warn!("console: a line over {LINE_MAX} bytes, dropped");
+                                if !setup {
+                                    continue;
                                 }
-                                continue;
-                            };
-                            if let Event::Press(b, _) = ev {
-                                // The down edge now; the main loop sends the up edge after the
-                                // hold (no thread per press).
-                                if tx.send(Event::Edge(b, true, now_us())).is_err() {
-                                    return;
+                                Event::Setup(Err(shrimp_core::setup::ParseError::TooLong))
+                            } else {
+                                let cmd = String::from_utf8_lossy(&line).trim().to_string();
+                                line.clear();
+                                // Setup's lines (they may carry a password: never logged).
+                                if let Some(r) = shrimp_core::setup::parse(&cmd) {
+                                    drop(cmd);
+                                    if tx.send(Event::Setup(r)).is_err() {
+                                        return;
+                                    }
+                                    continue;
                                 }
+                                // Safe mode's commands (#105) run here, on this thread: they
+                                // work in a halt and when the main loop is stuck
+                                // (`crate::boot`). After setup's lines, so a password never
+                                // reaches them.
+                                if crate::boot::command(&cmd) {
+                                    continue;
+                                }
+                                let Some(ev) = parse(&cmd) else {
+                                    if !cmd.is_empty() {
+                                        log::warn!(
+                                            "console: unknown command ({} bytes)",
+                                            cmd.len()
+                                        );
+                                    }
+                                    continue;
+                                };
+                                if let Event::Press(b, _) | Event::Double(b) = ev {
+                                    // The down edge now; the main loop sends the up edge after the
+                                    // hold (no thread per press).
+                                    if tx.send(Event::Edge(b, true, now_us())).is_err() {
+                                        return;
+                                    }
+                                }
+                                if let Event::PreviewBegin(h) = ev {
+                                    CANCEL.store(false, Ordering::Release);
+                                    mode = Mode::Preview(Box::new(Receiver::new(h)));
+                                }
+                                ev
                             }
-                            if let Event::PreviewBegin(h) = ev {
-                                CANCEL.store(false, Ordering::Release);
-                                mode = Mode::Preview(Box::new(Receiver::new(h)));
-                            }
-                            ev
                         }
                     };
                     if tx.send(ev).is_err() {
@@ -169,13 +230,37 @@ fn parse(cmd: &str) -> Option<Event> {
     let mut words = cmd.split_whitespace();
     let ev = match words.next()? {
         "forget-hub" => Event::ForgetHub,
+        "pair-code" => Event::PairCode,
         "key" => Event::PrintKey,
         "status" => Event::Status,
         "bench" => Event::Bench,
         "tune" => return Some(Event::Tune(words.collect::<Vec<_>>().join(" "))),
+        "talk" => {
+            let state = words.next()?;
+            let text = words.collect::<Vec<_>>().join(" ");
+            return crate::bench::talk(state, &text).map(Event::Local);
+        }
+        "talk-stop" => Event::Local(crate::bench::stop(words.next()?)?),
+        "scene" => Event::Scene(words.next()?.to_string()),
+        "mic" => match words.next()? {
+            "stop" => Event::Mic(None),
+            s => {
+                let secs: u32 = s.parse().ok()?;
+                let sink = match words.next() {
+                    None | Some("null") => crate::audio::Sink::Null,
+                    Some("tcp") => crate::audio::Sink::Tcp,
+                    Some(_) => return None,
+                };
+                Event::Mic(Some((secs.clamp(1, 3600), sink)))
+            }
+        },
         "press" => {
             let b = Button::parse(words.next()?)?;
             let hold = match words.next() {
+                Some("double") => {
+                    log::info!("console: press {} double", b.name());
+                    return Some(Event::Double(b));
+                }
                 None | Some("short") => 60,
                 Some("long") => 1200,
                 Some(w) => w
@@ -191,6 +276,32 @@ fn parse(cmd: &str) -> Option<Event> {
             Command::Begin(h) => Event::PreviewBegin(h),
             Command::Off => Event::PreviewOff,
         },
+        "touch" => {
+            use shrimp_core::touch::{Dir, Gesture};
+            let kind = words.next()?;
+            let mut num = || words.next().and_then(|w| w.parse::<f32>().ok());
+            let (x, y) = match (num(), num()) {
+                (Some(x), Some(y)) => (x.clamp(0.0, 239.0), y.clamp(0.0, 239.0)),
+                (None, None) => (120.0, if kind == "edge" { 10.0 } else { 120.0 }),
+                _ => return None,
+            };
+            let flick = |dir| Gesture::Flick {
+                dir,
+                x,
+                y,
+                edge: y < shrimp_core::touch::EDGE_BAND,
+            };
+            let g = match kind {
+                "tap" => Gesture::Tap { x, y },
+                "up" => flick(Dir::Up),
+                "down" | "edge" => flick(Dir::Down),
+                "left" => flick(Dir::Left),
+                "right" => flick(Dir::Right),
+                _ => return None,
+            };
+            log::info!("console: touch {g:?}");
+            Event::TouchSim(g)
+        }
         "wifi-drop" => {
             let s: u32 = words.next()?.parse().ok()?;
             Event::WifiDrop(s.clamp(1, 600))

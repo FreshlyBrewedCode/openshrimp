@@ -5,7 +5,7 @@ import {
   HUB_ID_BYTES,
   KEY_BYTES,
   NONCE_BYTES,
-  PROTOCOL_VERSION,
+  PLAIN_PROTOCOL_VERSION,
   SIGNATURE_BYTES,
   signInPayload,
   toBase64url,
@@ -21,8 +21,18 @@ import {
  * - A signed `hello` is checked everywhere: the signature first, then whether the key is paired.
  *   Only someone holding the private key can tell "not paired" from "bad signature", so the
  *   answer gives nothing away (and a device can show "not paired" with its fingerprint).
- * - An unsigned `hello` gets in on loopback (the simulator, until it pairs in step 2), and on
- *   the LAN listener only with the temporary `--lan-allow-unsigned` (goes away with the pairing task (D4, to be filed)).
+ * - An unsigned `hello` gets in on loopback only under `serve --dev` (the development flag:
+ *   the lab's dev flow and `bun run demo`; ADR 0010, "the simulator pairs like a board"), or
+ *   from a local tool that shows the hub's local key (`openshrimp voice say`); on the LAN
+ *   listener only with the temporary `--lan-allow-unsigned`.
+ * - Version 3 (the encrypted link, `secure-link.ts`): `hello` must be signed, over the handshake
+ *   hash instead of a nonce. A signed but **unpaired** key gets in on loopback under `--dev`
+ *   only, identified by its fingerprint but not as a paired device; otherwise it is
+ *   `not-paired` (the simulator then pairs, #125).
+ * - A key **paired by code** (`Paired.encryptedOnly`) signs in over version 3 only: on version 2
+ *   it gets the same `not-paired` an unknown key gets (no downgrade to clear text), and the
+ *   log names it ("desk: paired for the encrypted link; the old link is refused"). A board
+ *   that forgot the hub then looks for a window and pairs again by code (same key, same name).
  * - Refusals are logged with the key's fingerprint, never the whole key.
  */
 
@@ -34,6 +44,22 @@ export interface Paired {
   name: string;
   key: string;
   fingerprint: string;
+  /**
+   * Its Yes counts as "a Yes on a shrimp" (loosening a setting): every paired device unless
+   * `device trust <name> off` says otherwise (devices.ts `trustOf`). Absent: false (fails closed).
+   */
+  trusted?: boolean;
+  /**
+   * Paired by a flow (the typed code; `via` in its record): it has the encrypted link, so the
+   * old clear-text one (version 2) is refused for its key, the way an unknown key is. A record
+   * added by hand (`device add`, no `via`) keeps version 2. Absent: false.
+   */
+  encryptedOnly?: boolean;
+  /**
+   * A phone (ADR 0014; `kind: "phone"` in its record): it signs in with the owner role only. In
+   * the device role its key is refused like an unknown one. Absent: a device.
+   */
+  phone?: boolean;
 }
 
 /** Where the hub looks up keys (the `DeviceStore`, or an in-memory one in tests). */
@@ -43,13 +69,22 @@ export interface DeviceDirectory {
   lookup(key: string): Paired | null;
   /** A paired device signed in or left (for `device list`'s "last seen"). */
   seen?(key: string, at: number): void;
+  /** The paired devices' names (voice's hot words). */
+  names?(): string[];
 }
 
 /** Nobody paired, a random hub id: the hub's default when no store is given (tests, embedding). */
-export function memoryDirectory(paired: { name: string; key: string }[] = []): DeviceDirectory {
+export function memoryDirectory(
+  paired: { name: string; key: string; trusted?: boolean }[] = [],
+): DeviceDirectory {
   const hubId = new Uint8Array(randomBytes(HUB_ID_BYTES));
-  const list = paired.map((p) => ({ ...p, fingerprint: fingerprint(p.key) }));
-  return { hubId, lookup: (key) => list.find((p) => p.key === key) ?? null };
+  // A device given without `trusted` is a board here (the tests' devices are boards).
+  const list = paired.map((p) => ({ trusted: true, ...p, fingerprint: fingerprint(p.key) }));
+  return {
+    hubId,
+    lookup: (key) => list.find((p) => p.key === key) ?? null,
+    names: () => list.map((p) => p.name),
+  };
 }
 
 /** Which listener a connection came in on. */
@@ -64,11 +99,17 @@ export interface DeviceIdentity {
   fingerprint: string | null;
   key: string | null;
   via: Via;
+  /** It came over the encrypted link (protocol version 3); absent: the clear-text version 2. */
+  encrypted?: true;
 }
 
 /** For logs: `desk (21fe-31df-a154)` or `lab-sim-1 (unsigned)`. */
 export const describeDevice = (who: DeviceIdentity): string =>
-  who.name ? `${who.name} (${who.fingerprint})` : `${who.device} (unsigned)`;
+  who.name
+    ? `${who.name} (${who.fingerprint})`
+    : who.fingerprint
+      ? `${who.device} (unpaired ${who.fingerprint})`
+      : `${who.device} (unsigned)`;
 
 /** The fingerprint of a public key (raw bytes or base64url). */
 export function fingerprint(key: Uint8Array | string): string {
@@ -120,14 +161,14 @@ export function verifyEd25519(payload: Uint8Array, key: Uint8Array, sig: Uint8Ar
   }
 }
 
-/** A fresh challenge for a new connection; the hub keeps `nonce` for that connection only. */
+/** A fresh challenge for a new version 2 connection; the hub keeps `nonce` for that connection only. */
 export function challenge(hubId: Uint8Array): { nonce: Uint8Array; message: Challenge } {
   const nonce = new Uint8Array(randomBytes(NONCE_BYTES));
   return {
     nonce,
     message: {
       t: "challenge",
-      v: PROTOCOL_VERSION,
+      v: PLAIN_PROTOCOL_VERSION,
       hubId: toBase64url(hubId),
       nonce: toBase64url(nonce),
     },
@@ -147,9 +188,26 @@ export function checkSignIn(
     via: Via;
     /** `--lan-allow-unsigned`: temporary, for the firmware's first link check (#34, until the pairing task (D4, to be filed)). */
     lanAllowUnsigned?: boolean;
+    /** Version 3: the encrypted link; `nonce` is then the handshake hash. */
+    secure?: boolean;
+    /** `serve --dev`: an unsigned or unpaired device gets in on loopback. */
+    dev?: boolean;
+    /** The connection showed the hub's local key (a tool on this machine, `voice say`). */
+    localTool?: boolean;
   },
 ): SignInVerdict {
-  const base = { device: hello.device, via: ctx.via };
+  const base = {
+    device: hello.device,
+    via: ctx.via,
+    ...(ctx.secure ? { encrypted: true as const } : {}),
+  };
+  if (ctx.secure && (hello.key === undefined || hello.sig === undefined))
+    return {
+      ok: false,
+      code: "sign-in",
+      message: "a version 3 hello carries key and sig (over the handshake hash)",
+      log: "unsigned hello on the encrypted link",
+    };
   if (hello.key === undefined && hello.sig === undefined) {
     if (ctx.via === "lan" && !ctx.lanAllowUnsigned)
       return {
@@ -157,6 +215,14 @@ export function checkSignIn(
         code: "sign-in",
         message: "this listener lets in signed devices only: send key and sig in hello",
         log: "unsigned hello on the LAN listener",
+      };
+    if (ctx.via === "loopback" && !ctx.dev && !ctx.localTool)
+      return {
+        ok: false,
+        code: "sign-in",
+        message:
+          "this hub lets in paired devices only: pair it (openshrimp device pair), or start the hub with --dev",
+        log: "unsigned hello without --dev",
       };
     return {
       ok: true,
@@ -183,12 +249,38 @@ export function checkSignIn(
       log: `bad signature for key ${fp}`,
     };
   const paired = ctx.directory.lookup(hello.key!);
+  // Version 3, not paired, on loopback under --dev: in, as the unsigned simulator is (the
+  // development flag). No `key`: it is not a paired device's connection (no "one key, one
+  // connection", no `device remove` check), only a fingerprint for the log.
+  if (!paired && ctx.secure && ctx.via === "loopback" && ctx.dev)
+    return {
+      ok: true,
+      who: { ...base, name: null, fingerprint: fp, key: null },
+      unsignedOnLan: false,
+    };
   if (!paired)
     return {
       ok: false,
       code: "not-paired",
       message: `not paired: key ${fp}`,
-      log: `key ${fp} is not paired (openshrimp device add <name> <key>)`,
+      log: `key ${fp} is not paired (openshrimp device pair)`,
+    };
+  // A phone's key (ADR 0014) speaks the owner role, never the device role: refused here the way
+  // an unknown key is, so a phone can't pose as a shrimp (and a shrimp's key can't be a phone).
+  if (paired.phone)
+    return {
+      ok: false,
+      code: "not-paired",
+      message: `not paired: key ${fp}`,
+      log: `${paired.name} is a phone: it signs in with the owner role, not as a device (key ${fp})`,
+    };
+  // Paired by code: the encrypted link only. The device hears exactly what an unknown key hears.
+  if (paired.encryptedOnly && !ctx.secure)
+    return {
+      ok: false,
+      code: "not-paired",
+      message: `not paired: key ${fp}`,
+      log: `${paired.name}: paired for the encrypted link; the old link is refused (key ${fp}; it pairs again by code: openshrimp device pair)`,
     };
   return {
     ok: true,

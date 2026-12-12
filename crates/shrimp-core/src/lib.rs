@@ -18,9 +18,22 @@
 //! - [`buttons`] is the one table from a physical button to what it does; [`idle`] dims the
 //!   screen and turns it off; [`pace`] times a device's moves (speed, easing, the frame
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
+//! - [`overlay`] is the shrimp overlay (talking with the shrimp): the hub's `talk` state drawn
+//!   over the dimmed scene, the buttons while it is open, and the double press that opens it.
+//! - [`touch`] is touch (round 7, "B · direct, as flicks"): the recogniser (a tap, a flick in
+//!   four directions, the top edge; no hold), what a point hits (options with their hit areas,
+//!   panes) and the rule set for the scene and the control centre; the board's touch
+//!   controller's report.
+//! - [`audio`] is voice on the link: the binary audio frames and the level of the voice.
 //! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
 //!   for judging a design at true size (a development tool, not the hub's protocol).
 //! - [`sign_in`] signs the hub's challenge with the device's Ed25519 key (ADR 0009).
+//! - [`link`] (feature `link`) is the encrypted link's device side (ADR 0010): the pinned hub in
+//!   NVS, which connection to try next (and the migration from version 2), and the `NK` and
+//!   pairing handshakes over `shrimp-link`.
+//! - [`setup`] (feature `link`) is device setup over USB: the Wi-Fi network and the hub's
+//!   address in NVS (and the migration from values built into the image), the serial
+//!   commands that set them, and the trial that keeps new Wi-Fi only once it has joined.
 //! - [`raster`] (feature `raster`) draws any rectangle of a display list into an RGB565
 //!   buffer, with glyph bitmaps baked at build time: column strips on the device.
 //!
@@ -29,7 +42,11 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
+pub mod audio;
+pub mod boot;
 pub mod buttons;
 pub mod control;
 pub mod display;
@@ -39,8 +56,11 @@ pub mod frame;
 pub mod idle;
 pub mod input;
 pub mod layout;
+#[cfg(feature = "link")]
+pub mod link;
 pub mod morph;
 pub mod num;
+pub mod overlay;
 pub mod pace;
 pub mod press;
 pub mod preview;
@@ -48,7 +68,11 @@ pub mod protocol;
 #[cfg(feature = "raster")]
 pub mod raster;
 pub mod settings;
+#[cfg(feature = "link")]
+pub mod setup;
 pub mod sign_in;
+pub mod splash;
 pub mod time;
 pub mod tokens;
+pub mod touch;
 pub mod widget;

@@ -62,6 +62,96 @@
           "type": "integer",
           "minimum": -720,
           "maximum": 840
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "talk": {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "talk"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "listening",
+                "thinking",
+                "reply",
+                "approval",
+                "error"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 140
+            },
+            "awaits": {
+              "type": "boolean"
+            },
+            "approval": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "headline": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "detail": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 600
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "no": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10
+            },
+            "yes": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10
+            },
+            "mine": {
+              "type": "boolean"
+            },
+            "rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "required": [
+            "t",
+            "state"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1329,6 +1419,131 @@
         "t",
         "code",
         "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "talk"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "listening",
+            "thinking",
+            "reply",
+            "approval",
+            "error"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "awaits": {
+          "type": "boolean"
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "detail": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 600
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "no": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "yes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "t",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "stop"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "cap",
+            "refused",
+            "unavailable",
+            "busy"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "pairing"
+        },
+        "open": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "t",
+        "open"
       ],
       "additionalProperties": false
     }

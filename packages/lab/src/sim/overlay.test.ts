@@ -1,0 +1,461 @@
+import { describe, expect, test } from "bun:test";
+import type { Talk } from "@openshrimp/protocol";
+import { estimateMeasure as M } from "../render/measure.ts";
+import {
+  begin,
+  createOverlay,
+  DOUBLE_MS,
+  ERROR_MS,
+  fit,
+  fromHub,
+  IDLE,
+  hear,
+  hubTalk,
+  isOpen,
+  LINK_LOST,
+  lost,
+  micShows,
+  messageMs,
+  MORE,
+  nextAt,
+  nextTurn,
+  overlayDraws,
+  pageAt,
+  poll,
+  press,
+  STOP_REFUSED,
+  STOP_UNAVAILABLE,
+  stop,
+  RISE_MS,
+  secondPress,
+  shows,
+  SILENCE_MS,
+  upAt,
+  welcome,
+  windowPassed,
+  type OverlayEvent,
+  type OverlayState,
+} from "./overlay.ts";
+
+// The same cases and numbers as the core's `crates/shrimp-core/src/overlay/tests.rs`.
+
+const reply = (text: string, awaits = false): Talk => ({
+  t: "talk",
+  state: "reply",
+  text,
+  ...(awaits ? { awaits: true } : {}),
+});
+const approval: Talk = {
+  t: "talk",
+  state: "approval",
+  text: "Send it to the list?",
+  approval: "q1",
+  no: "No",
+  yes: "Yes",
+};
+const showing = (t: Talk) => fromHub(createOverlay(), t, 0, M);
+const dismiss: OverlayEvent = { kind: "talk", answer: "dismiss" };
+const LONGEST =
+  "I moved the dentist to Thursday at 10, told Sam you will be late, and set a reminder for the train at 8:40 so you have time to pack the bag.";
+
+describe("the double press", () => {
+  test("a second press within 250 ms of the first one's release", () => {
+    expect(DOUBLE_MS).toBe(250);
+    expect(secondPress(1000, 1249)).toBe(true);
+    expect(secondPress(1000, 1250)).toBe(false);
+    expect(secondPress(null, 1000)).toBe(false);
+    expect(windowPassed(1000, 1249)).toBe(false);
+    expect(windowPassed(1000, 1250)).toBe(true);
+  });
+});
+
+describe("the state machine and the buttons", () => {
+  test("the double press opens listening and says listen-start; the hub agreeing changes nothing", () => {
+    const [o, e] = begin(createOverlay(), 100);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(isOpen(o)).toBe(true);
+    expect(o.mine).toBe(true);
+    expect(fromHub(o, { t: "talk", state: "listening" }, 150, M)).toBe(o);
+  });
+
+  test("listening: middle sends, left dismisses, right does nothing", () => {
+    const [o] = begin(createOverlay(), 0);
+    expect(press(o, "bottom", 10)).toEqual([o, null]);
+    const [t, e] = press(o, "middle", 20);
+    expect(e).toEqual({ kind: "listen-end" });
+    expect(t.talk.state).toBe("thinking");
+    const [c, d] = press(o, "top", 20);
+    expect(d).toEqual(dismiss);
+    expect(isOpen(c)).toBe(false);
+  });
+
+  test("thinking: left dismisses, nothing else does anything", () => {
+    const o = showing({ t: "talk", state: "thinking" });
+    expect(press(o, "middle", 10)[1]).toBeNull();
+    expect(press(o, "bottom", 10)[1]).toBeNull();
+    expect(press(o, "top", 10)[1]).toEqual(dismiss);
+  });
+
+  test("a reply that ends goes on any press; one that awaits on left, and middle listens", () => {
+    for (const b of ["top", "middle", "bottom"] as const) {
+      const [o, e] = press(showing(reply("Pasta timer set: 12 minutes.")), b, 10);
+      expect(e).toEqual(dismiss);
+      expect(isOpen(o)).toBe(false);
+    }
+    const a = showing(reply("For how long?", true));
+    expect(press(a, "bottom", 10)).toEqual([a, null]);
+    const [l, e] = press(a, "middle", 10);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(l.talk.state).toBe("listening");
+    expect(press(a, "top", 10)[1]).toEqual(dismiss);
+  });
+
+  test("an approval: left No, right Yes, with its id; middle nothing", () => {
+    const o = showing(approval);
+    expect(press(o, "middle", 10)).toEqual([o, null]);
+    expect(press(o, "top", 10)[1]).toEqual({ kind: "talk", answer: "no", approval: "q1" });
+    const [t, e] = press(o, "bottom", 10);
+    expect(e).toEqual({ kind: "talk", answer: "yes", approval: "q1" });
+    expect(t.talk.state).toBe("thinking");
+  });
+
+  test("an error goes on any press and says nothing", () => {
+    for (const b of ["top", "middle", "bottom"] as const) {
+      const [o, e] = press(showing({ t: "talk", state: "error", text: "No." }), b, 10);
+      expect(e).toBeNull();
+      expect(isOpen(o)).toBe(false);
+    }
+  });
+});
+
+describe("the device's timers", () => {
+  test("no speech closes listening after 8 s on the device that opened it", () => {
+    expect(SILENCE_MS).toBe(8000);
+    const [o] = begin(createOverlay(), 1000);
+    expect(nextAt(o, 1000 + RISE_MS)).toBe(1000 + SILENCE_MS);
+    expect(poll(o, 1000 + SILENCE_MS - 1)[1]).toBeNull();
+    const [c, e] = poll(o, 1000 + SILENCE_MS);
+    expect(e).toEqual(dismiss);
+    expect(isOpen(c)).toBe(false);
+  });
+
+  test("speech holds it; the count starts again when speech stops", () => {
+    let [o] = begin(createOverlay(), 0);
+    o = hear(o, true, 2000);
+    expect(poll(o, 20_000)[1]).toBeNull();
+    o = hear(o, false, 20_000);
+    expect(poll(o, 20_000 + SILENCE_MS - 1)[1]).toBeNull();
+    expect(poll(o, 20_000 + SILENCE_MS)[1]).toEqual(dismiss);
+  });
+
+  test("listening the hub started elsewhere does not time out here", () => {
+    const o = showing({ t: "talk", state: "listening" });
+    expect(poll(o, 60_000)).toEqual([o, null]);
+  });
+
+  test("an error closes after 5 s and says nothing", () => {
+    const o = showing({ t: "talk", state: "error", text: "No." });
+    expect(nextAt(o, RISE_MS)).toBe(ERROR_MS);
+    const [c, e] = poll(o, ERROR_MS);
+    expect(e).toBeNull();
+    expect(isOpen(c)).toBe(false);
+  });
+
+  test("the shrimp rises in 640 ms and sinks as long", () => {
+    let [o] = begin(createOverlay(), 1000);
+    expect(upAt(o, 1000)).toBe(0);
+    expect(upAt(o, 1000 + RISE_MS)).toBe(1);
+    [o] = press(o, "top", 3000);
+    expect(shows(o, 3000 + RISE_MS - 1)).toBe(true);
+    expect(shows(o, 3000 + RISE_MS)).toBe(false);
+  });
+});
+
+describe("text that does not fit", () => {
+  test("three lines of 17, then four of 15, then pages that say they go on", () => {
+    const short = fit("Trash goes out at 7. I set a reminder for a quarter to.", M);
+    expect([short.size, short.lineHeight, short.pages.length]).toEqual([17, 21, 1]);
+    const t = "The pasta timer is set for twelve minutes and I will tell you when the water boils.";
+    const floor = fit(t, M);
+    expect([floor.size, floor.lineHeight, floor.pages.length]).toEqual([15, 19, 1]);
+    expect(floor.pages[0]!.join(" ")).toBe(t);
+    const paged = fit(LONGEST, M);
+    expect(paged.size).toBe(15);
+    expect(paged.pages).toHaveLength(2);
+    expect(paged.pages[0]!.at(-1)!.endsWith(MORE)).toBe(true);
+    expect(
+      paged.pages
+        .flat()
+        .map((l) => l.replace(MORE, ""))
+        .join(" "),
+    ).toBe(LONGEST);
+    const first = messageMs(paged.pages[0]!.length);
+    expect(pageAt(paged, first - 1)).toBe(0);
+    expect(pageAt(paged, first)).toBe(1);
+    expect(nextTurn(paged, 10)).toBe(first);
+  });
+
+  test("the core lays the same text out the same way (its tests' numbers)", () => {
+    // `a_longer_text_takes_the_floor_of_15_in_four_lines` and the paged one, estimate measure.
+    expect(fit(LONGEST, M).pages.map((p) => p.length)).toEqual([4, 3]);
+  });
+});
+
+describe("what it draws", () => {
+  const texts = (o: OverlayState, now: number) =>
+    overlayDraws(o, now).flatMap((d) => (d.kind === "text" ? [d.text] : []));
+  const glyphs = (o: OverlayState, now: number) =>
+    overlayDraws(o, now).flatMap((d) => (d.kind === "glyph" ? [d.glyph] : []));
+
+  test("the bubble shows once the shrimp is up; a tail only when it speaks", () => {
+    const o = showing(reply("Trash goes out at 7."));
+    expect(glyphs(o, RISE_MS / 2)).toEqual(["assistant"]);
+    expect(glyphs(o, RISE_MS)).toEqual(["assistant", "talkTail"]);
+    expect(texts(o, RISE_MS)).toEqual(["Trash goes out at 7."]);
+    expect(glyphs(showing({ t: "talk", state: "thinking" }), RISE_MS)).toEqual(["assistant"]);
+    expect(glyphs(showing({ t: "talk", state: "listening" }), RISE_MS)).toEqual([
+      "assistant",
+      "mic",
+    ]);
+  });
+
+  test("listening: the microphone until the first speech, then the level (no way back)", () => {
+    let o = begin(createOverlay(), 0)[0];
+    expect(micShows(o)).toBe(true);
+    const mic = overlayDraws(o, RISE_MS).find((d) => d.kind === "glyph" && d.glyph === "mic")!;
+    // In the middle of the level's bubble (68 + (105 - 30) / 2, 121 + (36 - 30) / 2).
+    expect(mic).toEqual({ kind: "glyph", glyph: "mic", x: 105.5, y: 124, size: 30 });
+    const bubble = (x: OverlayState) =>
+      overlayDraws(x, RISE_MS).find((d) => d.kind === "rect" && d.fill === "#F4EFE8");
+    const before = bubble(o);
+    o = hear(o, true, 500);
+    expect(micShows(o)).toBe(false);
+    expect(glyphs(o, RISE_MS)).toEqual(["assistant"]);
+    expect(bubble(o)).toEqual(before);
+    o = hear(o, false, 900);
+    expect(micShows(o)).toBe(false);
+    // A new listen starts with the microphone again.
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, reply("For how long?", true), 2000, M);
+    o = press(o, "middle", 3000)[0];
+    expect(micShows(o)).toBe(true);
+  });
+
+  test("the shrimp sits 36 below the edge, the bubble's bottom at 168", () => {
+    const d = overlayDraws(showing(reply("Trash goes out at 7.")), RISE_MS);
+    expect(d[0]).toEqual({ kind: "glyph", glyph: "assistant", x: 70, y: 164, size: 112 });
+    const bubble = d.find((x) => x.kind === "rect" && x.fill === "#F4EFE8")!;
+    expect(bubble.kind === "rect" && [bubble.y + bubble.h, bubble.h]).toEqual([168, 43]);
+  });
+
+  test("an approval's pills under the side buttons", () => {
+    const d = overlayDraws(showing(approval), RISE_MS);
+    const strokes = d.flatMap((x) => (x.kind === "stroke" ? [[x.x, x.y, x.w, x.h]] : []));
+    expect(strokes).toEqual([
+      [32, 6, 56, 28],
+      [152, 6, 56, 28],
+    ]);
+  });
+
+  test("thinking: one dot lifts every 300 ms", () => {
+    const o = showing({ t: "talk", state: "thinking" });
+    expect(overlayDraws(o, 1200)).toEqual(overlayDraws(o, 1400));
+    expect(overlayDraws(o, 1200)).not.toEqual(overlayDraws(o, 1500));
+    expect(nextAt(o, 1000)).toBe(1200);
+  });
+});
+
+describe("the hub's stop", () => {
+  const listening = () => begin(createOverlay(), 0)[0];
+  const thinking: Talk = { t: "talk", state: "thinking" };
+  test("refused or unavailable while listening or thinking: the calm error bubble", () => {
+    expect(stop(listening(), "refused", 200, M).talk).toEqual({
+      t: "talk",
+      state: "error",
+      text: STOP_REFUSED,
+    });
+    expect(stop(showing(thinking), "unavailable", 200, M).talk).toEqual({
+      t: "talk",
+      state: "error",
+      text: STOP_UNAVAILABLE,
+    });
+    // The bubble closes by itself after ERROR_MS and says nothing.
+    const o = stop(listening(), "refused", 0, M);
+    expect(poll(o, ERROR_MS)).toEqual([expect.objectContaining({ talk: IDLE }), null]);
+    expect(stop(createOverlay(), "refused", 0, M).talk).toBe(IDLE);
+    const r = showing(reply("Done."));
+    expect(stop(r, "unavailable", 0, M).talk).toBe(r.talk);
+  });
+  test("cap ends the listening on screen (the dots), the exchange stays this device's", () => {
+    const o = stop(hear(listening(), true, 100), "cap", 30_000, M);
+    expect(o.talk).toEqual(thinking);
+    expect(o.speech).toBe(false);
+    expect(o.mine).toBe(true);
+    expect(poll(o, 60_000)[1]).toBeNull();
+    expect(stop(showing(thinking), "cap", 10, M).talk).toEqual(thinking);
+  });
+  test("busy ends the listen at once and shows the dots, never a dismiss (#100)", () => {
+    // Before, it kept showing listening and its silence sent `dismiss` 8 s later, which could
+    // cancel someone's running turn.
+    let o = stop(hear(listening(), true, 100), "busy", 200, M);
+    expect(o.talk).toEqual(thinking);
+    for (const t of [200 + SILENCE_MS, 60_000]) expect(poll(o, t)[1]).toBeNull();
+    // The hub's state follows and is the truth (another device's listening here).
+    o = fromHub(o, { t: "talk", state: "listening", mine: false, rev: 8 }, 300, M);
+    expect(o.mine).toBe(false);
+    expect(poll(o, 300 + SILENCE_MS)[1]).toBeNull();
+    // A busy while this device only shows the hub's state changes nothing on screen.
+    const r = showing({ ...reply("On it."), mine: false });
+    expect(stop(r, "busy", 10, M).talk.state).toBe("reply");
+  });
+});
+
+describe("whose exchange it is (talk ownership, #100)", () => {
+  const owned = (t: Talk, mine: boolean, rev: number): Talk => ({ ...t, mine, rev });
+  const listening: Talk = { t: "talk", state: "listening" };
+  const thinking: Talk = { t: "talk", state: "thinking" };
+  test("another device's listen over this device's reply opens no microphone here", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, owned(thinking, true, 2), 1100, M);
+    o = fromHub(o, owned(reply("For how long?", true), true, 3), 3000, M);
+    expect(o.mine).toBe(true);
+    const [n, e] = hubTalk(o, owned(listening, false, 4), 5000, M);
+    expect(e).toBeNull();
+    expect(n.mine).toBe(false);
+    expect(poll(n, 5000 + SILENCE_MS)[1]).toBeNull();
+    expect(isOpen(n)).toBe(true);
+  });
+  test("a listen the hub gives to another device ends here", () => {
+    let o = begin(createOverlay(), 0)[0];
+    expect(o.mine).toBe(true);
+    o = fromHub(o, owned(listening, false, 5), 40, M);
+    expect(o.mine).toBe(false);
+    expect(poll(o, 40 + SILENCE_MS)[1]).toBeNull();
+    expect(nextAt(o, 40 + SILENCE_MS)).toBeNull();
+  });
+  test("the hub says whose the brain's own words are", () => {
+    let [o, e] = hubTalk(createOverlay(), owned(reply("Another?", true), true, 9), 0, M);
+    expect(e).toBeNull();
+    expect(o.mine).toBe(true);
+    [o, e] = hubTalk(o, owned(listening, true, 10), 4000, M);
+    expect(e).toEqual({ kind: "listen-start" });
+    // Nobody's: shown here, no microphone opens; middle asks to listen here.
+    o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, IDLE, 2000, M);
+    o = fromHub(o, owned(reply("Water the plants?", true), false, 11), 9000, M);
+    [o, e] = hubTalk(o, owned(listening, false, 12), 13_000, M);
+    expect(e).toBeNull();
+    [o, e] = press(o, "middle", 13_500);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(o.mine).toBe(true);
+  });
+  test("answers name the revision the hub showed", () => {
+    let o = showing(owned(approval, true, 41));
+    let e: OverlayEvent | null;
+    [o, e] = press(o, "bottom", 10);
+    expect(e).toEqual({ kind: "talk", answer: "yes", approval: "q1", rev: 41 });
+    o = fromHub(o, owned(thinking, true, 42), 20, M);
+    expect(press(o, "top", 30)[1]).toEqual({ kind: "talk", answer: "dismiss", rev: 42 });
+    // An older hub sends none: none is named.
+    expect(press(showing(approval), "top", 10)[1]).toEqual({
+      kind: "talk",
+      answer: "no",
+      approval: "q1",
+    });
+  });
+  test("welcome shows the truth after a reconnect", () => {
+    // A bubble left from before the hub restarted mid-exchange: the welcome says idle.
+    let o = welcome(showing(owned(reply("On it."), true, 7)), owned(IDLE, false, 900), 100, M);
+    expect(isOpen(o)).toBe(false);
+    expect(o.hubRev).toBe(900);
+    // The link lost while thinking: a hub that says idle leaves the bubble its 5 s.
+    const lostThinking = () => lost(press(begin(createOverlay(), 0)[0], "middle", 100)[0], 200, M);
+    o = welcome(lostThinking(), owned(IDLE, false, 5), 300, M);
+    expect(o.talk.text).toBe(LINK_LOST);
+    // The hub still on it: the truth at once, this device's.
+    o = welcome(lostThinking(), owned(thinking, true, 6), 300, M);
+    expect(o.talk.state).toBe("thinking");
+    expect(o.mine).toBe(true);
+    // An older hub: closes, but the link-lost bubble stays its 5 s.
+    o = welcome(showing(reply("On it.")), null, 100, M);
+    expect(isOpen(o)).toBe(false);
+    expect(o.hubRev).toBeNull();
+    o = welcome(lost(begin(createOverlay(), 0)[0], 10, M), null, 20, M);
+    expect(o.talk.state).toBe("error");
+  });
+});
+
+describe("listening again after a reply that awaits (the playtest)", () => {
+  const listening: Talk = { t: "talk", state: "listening" };
+  test("the hub turning this device's exchange to listening starts a listen", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 3000)[0];
+    let e: OverlayEvent | null;
+    [o, e] = hubTalk(o, reply("For how long?", true), 5000, M);
+    expect(e).toBe(null);
+    [o, e] = hubTalk(o, listening, 9000, M);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(micShows(o)).toBe(true);
+    // Said again: nothing more. Its silence closes it like the device's own listen.
+    [o, e] = hubTalk(o, { ...listening }, 9100, M);
+    expect(e).toBe(null);
+    expect(poll(o, 9000 + SILENCE_MS)[1]).toEqual(dismiss);
+  });
+  test("a listen the device started itself is not started again", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, reply("For how long?", true), 2000, M);
+    const [l, e] = press(o, "middle", 3000);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(hubTalk(l, listening, 3050, M)[1]).toBe(null);
+  });
+  test("another device's exchange starts nothing here", () => {
+    const o = showing(reply("For how long?", true));
+    expect(hubTalk(o, listening, 5000, M)[1]).toBe(null);
+  });
+  test("a reply after its bubble was closed still listens on the device that sent", () => {
+    // Reply first, then the work: closing a reply that ends lets the turn work on; its later
+    // question opens the overlay from idle and belongs to the device that sent the sentence.
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, reply("Checking Göttingen.", false), 3000, M);
+    o = press(o, "top", 3500)[0];
+    expect(isOpen(o)).toBe(false);
+    o = fromHub(o, reply("Which Göttingen?", true), 9000, M);
+    expect(o.mine).toBe(true);
+    expect(hubTalk(o, listening, 13_000, M)[1]).toEqual({ kind: "listen-start" });
+    // The brain speaking by itself to a device that never talked: it only shows.
+    const p = showing(reply("Time's up. Another?", true));
+    expect(hubTalk(p, listening, 4000, M)[1]).toBe(null);
+  });
+  test("another device's listen over this device's reply makes the exchange theirs", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = press(o, "middle", 1000)[0];
+    o = fromHub(o, reply("Five minutes, starting now.", false), 2000, M);
+    const [l, e] = hubTalk(o, listening, 3000, M);
+    expect(e).toBe(null);
+    expect(l.mine).toBe(false);
+    expect(poll(l, 3000 + SILENCE_MS)[1]).toBe(null);
+    let n = fromHub(l, IDLE, 20_000, M);
+    n = fromHub(n, reply("Which list?", true), 30_000, M);
+    expect(hubTalk(n, listening, 34_000, M)[1]).toBe(null);
+  });
+});
+
+describe("the link drops (the playtest)", () => {
+  test("listening or thinking: the calm bubble, closed by itself after 5 s", () => {
+    for (const thinkingToo of [false, true]) {
+      let o = begin(createOverlay(), 0)[0];
+      if (thinkingToo) o = press(o, "middle", 1000)[0];
+      o = lost(o, 2000, M);
+      expect(o.talk).toEqual({ t: "talk", state: "error", text: LINK_LOST });
+      expect(poll(o, 2000 + ERROR_MS)).toEqual([expect.objectContaining({ talk: IDLE }), null]);
+    }
+  });
+  test("a reply or an approval just closes", () => {
+    expect(isOpen(lost(showing(reply("Done.")), 10, M))).toBe(false);
+    expect(isOpen(lost(showing(approval), 10, M))).toBe(false);
+  });
+});

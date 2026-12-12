@@ -56,6 +56,17 @@ const DEVICE_GLYPHS: &[&str] = &[
     "holdApp",
     "holdBack",
 ];
+/// The splash's and the empty state's own sizes (#147, `R7Build`), px: the shrimp, its eyes and
+/// the battery at 88 units, the warning badge of "Hub too old" (39 and its ring), the empty
+/// state's shrimp at 36 (the heavy cut).
+const SPLASH_SIZES: &[(&str, u32)] = &[
+    ("shrimp", 176),
+    ("shrimpEyeOpen", 176),
+    ("shrimpEyeAsleep", 176),
+    ("battery", 176),
+    ("badgeWarning", 98),
+    ("kindAgent", 72),
+];
 const DEVICE_LADDER_MAX: f64 = 192.0;
 const DEVICE_LADDER_MIN: f64 = 16.0;
 /// Supersampling per axis for the glyphs.json shapes.
@@ -279,6 +290,12 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
                 .map(|s| up(num("Choice", "icon").min((s.as_f64().unwrap() * 1.05).round())))
                 .collect()
         }
+        // The shrimp overlay (#118): the assistant's shrimp and the bubble's tail, each at the
+        // one size the overlay draws (the shrimp moves, it never scales).
+        "assistant" => vec![up(num("Overlay", "shrimp"))],
+        "talkTail" => vec![up(num("Overlay", "tail"))],
+        // Listening before the first speech (#101, the playtest): the microphone, at its one size.
+        "mic" => vec![up(num("Overlay", "mic"))],
         _ => Vec::new(),
     };
     // The device's own screens draw these glyphs too (the hold's check at 14 units).
@@ -289,6 +306,12 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
             s /= 2f64.powf(1.0 / ICON_STEPS);
         }
     }
+    out.extend(
+        SPLASH_SIZES
+            .iter()
+            .filter(|(g, _)| *g == glyph)
+            .map(|(_, px)| *px),
+    );
     out.sort();
     out.dedup();
     out

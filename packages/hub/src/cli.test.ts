@@ -72,8 +72,11 @@ test("serve listens on 127.0.0.1 and stops on SIGTERM", async () => {
     out += new TextDecoder().decode(value);
   }
   const url = /on (http:\/\/127\.0\.0\.1:\d+)/.exec(out)![1]!;
-  expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ ok: true });
+  const health = (await (await fetch(`${url}/health`)).json()) as { secrets: { backend: string } };
+  expect(health).toMatchObject({ ok: true });
+  expect(["systemd-creds", "file"]).toContain(health.secrets.backend);
   expect(out).toContain(`data    ${data}`);
+  expect(out).toMatch(/ {2}secrets (systemd-creds, host key|encrypted file, key in) /);
   p.kill("SIGTERM");
   expect(await p.exited).toBe(0);
 });
@@ -120,6 +123,43 @@ test("device add, list, remove (keys only, fingerprints shown)", () => {
   expect(run("device", "frob", "--config-dir", dir).code).toBe(1);
 });
 
+test("device trust: list shows it, on by default for every paired device, flipped from the shell", () => {
+  const dir = tempDir();
+  const board = deviceKey();
+  const sim = deviceKey();
+  const store = new DeviceStore(dir);
+  store.pair("desk", board.key, {
+    via: "code",
+    device: "c6",
+    profile: "square-240",
+    firmware: "0.1.0",
+  });
+  store.pair("lab", sim.key, {
+    via: "code",
+    device: "lab-sim-1",
+    profile: "square-240",
+    firmware: "lab-sim",
+  });
+  const listed = run("device", "list", "--config-dir", dir).out;
+  expect(listed).toMatch(/^desk .* trusted {2}key /m);
+  expect(listed).toMatch(/^lab .* simulator .* trusted {2}key /m);
+  expect(listed).not.toContain("not trusted");
+  const off = run("device", "trust", "lab", "off", "--config-dir", dir);
+  expect(off.code).toBe(0);
+  expect(off.out).toContain('"lab" is not trusted');
+  expect(run("device", "trust", "desk", "off", "--config-dir", dir).code).toBe(0);
+  expect(run("device", "trust", "lab", "on", "--config-dir", dir).out).toContain(
+    '"lab" is trusted',
+  );
+  const after = run("device", "list", "--config-dir", dir).out;
+  expect(after).toMatch(/^lab .* trusted {2}key /m);
+  expect(after).toMatch(/^desk .* not trusted {2}key /m);
+  expect(run("device", "trust", "nobody", "on", "--config-dir", dir).err).toContain(
+    'no paired device named "nobody"',
+  );
+  expect(run("device", "trust", "lab", "maybe", "--config-dir", dir).code).toBe(1);
+});
+
 test("device add/remove accept a key or name that starts with a dash (and -- still works)", () => {
   const dir = tempDir();
   let k = deviceKey();
@@ -132,7 +172,7 @@ test("device add/remove accept a key or name that starts with a dash (and -- sti
   expect(run("device", "remove", "-odd", "--config-dir", dir).err).toContain('"-odd"');
 });
 
-test("serve --lan: says where, that only paired devices get in, and that it isn't encrypted", async () => {
+test("serve --lan: says where, that only paired devices get in, and what is encrypted", async () => {
   const dir = tempDir();
   expect(run("serve", "--lan-allow-unsigned", "--config-dir", dir).err).toContain("needs --lan");
   expect(run("serve", "--lan", "lan.example", "--config-dir", dir).err).toContain("not <address>");
@@ -162,13 +202,22 @@ test("serve --lan: says where, that only paired devices get in, and that it isn'
   }
   const exited = stop();
   expect(out).toMatch(/LAN listener on 127\.0\.0\.1:\d+: \/device only, paired devices only/);
-  expect(out).toContain("not encrypted");
-  expect(out).toContain("UNSIGNED devices allowed");
+  expect(out).toContain("version 2 (today's firmware) is NOT encrypted");
+  expect(out).toContain("UNSIGNED version 2 devices allowed");
+  // The link key: created in the config dir (0600), its fingerprint in the banner, never the key.
+  const keyFile = join(dir, "hub-link.key");
+  expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+  const key = readFileSync(keyFile, "utf8").trim();
+  expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(out).not.toContain(key);
+  expect(out).toMatch(
+    / {2}link {4}key [0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4} {2}\(protocol version 3/,
+  );
   expect(out).toContain("--allow-host hub.test");
   expect(out).toContain("  data    ");
   expect(out).toMatch(/ {2}apps {4}reminders/);
   expect(out).toMatch(
-    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only, NOT ENCRYPTED yet; UNSIGNED devices allowed\)/,
+    / {2}LAN {5}ws:\/\/127\.0\.0\.1:\d+\/device {2}\(paired devices only; encrypted on protocol version 3, NOT ENCRYPTED on version 2; UNSIGNED version 2 devices allowed\)/,
   );
   expect(await exited).toBe(0);
 });

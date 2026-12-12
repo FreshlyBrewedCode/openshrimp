@@ -2,8 +2,9 @@
 //! board (four across): the tiles with the ring on each, the states of the battery and the hub
 //! tile, the details, the confirm with right held, the hold's screens, the hold mark over the
 //! tiles, an ask's option filling while left is held, and a peek over the tiles; then the
-//! firmware's own screens (`screens.rs`: boot, "No hub" and the sign-in's refusals, the strip
-//! over the hub's last scene). For looking at the design on the host; the device draws the same
+//! firmware's own screens (`screens.rs`: the sign-in's refusals, the "Reconnecting" strip over
+//! the hub's last scene; the splash and the pairing screens are `--bin splash` and `--bin
+//! pairing`). For looking at the design on the host; the device draws the same
 //! display lists.
 
 #[allow(dead_code)]
@@ -34,6 +35,8 @@ fn status() -> Status {
         key: "21fe-31df-a154".into(),
         version: "0.1.0+abc1234".into(),
         time: Some("14:05".into()),
+        name: None,
+        hub: Some("OpenShrimp hub".into()),
     }
 }
 
@@ -133,21 +136,17 @@ fn main() {
             &m,
         )
     };
-    screens.push(local(screens::boot("0.1.0", "abc1234")));
     use screens::Why;
     for why in [
-        Why::Wifi,
-        Why::Hub,
         Why::Refused("protocol".into()),
         Why::NotPaired("21fe".into()),
         Why::SignInFailed("21fe".into()),
         Why::OtherHub,
-        Why::NotSetUp,
     ] {
         screens.push(local(screens::no_hub(&why)));
     }
     // The strip over the hub's last scene (the ask above it).
-    let strip = screens::link(&Why::Hub);
+    let strip = screens::link(&Why::Hub, Some("studio"));
     let scene = Scene::parse(
         r#"{"profile":"square-240","layout":"stack","panes":[{"widget":"docs","size":"full","length":200,"surface":"orange"},{"widget":"~link","size":"strip","length":40,"surface":"black"}]}"#,
     )

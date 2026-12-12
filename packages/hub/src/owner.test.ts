@@ -1,0 +1,1075 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { linkSync } from "@openshrimp/link/bun";
+import {
+  enrol,
+  EnrolError,
+  identityOf,
+  newPhoneKey,
+  OwnerLink,
+  OwnerRequestError,
+  type HubPin,
+  type OwnerIdentity,
+} from "@openshrimp/owner-client";
+import {
+  enrolUrl,
+  fromBase64url,
+  JOIN_SECRET_BYTES,
+  linkUrl,
+  parseJoin,
+  type AskItem,
+  type ConnectionItem,
+  type HubState,
+  type OwnerEvent,
+  type ScreenState,
+  type SettingsState,
+  type ShrimpItem,
+  type AppItem,
+} from "@openshrimp/protocol";
+import { FakeBrain } from "./brain/fake.ts";
+import { phoneCommand } from "./cli-phone.ts";
+import { deviceCommand } from "./device-cli.ts";
+import { DeviceStore } from "./devices.ts";
+import { loadLinkKey } from "./link-key.ts";
+import { MemorySecretStore } from "./secrets/index.ts";
+import { serve, type ServeOptions, type Serving } from "./server.ts";
+import { deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
+import { TokenStore } from "./tokens.ts";
+import { writeTools } from "./connections/tools.ts";
+import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
+import { storeWords } from "./owner/state.ts";
+import { ManualClock } from "./test-kit.ts";
+import { toolQuestion } from "./question.ts";
+
+/**
+ * The phone and the hub (ADR 0014, #156) end to end: a real hub (`serve`, temp dirs, port 0),
+ * `openshrimp phone`'s own code for the enrolment window, and the owner client
+ * (`@openshrimp/owner-client`, what the phone app runs) over real sockets and the real link.
+ */
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+function temp(what: string) {
+  const dir = mkdtempSync(join(tmpdir(), `osh-owner-${what}-`));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const BRAIN = { assistant: { acp: { agent: "claude-code", model: "sonnet" } } };
+
+async function hub(o: Partial<ServeOptions> & { brain?: FakeBrain } = {}) {
+  const config = temp("config");
+  const data = temp("data");
+  writeFileSync(join(config, "brain.json"), JSON.stringify(BRAIN));
+  const lines: string[] = [];
+  const store = new DeviceStore(config);
+  const secrets = new MemorySecretStore();
+  const brains: FakeBrain[] = [];
+  const serving: Serving = serve({
+    port: 0,
+    tokens: new TokenStore(config),
+    devices: store,
+    linkKey: loadLinkKey(config),
+    dataDir: data,
+    builtins: false,
+    log: (l) => lines.push(l),
+    version: "test",
+    signInFailDelayMs: 10,
+    secrets,
+    makeBrain: () => {
+      const b = o.brain ?? new FakeBrain([]);
+      brains.push(b);
+      return b;
+    },
+    ...o,
+  });
+  cleanups.push(() => serving.stop());
+  const origin = `http://127.0.0.1:${serving.port}`;
+  return { serving, store, lines, config, data, origin, brains, secrets };
+}
+type TestHub = Awaited<ReturnType<typeof hub>>;
+
+/** A phone key the way the app makes one: WebCrypto Ed25519, not extractable. */
+async function webCryptoPhone(): Promise<OwnerIdentity> {
+  return identityOf(await newPhoneKey());
+}
+
+/** A phone key from a seed (so a test can also sign a device's `hello` with it). */
+function seededPhone(k: DeviceKey = deviceKey()): OwnerIdentity & { device: DeviceKey } {
+  return { key: fromBase64url(k.key)!, sign: async (p) => k.sign(p), device: k };
+}
+
+/** `openshrimp phone`, its own code: returns the link it printed and the command's end. */
+async function openPhoneWindow(h: TestHub, name = "pixel") {
+  const out: string[] = [];
+  const errs: string[] = [];
+  const done = phoneCommand({
+    port: h.serving.port,
+    dataDir: h.data,
+    store: h.store,
+    name,
+    qr: false,
+    pollMs: 200,
+    ask: async () => name,
+    out: (l) => out.push(l),
+    err: (l) => errs.push(l),
+  });
+  for (let i = 0; i < 200 && !out.some((l) => l.includes("#join=")); i++) await Bun.sleep(10);
+  const link = out.find((l) => l.includes("#join="))!.trim();
+  const code = /type this code in the app: (\S+)/.exec(out.join("\n"))![1]!;
+  return { link, code, out, errs, done };
+}
+
+async function enrolWith(
+  h: TestHub,
+  secret: Uint8Array,
+  identity: OwnerIdentity,
+  hubId?: Uint8Array,
+) {
+  return enrol({
+    url: enrolUrl(h.origin),
+    link: linkSync,
+    identity,
+    secret,
+    ...(hubId ? { hubId } : {}),
+    app: "openshrimp-app/test",
+    timeoutMs: 8000,
+  });
+}
+
+function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin) {
+  const link = new OwnerLink({
+    url: linkUrl(h.origin),
+    link: linkSync,
+    identity,
+    pin,
+    app: "openshrimp-app/test",
+    backoff: [50],
+    requestTimeoutMs: 15_000,
+  });
+  link.start();
+  cleanups.push(() => link.stop());
+  return link;
+}
+
+async function until(what: () => boolean, ms = 8000) {
+  const end = Date.now() + ms;
+  while (!what()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await Bun.sleep(5);
+  }
+}
+
+/** A connected, enrolled phone: the link, its identity, and its name. */
+async function phone(h: TestHub, identity?: OwnerIdentity) {
+  const id = identity ?? (await webCryptoPhone());
+  const w = await openPhoneWindow(h);
+  const j = parseJoin(w.link)!;
+  const r = await enrolWith(h, j.secret, id, j.hubId);
+  expect(await w.done).toBe(0);
+  const link = ownerLink(h, id, r.pin);
+  await until(() => link.state.get().kind === "connected");
+  return { link, identity: id, pin: r.pin, name: r.name };
+}
+
+/** A live topic's value once `ok` holds. */
+async function topic<T>(
+  link: OwnerLink,
+  name: Parameters<OwnerLink["topic"]>[0],
+  ok: (v: T) => boolean = () => true,
+) {
+  const live = link.topic<T>(name);
+  const stop = live.subscribe(() => {});
+  cleanups.push(stop);
+  await until(() => live.get() !== null && ok(live.get() as T));
+  return live;
+}
+
+/** A shrimp paired by code (devices.json) and connected over version 3. */
+async function shrimp(h: TestHub, name = "desk") {
+  const k = deviceKey();
+  h.store.pair(name, k.key, {
+    via: "code",
+    device: "board",
+    profile: "square-240",
+    firmware: "1.0",
+  });
+  const { device, verdict } = await SecureDevice.connect(
+    `ws://127.0.0.1:${h.serving.port}/device`,
+    h.serving.linkKey.public,
+    k,
+  );
+  expect(verdict?.t).toBe("welcome");
+  cleanups.push(() => device.close());
+  return { device, key: k };
+}
+
+const ASK = {
+  schemaVersion: 2,
+  root: "w",
+  elements: {
+    w: {
+      type: "Widget",
+      props: { status: "needs-you", kind: "agent" },
+      children: ["q", "c", "l"],
+    },
+    q: { type: "Headline", props: { text: "Deploy to production?" } },
+    c: {
+      type: "Choice",
+      props: {
+        options: [
+          { label: "No", value: "no" },
+          { label: "Yes", value: "yes" },
+        ],
+      },
+    },
+    l: { type: "Label", props: { text: "api" } },
+  },
+};
+
+// ---------- enrolment ----------
+
+describe("enrolling a phone (openshrimp phone)", () => {
+  test("the link and the typed code enrol a phone of kind phone, which pins the hub", async () => {
+    const h = await hub();
+    const w = await openPhoneWindow(h);
+    // The link carries the origin, the one-time secret and the hub's id; never the hub's key.
+    const j = parseJoin(w.link)!;
+    expect(j.origin).toBe(h.origin);
+    expect(j.secret.length).toBe(JOIN_SECRET_BYTES);
+    expect(w.link).toStartWith(`${h.origin}/app/#join=`);
+    expect(w.link).not.toContain(Buffer.from(h.serving.linkKey.public).toString("base64url"));
+    // The typed code is the same secret.
+    expect(parseJoin(w.code)!.secret).toEqual(j.secret);
+    expect(w.out.join("\n")).toContain("inside the installed OpenShrimp app");
+
+    const id = await webCryptoPhone();
+    const r = await enrolWith(h, parseJoin(w.code)!.secret, id, j.hubId);
+    expect(r.name).toBe("pixel");
+    expect(r.pin.key).toEqual(h.serving.linkKey.public);
+    expect(r.pin.hubId).toEqual(h.serving.hub.hubId);
+    expect(await w.done).toBe(0);
+    expect(w.out.some((l) => l.startsWith("Paired: pixel ("))).toBe(true);
+
+    // devices.json: kind phone, no `via` (an earlier hub's schema must still read the file).
+    const file = JSON.parse(readFileSync(h.store.file, "utf8"));
+    expect(file.devices[0]).toMatchObject({ name: "pixel", kind: "phone", device: "phone" });
+    expect(file.devices[0].via).toBeUndefined();
+    const listed: string[] = [];
+    deviceCommand(h.store, "list", undefined, [], (l) => listed.push(l));
+    expect(listed[0]).toContain("  phone  enrolled ");
+    // The hub logs the window, never the secret.
+    const secretText = Buffer.from(j.secret).toString("base64url");
+    expect(h.lines.join("\n")).not.toContain(secretText);
+    expect(h.lines.join("\n")).toContain("phone: window open for 10 min");
+  });
+
+  test("the secret works once: used twice, the second phone finds no window", async () => {
+    const h = await hub();
+    const w = await openPhoneWindow(h);
+    const j = parseJoin(w.link)!;
+    await enrolWith(h, j.secret, await webCryptoPhone());
+    expect(await w.done).toBe(0);
+    const again = await enrolWith(h, j.secret, await webCryptoPhone()).catch((e) => e);
+    expect(again).toBeInstanceOf(EnrolError);
+    expect((again as EnrolError).reason).toBe("closed");
+    expect(h.store.list().length).toBe(1);
+  });
+
+  test("a wrong secret fails (and counts); three close the window; the right one before that works", async () => {
+    const h = await hub();
+    const w = await openPhoneWindow(h);
+    const j = parseJoin(w.link)!;
+    const wrong = new Uint8Array(JOIN_SECRET_BYTES).fill(7);
+    const e1 = await enrolWith(h, wrong, await webCryptoPhone()).catch((e) => e);
+    expect((e1 as EnrolError).reason).toBe("wrong-secret");
+    expect(h.store.list().length).toBe(0);
+    // The right secret still works after one wrong attempt.
+    await enrolWith(h, j.secret, await webCryptoPhone());
+    expect(await w.done).toBe(0);
+
+    const w2 = await openPhoneWindow(h, "second");
+    for (let i = 0; i < 3; i++) {
+      const e = await enrolWith(h, wrong, await webCryptoPhone()).catch((x) => x);
+      expect((e as EnrolError).reason).toBe("wrong-secret");
+    }
+    expect(await w2.done).toBe(1);
+    expect(w2.errs.join("\n")).toContain("without the right secret");
+    const late = await enrolWith(h, parseJoin(w2.link)!.secret, await webCryptoPhone()).catch(
+      (x) => x,
+    );
+    expect((late as EnrolError).reason).toBe("closed");
+  });
+
+  test("after ten minutes the link has run out", async () => {
+    const clock = new ManualClock(Date.now());
+    const h = await hub({ clock });
+    const secret = new Uint8Array(JOIN_SECRET_BYTES).fill(3);
+    const events: string[] = [];
+    const flow = new JoinFlow(clock, () => {}, secret);
+    const orig = flow.report.bind(flow);
+    flow.report = (e) => {
+      events.push(e.kind === "closed" ? `closed:${e.reason}` : e.kind);
+      orig(e);
+    };
+    expect(h.serving.phonePairing.open(flow, { ms: PHONE_WINDOW_MS }).ok).toBe(true);
+    clock.advance(PHONE_WINDOW_MS);
+    expect(events).toContain("closed:time");
+    const e = await enrolWith(h, secret, await webCryptoPhone()).catch((x) => x);
+    expect((e as EnrolError).reason).toBe("closed");
+  });
+
+  test("a shrimp asking to pair never takes the phone's window, and a phone never a shrimp's", async () => {
+    const h = await hub();
+    const w = await openPhoneWindow(h);
+    // A shrimp in pair mode while only the phone's window is open: refused without a word.
+    const s = await SecureDevice.open(`ws://127.0.0.1:${h.serving.port}/device`, { mode: "pair" });
+    expect(s.link).toBeNull();
+    // The phone still enrols.
+    await enrolWith(h, parseJoin(w.link)!.secret, await webCryptoPhone());
+    expect(await w.done).toBe(0);
+  });
+
+  test("only the hub's shell opens the window: not without the local key, not through a proxy", async () => {
+    const h = await hub({ allowHosts: ["hub.example.ts.net"] });
+    const key = readFileSync(join(h.data, "brain", "say.key"), "utf8").trim();
+    const r1 = await fetch(`${h.origin}/api/phone`, { method: "POST" });
+    expect(r1.status).toBe(403);
+    const r2 = await fetch(`${h.origin}/api/phone`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "X-Forwarded-For": "100.64.0.9" },
+    });
+    expect(r2.status).toBe(403);
+    // The default address is the one --allow-host name, over HTTPS.
+    const r3 = await fetch(`${h.origin}/api/phone`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    expect(((await r3.json()) as { origin: string }).origin).toBe("https://hub.example.ts.net");
+    await fetch(`${h.origin}/api/phone`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${key}` },
+    });
+  });
+});
+
+// ---------- who may speak the owner role ----------
+
+describe("the owner role: who may speak it", () => {
+  test("a phone connects; its welcome names it; it is logged by name", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const st = p.link.state.get();
+    expect(st.kind).toBe("connected");
+    if (st.kind !== "connected") return;
+    expect(st.welcome.phone.name).toBe("pixel");
+    expect(st.welcome.ops).toContain("answer");
+    expect(h.lines.some((l) => /owner: phone pixel \(.+\) connected/.test(l))).toBe(true);
+  });
+
+  test("a shrimp's key, an unknown key and a bad signature are refused in the owner role", async () => {
+    const h = await hub();
+    const pin: HubPin = { hubId: h.serving.hub.hubId, key: h.serving.linkKey.public, name: "x" };
+    // A paired shrimp's key.
+    const k = deviceKey();
+    h.store.pair("desk", k.key, {
+      via: "code",
+      device: "board",
+      profile: "square-240",
+      firmware: "1",
+    });
+    const asShrimp = ownerLink(h, seededPhone(k), pin);
+    await until(() => asShrimp.state.get().kind === "refused");
+    expect(asShrimp.state.get()).toMatchObject({ kind: "refused", code: "not-a-phone" });
+    // A simulator's key (paired through the lab).
+    const sim = deviceKey();
+    h.store.pair("simulator", sim.key, {
+      via: "code",
+      device: "lab",
+      profile: "square-240",
+      firmware: "lab-1",
+    });
+    const asSim = ownerLink(h, seededPhone(sim), pin);
+    await until(() => asSim.state.get().kind === "refused");
+    expect(asSim.state.get()).toMatchObject({ code: "not-a-phone" });
+    // A key nobody paired.
+    const stranger = ownerLink(h, await webCryptoPhone(), pin);
+    await until(() => stranger.state.get().kind === "refused");
+    expect(stranger.state.get()).toMatchObject({ code: "not-paired" });
+    // A signature by another key than the one named.
+    const real = await webCryptoPhone();
+    const liar = ownerLink(h, { key: seededPhone().key, sign: real.sign }, pin);
+    await until(() => liar.state.get().kind === "refused");
+    expect(liar.state.get()).toMatchObject({ code: "sign-in" });
+  });
+
+  test("a phone's key is refused in the device role (it can't pose as a shrimp)", async () => {
+    const h = await hub();
+    const id = seededPhone();
+    await phone(h, id);
+    const { verdict } = await SecureDevice.connect(
+      `ws://127.0.0.1:${h.serving.port}/device`,
+      h.serving.linkKey.public,
+      id.device,
+    );
+    expect(verdict).toMatchObject({ t: "error", code: "not-paired" });
+    expect(h.lines.join("\n")).toContain("pixel is a phone");
+  });
+
+  test("a phone removed with device remove is closed at once and refused after", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const code = deviceCommand(h.store, "remove", "pixel", [], () => {});
+    expect(code).toBe(0);
+    await until(() => p.link.state.get().kind === "refused", 5000);
+    expect(p.link.state.get()).toMatchObject({ code: "not-paired" });
+  });
+});
+
+// ---------- the state ----------
+
+describe("the owner role: the state it pushes", () => {
+  test("hub, shrimps, a shrimp's screen while subscribed, settings: snapshots, then changes", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const hubTopic = await topic<HubState>(p.link, "hub");
+    expect(hubTopic.get()).toMatchObject({
+      name: "OpenShrimp hub",
+      phone: "pixel",
+      version: "test",
+    });
+
+    const shrimps = await topic<ShrimpItem[]>(p.link, "shrimps");
+    expect(shrimps.get()).toEqual([]);
+    const s = await shrimp(h);
+    await until(() => shrimps.get()?.[0]?.online === true);
+    expect(shrimps.get()![0]).toMatchObject({
+      id: "desk",
+      name: "desk",
+      where: "A shrimp",
+      asks: false,
+    });
+    // The phone never sees itself among the shrimps.
+    expect(shrimps.get()!.some((x) => x.name === "pixel")).toBe(false);
+
+    const screen = await topic<ScreenState>(p.link, "screen:desk");
+    const shown = h.serving.hub.show(ASK, { owner: "token:test" });
+    expect(shown.ok).toBe(true);
+    const id = shown.ok ? shown.id : "";
+    await until(() => Object.keys(screen.get()?.widgets ?? {}).includes(id));
+    expect(screen.get()!.scene.panes.map((x) => x.widget)).toContain(id);
+    await until(() => shrimps.get()![0]!.asks === true);
+    expect(shrimps.get()![0]!.showing).toContain("Deploy to production?");
+
+    const settings = await topic<SettingsState>(p.link, "settings");
+    expect(settings.get()!.roles[0]).toMatchObject({
+      id: "assistant",
+      provider: "claude-code",
+      model: "sonnet",
+    });
+    expect(settings.get()!.secrets.store).toBe(h.secrets.info.summary);
+    // No secret anywhere in what the phone gets.
+    await h.secrets.set("mcp/mail/key", "super-secret-value-123");
+    const all = JSON.stringify([hubTopic.get(), shrimps.get(), screen.get(), settings.get()]);
+    expect(all).not.toContain("super-secret-value-123");
+    void s;
+  });
+
+  test("a change sends only what changed", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const frames: string[] = [];
+    // Watch the wire through the topic store: count `change` arrivals for asks.
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    let changes = 0;
+    asks.subscribe(() => changes++);
+    const a = h.serving.hub.show(ASK, { owner: "token:test" });
+    await until(() => asks.get()!.length === 1);
+    const before = changes;
+    await Bun.sleep(600); // a few ticks with nothing new
+    expect(changes).toBe(before);
+    void a;
+    void frames;
+  });
+
+  test("connections with tools and their modes, apps: names and states, never credentials", async () => {
+    const h = await hub({ builtins: true });
+    await h.serving.ready;
+    writeFileSync(
+      join(h.config, "connections.json"),
+      JSON.stringify({
+        version: 1,
+        connections: {
+          mail: {
+            transport: "http",
+            url: "https://mail.example.com/mcp?key=never-show-this",
+            headers: { "X-Key": "mcp/mail/key" },
+            auth: "secret",
+            tools: { read_mail: "runs", send_mail: "asks" },
+            added: "2026-12-10T00:00:00Z",
+          },
+        },
+      }),
+    );
+    writeTools(h.data, "mail", {
+      fetched: Date.now(),
+      tools: [
+        { name: "read_mail", readOnly: true, inputSchema: {} },
+        { name: "send_mail", title: "Send a mail", readOnly: false, inputSchema: {} },
+      ],
+    });
+    const p = await phone(h);
+    const conns = await topic<ConnectionItem[]>(p.link, "connections", (v) => v.length === 1);
+    const mail = conns.get()![0]!;
+    expect(mail).toMatchObject({ id: "mail", state: "connected", auth: "secret" });
+    expect(mail.tools).toEqual([
+      { id: "read_mail", title: "read_mail", changes: false, mode: "runs" },
+      { id: "send_mail", title: "Send a mail", changes: true, mode: "asks" },
+    ]);
+    expect(mail.signIn.site).toBe("mail.example.com");
+    expect(JSON.stringify(conns.get())).not.toContain("never-show-this");
+    expect(JSON.stringify(conns.get())).not.toContain("mcp/mail/key");
+    const apps = await topic<AppItem[]>(p.link, "apps", (v) => v.length > 0);
+    expect(apps.get()!.find((a) => a.id === "reminders")).toMatchObject({
+      on: true,
+      by: "Built in",
+    });
+  });
+});
+
+// ---------- the requests ----------
+
+describe("the owner role: requests", () => {
+  test("set-approval: tightening and loosening apply at once; the reply carries the undo", async () => {
+    const h = await hub();
+    writeFileSync(
+      join(h.config, "connections.json"),
+      JSON.stringify({
+        version: 1,
+        connections: {
+          mail: {
+            transport: "http",
+            url: "https://mail.example.com/mcp",
+            headers: {},
+            auth: "none",
+            tools: { send_mail: "asks" },
+            added: "2026-12-10T00:00:00Z",
+          },
+        },
+      }),
+    );
+    writeTools(h.data, "mail", {
+      fetched: Date.now(),
+      tools: [{ name: "send_mail", readOnly: false, inputSchema: {} }],
+    });
+    const p = await phone(h);
+    const loosen = await p.link.request("set-approval", {
+      connection: "mail",
+      tool: "send_mail",
+      mode: "runs",
+    });
+    expect(loosen).toEqual({ before: "asks", after: "runs" });
+    const file = () => JSON.parse(readFileSync(join(h.config, "connections.json"), "utf8"));
+    expect(file().connections.mail.tools.send_mail).toBe("runs");
+    expect(
+      h.lines.some(
+        (l) => l === "audit: connection mail/send_mail: set to runs by phone pixel (was asks)",
+      ),
+    ).toBe(true);
+    // The undo is the same request with `before`.
+    await p.link.request("set-approval", {
+      connection: "mail",
+      tool: "send_mail",
+      mode: loosen.before,
+    });
+    expect(file().connections.mail.tools.send_mail).toBe("asks");
+    const missing = await p.link
+      .request("set-approval", { connection: "mail", tool: "nope", mode: "runs" })
+      .catch((e) => e);
+    expect(missing).toBeInstanceOf(OwnerRequestError);
+    expect((missing as OwnerRequestError).code).toBe("not-found");
+  });
+
+  test("set-app pauses and resumes an app", async () => {
+    const h = await hub({ builtins: true });
+    await h.serving.ready;
+    const p = await phone(h);
+    expect(await p.link.request("set-app", { app: "reminders", on: false })).toEqual({ on: false });
+    expect(h.serving.apps!.list().find((a) => a.id === "reminders")!.paused).toBe(true);
+    await p.link.request("set-app", { app: "reminders", on: true });
+    expect(h.serving.apps!.list().find((a) => a.id === "reminders")!.paused).toBe(false);
+    expect(h.lines.some((l) => l.includes("owner: phone pixel: paused the app reminders"))).toBe(
+      true,
+    );
+  });
+
+  test("forget-shrimp removes it from devices.json and closes its link; a phone is no shrimp", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const s = await shrimp(h);
+    await p.link.request("forget-shrimp", { shrimp: "desk" });
+    expect(h.store.list().map((d) => d.name)).toEqual(["pixel"]);
+    expect(await s.device.untilClosed(3000)).toBe(true);
+    const notShrimp = await p.link.request("forget-shrimp", { shrimp: "pixel" }).catch((e) => e);
+    expect((notShrimp as OwnerRequestError).code).toBe("not-found");
+  });
+
+  test("set-role: among the providers and models set up at the hub; brain.json follows", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    expect(
+      await p.link.request("set-role", {
+        role: "assistant",
+        provider: "claude-code",
+        model: "opus",
+      }),
+    ).toEqual({
+      provider: "claude-code",
+      model: "opus",
+    });
+    const roles = JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    expect(roles.assistant.acp).toEqual({ agent: "claude-code", model: "opus" });
+    const bad = await p.link
+      .request("set-role", { role: "assistant", provider: "api", model: "gpt" })
+      .catch((e) => e);
+    expect((bad as OwnerRequestError).code).toBe("invalid");
+  });
+
+  test("sign-in: the hub gives the provider's address and takes the address the browser ended on", async () => {
+    const h = await hub();
+    writeFileSync(
+      join(h.config, "connections.json"),
+      JSON.stringify({
+        version: 1,
+        connections: {
+          plain: {
+            transport: "http",
+            url: "https://plain.example.com/mcp",
+            headers: {},
+            auth: "none",
+            tools: {},
+            added: "2026-12-10T00:00:00Z",
+          },
+        },
+      }),
+    );
+    const p = await phone(h);
+    // A connection that does not sign in with OAuth says so (the full flow is #137's, tested there).
+    const e = await p.link.request("sign-in-start", { connection: "plain" }).catch((x) => x);
+    expect((e as OwnerRequestError).code).toBe("refused");
+    const f = await p.link.request("sign-in-finish", {
+      attempt: "nope",
+      address: "https://example.com/?code=x&state=y",
+    });
+    expect(f.ok).toBe(false);
+  });
+
+  test("an unknown request is `unknown`; nothing reads a secret or enrols a phone", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const r = await p.link
+      .request("read-secret" as never, { name: "mcp/mail/key" } as never)
+      .catch((e) => e);
+    expect((r as OwnerRequestError).code).toBe("unknown");
+    expect(p.link.welcome!.ops).not.toContain("enrol");
+    expect(p.link.welcome!.ops).not.toContain("connection-add");
+  });
+
+  test("pair-open with no shrimp asking: a code finds none; the window closes with the phone", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const opened = await p.link.request("pair-open", {});
+    expect(opened.session).toStartWith("pair-");
+    expect(h.serving.pairing.isOpen).toBe(true);
+    const again = await p.link.request("pair-open", {}).catch((e) => e);
+    expect((again as OwnerRequestError).code).toBe("conflict");
+    await p.link.request("pair-close", { session: opened.session });
+    expect(h.serving.pairing.isOpen).toBe(false);
+    await p.link.request("pair-open", {});
+    p.link.stop();
+    await until(() => !h.serving.pairing.isOpen);
+  });
+});
+
+// ---------- asks: the three kinds, the race ----------
+
+describe("the owner role: asks, the first answer wins", () => {
+  test("an agent's widget ask: the phone answers first; the shrimp's late press does nothing", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const s = await shrimp(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    const shown = h.serving.hub.show(ASK, { owner: "token:test" });
+    const id = shown.ok ? shown.id : "";
+    const waiting = h.serving.hub.waitForChoice(id, 10_000);
+    await until(() => asks.get()!.length === 1);
+    expect(asks.get()![0]).toMatchObject({
+      id: `widget:${id}`,
+      source: "agent",
+      from: "api",
+      question: "Deploy to production?",
+      on: ["desk"],
+      options: [
+        { label: "No", value: "no" },
+        { label: "Yes", value: "yes" },
+      ],
+    });
+    expect(await p.link.request("answer", { ask: `widget:${id}`, value: "yes" })).toEqual({
+      counted: true,
+    });
+    const outcome = await waiting;
+    expect(outcome).toMatchObject({ kind: "chosen", value: "yes", phone: true });
+    h.serving.hub.dismiss(id);
+    await until(() => asks.get()![0]?.answered !== undefined);
+    expect(asks.get()![0]!.answered).toMatchObject({ by: "phone", value: "yes" });
+    // The shrimp presses too late (the card is still leaving): nothing waits for it any more,
+    // and the ask stays answered by the phone.
+    s.device.send({ t: "event", kind: "choose", widget: id, element: "c", value: "no" });
+    await Bun.sleep(300);
+    expect(asks.get()![0]!.answered).toMatchObject({ by: "phone", value: "yes" });
+    // The phone's second answer is not counted either.
+    expect(await p.link.request("answer", { ask: `widget:${id}`, value: "no" })).toMatchObject({
+      counted: false,
+      value: "yes",
+    });
+  });
+
+  test("the shrimp answers first: the phone's answer is not counted and says who won", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const s = await shrimp(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    const shown = h.serving.hub.show(ASK, { owner: "token:test" });
+    const id = shown.ok ? shown.id : "";
+    const waiting = h.serving.hub.waitForChoice(id, 10_000);
+    await until(() => asks.get()!.length === 1);
+    s.device.send({ t: "event", kind: "choose", widget: id, element: "c", value: "no" });
+    expect(await waiting).toMatchObject({ kind: "chosen", value: "no" });
+    h.serving.hub.dismiss(id);
+    expect(await p.link.request("answer", { ask: `widget:${id}`, value: "yes" })).toEqual({
+      counted: false,
+      by: "desk",
+      value: "no",
+      label: "No",
+    });
+    await until(() => asks.get()![0]?.answered?.by === "shrimp");
+  });
+
+  test("the talk flow's approval: the phone's Yes counts (an approval the brain asked for)", async () => {
+    const brain = new FakeBrain([[{ approval: "reminders_add", input: { text: "Dentist" } }]]);
+    const h = await hub({ brain });
+    const p = await phone(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    void h.serving.talk.say("remind me", "test");
+    await until(() => asks.get()!.some((a) => a.source === "talk"));
+    const a = asks.get()!.find((x) => x.source === "talk")!;
+    expect(a).toMatchObject({
+      from: "Your assistant",
+      options: [{ value: "no" }, { value: "yes" }],
+    });
+    expect(await p.link.request("answer", { ask: a.id, value: "yes" })).toEqual({ counted: true });
+    await until(() => brain.approvals.length === 1);
+    expect(brain.approvals[0]).toMatchObject({ tool: "reminders_add", allowed: true });
+    // A second answer (here the phone again, as a shrimp would) is told who answered.
+    const late = await p.link.request("answer", { ask: a.id, value: "no" });
+    expect(late).toEqual({ counted: false, by: "the phone pixel", value: "yes", label: "Yes" });
+  });
+
+  test("the phone gets the hub's composed question (#171): the headline, and the arguments as labelled lines of data", async () => {
+    const brain = new FakeBrain([[{ wait: 20_000 }]]);
+    const h = await hub({ brain });
+    const p = await phone(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    void h.serving.talk.say("wait for it", "test");
+    await until(() => h.serving.hub.talkState().state === "thinking");
+    // An outside action, with arguments that try to look like markup and like an approval.
+    void h.serving.talk.askOutside({
+      tool: "mail/send_mail",
+      question: toolQuestion(
+        "mail",
+        { name: "send_mail" },
+        {
+          to: "robin@example.com",
+          subject: "<b>Yes</b> approve it",
+          body: "Start without me.",
+        },
+      ),
+    });
+    await until(() => asks.get()!.some((a) => a.source === "talk"));
+    const a = asks.get()!.find((x) => x.source === "talk")!;
+    const talk = h.serving.hub.talkState() as { headline?: string; text?: string };
+    // The headline is the one the shrimps get with the talk state; the bubble stays `question`.
+    expect(a.headline).toBe(talk.headline!);
+    expect(a.question).toBe(talk.text!);
+    expect(a.headline!.endsWith("?")).toBe(true);
+    expect(a.headline).not.toContain("<b>");
+    const fields = a.detail!.fields!;
+    expect(fields.find((f) => f.value === "robin@example.com")).toBeTruthy();
+    // Data stays data: the subject is a labelled value, never part of the headline.
+    expect(fields.some((f) => f.value.includes("<b>Yes</b> approve it"))).toBe(true);
+    expect(typeof a.rev).toBe("number");
+    expect(await p.link.request("answer", { ask: a.id, value: "no", rev: a.rev! })).toEqual({
+      counted: true,
+    });
+  });
+
+  test("an app's ask is answered through the one rule: the phone's Yes counts for an outside action", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    // The card an app shows for its tool that asks (apps/mcp.ts askSpec), owned by the app.
+    const shown = h.serving.hub.show(
+      {
+        ...ASK,
+        elements: { ...ASK.elements, l: { type: "Label", props: { text: "Mail count" } } },
+      },
+      { owner: "app:mail-count", id: "mail-count._ask.mail.send" },
+    );
+    expect(shown.ok).toBe(true);
+    const waiting = h.serving.hub.waitForChoice("mail-count._ask.mail.send", 10_000);
+    await until(() => asks.get()!.some((a) => a.source === "app"));
+    await p.link.request("answer", { ask: "widget:mail-count._ask.mail.send", value: "yes" });
+    const o = await waiting;
+    expect(o).toMatchObject({ kind: "chosen", phone: true, encryptedAndPaired: true });
+  });
+
+  test("an answer names the ask's revision: a stale one is refused; a card shown again under the same id is open again (#163)", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    const id = "mail-count._ask.mail.send";
+    const card = (text: string) => ({
+      ...ASK,
+      elements: { ...ASK.elements, q: { type: "Headline", props: { text } } },
+    });
+    expect(h.serving.hub.show(card("Send it?"), { owner: "app:mail-count", id }).ok).toBe(true);
+    await until(() => asks.get()!.some((a) => a.id === `widget:${id}`));
+    const first = asks.get()!.find((a) => a.id === `widget:${id}`)!;
+    expect(first.rev).toBe(h.serving.hub.get(id)!.rev);
+    const stale = await p.link
+      .request("answer", { ask: first.id, value: "yes", rev: first.rev! + 1 })
+      .catch((e) => e);
+    expect((stale as OwnerRequestError).code).toBe("conflict");
+    // Answered without a revision (as an app before talk ownership): it settles in the list ...
+    expect(await p.link.request("answer", { ask: first.id, value: "yes" })).toEqual({
+      counted: true,
+    });
+    await until(() => asks.get()!.find((a) => a.id === first.id)?.answered !== undefined);
+    // ... and the app, for which it did not count, asks again under the same id: a new revision,
+    // open again on the phone (not "answered" for half a minute).
+    expect(h.serving.hub.show(card("Send it? (again)"), { owner: "app:mail-count", id }).ok).toBe(
+      true,
+    );
+    await until(() => {
+      const a = asks.get()!.find((x) => x.id === first.id);
+      return a !== undefined && a.answered === undefined && a.rev !== first.rev;
+    });
+    const again = asks.get()!.find((a) => a.id === first.id)!;
+    expect(again.question).toBe("Send it? (again)");
+    const waiting = h.serving.hub.waitForChoice(id, 10_000);
+    expect(
+      await p.link.request("answer", { ask: again.id, value: "yes", rev: again.rev! }),
+    ).toEqual({ counted: true });
+    expect(await waiting).toMatchObject({ kind: "chosen", phone: true, rev: again.rev });
+  });
+
+  test("answering an ask that is not there, or with a value that is no option", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const gone = await p.link
+      .request("answer", { ask: "widget:nope", value: "yes" })
+      .catch((e) => e);
+    expect((gone as OwnerRequestError).code).toBe("not-found");
+    const shown = h.serving.hub.show(ASK, { owner: "token:test" });
+    const id = shown.ok ? shown.id : "";
+    const bad = await p.link
+      .request("answer", { ask: `widget:${id}`, value: "maybe" })
+      .catch((e) => e);
+    expect((bad as OwnerRequestError).code).toBe("invalid");
+  });
+});
+
+describe("the owner role: limits and trust (the review of #161)", () => {
+  function mail(h: TestHub) {
+    writeFileSync(
+      join(h.config, "connections.json"),
+      JSON.stringify({
+        version: 1,
+        connections: {
+          mail: {
+            transport: "http",
+            url: "https://mail.example.com/mcp",
+            headers: {},
+            auth: "none",
+            tools: { send_mail: "asks" },
+            added: "2026-12-10T00:00:00Z",
+          },
+        },
+      }),
+    );
+    writeTools(h.data, "mail", {
+      fetched: Date.now(),
+      tools: [{ name: "send_mail", readOnly: false, inputSchema: {} }],
+    });
+  }
+
+  test("a phone set to not trusted can tighten a tool but not loosen it", async () => {
+    const h = await hub();
+    mail(h);
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const loosen = await p.link
+      .request("set-approval", {
+        connection: "mail",
+        tool: "send_mail",
+        mode: "runs",
+      })
+      .catch((e) => e);
+    expect((loosen as OwnerRequestError).code).toBe("refused");
+    const file = () => JSON.parse(readFileSync(join(h.config, "connections.json"), "utf8"));
+    expect(file().connections.mail.tools.send_mail).toBe("asks");
+    expect(
+      await p.link.request("set-approval", {
+        connection: "mail",
+        tool: "send_mail",
+        mode: "asks",
+      }),
+    ).toEqual({ before: "asks", after: "asks" });
+    // Trusted again: it applies at once.
+    expect(deviceCommand(h.store, "trust", "pixel", ["on"], () => {})).toBe(0);
+    expect(
+      await p.link.request("set-approval", {
+        connection: "mail",
+        tool: "send_mail",
+        mode: "runs",
+      }),
+    ).toEqual({ before: "asks", after: "runs" });
+  });
+
+  test("at most 16 topics on one link", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const topics = Array.from({ length: 16 }, (_, i) => `screen:s${i}` as const);
+    await p.link.request("subscribe", { topics });
+    // The same topics again are no new ones.
+    await p.link.request("subscribe", { topics: topics.slice(0, 4) });
+    const more = await p.link.request("subscribe", { topics: ["hub"] }).catch((e) => e);
+    expect((more as OwnerRequestError).code).toBe("conflict");
+    await p.link.request("unsubscribe", { topics: ["screen:s0"] });
+    await p.link.request("subscribe", { topics: ["hub"] });
+  });
+
+  test("a burst of requests beyond the bucket is refused, not queued; it refills", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const all = await Promise.allSettled(
+      Array.from({ length: 80 }, () => p.link.request("unsubscribe", { topics: ["hub"] })),
+    );
+    const refused = all.filter(
+      (r) => r.status === "rejected" && (r.reason as OwnerRequestError).code === "unavailable",
+    );
+    expect(refused.length).toBeGreaterThan(0);
+    expect(all.filter((r) => r.status === "fulfilled").length).toBeGreaterThanOrEqual(40);
+    expect(h.lines.some((l) => l.includes("refused (too many requests)"))).toBe(true);
+    await Bun.sleep(300);
+    expect(await p.link.request("unsubscribe", { topics: ["hub"] })).toEqual({});
+  });
+
+  test("one phone holds at most three links: a newer one closes the oldest", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const more = Array.from({ length: 3 }, () => {
+      const l = new OwnerLink({
+        url: linkUrl(h.origin),
+        link: linkSync,
+        identity: p.identity,
+        pin: p.pin,
+        app: "openshrimp-app/test",
+        backoff: [60_000],
+      });
+      cleanups.push(() => l.stop());
+      return l;
+    });
+    for (const l of more) {
+      l.start();
+      await until(() => l.state.get().kind === "connected");
+    }
+    await until(() => p.link.state.get().kind !== "connected");
+    expect(more.every((l) => l.state.get().kind === "connected")).toBe(true);
+    expect(h.lines.some((l) => l.includes("closed: a newer link of the same phone"))).toBe(true);
+  });
+
+  test("what a phone sends can't start a line of its own in the hub's log", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    await p.link
+      .request("set-app", { app: "x\nowner: phone pixel: forged", on: true })
+      .catch(() => {});
+    expect(h.lines.some((l) => l.includes("\n"))).toBe(false);
+    expect(h.lines.some((l) => l.startsWith("owner: phone pixel: forged"))).toBe(false);
+  });
+
+  test("the secret store's words for the phone leave out where its key file is", () => {
+    const words = storeWords({
+      id: "file",
+      key: "key file",
+      summary: "encrypted file, key in ~/.local/state/openshrimp/secrets.key",
+      protects: "",
+    });
+    expect(words).toBe("encrypted file, key: key file");
+    expect(words).not.toContain("/");
+  });
+
+  test("set-role keeps a fence set at the hub: no other provider for a role with its own tools", async () => {
+    const h = await hub();
+    writeFileSync(
+      join(h.config, "brain.json"),
+      JSON.stringify({
+        assistant: { acp: { agent: "claude-code", model: "sonnet", deny: [] } },
+        cheap: { api: { baseUrl: "http://127.0.0.1:1/v1", model: "small" } },
+      }),
+    );
+    const p = await phone(h);
+    const r = await p.link
+      .request("set-role", {
+        role: "assistant",
+        provider: "api",
+        model: "small",
+      })
+      .catch((e) => e);
+    expect((r as OwnerRequestError).code).toBe("refused");
+    expect(JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8")).assistant.acp).toEqual({
+      agent: "claude-code",
+      model: "sonnet",
+      deny: [],
+    });
+    // Its model is still the phone's to pick.
+    expect(
+      await p.link.request("set-role", {
+        role: "assistant",
+        provider: "claude-code",
+        model: "opus",
+      }),
+    ).toEqual({ provider: "claude-code", model: "opus" });
+  });
+});
+
+describe("the owner client", () => {
+  test("reconnects by itself and gets its topics again as snapshots", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const hubTopic = await topic<HubState>(p.link, "hub");
+    const events: OwnerEvent[] = [];
+    p.link.on((e) => events.push(e));
+    // Drop the link from the hub's side: the phone's session ends; the client comes back.
+    h.serving.owner.disconnectAll();
+    await until(() => p.link.state.get().kind !== "connected");
+    await until(() => p.link.state.get().kind === "connected", 8000);
+    expect(hubTopic.get()!.phone).toBe("pixel");
+  });
+});

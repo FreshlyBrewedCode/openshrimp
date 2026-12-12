@@ -1,0 +1,53 @@
+import { describe, expect, test } from "bun:test";
+import { cacheKey, keep } from "./sw-policy.ts";
+
+const scope = new URL("https://hub.example/app/");
+const k = (path: string, method = "GET") => keep(new URL(path, scope), scope, method);
+
+describe("the service worker keeps the shell only", () => {
+  test("the page, the hashed files, the manifest and the icons", () => {
+    expect(k("/app/")).toBe("shell");
+    expect(k("/app/index.html")).toBe("shell");
+    expect(k("/app/?fixture=two")).toBe("shell");
+    expect(k("/app/manifest.webmanifest")).toBe("shell");
+    expect(k("/app/icons/icon-192.png")).toBe("shell");
+    expect(k("/app/assets/index-AbC123.js")).toBe("asset");
+    expect(k("/app/assets/space-grotesk-latin-700-normal-x1.woff2")).toBe("asset");
+  });
+
+  test("never the hub's API, the device link, MCP, health, or the lab", () => {
+    for (const p of [
+      "/api/agents/x",
+      "/api/say",
+      "/api/pair/events",
+      "/api/connections/mail",
+      "/device",
+      "/device?v=3",
+      "/link-key",
+      "/mcp",
+      "/health",
+      "/oauth/callback?code=x",
+      "/",
+      "/index.html",
+      "/assets/index-AbC123.js",
+      "/lab/",
+      "/application",
+    ])
+      expect({ p, k: k(p) }).toEqual({ p, k: null });
+  });
+
+  test("nothing but GET, nothing from another origin, nothing else under the scope", () => {
+    expect(k("/app/", "POST")).toBeNull();
+    expect(keep(new URL("https://other.example/app/"), scope, "GET")).toBeNull();
+    expect(k("/app/sw.js")).toBeNull();
+    expect(k("/app/data.json")).toBeNull();
+    expect(k("/app/assets/../secrets")).toBeNull();
+  });
+
+  test("the page is one entry whatever its query", () => {
+    expect(cacheKey(new URL("/app/?fixture=two&theme=dark", scope), scope)).toBe(scope.href);
+    expect(cacheKey(new URL("/app/assets/a-1.js", scope), scope)).toBe(
+      "https://hub.example/app/assets/a-1.js",
+    );
+  });
+});

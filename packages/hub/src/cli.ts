@@ -6,6 +6,7 @@ import {
   allowedHosts,
   configDir,
   dataDir,
+  DEFAULT_APP_DIR,
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   lanListen,
@@ -13,6 +14,8 @@ import {
   agentsOrder,
   resolvePort,
   mcpFullSchema,
+  stateDir,
+  voiceIdle,
 } from "./config.ts";
 import {
   connect,
@@ -24,8 +27,17 @@ import {
   ROLE_QUESTION,
 } from "./connect.ts";
 import { appCommand } from "./cli-apps.ts";
+import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts";
+import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
+import { pairCommand } from "./cli-pair.ts";
+import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
+import { runningHubLan, setupCommand } from "./device-setup.ts";
 import { DeviceStore } from "./devices.ts";
+import { loadLinkKey } from "./link-key.ts";
+import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
+import { SECRET_HELP, SECRET_USAGE, secretCommand } from "./secrets/cli.ts";
+import { CONNECTION_HELP, CONNECTION_USAGE, connectionCommand } from "./connections/cli.ts";
 import { serve } from "./server.ts";
 import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -39,7 +51,7 @@ Commands:
                                  agents API only. assistant: also composes the screen over MCP
   token list                     List tokens and their role (never the secrets)
   token revoke <id|name>         Revoke a token
-${DEVICE_HELP}  connect claude-code [--role assistant|watched]
+${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
                                  Set up Claude Code: token, client file, plugin, and for the
                                  assistant the MCP server (asks for the role when not given)
   disconnect claude-code         Undo all of it
@@ -48,16 +60,46 @@ ${DEVICE_HELP}  connect claude-code [--role assistant|watched]
   app pause|resume <id>          Pause an app (widgets leave, schedules wait) or resume it
   app remove <id>                Remove an app and its data (built-in apps can only be paused)
   app approve <id>               Approve what an app may do (grants beyond screen, store, schedule)
+  app revoke <id>                Take that back (its connections' tools): it waits, its widgets show it
+  app answer <id> yes|no [connection/tool]
+                                 Answer an app's open ask for a connection's tool that asks first
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-
+${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${CONNECTION_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
-                      reverse proxy such as tailscale serve. Off by default; unsigned devices get in
+                      reverse proxy such as tailscale serve. Off by default; devices there pair too
   --lan <addr>[:port] serve: also listen on this address for devices (env OPENSHRIMP_LAN): /device
                       only, paired devices with a valid signature only. Off by default; the port
-                      defaults to --port. Not encrypted yet: a network you trust only
+                      defaults to --port. Encrypted on protocol version 3; version 2 (released firmware) is not
+  --remote-talk       serve: every device may talk to the brain, answer its approvals and send its
+                      voice (default: devices on this machine, and paired devices on the
+                      encrypted link, protocol version 3)
+  --dev               serve: the development flag: the simulator (unsigned, or unpaired on
+                      version 3) gets in on loopback without pairing. Never on a hub you use
+  --public-url <url>  serve: the address phones use for this hub (https://<name>[:port]; env
+                      OPENSHRIMP_PUBLIC_URL): what openshrimp phone puts in its link. Default:
+                      https://<the one --allow-host>, else this computer only
+  --app-plain-http    serve: also serve the phone app on plain HTTP away from this computer (its
+                      code then travels in clear). Off: HTTPS (a proxy's X-Forwarded-Proto) or loopback
+  --url <address>     phone: the address the phone should use (default: the hub's --public-url)
+  --serial <port>     device setup: the shrimp's serial port (else found on USB; --port <path> too)
+  --wifi-ssid <name>  device setup: the Wi-Fi network (else asked, from the networks the shrimp sees)
+  --wifi-password-file <file>
+                      device setup: the Wi-Fi password from a file (else asked, not shown)
+  --hub <addr:port>   device setup: the address the shrimp reaches the hub at (else the running
+                      hub's --lan, shown and editable)
+  --keep-wifi         device setup: change the hub's address only
+  --no-pair           device setup: stop once the shrimp reached the hub (else device pair follows)
+  --status            device setup: show what the shrimp has, change nothing
+  --keep-open         device pair: keep the window open for the next shrimp
+  --name <name>       device pair, phone: the new device's name (else asked)
+  --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
+                      10, env OPENSHRIMP_VOICE_IDLE); it loads again when a device listens
+  --format <f>        voice transcribe, voice say: pcm16 (default) or ima-adpcm
+  --language <l>      voice transcribe: this language setting instead of voice.json's (auto, de,
+                      en, de,en)
   --lan-allow-unsigned  serve: TEMPORARY development switch: unsigned devices get in on the LAN
                       listener too (the firmware's first link check). Goes away with the pairing task (D4, to be filed)
   --config-dir <dir>  Where tokens, paired devices and the hub id live (default ~/.config/openshrimp, env OPENSHRIMP_CONFIG_DIR)
@@ -71,7 +113,19 @@ Options:
                       (the default): asks first (the oldest on top), then failed, done, working.
                       fixed: by arrival (env OPENSHRIMP_AGENTS_ORDER). Another value refuses to
                       start; in the env it falls back to attention with a warning
+  --secrets <backend> serve, secret: keep secrets in systemd-creds or file (the encrypted file),
+                      env OPENSHRIMP_SECRETS. Default: the backend that holds them, else the
+                      strongest here. The file's key: OPENSHRIMP_SECRETS_KEY(_FILE), else
+                      ~/.local/state/openshrimp/secrets.key (OPENSHRIMP_STATE_DIR)
+  --url, --command, --bearer, --secret-header, --env, --secret-env, --oauth, --oauth-client,
+  --oauth-client-metadata <https url>, --scope
+                      connection add: see above (repeat --secret-header, --env, --secret-env,
+                      --scope); --scope and --no-browser also for connection login
   --role <role>       assistant (composes the screen) or watched (reports status only)
+  --no-wait           say: post the sentence and return (do not wait for the answer)
+  -n, --lines <N>     brain log: how many entries (default 20)
+  --limit <N>         brain cheap: shorten to at most N characters (default 60)
+  --job "<text>"      brain cheap: what to do with the text instead of shortening it
   --headline on|off   connect: whether the hooks send a headline (the session's title or the
                       prompt's first line, 40 characters) and Claude's questions to the screen
                       (default on; running connect again keeps the choice)
@@ -91,13 +145,47 @@ const STRING_OPTIONS = new Set([
   "agents-done-after",
   "agents-order",
   "headline",
+  "lines",
+  "limit",
+  "job",
+  "voice-idle",
+  "format",
+  "language",
+  "secrets",
+  "url",
+  "command",
+  "bearer",
+  "secret-header",
+  "env",
+  "secret-env",
+  "oauth-client",
+  "oauth-client-metadata",
+  "scope",
+  "public-url",
+  "serial",
+  "wifi-ssid",
+  "wifi-password-file",
+  "hub",
 ]);
 const BOOLEAN_OPTIONS = new Set([
   "no-mcp",
   "no-plugin",
   "lan-allow-unsigned",
+  "remote-talk",
   "mcp-full-schema",
   "help",
+  "yes",
+  "no",
+  "dismiss",
+  "no-wait",
+  "keep-open",
+  "dev",
+  "oauth",
+  "no-browser",
+  "app-plain-http",
+  "no-pair",
+  "keep-wifi",
+  "status",
 ]);
 const LITERAL = "\u0000literal:";
 
@@ -162,6 +250,40 @@ async function main(argv: string[]): Promise<number> {
       "agents-order": { type: "string" },
       headline: { type: "string" },
       "lan-allow-unsigned": { type: "boolean", default: false },
+      "remote-talk": { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+      no: { type: "boolean", default: false },
+      dismiss: { type: "boolean", default: false },
+      "no-wait": { type: "boolean", default: false },
+      "keep-open": { type: "boolean", default: false },
+      dev: { type: "boolean", default: false },
+      lines: { type: "string", short: "n" },
+      limit: { type: "string" },
+      job: { type: "string" },
+      "voice-idle": { type: "string" },
+      format: { type: "string" },
+      language: { type: "string" },
+      secrets: { type: "string" },
+      url: { type: "string" },
+      command: { type: "string" },
+      bearer: { type: "string" },
+      "secret-header": { type: "string", multiple: true },
+      env: { type: "string", multiple: true },
+      "secret-env": { type: "string", multiple: true },
+      oauth: { type: "boolean", default: false },
+      "oauth-client": { type: "string" },
+      "oauth-client-metadata": { type: "string" },
+      scope: { type: "string", multiple: true },
+      "no-browser": { type: "boolean", default: false },
+      "public-url": { type: "string" },
+      "app-plain-http": { type: "boolean", default: false },
+      serial: { type: "string" },
+      "wifi-ssid": { type: "string" },
+      "wifi-password-file": { type: "string" },
+      hub: { type: "string" },
+      "no-pair": { type: "boolean", default: false },
+      "keep-wifi": { type: "boolean", default: false },
+      status: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -172,7 +294,12 @@ async function main(argv: string[]): Promise<number> {
     return command || values.help ? 0 : 1;
   }
   const tokens = new TokenStore(configDir(values["config-dir"]));
-  const port = resolvePort(values.port);
+  // `device setup --port /dev/ttyACM0`: a path is the shrimp's serial port, not the hub's port.
+  const serialPort =
+    command === "device" && action === "setup" && values.port && !/^\d+$/.test(values.port)
+      ? values.port
+      : undefined;
+  const port = resolvePort(serialPort ? undefined : values.port);
   const role = values.role === undefined ? undefined : parseRole(values.role);
   if (role === null) {
     console.error(`--role is assistant or watched, not "${values.role}"`);
@@ -228,6 +355,60 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  if (command === "device" && action === "setup" && !arg) {
+    const store = new DeviceStore(configDir(values["config-dir"]));
+    const data = dataDir(values["data-dir"]);
+    const serial = values.serial ?? serialPort;
+    return setupCommand({
+      ...(serial ? { serial } : {}),
+      ...(values["wifi-ssid"] !== undefined ? { ssid: values["wifi-ssid"] } : {}),
+      ...(values["wifi-password-file"] ? { passwordFile: values["wifi-password-file"] } : {}),
+      ...(values.hub !== undefined ? { hub: values.hub } : {}),
+      keepWifi: values["keep-wifi"],
+      noPair: values["no-pair"],
+      statusOnly: values.status,
+      hubLan: () => runningHubLan(port, data),
+      ask: askLine,
+      askSecret,
+      pair: () => {
+        if (port === 0) throw new Error("device pair needs the hub's real port (not 0)");
+        return pairCommand({
+          port,
+          dataDir: data,
+          store,
+          keepOpen: false,
+          ...(values.name !== undefined ? { name: values.name } : {}),
+          ask: askLine,
+        });
+      },
+    });
+  }
+
+  if (command === "device" && action === "pair" && !arg) {
+    if (port === 0) throw new Error("device pair needs the hub's real port (not 0)");
+    const store = new DeviceStore(configDir(values["config-dir"]));
+    return pairCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      store,
+      keepOpen: values["keep-open"],
+      ...(values.name !== undefined ? { name: values.name } : {}),
+      ask: askLine,
+    });
+  }
+
+  if (command === "phone" && !action) {
+    if (port === 0) throw new Error("phone needs the hub's real port (not 0)");
+    return phoneCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      store: new DeviceStore(configDir(values["config-dir"])),
+      ...(values.url !== undefined ? { url: values.url } : {}),
+      ...(values.name !== undefined ? { name: values.name } : {}),
+      ask: askLine,
+    });
+  }
+
   if (command === "device") {
     const store = new DeviceStore(configDir(values["config-dir"]));
     const code = deviceCommand(store, action, arg, positionals.slice(3), (l) => console.log(l));
@@ -272,15 +453,135 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "app") {
+    if (positionals.length > (action === "answer" ? 5 : 3)) {
+      console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
+      return 1;
+    }
+    return appCommand(action, arg, dataDir(values["data-dir"]), undefined, positionals.slice(3));
+  }
+
+  if (command === "say") {
+    const text = positionals.slice(1).join(" ").trim();
+    const flags = [values.yes, values.no, values.dismiss, Boolean(text)].filter(Boolean).length;
+    if (flags !== 1) {
+      console.error('usage: openshrimp say "<sentence>" | --yes | --no | --dismiss');
+      return 1;
+    }
+    if (port === 0) throw new Error("say needs the hub's real port (not 0)");
+    return sayCommand({
+      port,
+      dataDir: dataDir(values["data-dir"]),
+      ...(text ? { text } : {}),
+      ...(values.yes ? { answer: "yes" as const } : values.no ? { answer: "no" as const } : {}),
+      dismiss: values.dismiss,
+      noWait: values["no-wait"],
+    });
+  }
+
+  if (command === "voice") {
     if (positionals.length > 3) {
       console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
       return 1;
     }
-    return appCommand(action, arg, dataDir(values["data-dir"]));
+    const code = await voiceCommand(action, arg, {
+      dataDir: dataDir(values["data-dir"]),
+      configDir: configDir(values["config-dir"]),
+      port: port === 0 ? DEFAULT_PORT : port,
+      ...(values.format ? { format: values.format } : {}),
+      ...(values.language ? { language: values.language } : {}),
+    });
+    if (code !== null) return code;
+    console.error(
+      "usage: openshrimp voice setup | status | language [auto|de|en|de,en] | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
+    );
+    return 1;
+  }
+
+  if (command === "secret") {
+    const code = await secretCommand(action, positionals.slice(2), {
+      configDir: configDir(values["config-dir"]),
+      stateDir: stateDir(),
+      ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+      out: (l) => console.log(l),
+      err: (l) => console.error(l),
+    });
+    if (code !== null) return code;
+    console.error(SECRET_USAGE);
+    return 1;
+  }
+
+  if (command === "connection") {
+    // A program's own arguments come after `--` (no shell parses them).
+    const dd = argv.indexOf("--");
+    const rest = dd >= 0 ? argv.slice(dd + 1) : [];
+    const own = positionals.slice(2, positionals.length - rest.length);
+    const code = await connectionCommand(action, own, {
+      configDir: configDir(values["config-dir"]),
+      stateDir: stateDir(),
+      dataDir: dataDir(values["data-dir"]),
+      ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+      ...(values.url ? { url: values.url } : {}),
+      ...(values.command ? { command: values.command } : {}),
+      ...(values.bearer ? { bearer: values.bearer } : {}),
+      secretHeader: values["secret-header"] ?? [],
+      envVars: values.env ?? [],
+      secretEnv: values["secret-env"] ?? [],
+      oauth: values.oauth,
+      ...(values["oauth-client"] ? { oauthClient: values["oauth-client"] } : {}),
+      ...(values["oauth-client-metadata"]
+        ? { oauthClientMetadata: values["oauth-client-metadata"] }
+        : {}),
+      scopes: values.scope ?? [],
+      noBrowser: values["no-browser"],
+      port: port === 0 ? DEFAULT_PORT : port,
+      rest,
+      version: pkg.version,
+      out: (l) => console.log(l),
+      err: (l) => console.error(l),
+    });
+    if (code !== null) return code;
+    console.error(CONNECTION_USAGE);
+    return 1;
+  }
+
+  if (command === "brain" && action === "cheap") {
+    const text = positionals.slice(2).join(" ").trim();
+    const limit = values.limit === undefined ? undefined : Number(values.limit);
+    if (!text || (limit !== undefined && !(Number.isInteger(limit) && limit >= 10))) {
+      console.error(
+        'usage: openshrimp brain cheap "<text>" [--limit <N ≥ 10>] [--job "<instructions>"]',
+      );
+      return 1;
+    }
+    return cheapCommand({
+      configDir: configDir(values["config-dir"]),
+      dataDir: dataDir(values["data-dir"]),
+      text,
+      ...(limit !== undefined ? { limit } : {}),
+      ...(values.job ? { job: values.job } : {}),
+    });
+  }
+
+  if (command === "brain" && positionals.length === 2) {
+    const lines = values.lines === undefined ? undefined : Number(values.lines);
+    if (lines !== undefined && !(Number.isInteger(lines) && lines > 0)) {
+      console.error(`--lines is a whole number above 0, not "${values.lines}"`);
+      return 1;
+    }
+    const code = await brainCommand(action, {
+      configDir: configDir(values["config-dir"]),
+      dataDir: dataDir(values["data-dir"]),
+      port: port === 0 ? DEFAULT_PORT : port,
+      ...(lines ? { lines } : {}),
+    });
+    if (code !== null) return code;
+    console.error("usage: openshrimp brain log [-n <N>] | status");
+    return 1;
   }
 
   if (command === "serve" && !action) {
     const labDir = process.env.OPENSHRIMP_LAB_DIR || DEFAULT_LAB_DIR;
+    const appDir = process.env.OPENSHRIMP_APP_DIR || DEFAULT_APP_DIR;
     const allowHosts = allowedHosts(values["allow-host"]);
     const data = dataDir(values["data-dir"]);
     const lan = lanListen(values.lan);
@@ -289,19 +590,48 @@ async function main(argv: string[]): Promise<number> {
       console.error(`openshrimp: ${line}`),
     );
     const devices = new DeviceStore(configDir(values["config-dir"]));
+    const publicUrl = publicUrlOf(values["public-url"] ?? process.env.OPENSHRIMP_PUBLIC_URL);
+    if (publicUrl && !allowHosts.includes(new URL(publicUrl).hostname))
+      allowHosts.push(new URL(publicUrl).hostname);
+    const linkKey = loadLinkKey(configDir(values["config-dir"]));
+    // The secret store: which backend, said at start. A hub without one still runs (nothing
+    // uses it yet); the line says why.
+    let secrets: SecretStore | null = null;
+    let secretsSaid: string;
+    try {
+      const opened = await openSecretStore({
+        configDir: configDir(values["config-dir"]),
+        stateDir: stateDir(),
+        ...(values.secrets !== undefined ? { force: values.secrets } : {}),
+      });
+      secrets = opened.store;
+      secretsSaid = [secretsLine(secrets), ...opened.warnings.map((w) => `WARNING: ${w}`)].join(
+        "\n          ",
+      );
+    } catch (e) {
+      secretsSaid = `UNAVAILABLE: ${(e as Error).message}`;
+    }
     const serving = serve({
       port,
       tokens,
       version: pkg.version,
       allowHosts,
       labDir,
+      appDir,
       dataDir: data,
       mcpFullSchema: mcpFullSchema(values["mcp-full-schema"]),
       devices,
+      linkKey,
       lan,
       lanAllowUnsigned: values["lan-allow-unsigned"],
+      remoteTalk: values["remote-talk"],
+      dev: values.dev,
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
       agentsOrder: order,
+      voiceIdleMs: voiceIdle(values["voice-idle"]),
+      secrets,
+      ...(publicUrl ? { publicUrl } : {}),
+      appPlainHttp: values["app-plain-http"],
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
@@ -315,15 +645,37 @@ async function main(argv: string[]): Promise<number> {
         ? `  lab     ${serving.url}/  (the simulator, in Hub mode)`
         : "  lab     not built: run `bun run lab:build` to serve the simulator here (or `bun run demo`)",
     );
+    console.log(
+      serving.appServed
+        ? `  app     ${serving.url}/app/  (the phone app, on its mock for now)`
+        : "  app     not built: run `bun run app:build` to serve the phone app at /app/",
+    );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
+    console.log(
+      `  phone   openshrimp phone  (enrol a phone; it uses ${publicUrl ?? (allowHosts.length === 1 ? `https://${allowHosts[0]}` : "this computer only: --public-url https://<name>")})`,
+    );
+    console.log(
+      `  link    key ${linkKey.fingerprint}  (protocol version 3: /device?v=3, encrypted)`,
+    );
     if (order === "fixed") console.log("  order   agents by arrival (--agents-order fixed)");
+    console.log(
+      values.dev
+        ? "  dev     --dev: the simulator gets in on loopback WITHOUT PAIRING (development only)"
+        : "  pair    openshrimp device pair  (every device pairs, the simulator too)",
+    );
     if (serving.lanUrl)
       console.log(
-        `  LAN     ${serving.lanUrl}  (paired devices only, NOT ENCRYPTED yet${values["lan-allow-unsigned"] ? "; UNSIGNED devices allowed" : ""})`,
+        `  LAN     ${serving.lanUrl}  (paired devices only; encrypted on protocol version 3, NOT ENCRYPTED on version 2${values["lan-allow-unsigned"] ? "; UNSIGNED version 2 devices allowed" : ""})`,
       );
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);
     console.log(`  data    ${data}`);
+    console.log(`  brain   ${serving.brains.summary()}`);
+    console.log(`  secrets ${secretsSaid}`);
+    console.log(`  connect ${serving.connections.summary()}`);
+    console.log(
+      `  voice   ${serving.voice.state() === "not-set-up" ? "not set up (openshrimp voice setup)" : "set up: speech to text loads when a device listens"}`,
+    );
     await serving.ready;
     console.log(
       `  apps    ${
@@ -337,13 +689,87 @@ async function main(argv: string[]): Promise<number> {
       `  tokens  ${tokens.file}${tokens.list().length ? "" : "  (none yet: openshrimp token create)"}`,
     );
     console.log(
-      `  devices ${devices.file}${devices.list().length ? "" : "  (none paired: openshrimp device add)"}`,
+      `  devices ${devices.file}${devices.list().length ? "" : "  (none paired: openshrimp device pair)"}`,
     );
     return stopped;
   }
 
   console.error(`unknown command: ${positionals.join(" ")}\n\n${HELP}`);
   return 1;
+}
+
+/** `--public-url`: an https (or loopback http) origin, or nothing. */
+function publicUrlOf(raw: string | undefined): string | undefined {
+  const t = raw?.trim();
+  if (!t) return undefined;
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    throw new Error(`--public-url: "${t}" is not an address (https://<name>[:port])`);
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback))
+    throw new Error(
+      `--public-url: "${t}" is not https:// (the phone app needs HTTPS away from this computer)`,
+    );
+  return u.origin;
+}
+
+/** One line from the terminal (null at the end of input). Not echoed anywhere else. */
+async function askLine(question: string): Promise<string | null> {
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const closed = new Promise<null>((r) => rl.once("close", () => r(null)));
+    return await Promise.race([rl.question(question), closed]);
+  } finally {
+    rl.close();
+  }
+}
+
+/**
+ * One line from the terminal without showing it (the Wi-Fi password): the terminal in raw mode,
+ * nothing echoed, Backspace works, Ctrl-C ends the command. Without a terminal (a pipe), one line
+ * from stdin. Null at the end of input. The answer goes nowhere but the caller.
+ */
+async function askSecret(question: string): Promise<string | null> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return askLine(question);
+  process.stdout.write(question);
+  stdin.setRawMode(true);
+  stdin.resume();
+  try {
+    return await new Promise<string | null>((resolve) => {
+      let typed = "";
+      const onData = (chunk: Buffer) => {
+        for (const ch of chunk.toString("utf8")) {
+          if (ch === "\r" || ch === "\n") {
+            stdin.off("data", onData);
+            resolve(typed);
+            return;
+          }
+          if (ch === "\u0003") {
+            process.stdout.write("\n");
+            stdin.setRawMode(false);
+            process.exit(130);
+          }
+          if (ch === "\u0004" && !typed) {
+            stdin.off("data", onData);
+            resolve(null);
+            return;
+          }
+          if (ch === "\u007f" || ch === "\b") typed = [...typed].slice(0, -1).join("");
+          else if (ch >= " ") typed += ch;
+        }
+      };
+      stdin.on("data", onData);
+    });
+  } finally {
+    stdin.setRawMode(false);
+    stdin.pause();
+    process.stdout.write("\n");
+  }
 }
 
 /** Ask for the role on a terminal; null when there is none (scripts pass `--role`) or no answer. */
@@ -362,7 +788,7 @@ function askRole(): Role | null {
 main(Bun.argv.slice(2)).then(
   (code) => process.exit(code),
   (e) => {
-    console.error(`openshrimp: ${(e as Error).message}`);
+    console.error(`openshrimp: ${redactSecrets((e as Error).message)}`);
     process.exit(1);
   },
 );

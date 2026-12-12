@@ -11,6 +11,8 @@ import { compile } from "./compile.ts";
 import type { Actor, Hub, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
+import { CONNECTION_TOOLS } from "./connections/proxy.ts";
+import { REPLY_AIM, REPLY_LIMIT } from "./talk.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
 export const MCP_SERVER_NAME = "openshrimp";
@@ -27,11 +29,21 @@ export function instructions(apps: boolean): string {
   return apps ? `${MCP_INSTRUCTIONS} ${APPS_INSTRUCTIONS}` : MCP_INSTRUCTIONS;
 }
 
+/**
+ * The MCP instructions for the hub's own brain: only the apps part. Its persona and how to
+ * answer are its session's own instructions (brain/instructions.md); every token counts.
+ */
+export function brainInstructions(apps: boolean): string {
+  return apps ? APPS_INSTRUCTIONS : "";
+}
+
 /** The instructions for a token without the compose grant (a watched agent). */
 export const WATCHED_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk. This connection is a watched agent: its status reaches the screen through the OpenShrimp hooks, and it has no tools here. Composing the screen needs a token with the compose grant (openshrimp token create --role assistant, or openshrimp connect claude-code --role assistant).`;
 
 /** The screen tools. Every tool needs the compose grant (these and the app tools, mcp-apps.ts). */
 export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list", "guide"] as const;
+/** Names no app action may take: the screen tools and the connections' (connections/proxy.ts). */
+const RESERVED = [...COMPOSE_TOOLS, ...CONNECTION_TOOLS] as const;
 
 /**
  * The manuals `guide` returns, by topic. They cost nothing until a model asks; the tool list
@@ -121,12 +133,53 @@ export interface ToolListOptions {
    * for clients that want it; off by default (`serve --mcp-full-schema`).
    */
   fullSchema?: boolean;
+  /** The caller is the hub's own brain: `reply` and `say` (the speech bubble) come first. */
+  talk?: boolean;
+  /** The brain's tools for the connections (connections/proxy.ts), after the hub's. */
+  connections?: BrainConnections | null;
 }
+
+/** The connections' tools for the hub's own brain (connections/proxy.ts `Connections`). */
+export interface BrainConnections {
+  brainTools(): { name: string; description: string; inputSchema: Record<string, unknown> }[];
+  handle(name: string, args: unknown, signal?: AbortSignal): Promise<CallToolResult | null>;
+}
+
+const BUBBLE_SCHEMA = {
+  type: "object" as const,
+  properties: {
+    text: { type: "string", maxLength: REPLY_LIMIT },
+    done: { type: "boolean" },
+  },
+  required: ["text", "done"],
+};
+
+/** `reply`: the hub's own brain answers in the speech bubble (talk.ts). Only its token sees it. */
+export const REPLY_TOOL = {
+  name: "reply",
+  description: `Answer the user in the speech bubble on their desk screen: a few words, aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). No pleasantries or offers. When the result goes on the screen or the work takes a moment, reply first (done true) and do the work after; never repeat what a widget shows. done true ends the conversation (the bubble closes by itself, or the user closes it; you keep working); false waits for the user's next sentence: only when you need their answer.`,
+  inputSchema: BUBBLE_SCHEMA,
+};
+
+/**
+ * `say`: the hub's own brain speaks up by itself, later (talk.ts): it opens the bubble from
+ * idle. Only its token sees it.
+ */
+export const SAY_TOOL = {
+  name: "say",
+  description: `Open the speech bubble by yourself, when no conversation is open (e.g. to report back on something you promised): a few words, aim for ${REPLY_AIM} characters or fewer, at most ${REPLY_LIMIT}. Use it only when the user needs a direct word from you; otherwise a widget may suffice. done as for reply. In a conversation it is the same as reply; while the user talks with you about something else, it waits its turn.`,
+  inputSchema: BUBBLE_SCHEMA,
+};
 
 /** The tools as `tools/list` returns them for a caller with or without the compose grant. */
 export function toolList(compose = true, apps?: AppTools | null, opts: ToolListOptions = {}) {
   if (!compose) return [];
-  return [...composeTools(Boolean(apps), opts), ...(apps?.tools(COMPOSE_TOOLS) ?? [])];
+  return [
+    ...(opts.talk ? [REPLY_TOOL, SAY_TOOL] : []),
+    ...composeTools(Boolean(apps), opts),
+    ...(apps?.tools(RESERVED) ?? []),
+    ...(opts.talk ? (opts.connections?.brainTools() ?? []) : []),
+  ];
 }
 
 const SHOW_INTRO =
@@ -290,6 +343,17 @@ export interface McpContext extends Actor {
   apps?: AppTools | null;
   /** `show` with the whole widget schema up front (ToolListOptions). */
   fullSchema?: boolean;
+  /**
+   * The caller is the hub's own brain: it gets `reply`, and every call it makes is shown to the
+   * talk flow with its result (the brain log).
+   */
+  talk?: {
+    reply(text: unknown, done: unknown): CallToolResult;
+    say(text: unknown, done: unknown): CallToolResult;
+    observe(tool: string, args: unknown, result: CallToolResult): void;
+  } | null;
+  /** The connections' tools: the hub's own brain only (with `talk`). */
+  connections?: BrainConnections | null;
 }
 
 /** A widget's errors, with the pointer to the guide for a caller that has not read it. */
@@ -314,6 +378,10 @@ export async function callTool(
     );
   }
   ctx.log?.(`mcp ${name} by ${ctx.owner}`);
+  if ((name === "reply" || name === "say") && ctx.talk) {
+    const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+    return name === "reply" ? ctx.talk.reply(a.text, a.done) : ctx.talk.say(a.text, a.done);
+  }
   switch (name) {
     case "show": {
       const a = ShowArgs.safeParse(args);
@@ -412,8 +480,12 @@ export async function callTool(
       return text(JSON.stringify(listing(hub.snapshot())));
     }
   }
+  if (ctx.talk && ctx.connections) {
+    const r = await ctx.connections.handle(name, args, ctx.signal);
+    if (r) return r;
+  }
   if (ctx.apps) {
-    const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: COMPOSE_TOOLS });
+    const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: RESERVED });
     if (r) return r;
   }
   return text(
@@ -447,17 +519,28 @@ export async function handleMcp(
     { name: MCP_SERVER_NAME, version: hub.version },
     {
       capabilities: { tools: { listChanged: false } },
-      instructions: ctx.compose ? instructions(Boolean(ctx.apps)) : WATCHED_INSTRUCTIONS,
+      instructions: ctx.talk
+        ? brainInstructions(Boolean(ctx.apps))
+        : ctx.compose
+          ? instructions(Boolean(ctx.apps))
+          : WATCHED_INSTRUCTIONS,
     },
   );
-  const tools = toolList(ctx.compose, ctx.apps, { fullSchema: ctx.fullSchema });
+  const tools = toolList(ctx.compose, ctx.apps, {
+    fullSchema: ctx.fullSchema,
+    talk: Boolean(ctx.talk),
+    connections: ctx.connections,
+  });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
-  server.setRequestHandler(CallToolRequestSchema, (req, extra) =>
-    callTool(hub, req.params.name, req.params.arguments ?? {}, {
+  server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    const args = req.params.arguments ?? {};
+    const r = await callTool(hub, req.params.name, args, {
       ...ctx,
       signal: AbortSignal.any([extra.signal, request.signal]),
-    }),
-  );
+    });
+    ctx.talk?.observe(req.params.name, args, r);
+    return r;
+  });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

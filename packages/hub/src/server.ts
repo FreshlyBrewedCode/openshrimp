@@ -1,31 +1,92 @@
+import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
 import { watchRequests } from "./apps/admin.ts";
+import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
-import { HOST, type LanListen } from "./config.ts";
+import { HOST, stateDir, type LanListen } from "./config.ts";
+import { redactSecrets, type SecretStore } from "./secrets/index.ts";
 import { openData, type Data } from "./data.ts";
 import type { WidgetOrder } from "./order.ts";
 import type { DeviceDirectory } from "./device-auth.ts";
-import { Hub, systemClock, tokenOwner, type Clock, type Log } from "./hub.ts";
+import {
+  Hub,
+  OUTSIDE_YES_REFUSED,
+  SHRIMP_YES_REFUSED,
+  systemClock,
+  tokenOwner,
+  type Clock,
+  type Log,
+} from "./hub.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
-import { listenLan, type DeviceSocketData } from "./lan.ts";
-import { hasLab, serveStatic } from "./static.ts";
+import { Connections } from "./connections/proxy.ts";
+import { connectionsForApps } from "./connections/for-apps.ts";
+import type { AppConnections } from "./apps/mcp.ts";
+import { OUTSIDE_YES_ONLY, SHRIMP_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
+import { CONNECTIONS_API, handleCallback, handleConnectionsApi } from "./connections/oauth/api.ts";
+import { CALLBACK_PATH, STATE_WORDS } from "./connections/oauth/index.ts";
+import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
+import { type LinkKey, memoryLinkKey } from "./link-key.ts";
+import { HubLinkSession } from "./secure-link.ts";
+import { memoryDirectory } from "./device-auth.ts";
+import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
+import { Pairing } from "./pairing.ts";
+import { RefusalLog } from "./refusal-log.ts";
+import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
+import { DeviceStore } from "./devices.ts";
+import { OwnerService } from "./owner/service.ts";
+import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
+import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
+import { collectHotwords, spokenContext } from "./voice/hotwords.ts";
+import { formatLanguage, loadVoiceConfig, type VoiceLanguage } from "./voice/language.ts";
+import { modelStatus, type ModelStatus } from "./voice/model.ts";
+import { WorkerSpeech, type SpeechToText } from "./voice/speech.ts";
+import { Voice } from "./voice/voice.ts";
+import { JOIN_QUERY, MAX_AUDIO_FRAME, toBase64url } from "@openshrimp/protocol";
 
 export const DEVICE_PATH = "/device";
 export const MCP_PATH = "/mcp";
 export const AGENTS_PATH = "/api/agents/";
+export const SAY_PATH = "/api/say";
+/**
+ * The hub's link key for the simulator (development path, ADR 0010 task 2; **removed by the
+ * pairing task**, which pins the key at pairing instead). Public information.
+ */
+export const LINK_KEY_PATH = "/link-key";
+/**
+ * The local key for `openshrimp say` (#108): `<data dir>/brain/say.key`, mode 0600, new at
+ * every start and removed at stop. It is good for `/api/say*` only. Whoever can read the data
+ * dir can already change what the apps may do, so it widens nothing; it spares the CLI a token.
+ */
+export const SAY_KEY_FILE = "say.key";
 
 /**
  * `openshrimp serve`: one HTTP server on 127.0.0.1.
  *
  *   GET  /health            liveness and counts, no auth (nothing secret in it)
  *   GET  /, /assets/...     the built design lab (the simulator), when `labDir` holds a build
- *   WS   /device            the device protocol (the simulator; a board signs in)
+ *   GET  /app/...           the built phone app (`packages/app`), when `appDir` holds a build, under
+ *                           a strict content security policy (static.ts `APP_CSP`); refused on
+ *                           plain HTTP away from this machine (ADR 0014; `appPlainHttp` allows it)
+ *   WS   /device?v=3        a phone in the owner role too (its first message is `owner-hello`,
+ *                           owner/service.ts); `/device?v=3&join` enrols a phone (`openshrimp phone`)
+ *   POST /api/phone…        `openshrimp phone`'s window (phone-api.ts): loopback, the local key
+ *   WS   /device            the device protocol, version 2 (clear text: today's firmware, the
+ *                           simulator's fallback); `/device?v=3`: version 3, encrypted (Noise)
+ *   GET  /link-key          the hub's public link key, for the simulator's development path
+ *                           (until pairing pins it; secure-link.ts)
  *   POST /mcp               MCP, streamable HTTP, stateless; bearer token (the compose tools
  *                           need the token's compose grant; a watched token sees none)
+ *                           (the hub's own brain gets a token of its own, brain/index.ts)
+ *   GET  /api/say           the talk state (talk.ts); POST {text}: a sentence for the brain;
+ *   POST /api/say/answer    {yes, approval}: answer its approval; POST /api/say/dismiss. A token
+ *                           with the compose grant, or the local key `openshrimp say` reads (a
+ *                           yes: the local key only, a token belongs to an agent)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
@@ -52,6 +113,29 @@ export function isLoopbackHost(host: string | null, allowed: readonly string[] =
   return LOOPBACK_NAMES.has(name) || allowed.includes(name);
 }
 
+/**
+ * Headers a reverse proxy adds (`tailscale serve` sets `X-Forwarded-For` and the
+ * `Tailscale-User-*` ones). A request carrying one came through a proxy, whatever its `Host`
+ * says: a proxy may pass on a `Host` its client chose, so `Host: 127.0.0.1` alone does not make a
+ * request one from this machine.
+ */
+const PROXY_HEADERS = [
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-real-ip",
+  "tailscale-user-login",
+] as const;
+
+/**
+ * The request came from this machine: a loopback `Host` (not an `--allow-host` name) and no
+ * proxy's headers. What only this machine may do (open pairing, the local key's unsigned device,
+ * the full `/health`) checks this.
+ */
+export function fromThisMachine(headers: Headers): boolean {
+  return isLoopbackHost(headers.get("host")) && !PROXY_HEADERS.some((h) => headers.has(h));
+}
+
 /** No Origin (not a browser) or a page on a loopback (or allowed) host, e.g. the design lab's. */
 export function isLoopbackOrigin(origin: string | null, allowed: readonly string[] = []): boolean {
   if (origin === null) return true;
@@ -73,6 +157,8 @@ export interface ServeOptions {
   allowHosts?: string[];
   /** The built design lab to serve at `/`; nothing is served when it has no `index.html`. */
   labDir?: string;
+  /** The built phone app to serve at `/app/`; a 404 that says how to build it otherwise. */
+  appDir?: string;
   /** The data dir (data.ts): apps, stores, schedules. Without one nothing is kept. */
   dataDir?: string;
   /** The zone for wall-clock schedules; the hub's local zone by default. */
@@ -89,10 +175,52 @@ export interface ServeOptions {
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
   lan?: LanListen | null;
+  /** The hub's link key (`hub-link.key`, link-key.ts); default: a new one in memory. */
+  linkKey?: LinkKey;
+  /** The hub's name in the handshake's `hub` message (default "OpenShrimp hub"). */
+  name?: string;
   /** Temporary (#34, until the pairing task (D4, to be filed)): unsigned devices get in on the LAN listener too. */
   lanAllowUnsigned?: boolean;
   /** How long a failed sign-in waits before its answer (default 1 s; tests shorten it). */
   signInFailDelayMs?: number;
+  /**
+   * `serve --dev`, the development flag (ADR 0010): an unsigned simulator (version 2) or an
+   * unpaired key (version 3) gets in on loopback, and `GET /link-key` gives the hub's key to the
+   * simulator so it connects without pairing. Default false: every device pairs.
+   */
+  dev?: boolean;
+  /**
+   * Devices on the LAN listener and behind an `--allow-host` proxy may talk to the brain and
+   * answer its approvals too (`--remote-talk`; default: only devices on this machine, `mayTalk`).
+   */
+  remoteTalk?: boolean;
+  /** Tests: the brain for a role (`brain.json` in the config dir still decides which roles). */
+  makeBrain?: BrainsOptions["make"];
+  /**
+   * Speech to text (epic #102). Default: the speech worker for the language setting
+   * (`voice.json` in the config dir) when `openshrimp voice setup` has fetched its models into
+   * the data dir, else none ("voice is not set up"). Tests: a FakeSpeech.
+   */
+  speech?: SpeechToText | null;
+  /** The speech worker stops after this long unused (default 10 minutes, `--voice-idle`). */
+  voiceIdleMs?: number;
+  /** The secret store (secrets/; ADR 0013): which backend shows in `/health`; the connections' credentials. */
+  secrets?: SecretStore | null;
+  /** Tests: who may approve an outside action (a stub for the encrypted, paired link). */
+  approveOutside?: (source: AnswerSource | undefined) => boolean;
+  /** Tests: options for the connections' MCP clients (time-outs). */
+  connections?: { upstream?: ConstructorParameters<typeof Connections>[0]["upstream"] };
+  /**
+   * The address phones use for this hub (`serve --public-url`, env `OPENSHRIMP_PUBLIC_URL`):
+   * what `openshrimp phone` puts in its link. Default: `https://<the one --allow-host>`, else
+   * loopback (this computer only).
+   */
+  publicUrl?: string;
+  /**
+   * Serve the phone app on plain HTTP away from this machine too (`serve --app-plain-http`; ADR
+   * 0014 open question 2, refused by default). The app's code then travels in clear.
+   */
+  appPlainHttp?: boolean;
 }
 
 export interface Serving {
@@ -101,6 +229,8 @@ export interface Serving {
   url: string;
   /** The design lab is served at `/`. */
   labServed: boolean;
+  /** The phone app is served at `/app/`. */
+  appServed: boolean;
   /** What survives a restart; null without a data dir. */
   data: Data | null;
   /** The apps runtime; null without a data dir (apps need somewhere to live). */
@@ -109,6 +239,22 @@ export interface Serving {
   ready: Promise<void>;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
+  /** The hub's link key (its public half and fingerprint are public). */
+  linkKey: LinkKey;
+  /** The pairing core (its window, for tests and the CLI flow). */
+  pairing: Pairing;
+  /** The phones' enrolment core (`openshrimp phone`, ADR 0014): `join` secrets only. */
+  phonePairing: Pairing;
+  /** The owner role (the phone app's link, ADR 0014). */
+  owner: OwnerService;
+  /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
+  brains: Brains;
+  /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
+  talk: TalkFlow;
+  /** Voice: devices' audio to sentences (voice/voice.ts). */
+  voice: Voice;
+  /** The connections (connections/): the hub as an MCP client, the brain's proxy to them. */
+  connections: Connections;
   stop(): Promise<void>;
 }
 
@@ -118,15 +264,21 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   Response.json(body, { status, headers });
 
 export function serve(opts: ServeOptions): Serving {
-  const log = opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
+  const baseLog =
+    opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
+  const log: Log = (line) => baseLog(redactSecrets(line)); // never a secret's value
+
   const clock = opts.clock ?? systemClock;
+  const directory = opts.devices ?? memoryDirectory();
   const hub = new Hub({
     clock,
     log,
     version: opts.version,
-    devices: opts.devices,
+    devices: directory,
+    dev: opts.dev,
     lanAllowUnsigned: opts.lanAllowUnsigned,
     signInFailDelayMs: opts.signInFailDelayMs,
+    remoteTalk: opts.remoteTalk,
     order: opts.agentsOrder ? { [AGENTS_OWNER]: opts.agentsOrder } : {},
   });
   const data = opts.dataDir
@@ -142,7 +294,11 @@ export function serve(opts: ServeOptions): Serving {
   // including what came due while the hub was down (once, late).
   // Built-in ids are reserved from the start: no app can take "reminders" before it installs.
   const builtins = opts.builtins !== false ? BUILTIN_APPS.map((b) => b.id) : [];
-  const apps = data ? new AppRuntime({ hub, data, clock, log, builtins }) : null;
+  // Apps reach the connections (#139) once they exist (made below, after the talk flow).
+  let appConnections: AppConnections | null = null;
+  const apps = data
+    ? new AppRuntime({ hub, data, clock, log, builtins, connections: () => appConnections })
+    : null;
   apps?.start();
   data?.schedules.start();
   const appTools = apps ? new AppTools(apps, hub, clock) : null;
@@ -156,11 +312,235 @@ export function serve(opts: ServeOptions): Serving {
     if (!stopping) stopRequests = watchRequests(opts.dataDir, apps, log);
   })();
   const allowed = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
+  if (opts.dev)
+    log(
+      "WARNING: --dev: unsigned and unpaired devices (the simulator) get in on loopback without pairing; any process on this machine can be one",
+    );
   for (const h of allowed)
     log(
-      `WARNING: --allow-host ${h}: unsigned devices (the simulator) get in on loopback: anyone who can reach ${h} can see the screen and answer asks`,
+      opts.dev
+        ? `WARNING: --allow-host ${h} with --dev: anyone who can reach ${h} gets in as an unpaired simulator: they can see the screen and answer asks${opts.remoteTalk ? ", and (--remote-talk) talk to the brain and answer its approvals" : ""}`
+        : `WARNING: --allow-host ${h}: anyone who can reach ${h} can open the simulator and ask to pair while a pairing window is open (it still needs the six digits typed here)`,
     );
+  if (opts.remoteTalk)
+    log(
+      "WARNING: --remote-talk: every device may talk to the brain and answer its approvals, also on the clear-text LAN link (protocol version 2) and unpaired behind --allow-host; a Yes can run a command as this user",
+    );
+  const linkKey = opts.linkKey ?? memoryLinkKey();
+  // The pairing core (#125): the window, the session, the limits; the CLI's flow reaches it
+  // over loopback (pair-api.ts), a shrimp over the version 3 link (secure-link.ts).
+  const pairing = new Pairing({
+    hubId: hub.hubId,
+    lookup: (key) => directory.lookup(key),
+    clock,
+    log,
+    // A board paired the old way (version 2) learns that a window is open and asks to pair.
+    onWindow: (open) => hub.pairingWindow(open),
+  });
+  const pairFlow: { current: LoopbackFlow | null } = { current: null };
+  // The phones' core (ADR 0014): a window of its own, `join` secrets only, so a shrimp that asks
+  // to pair never takes a phone's slot (or costs it an attempt), and the reverse.
+  const phonePairing = new Pairing({
+    hubId: hub.hubId,
+    lookup: (key) => directory.lookup(key),
+    clock,
+    log,
+    accepts: ["join"],
+    label: "phone",
+  });
+  const phoneFlow: { current: JoinFlow | null } = { current: null };
+  const store = directory instanceof DeviceStore ? directory : null;
+  // The LAN listener's device URL once it listens (`device setup` proposes it to the shrimp).
+  let lanDeviceUrl: string | null = null;
+  // An unpaired simulator or board asks every few seconds: one line, then a summary a minute.
+  const pairRefusals = new RefusalLog((line) => log(`pairing: ${line}`), clock, 1);
+  const hubName = opts.name ?? "OpenShrimp hub";
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
+  const appDir = opts.appDir && hasApp(opts.appDir) ? opts.appDir : null;
+  // The brains start on first use; they reach the hub's MCP server on the port we listen on.
+  let mcpUrl = "";
+  const brains = new Brains({
+    configDir: opts.tokens.dir,
+    dataDir: opts.dataDir ?? null,
+    mcpUrl: () => mcpUrl,
+    log,
+    make: opts.makeBrain,
+  });
+
+  // The talk flow: sentences in (the API, the CLI, devices), the bubble out (Hub.setTalk).
+  const talk = new TalkFlow({
+    hub,
+    brain: () => brains.get("assistant"),
+    offReason: () => brains.status().assistant.detail,
+    clock,
+    log,
+    brainLog: opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null,
+    isAppAction: (tool) => appTools?.isActionTool(tool) ?? false,
+    // An approved app that calls a connection's tool can bring its content to the brain.
+    connectionContent: () => apps?.readsConnections() ?? false,
+    ...(opts.dataDir ? { brainFolder: brainFolder(opts.dataDir, "assistant") } : {}),
+    hubDirs: [...(opts.dataDir ? [opts.dataDir] : []), opts.tokens.dir, stateDir()],
+    ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+    ...(opts.approveOutside ? { mayApproveOutside: opts.approveOutside } : {}),
+  });
+  // The connections (#129): the hub as an MCP client; the brain reaches them through its MCP
+  // server, and the hub asks the person on the overlay before a tool set to ask.
+  const connections = new Connections({
+    configDir: opts.tokens.dir,
+    dataDir: opts.dataDir ?? null,
+    secrets: opts.secrets ?? null,
+    log,
+    version: hub.version,
+    asker: talk,
+    upstream: opts.connections?.upstream,
+  });
+  // The connections' sign-ins (#137), read once so /health and the brain know them.
+  void connections
+    .loadSignIns()
+    .catch((e) => log(`connections: sign-ins: ${(e as Error).message}`));
+  appConnections = connectionsForApps(connections);
+  // The owner role (ADR 0014): the phone's link, its state and its requests.
+  const owner = new OwnerService({
+    hub,
+    hubName,
+    directory,
+    devices: store,
+    apps,
+    connections,
+    brains,
+    secrets: opts.secrets ?? null,
+    talk,
+    pairing,
+    configDir: opts.tokens.dir,
+    redirectBase: () => `http://${HOST}:${port}`,
+    clock,
+    log,
+    ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),
+  });
+  hub.onTalkInput((input) => {
+    const by = `device ${input.device}`;
+    const party = { device: input.device, who: input.who, connection: input.connection };
+    if (input.kind === "say")
+      void talk.say(input.text, by, { party }).then((r) => {
+        if (!r.ok) log(`talk: a sentence from ${by} was refused: ${r.error}`);
+        talk.tellRefused(party, r, "say");
+      });
+    else if (input.kind === "listen-start") {
+      const r = talk.listenStart(by, party);
+      if (!r.ok) log(`talk: listening on ${by} was refused: ${r.error}`);
+      talk.tellRefused(party, r, "listen");
+    } else if (input.kind === "listen-end")
+      void talk.listenEnd(input.text, by, party).then((r) => {
+        if (!r.ok) log(`talk: what ${by} said was refused: ${r.error}`);
+        talk.tellRefused(party, r, "say");
+      });
+    else if (input.answer === "dismiss") {
+      talk.dismiss(by, party);
+      // The exchange is closed: a listen still open on its owner ends with it (#100).
+      voice.dropAll(`the exchange was closed by ${by}`);
+    } else {
+      const r = talk.answer(
+        input.answer === "yes",
+        by,
+        input.approval,
+        {
+          kind: "device",
+          device: input.device,
+          lan: input.link.lan,
+          proxied: input.link.proxied,
+          encryptedAndPaired: input.link.encryptedAndPaired,
+          shrimp: input.link.shrimp,
+        },
+        { party, ...(input.rev !== undefined ? { rev: input.rev } : {}) },
+      );
+      if (!r.ok) {
+        log(`talk: an answer from ${by} was refused: ${r.error}`);
+        // A Yes to an outside action from a link that may not give it: tell that device, calmly;
+        // the question stays open on the hub (and on the other devices) for one that may.
+        if (r.error === OUTSIDE_YES_ONLY) hub.talkNoteTo(input.connection, OUTSIDE_YES_REFUSED);
+        // A Yes to loosening a setting from a paired device that is not a shrimp (a simulator).
+        else if (r.error === SHRIMP_YES_ONLY) hub.talkNoteTo(input.connection, SHRIMP_YES_REFUSED);
+        else talk.tellRefused(party, r, "answer");
+      }
+    }
+  });
+  // Voice: a device's audio becomes a sentence for the talk flow. The models are the data
+  // dir's; which ones, the language setting's (the config dir's voice.json, read at start).
+  const voiceConfig = loadVoiceConfig(opts.tokens.dir);
+  if (!voiceConfig.ok) log(`voice: ${voiceConfig.error}; using the language "auto"`);
+  const model = opts.dataDir ? voiceModelFor(opts.dataDir, voiceConfig.language, log) : null;
+  const speech: SpeechToText | null =
+    opts.speech !== undefined
+      ? opts.speech
+      : model?.ready
+        ? new WorkerSpeech({ model: model.model, clock, log, idleMs: opts.voiceIdleMs })
+        : null;
+  // The names the hub knows, taken at each sentence: the recognizer is biased to them, and the
+  // brain hears which apps there are next to a spoken sentence (hotwords.ts, #102).
+  const appNames = () =>
+    (apps?.list() ?? []).map((a) => ({
+      id: a.id,
+      title: a.title,
+      actions: a.actions.map((x) => x.name),
+    }));
+  const voice = new Voice({
+    talk,
+    speech,
+    notSetUp: model && !model.ready ? model.why : "voice is not set up (openshrimp voice setup)",
+    stopAudio: (connection, reason) => hub.stopAudio(connection, reason),
+    hotwords: () =>
+      collectHotwords({
+        user: voiceConfig.hotwords,
+        apps: appNames(),
+        connections: connections.names(),
+        devices: directory.names?.() ?? [],
+      }),
+    context: () => spokenContext(appNames().map((a) => a.title)),
+    clock,
+    log,
+  });
+  hub.onVoiceInput((input) => voice.input(input));
+  const talkMcp = {
+    reply: talk.reply.bind(talk),
+    say: talk.speakUp.bind(talk),
+    observe: talk.observe.bind(talk),
+  };
+  // Turns the assistant starts by itself (the harness's own scheduling) join the talk flow.
+  brains.get("assistant")?.onUnprompted((turn) => talk.unprompted(turn));
+  // The local key for `openshrimp say` (with a data dir: without one there is no brain).
+  const sayKey = `osh_say_${randomBytes(32).toString("base64url")}`;
+  const sayKeyHash = createHash("sha256").update(sayKey).digest();
+  const sayKeyFile = opts.dataDir ? join(opts.dataDir, "brain", SAY_KEY_FILE) : null;
+  const sayKeyDir = opts.dataDir ? join(opts.dataDir, "brain") : null;
+  /** The brain folder did not exist before this hub: it goes again at the stop when empty. */
+  const sayKeyDirMade = sayKeyDir !== null && !existsSync(sayKeyDir);
+  if (sayKeyFile)
+    try {
+      mkdirSync(sayKeyDir!, { recursive: true, mode: 0o700 });
+      writeFileSync(sayKeyFile, `${sayKey}\n`, { mode: 0o600 });
+    } catch (e) {
+      log(`talk: the local key for openshrimp say was not written (${(e as Error).message})`);
+    }
+  /**
+   * At the stop: remove the local key, only if it is still ours (another hub started on the
+   * same data dir since owns it now), and the brain folder if this hub made it and left it empty.
+   */
+  const removeSayKey = () => {
+    if (!sayKeyFile) return;
+    try {
+      if (readFileSync(sayKeyFile, "utf8").trim() === sayKey) rmSync(sayKeyFile, { force: true });
+    } catch {
+      // Gone already.
+    }
+    if (sayKeyDirMade)
+      try {
+        rmdirSync(sayKeyDir!);
+      } catch {
+        // Not empty (the brain's log, its session): it stays.
+      }
+  };
+  const isSayKey = (t: string) =>
+    timingSafeEqual(createHash("sha256").update(t).digest(), sayKeyHash);
 
   const authenticate = (req: Request, what: string) => {
     const token = bearerToken(req.headers);
@@ -168,26 +548,77 @@ export function serve(opts: ServeOptions): Serving {
     if (!record) log(`refused ${what}: ${token ? "unknown token" : "no token"}`);
     return record;
   };
+  /** MCP callers: a user's token, or the hub's own brain (its token lives in memory only). */
+  const mcpCaller = (req: Request) => {
+    const token = bearerToken(req.headers);
+    if (token && brains.isBrainToken(token)) return { owner: BRAIN_OWNER, compose: true };
+    const record = authenticate(req, "mcp");
+    return record
+      ? { owner: tokenOwner(record.name), compose: record.grants.includes("compose") }
+      : null;
+  };
   const unauthorized = () =>
     json({ error: "missing or invalid bearer token" }, 401, {
       "WWW-Authenticate": 'Bearer realm="openshrimp"',
     });
 
   const websocket: WebSocketHandler<SocketData> = {
-    maxPayloadLength: 4096,
+    // The largest frame a device sends: an audio frame (`MAX_AUDIO_FRAME`), on version 3 inside
+    // a transport message (its kind byte and the 16-byte tag). JSON stays at `MAX_DEVICE_MESSAGE`
+    // (hub.ts checks it); a larger frame closes the socket (Bun, code 1009).
+    maxPayloadLength: MAX_AUDIO_FRAME + 1 + 16,
     open(ws: ServerWebSocket<SocketData>) {
+      // Version 3: the handshake first (secure-link.ts), which then connects to the hub.
+      if (ws.data.v3) {
+        ws.data.secure = new HubLinkSession({
+          hub,
+          key: linkKey,
+          hubId: hub.hubId,
+          name: hubName,
+          clock,
+          refusal: (line) => hub.logRefusal(line),
+          pairing,
+          phonePairing,
+          owner,
+          pairRefusal: (line) => pairRefusals.line(line),
+          socket: {
+            sendBinary: (bytes) => void ws.sendBinary(bytes),
+            close: (code, reason) => ws.close(code, reason),
+            remote: ws.data.remote,
+            lan: ws.data.lan,
+            ...(ws.data.proxied ? { proxied: true } : {}),
+            ...(ws.data.join ? { join: true } : {}),
+          },
+        });
+        return;
+      }
+      // Version 2, byte for byte as before: the clear-text link of today's firmware.
       ws.data.handle = hub.connect({
         send: (text) => void ws.send(text),
         close: (code, reason) => ws.close(code, reason),
         remote: ws.data.remote,
         lan: ws.data.lan,
+        ...(ws.data.proxied ? { proxied: true } : {}),
+        ...(ws.data.localTool ? { localTool: true } : {}),
       });
     },
     message(ws, message) {
-      ws.data.handle?.receive(typeof message === "string" ? message : message.toString());
+      // Text frames are JSON; binary frames are audio (packages/protocol, audio.ts). On version 3
+      // every frame is a Noise transport message, opened by the link session (kind 0x01 JSON,
+      // 0x02 binary: the same two kinds).
+      const bytes =
+        typeof message === "string"
+          ? message
+          : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+      if (ws.data.secure) return ws.data.secure.receive(bytes);
+      ws.data.handle?.receive(bytes);
     },
-    close(ws) {
-      ws.data.handle?.closed();
+    close(ws, code, reason) {
+      // The code says who ended it: 1000/1001 a close frame (the device said goodbye), 1006
+      // none (the TCP connection ended: a device that dropped its socket, or a network gone).
+      const how = `close code ${code}${reason ? ` "${reason.slice(0, 60)}"` : ""}`;
+      ws.data.secure?.closed(how);
+      ws.data.handle?.closed(how);
     },
   };
 
@@ -205,32 +636,228 @@ export function serve(opts: ServeOptions): Serving {
       }
       const path = url.pathname;
 
-      if (path === "/health" && req.method === "GET")
+      if (path === "/health" && req.method === "GET") {
+        // Behind an --allow-host name anyone on that network asks: only that this is a hub (the
+        // simulator's page checks it). The counts, the states, the secret store and the names
+        // of the connections are for this machine.
+        if (!fromThisMachine(req.headers))
+          return json({ ok: true, service: "openshrimp-hub", version: hub.version });
+        const connected = hub.connectedDevices();
+        const encrypted = connected.filter((d) => d.encrypted).length;
         return json({
           ok: true,
           service: "openshrimp-hub",
           version: hub.version,
-          devices: hub.connectedDevices().length,
+          devices: connected.length,
+          link: { encrypted, plain: connected.length - encrypted },
           widgets: hub.ids().length,
+          brain: Object.fromEntries(
+            Object.entries(brains.status()).map(([role, st]) => [role, st.state]),
+          ),
+          talk: hub.talkState().state,
+          selfStarted: talk.selfStarted,
+          voice: voice.state(),
+          // The language it hears with (the default when the setting is not set up yet).
+          voiceLanguage: formatLanguage(model?.ready ? model.model.language : voiceConfig.language),
+          secrets: opts.secrets
+            ? { backend: opts.secrets.info.id, key: opts.secrets.info.key }
+            : null,
+          connections: connections.names(),
+          signIns: Object.fromEntries(
+            Object.entries(connections.signInStates()).map(([n, st]) => [n, STATE_WORDS[st.state]]),
+          ),
         });
+      }
+
+      // Development path, under --dev only: the simulator learns the hub's link key from the
+      // hub that served it, over the same loopback (or --allow-host) origin as the page itself,
+      // and connects without pairing. A public key: nothing secret. A page from another loopback
+      // port (the lab's dev server) reads it across origins, so the answer names that origin
+      // (already checked above). Without --dev the simulator pairs and pins the key (#125).
+      // Without --dev the answer says so and carries no key (the simulator then pairs; a 200,
+      // so the page's console stays quiet while it asks).
+      if (path === LINK_KEY_PATH && req.method === "GET")
+        return json(
+          opts.dev
+            ? {
+                v: 3,
+                dev: true,
+                key: toBase64url(linkKey.public),
+                fingerprint: linkKey.fingerprint,
+                hubId: toBase64url(hub.hubId),
+              }
+            : { v: 3, dev: false },
+          200,
+          origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {},
+        );
 
       if (path === DEVICE_PATH) {
         const remote = srv.requestIP(req)?.address ?? "?";
-        if (srv.upgrade(req, { data: { remote, lan: false } })) return undefined;
+        // Under an --allow-host name (or with a proxy's headers) it came through a proxy:
+        // someone on that network.
+        const proxied = !fromThisMachine(req.headers);
+        const v3 = wantsV3(url)
+          ? { v3: true, ...(url.searchParams.has(JOIN_QUERY) ? { join: true } : {}) }
+          : {};
+        // A tool on this machine that shows the local key (voice say) gets in unsigned.
+        const token = bearerToken(req.headers);
+        const localTool = !proxied && token !== null && isSayKey(token) ? { localTool: true } : {};
+        if (srv.upgrade(req, { data: { remote, lan: false, proxied, ...v3, ...localTool } }))
+          return undefined;
         return json({ error: "a WebSocket upgrade is expected here" }, 426);
       }
 
       if (path === MCP_PATH) {
-        const record = authenticate(req, "mcp");
-        if (!record) return unauthorized();
+        const caller = mcpCaller(req);
+        if (!caller) return unauthorized();
         srv.timeout(req, 0); // an `ask` waits for the user
         return handleMcp(hub, req, {
-          owner: tokenOwner(record.name),
-          compose: record.grants.includes("compose"),
+          ...caller,
           log,
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
+          talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
+          connections: caller.owner === BRAIN_OWNER ? connections : null,
         });
+      }
+
+      // Signing in to a connection (#137): the browser's redirect, from this machine only (the
+      // state binds it to one waiting sign-in); the CLI's flow with the local key, like pairing.
+      if (path === CALLBACK_PATH && req.method === "GET") {
+        if (!fromThisMachine(req.headers)) {
+          log("refused the sign-in callback: not from this machine");
+          return json({ error: "a sign-in comes back on the hub's own machine only" }, 403);
+        }
+        return handleCallback(url, { connections, redirectBase: () => `http://${HOST}:${port}` });
+      }
+      if (path.startsWith(`${CONNECTIONS_API}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api connections: ${token ? "not the local key" : "no key"}`);
+          return json(
+            { error: "signing in is done on the hub's machine: openshrimp connection login" },
+            403,
+          );
+        }
+        srv.timeout(req, 0); // the wait polls
+        return handleConnectionsApi(req, path, {
+          connections,
+          redirectBase: () => `http://${HOST}:${port}`,
+        });
+      }
+
+      // Pairing (#125): the CLI's flow, on a loopback name with the local key only.
+      if (path === PAIR_PATH || path.startsWith(`${PAIR_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api pair: ${token ? "not the local key" : "no key"}`);
+          return json(
+            { error: "pairing is opened on the hub's machine: openshrimp device pair" },
+            403,
+          );
+        }
+        srv.timeout(req, 0); // the events poll waits
+        return handlePair(req, path, {
+          pairing,
+          clock,
+          hubId: toBase64url(hub.hubId),
+          lanUrl: lanDeviceUrl,
+          flow: pairFlow,
+        });
+      }
+
+      // Enrolling a phone (ADR 0014): `openshrimp phone`, on a loopback name with the local key
+      // only (only the hub's shell enrols a phone).
+      if (path === PHONE_PATH || path.startsWith(`${PHONE_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api phone: ${token ? "not the local key" : "no key"}`);
+          return json({ error: "a phone is enrolled on the hub's machine: openshrimp phone" }, 403);
+        }
+        srv.timeout(req, 0); // the events poll waits
+        return handlePhone(req, path, {
+          pairing: phonePairing,
+          clock,
+          hubId: hub.hubId,
+          origin: () =>
+            opts.publicUrl ??
+            (allowed.length === 1 ? `https://${allowed[0]}` : `http://${HOST}:${port}`),
+          flow: phoneFlow,
+        });
+      }
+
+      if (path === SAY_PATH || path.startsWith(`${SAY_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        const local = token !== null && isSayKey(token);
+        const record = local || !token ? null : opts.tokens.verify(token);
+        if (!local && !record) {
+          log(`refused api say: ${token ? "unknown token" : "no token"}`);
+          return unauthorized();
+        }
+        if (record && !record.grants.includes("compose"))
+          return json(
+            {
+              error:
+                "talking to the shrimp needs the compose grant (openshrimp token create --role assistant), or openshrimp say on this machine",
+            },
+            403,
+          );
+        const by = local ? "the CLI" : `token ${record!.name}`;
+        const answer = (r: TalkResult) =>
+          r.ok ? json({ talk: r.talk, busy: talk.busy }) : json({ error: r.error }, r.status);
+        const body = async (): Promise<Record<string, unknown> | null> => {
+          try {
+            const b = (await req.json()) as unknown;
+            return b && typeof b === "object" && !Array.isArray(b)
+              ? (b as Record<string, unknown>)
+              : null;
+          } catch {
+            return null;
+          }
+        };
+        const action = path.slice(SAY_PATH.length);
+        if (action === "" && req.method === "GET")
+          return json({
+            talk: hub.talkState(),
+            busy: talk.busy,
+            brain: brains.status().assistant.state,
+            selfStarted: talk.selfStarted,
+          });
+        if (req.method !== "POST")
+          return json({ error: "use POST (GET /api/say reads the state)" }, 405, {
+            Allow: "GET, POST",
+          });
+        if (action === "") {
+          const b = await body();
+          if (!b || typeof b.text !== "string")
+            return json({ error: 'the body is {"text": "…"}' }, 400);
+          return answer(await talk.say(b.text, by));
+        }
+        if (action === "/answer") {
+          const b = await body();
+          if (!b || typeof b.yes !== "boolean")
+            return json({ error: 'the body is {"yes": true} or {"yes": false}' }, 400);
+          // A Yes is the person's: from a device, or `openshrimp say --yes` on this machine. A
+          // token belongs to an agent (an MCP client), which must not approve for the person.
+          if (b.yes && !local)
+            return json(
+              {
+                error:
+                  "a yes comes from the person: on the device, or openshrimp say --yes on this machine (a token may say no)",
+              },
+              403,
+            );
+          return answer(
+            talk.answer(
+              b.yes,
+              by,
+              typeof b.approval === "string" ? b.approval : undefined,
+              local ? { kind: "cli" } : { kind: "token", name: record!.name },
+            ),
+          );
+        }
+        if (action === "/dismiss") return answer(talk.dismiss(by));
+        return json({ error: "not found" }, 404);
       }
 
       if (path.startsWith(AGENTS_PATH)) {
@@ -258,8 +885,17 @@ export function serve(opts: ServeOptions): Serving {
         return json({ error: "use PUT, GET or DELETE" }, 405, { Allow: "PUT, POST, GET, DELETE" });
       }
 
+      // The phone app owns /app and everything under it, built or not.
+      // The app over plain HTTP away from this machine is refused (ADR 0014, open question 2).
+      const local = fromThisMachine(req.headers);
+      const https = overHttps(req.headers);
+      const app = serveApp(appDir, req, path, {
+        secure: local || https || opts.appPlainHttp === true,
+        https,
+      });
+      if (app) return app;
       if (labDir) {
-        const file = serveStatic(labDir, req, path);
+        const file = serveStatic(labDir, req, path, LAB_HEADERS);
         if (file) return file;
       }
       return json({ error: "not found" }, 404);
@@ -268,6 +904,7 @@ export function serve(opts: ServeOptions): Serving {
   });
 
   const port = server.port!;
+  mcpUrl = `http://${HOST}:${port}${MCP_PATH}`;
   let lan: Server<SocketData> | null = null;
   if (opts.lan) {
     try {
@@ -282,6 +919,11 @@ export function serve(opts: ServeOptions): Serving {
     } catch (e) {
       stopping = true;
       stopRequests();
+      talk.close();
+      void voice.close();
+      removeSayKey();
+      void brains.stop();
+      void connections.stop();
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
@@ -290,29 +932,55 @@ export function serve(opts: ServeOptions): Serving {
       throw e;
     }
     log(
-      `LAN listener on ${opts.lan.hostname}:${lan.port}: ${DEVICE_PATH} only, paired devices only. WARNING: the link is not encrypted yet; use it on a network you trust`,
+      `LAN listener on ${opts.lan.hostname}:${lan.port}: ${DEVICE_PATH} only, paired devices only. Protocol version 3 is encrypted; version 2 (today's firmware) is NOT encrypted: use it on a network you trust`,
     );
     if (opts.lanAllowUnsigned)
       log(
         "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
       );
   }
-  const stopWatching = opts.devices?.watch?.(() => hub.recheckDevices()) ?? (() => {});
+  log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
+  const stopWatching =
+    opts.devices?.watch?.(() => {
+      hub.recheckDevices();
+      owner.recheck();
+    }) ?? (() => {});
   const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
+  lanDeviceUrl = lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null;
   return {
     hub,
     port,
     url: `http://${HOST}:${port}`,
     labServed: labDir !== null,
+    appServed: appDir !== null,
     data,
     apps,
     ready,
-    lanUrl: lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null,
+    lanUrl: lanDeviceUrl,
+    linkKey,
+    pairing,
+    phonePairing,
+    owner,
+    brains,
+    talk,
+    voice,
+    connections,
     async stop() {
       stopping = true;
+      pairing.close("ended");
+      phonePairing.close("ended");
+      owner.close();
+      pairRefusals.close();
       stopWatching();
+      talk.close();
+      await voice.close();
+      removeSayKey();
+      await brains.stop();
+      await connections.stop();
       await ready.catch(() => {});
       stopRequests();
+      // A run waiting for a person's answer (#139) would keep the scheduler waiting: a No.
+      apps?.mcp.closeAsks();
       await data?.schedules.stop();
       await apps?.stop();
       agents.close();
@@ -320,4 +988,18 @@ export function serve(opts: ServeOptions): Serving {
       await Promise.all([server.stop(true), lan?.stop(true)]);
     },
   };
+}
+
+/**
+ * The speech models for the language setting; when that setting's parts are not set up (a
+ * `voice language de` without `voice setup` yet) but the default's are, voice keeps working on
+ * the default (`auto`, Parakeet) and the hub says so, rather than go quiet.
+ */
+export function voiceModelFor(dataDir: string, language: VoiceLanguage, log: Log): ModelStatus {
+  const wanted = modelStatus(dataDir, language);
+  if (wanted.ready || language === "auto") return wanted;
+  const fallback = modelStatus(dataDir, "auto");
+  if (!fallback.ready) return wanted;
+  log(`voice: ${wanted.why}; until then it hears with the default (auto, Parakeet)`);
+  return fallback;
 }

@@ -2,11 +2,16 @@ import {
   APP_GRANTS,
   checkManifest,
   checkParams,
+  mcpGrant,
   paramsJsonSchema,
+  validateWidget,
   type AppManifest,
   type AppGrant,
+  type Grant,
+  type WidgetSpec,
 } from "@openshrimp/schema";
 import { z } from "zod";
+import { mayApproveOutside } from "../connections/approver.ts";
 import { MAX_STORE_BYTES, type Data } from "../data.ts";
 import { systemClock, type Clock, type Hub, type Log, type WidgetEvent } from "../hub.ts";
 import {
@@ -19,6 +24,15 @@ import {
 } from "../schedule.ts";
 import { mergePatch, setAt } from "./pointer.ts";
 import { BUILTIN_APPS } from "./builtins.ts";
+import {
+  AppMcp,
+  Held,
+  mcpGrantWords,
+  type AppConnections,
+  type AppProblem,
+  type McpLimits,
+  type McpRun,
+} from "./mcp.ts";
 import { createQuickJsRunner } from "./quickjs.ts";
 import {
   buildWidget,
@@ -83,6 +97,9 @@ export interface RunRecord {
   note?: string;
 }
 
+/** A run's report, with the call a connection's tool held (#139), if one did. */
+type Report = RunReport & { held?: Held };
+
 /** A firing that gave up after `MAX_TRIES` (see schedule.ts). */
 export interface MissedFiring {
   /** The schedule's id. */
@@ -109,9 +126,9 @@ export interface AppInfo {
   paused: boolean;
   /** Ships with the hub (Reminders): it can be paused, not removed or overwritten. */
   builtIn: boolean;
-  grants: AppGrant[];
+  grants: Grant[];
   /** Grants it uses that are not approved yet: until they are, it does not run. */
-  pending: AppGrant[];
+  pending: Grant[];
   actions: { name: string; description: string; inputSchema: Record<string, unknown> }[];
   /** Widgets on the screen now. */
   showing: number;
@@ -122,14 +139,22 @@ export interface AppInfo {
   errors?: string[];
   /** Firings that gave up, still on record (parked one-offs, a repeating one's last miss). */
   missed: MissedFiring[];
+  /**
+   * Problems with the connections it uses that a person fixes at the hub (#139), one line each:
+   * `mail: the secret "mcp/mail/token" is missing (openshrimp secret set mcp/mail/token)`. While
+   * there is one, its calm widgets are drawn stale.
+   */
+  problems?: string[];
+  /** Tools it is asking the user about now (`mail/send_mail`). */
+  asking?: string[];
 }
 
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
 /**
  * Grants approved without asking when an app is kept (wave 1): an app that only shows its own
- * widgets, keeps its own store and schedules itself. Every other grant (none exists yet; `mcp`
- * comes with ADR 0008) waits for `openshrimp app approve <id>`.
+ * widgets, keeps its own store and schedules itself. Every other grant (a connection's tool,
+ * `mcp:<connection>/<tool>`, #139) waits for `openshrimp app approve <id>`.
  */
 export const AUTO_GRANTS: readonly AppGrant[] = ["screen", "store", "schedule"];
 
@@ -140,9 +165,18 @@ export const GRANT_WORDS: Record<AppGrant, string> = {
   schedule: "run its functions at times it sets",
 };
 
-/** The grants in one sentence: "show its own widgets …, keep … and run …". */
-export function grantWords(grants: readonly AppGrant[]): string {
-  const words = APP_GRANTS.filter((g) => grants.includes(g)).map((g) => GRANT_WORDS[g]);
+/**
+ * The grants in one sentence: "show its own widgets …, keep … and run …". A connection's tool in
+ * words from what the hub knows of it ("read from mail (list unread mail)").
+ */
+export function grantWords(
+  grants: readonly string[],
+  mcpWords: (grant: string) => string = (g) => mcpGrantWords(g),
+): string {
+  const words = [
+    ...APP_GRANTS.filter((g) => grants.includes(g)).map((g) => GRANT_WORDS[g]),
+    ...grants.filter((g) => mcpGrant(g)).map(mcpWords),
+  ];
   if (words.length === 0) return "nothing beyond running its own code when called";
   return words.length === 1 ? words[0]! : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
@@ -154,9 +188,9 @@ export type KeepResult =
       id: string;
       version: number;
       validation: Validation;
-      grants: AppGrant[];
+      grants: Grant[];
       /** Grants waiting for approval; the app does not run until they are approved. */
-      pending: AppGrant[];
+      pending: Grant[];
     }
   | { ok: false; error: string; validation: Validation };
 
@@ -171,6 +205,11 @@ const RuntimeDoc = z.object({
     z.string(),
     z.object({ template: z.string(), key: z.string(), state: z.record(z.string(), z.unknown()) }),
   ),
+  /** Problems with its connections a person fixes (#139), by connection; a hub before #139
+   *  ignores the field. */
+  problems: z
+    .record(z.string(), z.object({ text: z.string(), fix: z.string(), at: z.number() }))
+    .optional(),
 });
 
 /** An app whose latest version does not check: kept on disk, listed, not run. */
@@ -197,6 +236,8 @@ interface App {
   unhandle: (() => void) | null;
   /** Set while the runtime takes the app's widgets off the screen itself (pause, remove). */
   hiding: boolean;
+  /** Problems with its connections a person fixes, by connection: its calm widgets are stale. */
+  problems: Map<string, AppProblem>;
 }
 
 export interface AppRuntimeOptions {
@@ -213,6 +254,10 @@ export interface AppRuntimeOptions {
    * so nobody keeps an app with one of them before the installer has run.
    */
   builtins?: readonly string[];
+  /** The hub's connections, for `tools.mcp` (#139); none: an app that calls one does not validate. */
+  connections?: () => AppConnections | null;
+  /** Tests narrow the caps on connections' tools (`MCP_LIMITS`). */
+  mcpLimits?: Partial<McpLimits>;
 }
 
 export class AppRuntime {
@@ -225,8 +270,16 @@ export class AppRuntime {
   private readonly autoApprove: readonly AppGrant[];
   private readonly apps = new Map<string, App>();
   private readonly broken = new Map<string, BrokenApp>();
+  /**
+   * Each app widget as the runtime last drew it (its spec without the device's state), by
+   * widget id: a press counts as consent only on the widget as its app drew it, not as an agent
+   * with the compose grant may have changed it since (#140's review).
+   */
+  private readonly drawn = new Map<string, string>();
   private readonly reserved: ReadonlySet<string>;
   private readonly offEvents: () => void;
+  /** Connections' tools for apps: caps, asks, calls (#139). */
+  readonly mcp: AppMcp;
 
   constructor(opts: AppRuntimeOptions) {
     this.hub = opts.hub;
@@ -237,6 +290,13 @@ export class AppRuntime {
     this.limits = opts.limits;
     this.autoApprove = opts.autoApprove ?? AUTO_GRANTS;
     this.reserved = new Set(opts.builtins ?? []);
+    this.mcp = new AppMcp({
+      hub: this.hub,
+      clock: this.clock,
+      log: this.log,
+      connections: opts.connections ?? (() => null),
+      ...(opts.mcpLimits ? { limits: opts.mcpLimits } : {}),
+    });
     this.offEvents = this.hub.onWidgetEvent((e) => this.widgetEvent(e));
   }
 
@@ -278,10 +338,13 @@ export class AppRuntime {
         runs: [],
         unhandle: null,
         hiding: false,
+        problems: new Map(Object.entries(record.problems ?? {})),
       };
       this.apps.set(id, app);
       this.autoApproveGrants(app);
       if (this.running(app)) this.activate(app);
+      // Waiting again after its access was taken back (`revoke`): its widgets stay, stale.
+      else if (!app.paused && app.problems.size) this.putBack(app);
     }
   }
 
@@ -309,6 +372,8 @@ export class AppRuntime {
   /** Stop handling schedules and events, and wait for running functions. */
   async stop(): Promise<void> {
     this.offEvents();
+    // A run waiting for a person's answer would hold its app's queue: the open asks end as a No.
+    this.mcp.closeAsks();
     for (const app of this.apps.values()) {
       app.unhandle?.();
       app.unhandle = null;
@@ -415,6 +480,7 @@ export class AppRuntime {
         runs: [],
         unhandle: null,
         hiding: false,
+        problems: new Map(Object.entries(record?.problems ?? {})),
       };
       app.manifest = m;
       app.version = version;
@@ -450,7 +516,7 @@ export class AppRuntime {
       id: m.id,
       version,
       validation,
-      grants: m.grants ?? [],
+      grants: (m.grants ?? []) as Grant[],
       pending: this.pending(app),
     };
   }
@@ -459,17 +525,68 @@ export class AppRuntime {
    * Approve every grant the app's latest version uses; it starts if it is not paused. Grants
    * outside `AUTO_GRANTS` are approved only here (the CLI: `openshrimp app approve <id>`).
    */
-  async approve(id: string): Promise<Outcome<{ grants: AppGrant[] }>> {
+  async approve(id: string): Promise<Outcome<{ grants: Grant[] }>> {
     const app = this.apps.get(id);
     if (!app) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
     return this.enqueue(app, async () => {
       const wasRunning = this.running(app);
       for (const g of app.manifest.grants ?? []) app.approved.add(g);
+      // Access given back: the problem "taken back" is gone.
+      for (const [c, p] of [...app.problems]) if (p.fix === approveFix(id)) app.problems.delete(c);
       this.saveRecord(app);
-      if (!wasRunning && this.running(app)) this.activate(app);
+      if (!wasRunning && this.running(app)) {
+        this.redraw(app);
+        this.activate(app);
+      }
       this.log(`app ${id}: approved ${(app.manifest.grants ?? []).join(", ") || "no grants"}`);
-      return { ok: true, grants: app.manifest.grants ?? [] };
+      return { ok: true, grants: (app.manifest.grants ?? []) as Grant[] };
     });
+  }
+
+  /**
+   * Take back what an app may do beyond its own screen, store and schedules (its connections'
+   * tools, #139): it waits again (its schedules wait, its actions are refused) until
+   * `openshrimp app approve`; its widgets stay, drawn stale, and `app_list` says why.
+   */
+  async revoke(id: string): Promise<Outcome<{ revoked: string[] }>> {
+    const app = this.apps.get(id);
+    if (!app) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
+    return this.enqueue(app, async () => {
+      const revoked = [...app.approved].filter((g) => !this.autoApprove.includes(g as AppGrant));
+      if (!revoked.length) return { ok: true, revoked };
+      for (const g of revoked) app.approved.delete(g);
+      app.unhandle?.();
+      app.unhandle = null;
+      this.mcp.closeAsks(id);
+      for (const c of new Set(revoked.flatMap((g) => mcpGrant(g)?.connection ?? [])))
+        app.problems.set(c, {
+          text: `its access to ${c} was taken back`,
+          fix: approveFix(id),
+          at: this.clock.now(),
+        });
+      this.saveRecord(app);
+      if (!app.paused) this.redraw(app);
+      this.log(`app ${id}: took back ${revoked.join(", ")}; it waits for openshrimp app approve`);
+      return { ok: true, revoked };
+    });
+  }
+
+  /**
+   * Whether an app may bring a connection's content to the brain: one the user approved to call
+   * a connection's tool (its widgets on the screen, its results in `app_call`, `app_test`,
+   * `app_list`). The talk flow then treats the brain's session as having read untrusted content.
+   */
+  readsConnections(): boolean {
+    for (const app of this.apps.values())
+      for (const g of app.approved) if (g.startsWith("mcp:")) return true;
+    return false;
+  }
+
+  /** The CLI's answer to an app's open ask (`openshrimp app answer <id> yes|no [tool]`). */
+  answer(id: string, yes: boolean, tool?: string): Outcome<{ message: string }> {
+    if (!this.apps.has(id)) return this.broken.has(id) ? this.brokenError(id) : this.unknown(id);
+    const r = this.mcp.answer(id, yes, tool);
+    return r.ok ? { ok: true, message: r.message } : { ok: false, error: r.message };
   }
 
   /** Change a kept app with a JSON merge patch on its latest manifest (null removes a key), then keep it. */
@@ -501,6 +618,7 @@ export class AppRuntime {
     return this.enqueue(app, async () => {
       if (app.paused) return { ok: true };
       app.paused = true;
+      this.mcp.closeAsks(id);
       this.saveRecord(app);
       this.deactivate(app);
       this.log(`app ${id}: paused`);
@@ -542,6 +660,7 @@ export class AppRuntime {
       return { ok: true };
     }
     return this.enqueue(app, async () => {
+      this.mcp.closeAsks(id);
       this.deactivate(app);
       this.data.schedules.cancelAll(owner(id));
       this.data.stores.delete(id);
@@ -562,7 +681,7 @@ export class AppRuntime {
       version: app.version,
       paused: app.paused,
       builtIn: app.builtin !== undefined,
-      grants: app.manifest.grants ?? [],
+      grants: (app.manifest.grants ?? []) as Grant[],
       pending: this.pending(app),
       actions: Object.entries(app.manifest.actions ?? {}).map(([name, a]) => ({
         name,
@@ -574,6 +693,10 @@ export class AppRuntime {
       ...(app.runs.length ? { lastRun: app.runs.at(-1) } : {}),
       state: app.paused ? "paused" : this.pending(app).length ? "waiting" : "running",
       missed: this.missed(app.id),
+      ...(app.problems.size
+        ? { problems: [...app.problems].map(([c, p]) => `${c}: ${p.text} (${p.fix})`) }
+        : {}),
+      ...(this.mcp.openAsks(app.id).length ? { asking: this.mcp.openAsks(app.id) } : {}),
     }));
     const broken = [...this.broken.values()].map((b): AppInfo => {
       const raw = isObject(b.raw) ? b.raw : {};
@@ -625,7 +748,7 @@ export class AppRuntime {
         paused: boolean;
         builtIn: boolean;
         approved: string[];
-        pending: AppGrant[];
+        pending: Grant[];
         store: Store;
         showing: (Shown & { id: string })[];
         schedules: ScheduleEntry[];
@@ -721,6 +844,8 @@ export class AppRuntime {
       runner: this.runner,
       clock: this.clock,
       limits: this.limits,
+      mcp: this.mcp,
+      approved: (id: string): ReadonlySet<string> => this.apps.get(id)?.approved ?? new Set(),
     };
   }
 
@@ -758,8 +883,8 @@ export class AppRuntime {
   }
 
   /** Grants the latest version uses that are not approved. */
-  private pending(app: App): AppGrant[] {
-    return (app.manifest.grants ?? []).filter((g) => !app.approved.has(g));
+  private pending(app: App): Grant[] {
+    return (app.manifest.grants ?? []).filter((g) => !app.approved.has(g)) as Grant[];
   }
 
   /** Not paused and nothing waiting for approval: its schedules, events and loads run. */
@@ -770,7 +895,7 @@ export class AppRuntime {
   /** The wave-1 rule: grants in `autoApprove` are approved when the app is kept or loaded. */
   private autoApproveGrants(app: App) {
     for (const g of app.manifest.grants ?? [])
-      if (this.autoApprove.includes(g)) app.approved.add(g);
+      if (this.autoApprove.includes(g as AppGrant)) app.approved.add(g);
   }
 
   /** The app's store as the file holds it, when that is a JSON object. */
@@ -798,8 +923,24 @@ export class AppRuntime {
     return run;
   }
 
-  private env(app: App): Env {
+  private env(app: App, run?: McpRun): Env {
     return {
+      ...(run
+        ? {
+            mcp: async (c: string, t: string, args: Record<string, unknown>) => {
+              // The grant must be approved now, not only named by the code (a revoke between
+              // runs, any path that runs an app whose grants wait).
+              if (!app.approved.has(`mcp:${c}/${t}`))
+                throw new Error(
+                  `${c}/${t} is not approved for this app (openshrimp app approve ${app.id})`,
+                );
+              return this.mcp.call(run, c, t, args, {
+                problem: (conn, p) => this.setProblem(app, conn, p),
+              });
+            },
+            mcpWallMs: this.mcp.limits.wallMs + this.mcp.limits.askMs,
+          }
+        : {}),
       manifest: app.manifest,
       owner: owner(app.id),
       timeZone: this.data.schedules.timeZone,
@@ -819,7 +960,7 @@ export class AppRuntime {
    * Never throws: a failure of the hub's own (outside the sandbox) is a failed run too, recorded
    * in the run log and logged, not lost in a queue.
    */
-  private async invoke(app: App, inv: Invocation, into?: string): Promise<RunReport> {
+  private async invoke(app: App, inv: Invocation, into?: string): Promise<Report> {
     try {
       return await this.invokeUnsafe(app, inv, into);
     } catch (e) {
@@ -838,9 +979,17 @@ export class AppRuntime {
     }
   }
 
-  private async invokeUnsafe(app: App, inv: Invocation, into?: string): Promise<RunReport> {
+  private async invokeUnsafe(app: App, inv: Invocation, into?: string): Promise<Report> {
     const tx = new Tx(structuredClone(app.store));
-    let r = await execute(this.env(app), tx, inv);
+    const run: McpRun = {
+      app: { id: app.id, title: app.manifest.title, manifest: app.manifest },
+      via: inv.via,
+      started: this.clock.now(),
+      waited: 0,
+      calls: 0,
+      ...(inv.consent ? { consent: inv.consent } : {}),
+    };
+    let r: Report = await execute(this.env(app, run), tx, inv);
     if (r.ok && into !== undefined) {
       try {
         tx.doc = setAt(tx.doc, into, r.result);
@@ -871,11 +1020,12 @@ export class AppRuntime {
           error: { kind: "runtime", message: `could not save: ${(e as Error).message}` },
         };
       }
+    if (!r.ok && run.held) r = { ...r, held: run.held };
     this.record(app, inv, r);
     return r;
   }
 
-  private record(app: App, inv: Invocation, r: RunReport) {
+  private record(app: App, inv: Invocation, r: Report) {
     const rec: RunRecord = {
       at: this.clock.now(),
       fn: inv.fn,
@@ -884,10 +1034,32 @@ export class AppRuntime {
       ms: Math.round(r.stats.ms * 10) / 10,
       ...(r.ok ? { result: r.result } : { error: r.error }),
       logs: r.logs,
+      ...(r.held && (inv.via === "schedule" || inv.via === "load")
+        ? { note: `${inv.fn}: ${r.held.message}; this firing is settled, not tried again` }
+        : {}),
     };
     app.runs.push(rec);
     if (app.runs.length > RUNS_KEPT) app.runs.splice(0, app.runs.length - RUNS_KEPT);
     if (!r.ok) this.log(`app ${app.id}: ${inv.fn} (${inv.via}) failed: ${formatRunError(r.error)}`);
+  }
+
+  /**
+   * A connection the app uses has a problem a person fixes, or it is gone (null): the app's calm
+   * widgets are drawn stale while any is there, and `app_list` says so (#139).
+   */
+  private setProblem(app: App, connection: string, p: AppProblem | null) {
+    const before = app.problems.get(connection);
+    if (p === null) {
+      if (!before) return;
+      app.problems.delete(connection);
+      this.log(`app ${app.id}: ${connection} works again`);
+    } else {
+      if (before && before.text === p.text && before.fix === p.fix) return;
+      app.problems.set(connection, p);
+      this.log(`app ${app.id}: ${connection}: ${p.text} (${p.fix}); its widgets show it`);
+    }
+    this.saveRecord(app);
+    if (!app.paused) this.redraw(app);
   }
 
   /**
@@ -933,15 +1105,21 @@ export class AppRuntime {
       }
       case "schedule":
       case "cancel":
+      case "mcp":
         return false;
     }
   }
 
-  /** Put one widget on the screen (or replace it in place). */
+  /** Put one widget on the screen (or replace it in place); stale while a connection has a problem. */
   private put(app: App, id: string, shown: Shown): boolean {
     const built = buildWidget(app.manifest, shown.template, shown.state);
+    const stale = built.ok && app.problems.size ? staleSpec(built.spec, app.problems) : null;
     const r = built.ok
-      ? this.hub.show(built.spec, { id, owner: owner(app.id) })
+      ? this.hub.show(stale ?? built.spec, {
+          id,
+          owner: owner(app.id),
+          ...(stale ? { quiet: true } : {}),
+        })
       : { ok: false as const, error: built.error };
     if (!r.ok) {
       this.log(`app ${app.id}: could not show ${id}: ${r.error}`);
@@ -949,6 +1127,7 @@ export class AppRuntime {
       return true;
     }
     app.showing.set(id, shown);
+    this.drawn.set(id, specKey(stale ?? (built as { spec: WidgetSpec }).spec));
     return true;
   }
 
@@ -960,6 +1139,7 @@ export class AppRuntime {
         approved: [...app.approved].sort(),
         ...(app.builtin !== undefined ? { builtin: app.builtin } : {}),
         showing: Object.fromEntries(app.showing),
+        ...(app.problems.size ? { problems: Object.fromEntries(app.problems) } : {}),
       });
     } catch (e) {
       this.log(`app ${app.id}: could not save its runtime record: ${(e as Error).message}`);
@@ -974,10 +1154,7 @@ export class AppRuntime {
       (entry, fire) => this.fire(app, entry, fire),
       (n) => this.noted(app, n),
     );
-    let changed = false;
-    for (const [id, shown] of [...app.showing])
-      if (!this.hub.has(id)) changed = this.put(app, id, shown) || changed;
-    if (changed) this.saveRecord(app);
+    this.putBack(app);
     for (const [i, l] of (app.manifest.loads ?? []).entries())
       void this.enqueue(app, () =>
         this.invoke(
@@ -986,6 +1163,14 @@ export class AppRuntime {
           l.into,
         ),
       );
+  }
+
+  /** Its widgets back on the screen, as it last showed them (no code runs). */
+  private putBack(app: App) {
+    let changed = false;
+    for (const [id, shown] of [...app.showing])
+      if (!this.hub.has(id)) changed = this.put(app, id, shown) || changed;
+    if (changed) this.saveRecord(app);
   }
 
   /** Stop its schedules and take its widgets off the screen (remembered for later). */
@@ -1049,6 +1234,9 @@ export class AppRuntime {
         into,
       ),
     );
+    // Held (not allowed this time, a cap, a problem a person fixes): settled, not tried again,
+    // which would ask again or hammer a server that is down. The run log says so.
+    if (!r.ok && r.held) return { ok: true };
     return r.ok ? { ok: true } : { ok: false, error: formatRunError(r.error) };
   }
 
@@ -1083,6 +1271,7 @@ export class AppRuntime {
     if (!shown) return;
     if (e.kind === "gone") {
       app.showing.delete(e.id);
+      this.drawn.delete(e.id);
       this.saveRecord(app);
       return;
     }
@@ -1091,6 +1280,30 @@ export class AppRuntime {
       if (w) shown.state = w.state;
       this.saveRecord(app);
     }
+    // A press on its own widget on a shrimp whose Yes counts for an outside action: the
+    // consent for one call of a tool that asks (#139).
+    // Only on the widget as the app drew it: the brain (compose) may change any widget, and must
+    // not be able to turn another button into this consent.
+    const live = e.kind === "choose" ? this.hub.get(e.id) : null;
+    const asDrawn = live ? this.drawn.get(e.id) === specKey(live.spec) : false;
+    if (e.kind === "choose" && !asDrawn)
+      this.log(`app ${app.id}: a press on ${e.id}, changed since the app drew it: no consent`);
+    // Only a press that names the widget's revision it answered (#100): firmware before talk
+    // ownership sends none, and its press is never the consent for a connection call.
+    const named = e.kind === "choose" && e.rev !== undefined;
+    if (e.kind === "choose" && asDrawn && !named)
+      this.log(`app ${app.id}: a press on ${e.id} names no revision (older firmware): no consent`);
+    const consent =
+      e.kind === "choose" &&
+      asDrawn &&
+      named &&
+      mayApproveOutside({
+        kind: "device",
+        device: e.device ?? "",
+        encryptedAndPaired: e.encryptedAndPaired,
+      })
+        ? `device ${e.device ?? "?"}`
+        : undefined;
     const fn = app.manifest.on?.[`${shown.template}.${e.kind}`];
     if (!fn || !this.running(app)) return;
     const params: Json = {
@@ -1102,8 +1315,51 @@ export class AppRuntime {
           ? { value: e.value }
           : {}),
     };
-    void this.enqueue(app, () => this.invoke(app, { fn, params, via: "event" }));
+    void this.enqueue(app, () =>
+      this.invoke(app, { fn, params, via: "event", ...(consent ? { consent } : {}) }),
+    );
   }
+}
+
+/** A widget's spec without the state a device changes (what was drawn, to compare). */
+function specKey(spec: WidgetSpec): string {
+  const { state: _s, ...rest } = spec as WidgetSpec & { state?: unknown };
+  return JSON.stringify(rest);
+}
+
+const approveFix = (id: string) => `openshrimp app approve ${id}`;
+
+/**
+ * A calm widget of an app whose connection has a problem a person fixes: a quiet notice (calm
+ * surface) with the warning badge, its value as last shown, and "mail: fix at the hub"
+ * in its Detail line (full screen). Needs-you and notice widgets are left as they are. Null when the stale form
+ * would not validate (then it shows as it is).
+ */
+function staleSpec(spec: WidgetSpec, problems: Map<string, AppProblem>): WidgetSpec | null {
+  const root = spec.elements[spec.root];
+  if (!root || root.type !== "Widget" || (root.props as { status?: string }).status !== "calm")
+    return null;
+  // Short enough to show whole; the problem itself is in app_list and `openshrimp app list`.
+  const [c] = [...problems][0]!;
+  const line = `${c}: fix at the hub`;
+  const text = line.length > 40 ? `${line.slice(0, 39)}…` : line;
+  const elements = structuredClone(spec.elements) as Record<
+    string,
+    { type: string; props: Record<string, unknown>; children?: string[] }
+  >;
+  const r = elements[spec.root]!;
+  r.props = { ...r.props, status: "notice", mark: "warning" };
+  delete r.props.surface;
+  const detail = Object.entries(elements).find(([, el]) => el.type === "Detail")?.[0];
+  if (detail) elements[detail]!.props = { text };
+  else {
+    let key = "stale";
+    while (elements[key]) key += "x";
+    elements[key] = { type: "Detail", props: { text } };
+    r.children = [...(r.children ?? []), key];
+  }
+  const out = { ...spec, elements } as WidgetSpec;
+  return validateWidget(out).ok ? out : null;
 }
 
 const owner = (id: string) => `app:${id}`;

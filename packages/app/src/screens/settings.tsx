@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { useHub, useLive } from "../hub/react.tsx";
+import { HubError, type Role } from "../hub/types.ts";
+import { useNav } from "../nav/router.tsx";
+import { Icon } from "../ui/icons.tsx";
+import { useThisPhone } from "../phone/context.tsx";
+import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
+import { useSay } from "../ui/undo.tsx";
+import { linkWords } from "./home.tsx";
+
+const roleDetail = (r: Role) =>
+  r.address ? `${r.model} · ${r.address}` : `over ${r.via} · model ${r.model}`;
+
+/** The brain per role, the secret store's line, what leaves the hub, the hub itself. */
+export function Settings() {
+  const hub = useHub();
+  const nav = useNav();
+  const info = useLive(hub.hub);
+  const s = useLive(hub.settings);
+  const phone = useThisPhone();
+  const row = (alt: boolean, label: string, name: string, detail: string, onClick?: () => void) => (
+    <Pane
+      key={label}
+      alt={alt}
+      minHeight={110}
+      onClick={onClick}
+      label={onClick ? `${label}: ${name}, ${detail}` : undefined}
+    >
+      <div className="col" style={{ padding: "14px 0" }}>
+        <div className="lab">{label}</div>
+        <div className="n" style={{ marginTop: 5 }}>
+          {name}
+        </div>
+        <div className="d">{detail}</div>
+      </div>
+      {onClick && <Icon name="chev" size={26} />}
+    </Pane>
+  );
+  return (
+    <Screen kind="settings" name={info.name} title="Settings" strip={<Strip />}>
+      {s.roles.map((r, i) =>
+        row(i % 2 === 0, r.title, r.provider, roleDetail(r), () =>
+          nav.push({ name: "role", id: r.id }),
+        ),
+      )}
+      {row(
+        s.roles.length % 2 === 0,
+        "Secrets are kept by",
+        s.secrets.store,
+        `${s.secrets.bound}${s.secrets.strongest ? " · strongest on this hub" : ""}`,
+        () => nav.push({ name: "secrets" }),
+      )}
+      <Pane alt={s.roles.length % 2 === 1} minHeight={96}>
+        <div className="col" style={{ padding: "14px 0" }}>
+          <div className="lab">What leaves the hub</div>
+          <div className="d ink" style={{ marginTop: 5 }}>
+            {s.leaves}
+          </div>
+        </div>
+      </Pane>
+      {row(
+        s.roles.length % 2 === 0,
+        "The hub",
+        info.name,
+        `Version ${info.version} · ${linkWords(info).right}`,
+      )}
+      {phone &&
+        row(
+          s.roles.length % 2 === 1,
+          "This phone",
+          info.phone ?? phone.name,
+          `Added to ${info.name}`,
+          () => nav.push({ name: "this-phone" }),
+        )}
+    </Screen>
+  );
+}
+
+/** A role's provider and model, among those set up at the hub. */
+export function RolePage({ id }: { id: Role["id"] }) {
+  const hub = useHub();
+  const say = useSay();
+  const r = useLive(hub.settings).roles.find((x) => x.id === id);
+  const [busy, setBusy] = useState<string | null>(null);
+  if (!r) return <Screen kind="settings" name="Settings" title="Not here" strip={<Strip />} />;
+  const pick = async (provider: string, model: string) => {
+    setBusy(`${provider}/${model}`);
+    try {
+      await hub.setRole(id, provider, model);
+    } catch (e) {
+      say(e instanceof HubError ? e.fix : "That did not work. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const options = r.choices.flatMap((c) => c.models.map((m) => ({ ...c, model: m })));
+  return (
+    <Screen
+      kind="settings"
+      name="Settings"
+      title={id === "assistant" ? "Assistant" : "Cheap model"}
+      sub={r.what}
+      strip={<Strip />}
+    >
+      <fieldset aria-label={`${r.title}'s model`}>
+        {options.map((o, i) => {
+          const on = r.provider === o.provider && r.model === o.model;
+          const k = `${o.provider}/${o.model}`;
+          return (
+            <label
+              key={k}
+              className={`pane${i % 2 === 0 ? " alt" : ""}`}
+              style={{ minHeight: 86, cursor: "pointer" }}
+            >
+              <input
+                type="radio"
+                className="sr-only"
+                name={`role-${id}`}
+                checked={on}
+                onChange={() => void pick(o.provider, o.model)}
+              />
+              <span className="col" style={{ padding: "12px 0" }}>
+                <span className="n" style={{ display: "block" }}>
+                  {o.model}
+                </span>
+                <span className="d" style={{ display: "block" }}>
+                  {busy === k ? "Switching…" : `${o.provider} over ${o.via}`}
+                </span>
+              </span>
+              <span className={`disc${on ? " fill" : ""}`} aria-hidden="true">
+                {on && <Icon name="check" size={22} stroke={3} />}
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      <p className="d" style={{ padding: "18px 28px 0" }}>
+        Other providers and models are set up on your hub's computer.
+      </p>
+    </Screen>
+  );
+}
+
+/** The secret store's line, explained. Chosen at the hub; the phone only shows it. */
+export function Secrets() {
+  const hub = useHub();
+  const s = useLive(hub.settings).secrets;
+  return (
+    <Screen
+      kind="settings"
+      name="Settings"
+      title="Secrets"
+      sub="What keeps your keys and sign-ins."
+      strip={<Strip />}
+    >
+      <Pane alt minHeight={110}>
+        <div className="col" style={{ padding: "14px 0" }}>
+          <div className="lab">Kept by</div>
+          <div className="n" style={{ marginTop: 5 }}>
+            {s.store}
+          </div>
+          <div className="d">
+            {s.bound}
+            {s.strongest ? " · strongest on this hub" : ""}
+          </div>
+        </div>
+      </Pane>
+      <Pane minHeight={96}>
+        <div className="col d ink" style={{ padding: "14px 0" }}>
+          Your hub never sends a secret back to anyone, this phone included: it says only whether
+          one is set.
+        </div>
+      </Pane>
+      {s.others.length > 0 && (
+        <Pane alt minHeight={96}>
+          <div className="col" style={{ padding: "14px 0" }}>
+            <div className="lab">Also possible here</div>
+            <div className="d ink" style={{ marginTop: 5 }}>
+              {s.others.join(", ")}. Another store is chosen on your hub's computer.
+            </div>
+          </div>
+        </Pane>
+      )}
+    </Screen>
+  );
+}
+
+/**
+ * This phone: forget its key and the hub (a short sheet). The hub's list is changed at the hub's
+ * computer (Settings › Phones is later), so the sheet names the command.
+ */
+export function ForgetPhone() {
+  const phone = useThisPhone();
+  const hub = useHub();
+  const info = useLive(hub.hub);
+  const [busy, setBusy] = useState(false);
+  if (!phone)
+    return (
+      <Screen
+        kind="settings"
+        name="Settings"
+        title="Not here"
+        sub="This app runs without a hub."
+        strip={<Strip />}
+      />
+    );
+  const name = info.phone ?? phone.name;
+  return (
+    <Sheet short under={<Settings />}>
+      <Screen
+        kind="settings"
+        name={name}
+        title="Forget this phone?"
+        sub={`It forgets its key and ${info.name}. ${info.name} still lists it as ${name} until you remove it there:`}
+        strip={
+          <Strip inline>
+            <Key
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void phone.forget();
+              }}
+            >
+              {busy ? "Forgetting…" : "Forget"}
+            </Key>
+          </Strip>
+        }
+      >
+        <div className="cmd">
+          <code className="t">openshrimp device remove {name}</code>
+        </div>
+        <p className="d" style={{ padding: "14px 28px 8px" }}>
+          Other phones are added with openshrimp phone and listed with openshrimp device list, on
+          your hub's computer.
+        </p>
+      </Screen>
+    </Sheet>
+  );
+}

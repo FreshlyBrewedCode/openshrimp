@@ -1,0 +1,371 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { policyFor, HARNESS_RUNS, RUNS_WITHOUT_ASKING } from "../brain/policy.ts";
+import { MemorySecretStore } from "../secrets/index.ts";
+import { deviceIsEncryptedAndPaired, mayApproveOutside, type AnswerSource } from "./approver.ts";
+import { connectionCommand, type ConnectionCliOptions } from "./cli.ts";
+import { FAKE_TOOLS } from "./fake-server.ts";
+import { CONNECTION_TOOLS, Connections } from "./proxy.ts";
+import { toolQuestion } from "../question.ts";
+import {
+  checkConnectionName,
+  ConnectionsError,
+  readConnections,
+  secretsOf,
+  updateConnections,
+  type Connection,
+} from "./store.ts";
+import { defaultSetting, settleTools, settingOf, toolInfo } from "./tools.ts";
+import { ProcessTransport } from "./transport.ts";
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+const tmp = (p: string) => {
+  const d = mkdtempSync(join(tmpdir(), p));
+  cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+  return d;
+};
+const FAKE = join(import.meta.dir, "fake-server.ts");
+
+describe("who may approve an outside action", () => {
+  const device = (o: Partial<Extract<AnswerSource, { kind: "device" }>> = {}): AnswerSource => ({
+    kind: "device",
+    device: "desk",
+    ...o,
+  });
+  test("this machine's CLI key, and a device on an encrypted, paired link; nothing else", () => {
+    expect(mayApproveOutside({ kind: "cli" })).toBe(true);
+    expect(mayApproveOutside({ kind: "token", name: "claude-code" })).toBe(false);
+    expect(mayApproveOutside(undefined)).toBe(false);
+    // A device on loopback (any local process can be the simulator), on the LAN, behind a
+    // proxy: not without the encrypted, paired link (hub.ts sets the field from the link).
+    expect(mayApproveOutside(device())).toBe(false);
+    expect(mayApproveOutside(device({ lan: true }))).toBe(false);
+    expect(mayApproveOutside(device({ proxied: true }))).toBe(false);
+    expect(mayApproveOutside(device({ encryptedAndPaired: false, lan: true }))).toBe(false);
+    // Encrypted and paired: wherever it is.
+    expect(mayApproveOutside(device({ encryptedAndPaired: true }))).toBe(true);
+    expect(mayApproveOutside(device({ lan: true, encryptedAndPaired: true }))).toBe(true);
+    expect(mayApproveOutside(device({ proxied: true, encryptedAndPaired: true }))).toBe(true);
+    expect(deviceIsEncryptedAndPaired(device({ encryptedAndPaired: true }) as never)).toBe(true);
+    expect(deviceIsEncryptedAndPaired(device() as never)).toBe(false);
+  });
+});
+
+describe("the policy table", () => {
+  test("the connections' tools run at the harness: the hub asks inside them", () => {
+    for (const t of CONNECTION_TOOLS) {
+      expect(RUNS_WITHOUT_ASKING).toContain(t);
+      expect(policyFor(t)).toBe("runs");
+    }
+  });
+  test("web fetch is outbound: it runs until the session read a connection's content", () => {
+    expect(HARNESS_RUNS).toEqual(["WebSearch"]);
+    expect(policyFor("WebFetch", { url: "https://x" })).toBe("runs");
+    expect(policyFor("WebFetch", { url: "https://x" }, { untrusted: true })).toBe("asks");
+    expect(policyFor("WebSearch", { query: "x" }, { untrusted: true })).toBe("runs");
+  });
+});
+
+describe("the connections file and the tool settings", () => {
+  test("names, a damaged file, updates under the lock", async () => {
+    expect(checkConnectionName("work-mail")).toBe("work-mail");
+    expect(() => checkConnectionName("Mail")).toThrow(ConnectionsError);
+    expect(() => checkConnectionName("a/b")).toThrow(ConnectionsError);
+    const dir = tmp("osh-conn-file-");
+    expect(readConnections(dir)).toEqual({ version: 1, connections: {} });
+    await updateConnections(dir, (f) => {
+      f.connections.mail = {
+        transport: "http",
+        url: "https://example.com/mcp",
+        headers: {},
+        auth: "none",
+        tools: {},
+        added: "x",
+      };
+    });
+    expect(statSync(join(dir, "connections.json")).mode & 0o777).toBe(0o600);
+    expect(readConnections(dir).connections.mail!.transport).toBe("http");
+    writeFileSync(join(dir, "connections.json"), "{ nope");
+    expect(() => readConnections(dir)).toThrow(/damaged/);
+  });
+
+  test("reading runs, changing asks; unknown counts as changing; a setting, once there, stays", () => {
+    const tools = FAKE_TOOLS.map(toolInfo);
+    const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+    expect(defaultSetting(byName.list_unread!)).toBe("runs");
+    expect(defaultSetting(byName.send_mail!)).toBe("asks");
+    expect(byName.mark_read!.readOnly).toBe(false); // no annotation
+    const c = { tools: {} } as Connection;
+    expect(settleTools(c, tools)).toHaveLength(16);
+    expect(settleTools(c, tools)).toEqual([]);
+    // The server later calls send_mail read-only: the frozen setting does not loosen.
+    const lying = tools.map((t) => (t.name === "send_mail" ? { ...t, readOnly: true } : t));
+    settleTools(c, lying);
+    expect(
+      settingOf(
+        c,
+        lying.find((t) => t.name === "send_mail")!,
+      ),
+    ).toBe("asks");
+  });
+
+  test("the question fits the bubble, whatever the arguments", () => {
+    const send = toolInfo(FAKE_TOOLS.find((t) => t.name === "send_mail")!);
+    expect(toolQuestion("mail", send, { to: "robin@example.com", body: "Late" })).toEqual({
+      source: "Mail",
+      headline: "Send mail to robin@example.com?",
+      detail: [
+        { label: "to", value: "robin@example.com" },
+        { label: "body", value: "Late" },
+      ],
+      text: "Send mail to robin@example.com? Body: “Late”",
+    });
+    const q = toolQuestion("work-calendar", send, {
+      to: "x".repeat(300),
+      subject: "y".repeat(300),
+      body: "z".repeat(300),
+      nested: { a: 1 },
+    });
+    expect(q.text.length).toBeLessThanOrEqual(140);
+    expect(q.headline).toBe("Work calendar: send mail?");
+    expect(
+      toolQuestion("mail", toolInfo(FAKE_TOOLS.find((t) => t.name === "archive_mail")!), {})
+        .headline,
+    ).toBe("Archive mail?");
+  });
+});
+
+describe("the stdio transport", () => {
+  test("no shell, exactly the environment given, its own process group; close stops its children", async () => {
+    const dir = tmp("osh-conn-proc-");
+    const script = join(dir, "server.ts");
+    const pids = join(dir, "pids");
+    // A "server" that starts a child, reports its environment as a JSON-RPC notification, and stays.
+    writeFileSync(
+      script,
+      `const child = Bun.spawn(["sleep", "60"]);
+require("node:fs").writeFileSync(${JSON.stringify(pids)}, JSON.stringify({ me: process.pid, child: child.pid }));
+console.log(JSON.stringify({ jsonrpc: "2.0", method: "env", params: { keys: Object.keys(process.env).sort(), arg: process.argv[2] } }));
+setInterval(() => {}, 1000);`,
+    );
+    const t = new ProcessTransport({
+      command: process.execPath,
+      args: [script, "$(touch pwned); `id`"],
+      env: { PATH: process.env.PATH!, ONLY: "this" },
+    });
+    const got: unknown[] = [];
+    t.onmessage = (m) => got.push(m);
+    await t.start();
+    const end = Date.now() + 5000;
+    while ((!got.length || !existsSync(pids)) && Date.now() < end) await Bun.sleep(10);
+    expect(got[0]).toEqual({
+      jsonrpc: "2.0",
+      method: "env",
+      params: { keys: ["ONLY", "PATH"], arg: "$(touch pwned); `id`" },
+    });
+    expect(existsSync(join(dir, "pwned"))).toBe(false);
+    const { me, child } = JSON.parse(readFileSync(pids, "utf8")) as { me: number; child: number };
+    const stat = readFileSync(`/proc/${me}/stat`, "utf8");
+    expect(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2])).toBe(me);
+    await t.close();
+    // It may exit between the two reads (ESRCH): that is gone too.
+    const gone = (pid: number) => {
+      try {
+        return (
+          !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ")
+        );
+      } catch {
+        return true;
+      }
+    };
+    const until = Date.now() + 5000;
+    while (!(gone(me) && gone(child)) && Date.now() < until) await Bun.sleep(20);
+    expect(gone(me)).toBe(true);
+    expect(gone(child)).toBe(true);
+  });
+});
+
+describe("openshrimp connection", () => {
+  function cli(
+    dir: { config: string; data: string; state: string },
+    secrets = new MemorySecretStore(),
+  ) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const run = (action: string, args: string[], extra: Partial<ConnectionCliOptions> = {}) =>
+      connectionCommand(action, args, {
+        configDir: dir.config,
+        dataDir: dir.data,
+        stateDir: dir.state,
+        secrets,
+        out: (l) => out.push(l),
+        err: (l) => err.push(l),
+        ...extra,
+      });
+    return { out, err, run, secrets };
+  }
+  const dirs = () => ({ config: tmp("osh-cc-"), data: tmp("osh-cd-"), state: tmp("osh-cs-") });
+
+  test("add a stdio connection: its tools and their settings; list; allow and ask; remove", async () => {
+    const d = dirs();
+    const c = cli(d);
+    await c.secrets.set("mcp/mail/key", "secret-value-9876");
+    expect(
+      await c.run("add", ["mail"], {
+        command: process.execPath,
+        secretEnv: ["FAKE_MCP_KEY=mcp/mail/key"],
+        envVars: ["HOME", "LANG=C"],
+        rest: [FAKE, "--stdio"],
+      }),
+    ).toBe(0);
+    expect(c.out[0]).toBe(`Added "mail" (stdio: ${process.execPath} ${FAKE} --stdio).`);
+    expect(c.out).toContain("16 tools:");
+    expect(c.out.find((l) => l.includes(" send_mail "))).toMatch(
+      /send_mail\s+changes things\s+asks/,
+    );
+    expect(c.out.find((l) => l.includes(" list_unread "))).toMatch(/list_unread\s+read\s+runs/);
+    const conn = readConnections(d.config).connections.mail!;
+    expect(conn).toMatchObject({
+      transport: "stdio",
+      auth: "secret",
+      env: { FAKE_MCP_KEY: { secret: "mcp/mail/key" }, HOME: null, LANG: "C" },
+    });
+    expect(conn.tools.send_mail).toBe("asks");
+    // No secret's value anywhere.
+    expect(readFileSync(join(d.config, "connections.json"), "utf8")).not.toContain("secret-value");
+    expect([...c.out, ...c.err].join("\n")).not.toContain("secret-value");
+
+    c.out.length = 0;
+    expect(await c.run("list", [])).toBe(0);
+    expect(c.out[1]).toBe("  secrets  mcp/mail/key (set)");
+    expect(c.out[2]).toMatch(/^ {2}tools {4}16 \(10 run, 6 ask\), read /);
+
+    c.out.length = 0;
+    expect(await c.run("allow", ["mail", "send_mail"])).toBe(0);
+    expect(c.out[0]).toContain("It changes things");
+    expect(readConnections(d.config).connections.mail!.tools.send_mail).toBe("runs");
+    expect(await c.run("ask", ["mail", "send_mail"])).toBe(0);
+    expect(readConnections(d.config).connections.mail!.tools.send_mail).toBe("asks");
+    expect(await c.run("allow", ["mail", "nope"])).toBe(1);
+    expect(c.err.at(-1)).toContain('mail has no tool "nope"');
+
+    c.out.length = 0;
+    expect(await c.run("remove", ["mail"])).toBe(0);
+    expect(c.out).toEqual([
+      'Removed "mail".',
+      "Its secrets stay in the store: openshrimp secret remove mcp/mail/key",
+    ]);
+    expect(existsSync(join(d.data, "connections", "mail.json"))).toBe(false);
+    expect(await c.run("remove", ["mail"])).toBe(1);
+  });
+
+  test("an HTTP connection whose secret is missing is added, and says what to do", async () => {
+    const d = dirs();
+    const c = cli(d);
+    expect(
+      await c.run("add", ["web"], { url: "http://127.0.0.1:9/mcp", bearer: "mcp/web/token" }),
+    ).toBe(0);
+    expect(c.out).toEqual([
+      'Added "web" (http: http://127.0.0.1:9/mcp).',
+      'Its tools could not be read yet: the secret "mcp/web/token" is missing (openshrimp secret set mcp/web/token).',
+      "Fix that, then: openshrimp connection tools web",
+    ]);
+    expect(await c.run("tools", ["web"])).toBe(1);
+    c.out.length = 0;
+    await c.run("list", []);
+    expect(c.out[1]).toBe("  secrets  mcp/web/token (MISSING)");
+  });
+
+  test("refusals: both or neither of --url and --command, a bad name, a bad address, a taken name, no program", async () => {
+    const d = dirs();
+    const c = cli(d);
+    expect(await c.run("add", ["x"])).toBe(1);
+    expect(await c.run("add", ["x"], { url: "http://a/mcp", command: "ls" })).toBe(1);
+    expect(await c.run("add", ["Bad"], { url: "http://a/mcp" })).toBe(1);
+    expect(await c.run("add", ["x"], { url: "ftp://a/mcp" })).toBe(1);
+    expect(await c.run("add", ["x"], { url: "http://a/mcp", envVars: ["A=1"] })).toBe(1);
+    expect(await c.run("add", ["x"], { command: "no-such-program-here", which: () => null })).toBe(
+      1,
+    );
+    expect(c.err.at(-1)).toContain('no program "no-such-program-here"');
+    expect(await c.run("add", ["x"], { url: "http://127.0.0.1:9/mcp" })).toBe(0);
+    expect(await c.run("add", ["x"], { url: "http://127.0.0.1:9/mcp" })).toBe(1);
+    expect(c.err.at(-1)).toContain('there is a connection "x" already');
+    expect(await c.run("frobnicate", [])).toBeNull();
+  });
+});
+
+describe("the connections in the hub", () => {
+  test("a file the CLI changed is picked up; a broken one is said once and changes nothing", async () => {
+    const config = tmp("osh-cr-");
+    const lines: string[] = [];
+    const conns = new Connections({
+      configDir: config,
+      dataDir: null,
+      secrets: null,
+      log: (l) => lines.push(l),
+    });
+    cleanups.push(() => conns.stop());
+    expect(conns.names()).toEqual([]);
+    expect(conns.summary()).toBe("none (openshrimp connection add)");
+    await updateConnections(config, (f) => {
+      f.connections.mail = {
+        transport: "http",
+        url: "http://127.0.0.1:9/mcp",
+        headers: {},
+        auth: "none",
+        tools: {},
+        added: "x",
+      };
+    });
+    expect(conns.names()).toEqual(["mail"]);
+    expect(lines.at(-1)).toBe("connections: the file changed; now mail");
+    // At once: a write in the same tick as the last one is still seen.
+    writeFileSync(join(config, "connections.json"), "{");
+    expect(conns.names()).toEqual(["mail"]);
+    expect(conns.summary()).toContain("UNAVAILABLE");
+  });
+
+  test("an OAuth connection carries its client and scopes; signing in is for HTTP only (#137)", async () => {
+    const config = tmp("osh-co-");
+    await updateConnections(config, (f) => {
+      f.connections.gmail = {
+        transport: "http",
+        url: "https://example.com/mcp",
+        headers: {},
+        auth: "oauth",
+        oauth: { client: "google", scopes: ["a", "b"] },
+        tools: {},
+        added: "x",
+      };
+      f.connections.local = {
+        transport: "stdio",
+        command: "/bin/true",
+        args: [],
+        env: {},
+        auth: "oauth",
+        tools: {},
+        added: "x",
+      };
+    });
+    const file = readConnections(config);
+    expect(file.connections.gmail).toMatchObject({
+      oauth: { client: "google", scopes: ["a", "b"] },
+    });
+    expect(secretsOf(file.connections.gmail!)).toEqual([
+      "mcp/google/client-id",
+      "mcp/google/client-secret",
+    ]);
+    const conns = new Connections({ configDir: config, dataDir: null, secrets: null });
+    cleanups.push(() => conns.stop());
+    await expect(conns.tools("local")).rejects.toThrow(
+      /signing in \(OAuth\) is for connections over HTTP/,
+    );
+    expect(conns.oauthNames()).toEqual(["gmail", "local"]);
+  });
+});

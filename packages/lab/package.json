@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@openshrimp/link": "workspace:*",
     "@openshrimp/os": "workspace:*",
     "@openshrimp/protocol": "workspace:*",
     "@openshrimp/schema": "workspace:*",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@openshrimp/hub": "workspace:*",
+    "@openshrimp/owner-client": "workspace:*",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { HubMessage } from "@openshrimp/protocol";
+import type { HubMessage, Talk } from "@openshrimp/protocol";
 import { agentDefine, askDefine, focusScene, toggleDefine } from "./fixtures.ts";
 import {
   act,
@@ -15,7 +15,7 @@ import {
   type DeviceState,
 } from "./state.ts";
 
-const welcome = (now = 1_000_000): HubMessage => ({ t: "welcome", v: 1, hub: "0.0.0", now });
+const welcome = (now = 1_000_000) => ({ t: "welcome" as const, v: 1, hub: "0.0.0", now });
 const run = (s: DeviceState, ...ms: HubMessage[]) => ms.reduce((x, m) => receive(x, m, 5_000), s);
 const connected = () => run(initial(100), welcome());
 
@@ -69,6 +69,73 @@ describe("receiving", () => {
     expect(s.widgets).toEqual({});
     expect(s.scene.panes).toEqual([]);
     expect(run(s, { t: "forget", id: "a" })).toBe(s);
+  });
+
+  test("talk is kept as it comes; welcome carries it as it is now (#100), or clears it (an older hub)", () => {
+    let s = run(connected(), { t: "talk", state: "reply", text: "For how long?", awaits: true });
+    expect(s.talk).toEqual({ t: "talk", state: "reply", text: "For how long?", awaits: true });
+    expect(s.talkVia).toBe("talk");
+    s = receive(s, welcome(), 6_000);
+    expect(s.talk).toEqual({ t: "talk", state: "idle" });
+    expect(s.talkVia).toBe("welcome");
+    expect(s.named).toBe(false);
+    const now: Talk = { t: "talk", state: "thinking", mine: true, rev: 12 };
+    s = receive(s, { ...welcome(), talk: now }, 7_000);
+    expect(s.talk).toEqual(now);
+    expect(s.named).toBe(true);
+  });
+
+  test("a stop is kept for the overlay (it ends its listen there); the talk state is the hub's", () => {
+    const listening: HubMessage = { t: "talk", state: "listening" };
+    const before = run(connected(), listening);
+    const s = receive(before, { t: "stop", reason: "busy" }, 5_000);
+    expect(s.talk).toEqual(listening);
+    expect(s.stopped).toEqual({ reason: "busy", n: 1 });
+    expect(receive(s, { t: "stop", reason: "cap" }, 5_100).stopped).toEqual({
+      reason: "cap",
+      n: 2,
+    });
+  });
+
+  test("a choice names the widget's revision only to a hub that reads it (#100)", () => {
+    const define = (rev: number): HubMessage => ({
+      t: "define",
+      id: "q",
+      rev,
+      status: "needs-you",
+      elements: [
+        {
+          key: "c",
+          type: "Choice",
+          props: {
+            options: [
+              { label: "No", value: "no" },
+              { label: "Yes", value: "yes" },
+            ],
+          },
+        },
+      ],
+    });
+    const choose = { kind: "choose", widget: "q", element: "c", value: "yes" } as const;
+    // An older hub (no talk in welcome): its strict schema would refuse the field.
+    let s = run(connected(), define(3));
+    expect(act(s, choose, 0).event).not.toHaveProperty("rev");
+    s = receive(s, { ...welcome(), talk: { t: "talk", state: "idle", rev: 1 } }, 0);
+    s = run(s, define(4));
+    expect(act(s, choose, 0).event).toMatchObject({ kind: "choose", rev: 4 });
+  });
+
+  test("a sentence and a talk answer go out as numbered events", () => {
+    const said = act(connected(), { kind: "say", text: "hello" }, 5_000);
+    expect(said.event).toEqual({ t: "event", n: 100, kind: "say", text: "hello" });
+    const yes = act(said.state, { kind: "talk", answer: "yes", approval: "ap-1" }, 5_000);
+    expect(yes.event).toEqual({
+      t: "event",
+      n: 101,
+      kind: "talk",
+      answer: "yes",
+      approval: "ap-1",
+    });
   });
 
   test("errors are kept; a fatal one refuses for good", () => {

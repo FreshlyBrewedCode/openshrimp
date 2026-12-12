@@ -218,3 +218,114 @@ export function countdownApp() {
     },
   };
 }
+
+/**
+ * "Mail count" (#139), the example app on a proxied server: the unread mail of the connection
+ * `mail` as a Value, refreshed by a load every five minutes (a read tool only: it never asks),
+ * and an orange card when a mail from the chosen sender arrives. "Mark read" on that card calls a
+ * tool that changes things: it asks first, unless the press came from a paired shrimp on an
+ * encrypted link (the press is the consent for that one call). Built against the fake server of
+ * #129's tests (`connections/fake-server.ts`).
+ */
+export function mailCountApp(): Record<string, unknown> {
+  return {
+    manifestVersion: 1,
+    id: "mail-count",
+    title: "Mail count",
+    description:
+      "How many unread mails there are, kept up to date; an orange card when a mail from a chosen sender arrives.",
+    state: { count: 0, sender: "robin@example.com", seen: [] },
+    widgets: {
+      count: {
+        schemaVersion: 2,
+        root: "widget",
+        elements: {
+          widget: {
+            type: "Widget",
+            props: { status: "calm", kind: "mail" },
+            children: ["value", "label"],
+          },
+          value: { type: "Value", props: { text: { $state: "/count" } } },
+          label: { type: "Label", props: { text: "Unread mail" } },
+        },
+        state: { count: 0 },
+      },
+      from: {
+        schemaVersion: 2,
+        root: "widget",
+        elements: {
+          widget: {
+            type: "Widget",
+            props: { status: "needs-you", kind: "mail" },
+            children: ["subject", "choice", "label"],
+          },
+          subject: { type: "Headline", props: { text: { $state: "/subject" } } },
+          choice: {
+            type: "Choice",
+            props: {
+              options: [
+                { label: "Seen", value: "seen" },
+                { label: "Mark read", value: "read" },
+              ],
+            },
+          },
+          label: { type: "Label", props: { text: { $state: "/who" } } },
+        },
+        state: { subject: "A mail", who: "Mail" },
+      },
+    },
+    functions: {
+      refresh: {
+        description: "Count the unread mail; a card for each new one from the chosen sender.",
+        code: [
+          'const r = await tools.mcp.call("mail", "list_unread", { max: 50 });',
+          "const mails = Array.isArray(r.data) ? r.data : [];",
+          'await tools.store.set("/count", mails.length);',
+          'await tools.screen.show("count", { state: { count: mails.length } });',
+          'const sender = String((await tools.store.get("/sender")) ?? "").toLowerCase();',
+          'const seen = await tools.store.get("/seen");',
+          "for (const m of mails) {",
+          '  const from = String(m.from ?? "");',
+          "  if (!sender || !from.toLowerCase().includes(sender) || seen.includes(m.id)) continue;",
+          '  const who = from.replace(/\\s*<.*>\\s*$/, "").slice(0, 24) || "Mail";',
+          '  await tools.screen.show("from", { key: m.id, state: { subject: String(m.subject ?? "A mail").slice(0, 40), who } });',
+          "}",
+        ].join("\n"),
+      },
+      answer: {
+        code: [
+          'if (params.answer === "read") await tools.mcp.call("mail", "mark_read", { id: params.key });',
+          'await tools.screen.dismiss(params.key, "from");',
+          'const seen = await tools.store.get("/seen");',
+          'if (!seen.includes(params.key)) await tools.store.set("/seen", [...seen, params.key].slice(-50));',
+        ].join("\n"),
+      },
+    },
+    actions: {
+      watch: {
+        description: "Show a card when a mail from this sender (an address or a name) arrives.",
+        params: { sender: { type: "string", maxLength: 80 } },
+        sample: { sender: "robin@example.com" },
+        code: 'await tools.store.set("/sender", params.sender);\nreturn { watching: params.sender };',
+      },
+      count: {
+        description: "How many unread mails there were at the last refresh.",
+        code: 'return { unread: await tools.store.get("/count") };',
+      },
+    },
+    loads: [{ run: "refresh", every: "5m" }],
+    on: { "from.choose": "answer" },
+    mcpSamples: {
+      "mail/list_unread": {
+        data: [
+          {
+            id: "m1",
+            from: "Robin <robin@example.com>",
+            subject: "Lunch on Friday?",
+            when: "09:12",
+          },
+        ],
+      },
+    },
+  };
+}

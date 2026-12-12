@@ -9,3 +9,11 @@ exclude = ["crates/shrimp-firmware"]
 version = "0.0.0"
 edition = "2021"
 publish = false
+
+# The WebAssembly build of shrimp-link (`bun run link:build`): small over fast.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

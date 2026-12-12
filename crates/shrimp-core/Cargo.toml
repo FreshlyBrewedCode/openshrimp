@@ -14,11 +14,19 @@ serde_json = { version = "1", default-features = false, features = ["alloc"] }
 # base-point tables (`fast`, about 30 KB of flash, several times faster signing).
 ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "zeroize"] }
 sha2 = { version = "0.10", default-features = false }
+# The pairing QR code (src/splash.rs, #147): Nayuki's QR Code generator, no_std and no heap,
+# MIT (fits Apache-2.0 and FSL). Pinned: the simulator's `uqr` (the same generator ported to
+# TypeScript) must draw the same modules (packages/lab's QR test).
+qrcodegen-no-heap = "=1.8.1"
+# The device's side of the encrypted link and pairing (feature `link`, src/link): the firmware's.
+shrimp-link = { path = "../shrimp-link", optional = true }
 
 [features]
 # The rasterizer and its baked glyph bitmaps (build/bake.rs): pixels for the device, the host
 # renders and later the browser. Off, the core is layout and display lists only.
 raster = ["dep:fontdue"]
+# The encrypted link (protocol version 3) and pairing, the device's side: the firmware turns it on.
+link = ["dep:shrimp-link"]
 
 [build-dependencies]
 # build.rs reads packages/schema/tokens.json and glyphs.json, and the fonts' metrics.
@@ -29,3 +37,5 @@ fontdue = { version = "0.9", optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["std"] }
+shrimp-core = { path = ".", features = ["link"] }
+ed25519-dalek = { version = "2.2", features = ["std"] }

@@ -2,12 +2,35 @@
 //! that is created when Wi-Fi is up and re-created with a backoff after it drops. Everything the
 //! network does reaches the main loop as an [`Event`] over one channel, stamped on arrival.
 //!
-//! Credentials and the hub URL are baked in at build time (`OPENSHRIMP_WIFI_SSID`,
-//! `OPENSHRIMP_WIFI_PASS`, `OPENSHRIMP_WS_URL`, from `.local/` and never committed); none of them
-//! is ever logged.
+//! The Wi-Fi network, its password and the hub's URL come from NVS (set over USB, `crate::setup`
+//! and `shrimp_core::setup`); none of them is ever logged. The station starts at boot whether or
+//! not there is anything to join (the serial `wifi-scan` needs it, and the RNG wants the radio);
+//! [`Net::join`] (re)configures it and starts the hub's link over, [`Net::leave`] stops joining.
+//! Every disconnect's reason code goes to the main loop ([`Event::WifiReason`]): a setup that
+//! tries new values tells a wrong password from a network that is not there by them.
+//!
+//! **Version 3** (#132, ADR 0010): the same URL with `?v=3` ([`Net::set_next`] says which the
+//! next client asks for). The socket's handle, its generation and, once `NK` is done, the
+//! encrypted link live in one lock ([`SOCKET`]): every sender (the main loop's messages, the
+//! audio task's frames, the link thread's handshake frames) seals **and sends** under it, so the
+//! order of Noise's nonces is the order on the wire. Sealing and opening use buffers kept here
+//! (no allocation per message once they have grown).
+//!
+//! **A send that fails** (the playtest's dropped links, #102): ESP-IDF's WebSocket client
+//! aborts the connection itself when a write does not finish within the send's timeout (the
+//! socket's buffer stayed full: a Wi-Fi stall, a TCP retransmission), and returns without
+//! writing anything when it cannot take its lock in time. A sealed frame that never went out
+//! leaves a hole in the nonces the hub can never open past, so: a frame the client did not
+//! write while it is still connected is sent once more (it is still the next in nonce order:
+//! nothing else seals while we hold the lock); if that fails too, the socket is marked
+//! broken, nothing more is sealed on it, and the main loop closes it ([`broken`]) and says
+//! why. Every send waits up to [`SEND_MS`] (above lwIP's first retransmission, 1.5 s); while
+//! the microphone streams, Wi-Fi power save is off ([`power_save`]) so the hub's ACKs are not
+//! held back to the next beacon.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use esp_idf_svc::{
@@ -17,17 +40,20 @@ use esp_idf_svc::{
     io::EspIOError,
     nvs::EspDefaultNvsPartition,
     sys,
-    wifi::{ClientConfiguration, Configuration, EspWifi, WifiEvent},
+    wifi::{
+        config::ScanConfig, AuthMethod, ClientConfiguration, Configuration, EspWifi, WifiEvent,
+    },
     ws::client::{
         EspWebSocketClient, EspWebSocketClientConfig, FrameType, WebSocketEvent, WebSocketEventType,
     },
 };
 
+use shrimp_core::link::shrimp_link::{Kind, Link};
+use shrimp_core::link::Attempt;
+
 use crate::{now_us, Event};
 
-pub const SSID: Option<&str> = option_env!("OPENSHRIMP_WIFI_SSID");
-const PASS: Option<&str> = option_env!("OPENSHRIMP_WIFI_PASS");
-const URL: Option<&str> = option_env!("OPENSHRIMP_WS_URL");
+use shrimp_core::setup::Net as Values;
 
 /// Reconnect backoff after the link drops or a connect fails: doubles from the first to the last.
 /// It stops at 2 s: with the 2 s connect timeout below, a hub that comes back is found within
@@ -37,9 +63,223 @@ const BACKOFF_MS: [i64; 4] = [250, 500, 1000, 2000];
 /// milliseconds, and a hub that is down may not answer at all (the connect then waits for this).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long one message or audio frame may wait for room in the socket's buffer (ms). A write
+/// that does not finish in time makes ESP-IDF's client abort the connection, so this is longer
+/// than lwIP's first retransmission timeout (`CONFIG_LWIP_TCP_RTO_TIME`, 1.5 s): a lost segment
+/// costs a pause, not the link.
+pub const SEND_MS: u32 = 2000;
+
+/// How long the station stops retrying so a `wifi-scan` can run (s).
+const SCAN_HOLD_S: u32 = 6;
+/// The most networks a `wifi-scan` reports.
+pub const SCAN_MAX: usize = 20;
+
+/// The largest frame from the hub the board takes (bytes): the link's largest frame (Noise's
+/// 65,535). Anything larger is no frame of the hub's: the link closes (the device review: the
+/// frame used to be gathered whatever its length, and a frame larger than the heap ended the
+/// firmware in an allocation failure and a reboot, at every connect for as long as it came).
+pub const MAX_FRAME: usize = shrimp_core::link::shrimp_link::MAX_NOISE_MESSAGE;
+
+/// The socket of this generation was found broken by a sender (a frame sealed and not sent):
+/// the main loop closes it ([`broken`]). 0: none.
+static BROKEN: AtomicU32 = AtomicU32::new(0);
+/// Why, for the log (an index into [`BROKEN_WHY`]).
+static BROKEN_WHO: AtomicU32 = AtomicU32::new(0);
+const BROKEN_WHY: [&str; 3] = ["?", "message", "audio"];
+
 /// While the serial command `wifi-drop` holds the station down: until this time (whole seconds
 /// since boot; the C6 has no 64-bit atomics), the station does not rejoin (0: not held).
 static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
+/// The station has something to join: a disconnect asks again (false: not set up, or left).
+static JOINING: AtomicBool = AtomicBool::new(false);
+/// Disconnects seen, so a join can tell the old association's end from the new one's start.
+static DISCONNECTS: AtomicU32 = AtomicU32::new(0);
+
+/// The open socket, for every sender: the client's handle (as an address), its generation, the
+/// encrypted link once `NK` is done (version 3), and the buffer frames are sealed into. Set
+/// while the socket is open; cleared under the lock before the client is dropped, so a send that
+/// holds the lock never reaches a destroyed client.
+struct Socket {
+    handle: usize,
+    generation: u32,
+    link: Option<Link>,
+    sealed: Vec<u8>,
+    /// Audio may go out (between `listen-start` and the `listen-end` or answer that ends it).
+    audio: bool,
+    /// A sealed frame did not go out: the nonces have a hole, nothing more is sealed here.
+    broken: bool,
+    /// The socket asked for version 3 (`?v=3`): nothing goes out on it in clear text, also
+    /// before `NK` is done (the device review: a message or audio frame sent then went out
+    /// unsealed).
+    v3: bool,
+}
+
+/// What did not go out, for the log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Who {
+    Message,
+    Audio,
+}
+
+impl Who {
+    fn name(self) -> &'static str {
+        BROKEN_WHY[self as usize + 1]
+    }
+}
+
+static SOCKET: Mutex<Option<Socket>> = Mutex::new(None);
+
+fn connected(handle: usize) -> bool {
+    unsafe { sys::esp_websocket_client_is_connected(handle as sys::esp_websocket_client_handle_t) }
+}
+
+/// Sends `s.sealed[..n]` (a frame sealed under the lock we hold). A frame the client did not
+/// write while it is still connected (its lock was busy) goes once more: it is still the next
+/// in nonce order. If it cannot go, the socket is broken (see the module's note): marked, logged,
+/// left to the main loop to close.
+fn deliver(s: &mut Socket, n: usize, timeout_ms: u32, who: Who) -> bool {
+    let t0 = now_us();
+    if send_bin(s.handle, &s.sealed[..n], timeout_ms) {
+        return true;
+    }
+    let first_ms = (now_us() - t0) / 1000;
+    let still = connected(s.handle);
+    if still && send_bin(s.handle, &s.sealed[..n], timeout_ms) {
+        log::warn!(
+            "NUM|link|send_retry|who={}|bytes={n}|first_ms={first_ms}|ok=true",
+            who.name()
+        );
+        return true;
+    }
+    s.broken = true;
+    BROKEN.store(s.generation, Ordering::Relaxed);
+    BROKEN_WHO.store(who as u32 + 1, Ordering::Relaxed);
+    log::warn!(
+        "NUM|link|send_fail|who={}|bytes={n}|first_ms={first_ms}|total_ms={}|connected={still}|retried={still}|heap={}; a sealed frame did not go out: the link is broken",
+        who.name(),
+        (now_us() - t0) / 1000,
+        unsafe { sys::esp_get_free_heap_size() }
+    );
+    false
+}
+
+/// The current socket of generation `g` was found broken by a sender: why (once; the main loop
+/// then closes it).
+pub fn broken(g: u32) -> Option<&'static str> {
+    if g == 0 || BROKEN.load(Ordering::Relaxed) != g {
+        return None;
+    }
+    BROKEN.store(0, Ordering::Relaxed);
+    Some(BROKEN_WHY[(BROKEN_WHO.load(Ordering::Relaxed) as usize).min(2)])
+}
+
+/// Wi-Fi power save on (the default, minimum modem sleep: the radio sleeps between beacons and
+/// what comes for the board waits for the next one) or off (while the microphone streams: the
+/// hub's ACKs come at once, so the socket's buffer drains and a send does not stall).
+pub fn power_save(on: bool) {
+    let mode = if on {
+        sys::wifi_ps_type_t_WIFI_PS_MIN_MODEM
+    } else {
+        sys::wifi_ps_type_t_WIFI_PS_NONE
+    };
+    let r = unsafe { sys::esp_wifi_set_ps(mode) };
+    log::info!("NUM|wifi|power_save={on}|ok={}", r == sys::ESP_OK);
+}
+
+fn send_bin(handle: usize, frame: &[u8], timeout_ms: u32) -> bool {
+    let r = unsafe {
+        sys::esp_websocket_client_send_bin(
+            handle as sys::esp_websocket_client_handle_t,
+            frame.as_ptr().cast(),
+            frame.len() as i32,
+            timeout_ms, // ticks = ms (CONFIG_FREERTOS_HZ=1000)
+        )
+    };
+    r == frame.len() as i32
+}
+
+/// Sends one binary frame on the socket of generation `g` as it is (version 3's handshake
+/// frames, from the link thread). False if the socket is gone (or another one's).
+pub fn send_raw(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
+    let sock = SOCKET.lock().unwrap();
+    match sock.as_ref() {
+        Some(s) if s.generation == g => send_bin(s.handle, frame, timeout_ms),
+        _ => false,
+    }
+}
+
+/// Seals (version 3) and sends one message of `kind` under the lock. False if there is no
+/// socket of generation `g` (any, with `None`) or the send failed; a seal that fails closes the
+/// link for good (the caller's next receive or the hub's close ends the connection).
+fn send_sealed(g: Option<u32>, kind: Kind, body: &[u8], timeout_ms: u32) -> Option<bool> {
+    let mut sock = SOCKET.lock().unwrap();
+    let s = sock
+        .as_mut()
+        .filter(|s| g.is_none_or(|g| s.generation == g))?;
+    // Clear text (no link): None, and the caller sends it as before; never on version 3.
+    if s.link.is_none() {
+        return s.v3.then_some(false);
+    }
+    if s.broken {
+        return Some(false);
+    }
+    let link = s.link.as_mut()?;
+    s.sealed.resize(Link::sealed_len(body.len()), 0);
+    let ok = match link.seal_into(kind, body, &mut s.sealed) {
+        Ok(n) => deliver(s, n, timeout_ms, Who::Message),
+        Err(e) => {
+            log::warn!("NUM|link|seal_fail|who=message|{e}; the link is closed");
+            s.broken = true;
+            BROKEN.store(s.generation, Ordering::Relaxed);
+            BROKEN_WHO.store(Who::Message as u32 + 1, Ordering::Relaxed);
+            false
+        }
+    };
+    Some(ok)
+}
+
+/// Opens or closes the audio gate of the current socket. Closed under the lock every sender
+/// takes, before the message that ends a listen is sent: every audio frame then goes out before
+/// that message or not at all.
+pub fn audio_gate(open: bool) {
+    if let Some(s) = SOCKET.lock().unwrap().as_mut() {
+        s.audio = open;
+    }
+}
+
+/// Sends one binary frame (an audio chunk) on the socket of generation `g`, from the audio
+/// task: sealed as the binary kind on version 3, as a WebSocket binary frame on version 2.
+/// ESP-IDF's WebSocket client takes its own lock per send, so this runs beside the main loop's
+/// messages. Waits at most `timeout_ms` for room in the socket's buffer. False if the socket is
+/// gone (or another one's) or the send failed.
+pub fn send_audio(g: u32, frame: &[u8], timeout_ms: u32) -> bool {
+    let mut sock = SOCKET.lock().unwrap();
+    let Some(s) = sock.as_mut().filter(|s| s.generation == g) else {
+        return false;
+    };
+    // A frame still in flight when the listen ended is dropped here (under the lock the message
+    // that ended it was sent under), not after `listen-end` on the wire.
+    if !s.audio {
+        return true;
+    }
+    if s.broken {
+        return false;
+    }
+    let Some(link) = s.link.as_mut() else {
+        return !s.v3 && send_bin(s.handle, frame, timeout_ms);
+    };
+    s.sealed.resize(Link::sealed_len(frame.len()), 0);
+    match link.seal_into(Kind::Binary, frame, &mut s.sealed) {
+        Ok(n) => deliver(s, n, timeout_ms, Who::Audio),
+        Err(e) => {
+            log::warn!("NUM|link|seal_fail|who=audio|{e}; the link is closed");
+            s.broken = true;
+            BROKEN.store(s.generation, Ordering::Relaxed);
+            BROKEN_WHO.store(Who::Audio as u32 + 1, Ordering::Relaxed);
+            false
+        }
+    }
+}
 
 fn hold_until_us() -> i64 {
     HOLD_UNTIL_S.load(Ordering::Relaxed) as i64 * 1_000_000
@@ -49,13 +289,28 @@ fn held(now: i64) -> bool {
     now < hold_until_us()
 }
 
-/// Whether this build can connect at all.
-pub fn configured() -> bool {
-    SSID.is_some_and(|s| !s.is_empty()) && URL.is_some_and(|u| !u.is_empty())
+/// A scanned network, for the serial `wifi-scan`.
+pub struct Seen {
+    pub ssid: String,
+    pub rssi: i8,
+    pub open: bool,
 }
 
 pub struct Net {
     wifi: EspWifi<'static>,
+    /// The hub's device URL (None: nothing to connect to).
+    url: Option<String>,
+    /// After a join that replaced a live association: the old one must be seen gone (a
+    /// disconnect, or the station down) before "up" counts, so the new values are not taken
+    /// for joined while the old address lingers. The disconnect count at the join.
+    awaiting_down: Option<u32>,
+    /// A `wifi-scan` waits for the station to stop retrying (µs).
+    scan_at: Option<i64>,
+    /// What the next client asks for, and what the current one asked for.
+    next: Option<Attempt>,
+    pub asks: Attempt,
+    /// The kept buffer frames are opened into (version 3).
+    opened: Vec<u8>,
     _wifi_events: EspSubscription<'static, System>,
     ws: Option<EspWebSocketClient<'static>>,
     tx: Sender<Event>,
@@ -72,43 +327,43 @@ pub struct Net {
 }
 
 impl Net {
-    /// Starts the station and asks to join; returns at once (the join takes seconds).
+    /// Starts the station and, with values, asks to join; returns at once (the join takes
+    /// seconds).
     pub fn start(
         modem: Modem<'static>,
         sysloop: EspSystemEventLoop,
         nvs: EspDefaultNvsPartition,
         tx: Sender<Event>,
+        values: Option<&Values>,
     ) -> anyhow::Result<Self> {
-        let mut wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
-        let cc = ClientConfiguration {
-            ssid: SSID
-                .unwrap_or_default()
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("SSID too long"))?,
-            password: PASS
-                .unwrap_or_default()
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("password too long"))?,
-            ..Default::default()
-        };
-        wifi.set_configuration(&Configuration::Client(cc))?;
-        // The station does not rejoin by itself: ask again whenever it drops (or a join fails).
-        let wifi_events = sysloop.subscribe::<WifiEvent, _>(|e| {
-            if let WifiEvent::StaDisconnected(d) = e {
+        let wifi = EspWifi::new(modem, sysloop.clone(), Some(nvs))?;
+        // The station does not rejoin by itself: ask again whenever it drops (or a join fails),
+        // while there is something to join. Each reason goes to the main loop (a setup's trial).
+        let events = tx.clone();
+        let wifi_events = sysloop.subscribe::<WifiEvent, _>(move |e| match e {
+            WifiEvent::StaDisconnected(d) => {
+                DISCONNECTS.fetch_add(1, Ordering::Relaxed);
                 log::info!(
                     "NUM|wifi_disconnected|reason={}|rssi={}",
                     d.reason(),
                     d.rssi()
                 );
-                if !held(now_us()) {
+                drop(events.send(Event::WifiReason(d.reason())));
+                if JOINING.load(Ordering::Relaxed) && !held(now_us()) {
                     unsafe { sys::esp_wifi_connect() };
                 }
             }
+            WifiEvent::ScanDone(_) => drop(events.send(Event::ScanDone)),
+            _ => {}
         })?;
-        wifi.start()?;
-        wifi.connect()?;
-        Ok(Self {
+        let mut net = Self {
             wifi,
+            url: None,
+            awaiting_down: None,
+            scan_at: None,
+            next: Some(Attempt::Plain),
+            asks: Attempt::Plain,
+            opened: Vec::new(),
             _wifi_events: wifi_events,
             ws: None,
             tx,
@@ -118,7 +373,130 @@ impl Net {
             attempt: 0,
             generation: 0,
             holding: false,
-        })
+        };
+        net.wifi.start()?;
+        if let Some(v) = values {
+            net.join(v)?;
+        }
+        Ok(net)
+    }
+
+    /// Joins with these values (the serial `setup`, or the values at boot): the station is
+    /// reconfigured and asked to join, and the hub's link starts over with the new URL. The
+    /// caller has ended the current connection (`link_ended`).
+    pub fn join(&mut self, v: &Values) -> anyhow::Result<()> {
+        let now = now_us();
+        let cc = ClientConfiguration {
+            ssid: v
+                .ssid
+                .as_str()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("SSID too long"))?,
+            password: v
+                .pass
+                .as_str()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("password too long"))?,
+            // An open network needs the threshold lowered; otherwise the default (WPA2 and up),
+            // as the build-time values always had.
+            auth_method: if v.pass.is_empty() {
+                AuthMethod::None
+            } else {
+                ClientConfiguration::default().auth_method
+            },
+            ..Default::default()
+        };
+        if self.wifi_up {
+            self.awaiting_down = Some(DISCONNECTS.load(Ordering::Relaxed));
+        }
+        self.drop_client(now);
+        self.url = Some(v.hub.clone());
+        JOINING.store(true, Ordering::Relaxed);
+        // Disconnect first (a join under way or an association with the old values); the
+        // disconnect handler may ask to join again at once, which now uses the new values.
+        let _ = self.wifi.disconnect();
+        self.wifi.set_configuration(&Configuration::Client(cc))?;
+        self.wifi.connect()?;
+        self.attempt = 0;
+        self.retry_at = Some(now);
+        log::info!(
+            "NUM|wifi|join|ssid_bytes={}|open={}|awaiting_down={}",
+            v.ssid.len(),
+            v.pass.is_empty(),
+            self.awaiting_down.is_some()
+        );
+        Ok(())
+    }
+
+    /// Stops joining (nothing set up any more): the station leaves and the hub's link ends.
+    pub fn leave(&mut self) {
+        JOINING.store(false, Ordering::Relaxed);
+        self.url = None;
+        self.drop_client(now_us());
+        self.retry_at = None;
+        let _ = self.wifi.disconnect();
+        log::info!("NUM|wifi|leave");
+    }
+
+    /// Whether there is anything to join and connect to.
+    pub fn configured(&self) -> bool {
+        self.url.is_some()
+    }
+
+    /// Starts a scan for networks (the serial `wifi-scan`); [`Event::ScanDone`] says it ended.
+    /// A station that keeps failing to join cannot scan: it is held off for a few seconds first.
+    pub fn scan(&mut self) -> bool {
+        match self
+            .wifi
+            .driver_mut()
+            .start_scan(&ScanConfig::default(), false)
+        {
+            Ok(()) => true,
+            Err(e) if !self.wifi_up && self.scan_at.is_none() => {
+                log::info!("wifi: scan not possible while joining ({e}); holding the join for it");
+                self.drop_wifi(SCAN_HOLD_S);
+                self.scan_at = Some(now_us() + 500_000);
+                true
+            }
+            Err(e) => {
+                log::warn!("wifi: scan failed: {e}");
+                false
+            }
+        }
+    }
+
+    /// The networks the last scan found: one per name (the strongest), named ones only,
+    /// strongest first, at most [`SCAN_MAX`].
+    pub fn scanned(&mut self) -> Vec<Seen> {
+        let all = match self.wifi.driver_mut().get_scan_result() {
+            Ok(a) => a,
+            Err(e) => {
+                log::warn!("wifi: scan results not readable: {e}");
+                return Vec::new();
+            }
+        };
+        let mut seen: Vec<Seen> = Vec::new();
+        for ap in all {
+            if ap.ssid.is_empty() {
+                continue;
+            }
+            let open = matches!(ap.auth_method, None | Some(AuthMethod::None));
+            match seen.iter_mut().find(|s| s.ssid == ap.ssid.as_str()) {
+                Some(s) if s.rssi >= ap.signal_strength => {}
+                Some(s) => {
+                    s.rssi = ap.signal_strength;
+                    s.open = open;
+                }
+                None => seen.push(Seen {
+                    ssid: ap.ssid.as_str().into(),
+                    rssi: ap.signal_strength,
+                    open,
+                }),
+            }
+        }
+        seen.sort_by_key(|s| std::cmp::Reverse(s.rssi));
+        seen.truncate(SCAN_MAX);
+        seen
     }
 
     pub fn wifi_up(&self) -> bool {
@@ -151,12 +529,34 @@ impl Net {
     /// Returns when it next needs to run (µs), if sooner than the main loop's own tick.
     pub fn poll(&mut self) -> Option<i64> {
         let now = now_us();
+        if let Some(at) = self.scan_at {
+            if now >= at {
+                self.scan_at = None;
+                if let Err(e) = self
+                    .wifi
+                    .driver_mut()
+                    .start_scan(&ScanConfig::default(), false)
+                {
+                    log::warn!("wifi: scan failed: {e}");
+                    let _ = self.tx.send(Event::ScanDone);
+                }
+            }
+        }
         if self.holding && !held(now) {
             self.holding = false;
-            log::info!("wifi: the drop is over, rejoining");
-            unsafe { sys::esp_wifi_connect() };
+            if JOINING.load(Ordering::Relaxed) {
+                log::info!("wifi: the drop is over, rejoining");
+                unsafe { sys::esp_wifi_connect() };
+            }
         }
-        let up = self.wifi.is_up().unwrap_or(false);
+        let mut up = self.wifi.is_up().unwrap_or(false);
+        if let Some(at) = self.awaiting_down {
+            if !up || DISCONNECTS.load(Ordering::Relaxed) != at {
+                self.awaiting_down = None;
+            } else {
+                up = false; // the old association's address, not the new one's
+            }
+        }
         if up != self.wifi_up {
             self.wifi_up = up;
             let _ = self.tx.send(Event::Wifi(up, now));
@@ -165,12 +565,21 @@ impl Net {
                 self.attempt = 0;
             } else {
                 // The socket is dead with the link; drop it now rather than wait for its timeout.
+                if self.ws.is_some() {
+                    log::info!("NUM|link|close|by=wifi|g={}", self.generation);
+                }
                 self.drop_client(now);
             }
         }
         if !self.wifi_up {
-            return self.holding.then(hold_until_us);
+            let held = self.holding.then(hold_until_us);
+            return match (held, self.scan_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
         }
+        // Nothing to try (pairing stopped until a press).
+        self.next?;
         let at = self.retry_at?;
         if now < at {
             return Some(at);
@@ -180,8 +589,28 @@ impl Net {
         None
     }
 
+    /// What the next client asks for (None: nothing until [`Net::retry_in`] after a press), and
+    /// optionally when (else the backoff's own time).
+    pub fn set_next(&mut self, next: Option<Attempt>, after_ms: Option<i64>) {
+        self.next = next;
+        if let (Some(ms), None) = (after_ms, self.ws.as_ref()) {
+            self.retry_at = Some(now_us() + ms * 1000);
+        }
+    }
+
     fn connect(&mut self) {
-        let Some(url) = URL else { return };
+        let Some(url) = self.url.clone() else { return };
+        let url = url.as_str();
+        let Some(attempt) = self.next else { return };
+        self.asks = attempt;
+        // Version 3 asks for itself in the URL; plain `/device` stays version 2 byte for byte.
+        let v3;
+        let url = if attempt == Attempt::Plain {
+            url
+        } else {
+            v3 = format!("{url}{}v=3", if url.contains('?') { '&' } else { '?' });
+            v3.as_str()
+        };
         let cfg = EspWebSocketClientConfig {
             // We reconnect ourselves, with a backoff (a new client per attempt).
             disable_auto_reconnect: true,
@@ -192,28 +621,57 @@ impl Net {
         let g = self.generation;
         let tx = self.tx.clone();
         let mut partial = Vec::new();
+        // A frame over `MAX_FRAME` is being skipped (until its last chunk).
+        let mut skipping = false;
         let cb = move |ev: &Result<WebSocketEvent, EspIOError>| {
             let t = now_us();
+            // Gathers a chunk of a frame; Some(frame) on its last one. A frame over `MAX_FRAME`
+            // is dropped and said once (the main loop closes the link).
+            let mut gather = |first: bool, last: bool, data: &[u8]| -> Option<Vec<u8>> {
+                if first {
+                    partial.clear();
+                    skipping = false;
+                }
+                if !skipping && partial.len() + data.len() > MAX_FRAME {
+                    skipping = true;
+                    partial = Vec::new();
+                    log::warn!("NUM|ws|frame_too_large|g={g}|over={MAX_FRAME}");
+                    drop(tx.send(Event::TooLarge(g, t)));
+                }
+                if skipping {
+                    return None;
+                }
+                partial.extend_from_slice(data);
+                last.then(|| std::mem::take(&mut partial))
+            };
             match ev.as_ref().map(|e| &e.event_type) {
                 Ok(WebSocketEventType::Connected) => drop(tx.send(Event::Open(g, t))),
+                // The hub's close frame (its reason, when it gave one): the board did not close.
+                Ok(WebSocketEventType::Close(why)) => {
+                    log::info!("NUM|ws|close_frame|g={g}|from=hub|code={why:?}")
+                }
                 Ok(WebSocketEventType::Disconnected) | Ok(WebSocketEventType::Closed) => {
                     drop(tx.send(Event::Closed(g, t)))
                 }
                 Ok(WebSocketEventType::Text(m)) => {
-                    if m.is_first() {
-                        partial.clear();
-                    }
-                    partial.extend_from_slice(m.data());
-                    if m.is_last() {
-                        let s = String::from_utf8_lossy(&partial).into_owned();
+                    if let Some(f) = gather(m.is_first(), m.is_last(), m.data()) {
+                        let s = String::from_utf8_lossy(&f).into_owned();
                         drop(tx.send(Event::Text(g, t, s)));
+                    }
+                }
+                // Version 3: every frame is binary (handshake or a sealed message).
+                Ok(WebSocketEventType::Binary(m)) => {
+                    if let Some(f) = gather(m.is_first(), m.is_last(), m.data()) {
+                        drop(tx.send(Event::Binary(g, t, f)));
                     }
                 }
                 Ok(_) => {}
                 // esp-idf-svc reports the component's newer events (begin, finish, headers) and
                 // its error event as errors; a failed connect or a lost link always ends in
-                // `Disconnected`, so these are only worth a debug line.
-                Err(e) => log::debug!("ws: event {e}"),
+                // `Disconnected`. The client's own error line (tag `websocket_client`: a write
+                // that timed out, a read that failed) comes just before; ours says which
+                // connection it was.
+                Err(e) => log::info!("NUM|ws|event_error|g={g}|{e}"),
             }
         };
         match EspWebSocketClient::new(url, &cfg, Duration::from_secs(5), cb) {
@@ -225,14 +683,22 @@ impl Net {
         }
     }
 
-    /// Closes the current connection on our side (we will not sign in on it) and tries again
-    /// after the backoff.
-    pub fn abandon(&mut self, now: i64) {
+    /// Closes the current connection on our side and tries again after the backoff. `why` goes
+    /// to the log: every close the board makes says why (`NUM|link|close|by=board|…`).
+    pub fn abandon(&mut self, now: i64, why: &str) {
+        log::info!(
+            "NUM|link|close|by=board|reason={why}|g={}|open={}|asks={:?}",
+            self.generation,
+            self.open,
+            self.asks
+        );
         self.drop_client(now);
     }
 
     fn drop_client(&mut self, now: i64) {
         self.open = false;
+        // The other senders' sends end before the client does (and the link with it).
+        *SOCKET.lock().unwrap() = None;
         if self.ws.take().is_some() {
             self.schedule_retry(now);
         }
@@ -247,7 +713,23 @@ impl Net {
     /// The socket of client `g` opened; false if `g` is an old client.
     pub fn opened(&mut self, g: u32) -> bool {
         self.open = g == self.generation && self.ws.is_some();
+        if let Some(ws) = self.ws.as_ref().filter(|_| self.open) {
+            *SOCKET.lock().unwrap() = Some(Socket {
+                handle: ws.handle() as usize,
+                generation: g,
+                link: None,
+                sealed: Vec::new(),
+                audio: false,
+                broken: false,
+                v3: self.asks != Attempt::Plain,
+            });
+        }
         self.open
+    }
+
+    /// The current client's generation (the audio task sends on it only).
+    pub fn generation(&self) -> u32 {
+        self.generation
     }
 
     /// Sends a WebSocket ping. Called right after the socket opens: ESP-IDF 5.5.2's WebSocket
@@ -293,9 +775,63 @@ impl Net {
         true
     }
 
-    /// Sends one text frame; false if there is no open socket or the send failed.
+    /// `NK` is done on the current socket: from now on every message on it is sealed.
+    pub fn install(&mut self, link: Link) {
+        if let Some(s) = SOCKET.lock().unwrap().as_mut() {
+            if s.generation == self.generation {
+                s.link = Some(link);
+            }
+        }
+    }
+
+    /// Whether the current socket carries the encrypted link.
+    pub fn encrypted(&self) -> bool {
+        SOCKET
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.generation == self.generation && s.link.is_some())
+    }
+
+    /// Opens a frame of the encrypted link in place: `frame` then holds the body (its own
+    /// allocation reused). None if there is no link or the frame does not verify (the link is
+    /// then closed for good: the caller ends the connection).
+    pub fn open_frame(&mut self, frame: &mut Vec<u8>) -> Option<Kind> {
+        let mut sock = SOCKET.lock().unwrap();
+        let link = sock
+            .as_mut()
+            .filter(|s| s.generation == self.generation)?
+            .link
+            .as_mut()?;
+        if self.opened.len() < frame.len() {
+            self.opened.resize(frame.len(), 0);
+        }
+        match link.open_into(frame, &mut self.opened) {
+            Ok((kind, body)) => {
+                frame.clear();
+                frame.extend_from_slice(body);
+                Some(kind)
+            }
+            Err(e) => {
+                log::warn!(
+                    "NUM|link|open_fail|bytes={}|{e}; closing (a frame out of order or damaged)",
+                    frame.len()
+                );
+                None
+            }
+        }
+    }
+
+    /// Sends one message; false if there is no open socket or the send failed. Sealed on
+    /// version 3, a text frame on version 2.
     pub fn send(&mut self, text: &str) -> bool {
-        let Some(ws) = self.ws.as_mut().filter(|_| self.open) else {
+        if !self.open {
+            return false;
+        }
+        if let Some(ok) = send_sealed(Some(self.generation), Kind::Text, text.as_bytes(), SEND_MS) {
+            return ok;
+        }
+        let Some(ws) = self.ws.as_mut() else {
             return false;
         };
         match ws.send(FrameType::Text(false), text.as_bytes()) {

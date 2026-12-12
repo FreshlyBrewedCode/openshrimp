@@ -1,6 +1,8 @@
 import type { Server, WebSocketHandler } from "bun";
+import { JOIN_QUERY } from "@openshrimp/protocol";
 import { isWildcard, type LanListen } from "./config.ts";
 import type { DeviceHandle, Log } from "./hub.ts";
+import type { HubLinkSession } from "./secure-link.ts";
 
 /**
  * The LAN listener (`--lan`): a second `Bun.serve` on the given address that serves the device
@@ -12,7 +14,8 @@ import type { DeviceHandle, Log } from "./hub.ts";
  *   stops pages on the LAN from reaching it through someone's browser.
  * - No Host check: a device addresses the hub by IP. What lets a device in is its signature,
  *   checked by the hub on `hello` (connections from here are marked `lan`).
- * - The link is not encrypted yet (ADR 0009; decided with the pairing task, D4, to be filed).
+ * - `/device?v=3` is protocol version 3, the encrypted link (`secure-link.ts`, ADR 0010); plain
+ *   `/device` is version 2, the clear-text link today's released firmware speaks.
  */
 
 /** What each device socket carries, on either listener. */
@@ -21,7 +24,20 @@ export interface DeviceSocketData {
   remote: string;
   /** It came in on the LAN listener. */
   lan: boolean;
+  /** It came in on the loopback listener under an `--allow-host` name (through a proxy). */
+  proxied?: boolean;
+  /** It showed the hub's local key (a tool on this machine: `voice say`). */
+  localTool?: boolean;
+  /** It asked for protocol version 3 (`/device?v=3`): the encrypted link. */
+  v3?: boolean;
+  /** `/device?v=3&join`: a phone's enrolment (secure-link.ts). */
+  join?: boolean;
+  /** The version 3 session (the handshake, then the encryption), set when the socket opens. */
+  secure?: HubLinkSession;
 }
+
+/** A device asking for the encrypted link (protocol version 3) says so in the URL. */
+export const wantsV3 = (url: URL): boolean => url.searchParams.get("v") === "3";
 
 export function listenLan(opts: {
   listen: LanListen;
@@ -53,7 +69,17 @@ export function listenLan(opts: {
           );
           return nothing();
         }
-        if (srv.upgrade(req, { data: { remote, lan: true } })) return undefined;
+        if (
+          srv.upgrade(req, {
+            data: {
+              remote,
+              lan: true,
+              ...(wantsV3(url) ? { v3: true } : {}),
+              ...(wantsV3(url) && url.searchParams.has(JOIN_QUERY) ? { join: true } : {}),
+            },
+          })
+        )
+          return undefined;
         return nothing();
       },
       websocket: opts.websocket,

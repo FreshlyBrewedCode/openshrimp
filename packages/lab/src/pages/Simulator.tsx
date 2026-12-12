@@ -25,15 +25,20 @@ import {
   Screens,
   SceneInfo,
   SourceSwitch,
+  TouchHelp,
   useContentMotion,
   useReducedMotion,
   type Source,
 } from "../sim/parts.tsx";
 import type { WidgetInput } from "../sim/SceneView.tsx";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
+import { canvasMeasure } from "../render/measure.ts";
 import { servedByHub } from "../device/served.ts";
 import { HubSimulator } from "./HubSimulator.tsx";
 import { scenario } from "./common.tsx";
+import { EmptyMark } from "../sim/Splash.tsx";
+import { emptyStep } from "../sim/splash.ts";
 import { describe } from "./Scenarios.tsx";
 
 /**
@@ -218,6 +223,36 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   const onTouch = (w: WidgetInput) =>
     // A hand-made ask goes back to work a moment later (`backToWork`).
     update((s) => ({ ...s, pb: send(s.pb, { type: "input", ...w }) }));
+  // Touch (#145): the device's rule set on what is drawn now; the OS here is the local one.
+  const [touchNote, setTouchNote] = useState("");
+  const onGesture = (t: Touch) => {
+    if (t.kind === "down" || t.kind === "cancel") return;
+    const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
+    const tr = sim.motion.transition;
+    const live = sim.anim >= tr.start + tr.ms + LIVE_MS;
+    const specs = specsNow(sim.pb);
+    const status = (id: string) => sim.pb.state.widgets.find((w) => w.id === id)?.status;
+    const frameNow = frameAt(tr, sim.anim);
+    const a = sceneAction(t, frameNow, specs, live, clockOf(sim.pb), canvasMeasure, status);
+    switch (a.kind) {
+      case "none":
+        return setTouchNote(`${what}: nothing`);
+      case "tap":
+        setTouchNote(`${what}: ${a.widget} (tap)`);
+        return update((s) => ({ ...s, pb: send(s.pb, { type: "tap", widget: a.widget }) }));
+      case "answer":
+        setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
+        return onTouch({ widget: a.widget, element: a.element, event: "choose", value: a.value });
+      case "step":
+        setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);
+        return onButton(a.button, "short");
+      case "dismiss":
+        setTouchNote(`${what}: dismisses ${a.widget}`);
+        return update((s) => ({ ...s, pb: remove(s.pb, a.widget) }));
+      case "tiles":
+        return setTouchNote(`${what} from the top edge: the tiles (on the device)`);
+    }
+  };
   const choose = (next: string) => {
     setId(next);
     update((s) => ({ ...initial(next, !capture), anim: s.anim, motion: s.motion }));
@@ -315,8 +350,14 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
       pressed={pressed}
       onButton={onButton}
       onTouch={onTouch}
+      onGesture={onGesture}
       contentMotion={contentMotion}
       bare={bare}
+      under={
+        // The empty state (#147): with no widget at all, the small shrimp, its step from the
+        // scenario's clock.
+        frame.panes.length === 0 ? <EmptyMark step={emptyStep(sim.anim)} /> : undefined
+      }
     />
   );
   if (bare) return <div className="sim-bare">{screens}</div>;
@@ -418,6 +459,7 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
           />
           <span>Reduce motion{reduceOverride === null ? " (from the system)" : ""}</span>
         </label>
+        <TouchHelp note={touchNote} />
         <SceneInfo scene={scene} />
         <Poke sim={sim} update={update} />
         <ContentMotionPicker value={contentMotion} onChange={setContentMotion} />

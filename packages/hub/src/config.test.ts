@@ -1,5 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { agentsDoneAfter, mcpFullSchema } from "./config.ts";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentsDoneAfter, configDir, dataDir, mcpFullSchema } from "./config.ts";
+
+describe("the test run's dirs (scripts/test-preload.ts)", () => {
+  test("no test resolves the real config or data dir, also with the variables cleared", () => {
+    const cleared = { ...process.env, OPENSHRIMP_CONFIG_DIR: "", OPENSHRIMP_DATA_DIR: "" };
+    for (const dir of [
+      configDir(),
+      dataDir(),
+      configDir(undefined, cleared),
+      dataDir(undefined, cleared),
+    ]) {
+      expect(dir.startsWith(tmpdir())).toBe(true);
+      expect(dir.startsWith(join(homedir(), ".config"))).toBe(false);
+      expect(dir.startsWith(join(homedir(), ".local"))).toBe(false);
+    }
+  });
+});
 
 describe("mcpFullSchema", () => {
   test("off by default; on with the flag or OPENSHRIMP_MCP_FULL_SCHEMA", () => {

@@ -1,10 +1,16 @@
 # Architecture
 
 > Status: agreed at the kickoff brainstorm (2026-12-04), extended after the first playtest
-> (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing); the schema, the OS,
-> the protocol and the hub are built, and the Rust core lays out, composes and draws scenes (#31, #32), and the C6 board connects to the hub
-> and draws its scenes (#34). Decisions are in [docs/adr/](adr/); this document is the map. Update it when the
-> shape changes.
+> (2026-12-07: ADRs 0006–0009, the assistant, apps, integrations, pairing) and again for Iteration 3
+> (2026-12-09 and 10: ADRs 0010–0013). Built: the schema, the OS, the protocol and the hub; the
+> Rust core, which lays out, composes and draws scenes on the board and in the browser (#31, #32,
+> #34); the hub driving the assistant's brain over ACP (#107), the talk flow (#108), the shrimp
+> overlay (#118, #123) and voice (#119); the encrypted link and pairing by a code, on the hub, in
+> the simulator and on the board (#121, #125, #132); the secret store, connections with OAuth and
+> apps that reach them (#127, #129, #137, #139); touch, the splash and the pairing moment on the
+> board (#145, #147); the phone app, enrolled and on the hub over the owner role (#153, #156,
+> #162); talk ownership (#100); setup over USB and safe mode on the board (#103, #105). Decisions are in
+> [docs/adr/](adr/); this document is the map. Update it when the shape changes.
 
 ## The parts
 
@@ -43,8 +49,13 @@
   up). See [agents/claude-code.md](agents/claude-code.md).
 - **Phone:** handoff for anything too fiddly for the device, and the place where the hub is set
   up (connecting MCP servers, signing in, grants, paired devices, the list of apps). A PWA
-  served by the hub first; an Expo app later for Bluetooth setup, pocket mode and iOS data
-  (calendar, reminders).
+  served by the hub under `/app/` first (`packages/app`, over HTTPS, or on loopback); an Expo app
+  later for Bluetooth setup, pocket mode and iOS data (calendar, reminders). It is **a paired,
+  trusted peer in the owner role** on the device link ([ADR 0014](adr/0014-the-phone-app-and-the-hub.md),
+  proposed, partly decided, built): it sees the state (shrimps and their screens, asks, apps,
+  connections, settings) and answers asks (naming each ask's revision, as a shrimp does), sets
+  approvals both ways, pairs shrimps, signs in and picks models; programs and credentials stay at
+  the hub's shell. It never owns a talk exchange: it holds no microphone.
 
 ## Widgets
 
@@ -79,8 +90,8 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
   new profile, and existing widgets keep working.
 - **Fallbacks:** each element declares a simpler fallback (e.g. steps → bar) for profiles or
   devices that lack it. The device announces its profile and catalog version in `hello`; the
-  hub refuses a device on another catalog version, except version 1 until the firmware follows
-  (#68): it gets each widget compiled down to version 1 (`packages/hub/src/catalog1.ts`), and a
+  hub refuses a device on another catalog version, except version 1 (firmware from before #68):
+  it gets each widget compiled down to version 1 (`packages/hub/src/catalog1.ts`), and a
   `define` carries the root's `kind`, `mark` and `since` next to `status` and `surface`.
 - **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
   (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario
@@ -107,14 +118,25 @@ Transport-independent: the same messages over WebSocket (Wi-Fi) now and Bluetoot
 Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; the details are in
 [its README](../packages/protocol/README.md).
 
-- `challenge` (hub → device): the first message on every connection: the hub's id and a fresh
-  nonce, for the sign-in.
+- **The link** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md), #121): protocol
+  version 3 runs every message inside a Noise channel. The device opens `/device?v=3` and speaks
+  first: `NK` to connect (it knows the hub's link key), `NX` to pair (it learns it, only while a
+  pairing window is open). The hub's handshake message carries the `hub` message (its
+  id and name); then each frame is one Noise transport message with a kind byte (a JSON message,
+  or binary bytes such as voice's audio) inside. One implementation, `crates/shrimp-link` (Rust,
+  `snow`), runs on the board natively and in the hub and the browser as WebAssembly
+  (`@openshrimp/link`). Version 2, the clear-text link with a `challenge`, is still served byte
+  for byte to firmware released before version 3, and counted as not encrypted.
+- `challenge` (hub → device, version 2 only): the first message on a clear-text connection: the
+  hub's id and a fresh nonce, for the sign-in. Version 3 signs the handshake hash `h` instead.
 - `hello` (device → hub): protocol version, device id, form-factor profile, catalog version, the
   elements it draws (if not all), capabilities (touch, audio, buttons), firmware version; a board
   signs in here: its Ed25519 public key and a signature over the challenge (domain separator,
-  version, hub id, nonce, its key). The hub checks the signature, then whether the key is paired.
+  version, hub id, nonce, its key; version 3: `h` in the nonce's place, and the signature is
+  required). The hub checks the signature, then whether the key is paired.
 - `welcome` (hub → device): the hub's version and clock, and its time zone (`utcOffset`, #94: the
-  control centre's clock; optional both ways). The device drops what it held; the full
+  control centre's clock; optional both ways) and the device's name in the hub's list (`name`, #147:
+  the control centre's corner; optional). The device drops what it held; the full
   state follows (every `define`, then the `scene`), so a reconnect needs no resume logic.
 - `define` (hub → device): a compiled widget: elements in keep-order, `$state` resolved,
   fallbacks applied for this device, only time bindings left. `id` + `rev`; idempotent.
@@ -122,24 +144,46 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   wins). A change of status, surface or structure is a new `rev` and a `define` instead.
 - `scene` (hub → device): which widgets are shown and how (the `Scene` below).
 - `forget` (hub → device): a widget is gone for good.
-- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`; optionally numbered, so a
+- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`, `tap` (#145: a tap on a pane,
+  the middle button on that pane), and for the talk flow `say`
+  (a sentence), `talk` (`yes` / `no` to an approval, `dismiss`), `listen-start` (the overlay
+  opened listening: the double press, #118) and `listen-end` (the middle button sent what was
+  said; `text?` is the typed stand-in for speech, #119 adds audio); optionally numbered, so a
   device can re-send unacknowledged events (`ack`) after a reconnect.
+- `talk` (hub → device): what the shrimp overlay shows (#108, drawn by the overlay of #118: the
+  core's `overlay`, the lab's `sim/overlay.ts`): `state`
+  (`idle`, `listening`, `thinking`, `reply`, `approval`, `error`), `text` (≤ 140), `awaits` for a
+  reply that waits for the user, and for an approval its id and the `no` / `yes` labels. Its own
+  message, not a widget: the overlay ranks above the widget UI. Sent on every change and after
+  the full state when it is not idle; additive, so a firmware without the overlay ignores it (the Rust core
+  reads an unknown `t` as `Unknown`, which the firmware drops).
 - `error` (hub → device): with `fatal`, the hub closes the connection (wrong version, unknown
   profile, no `hello` first, a failed sign-in, a key that isn't paired).
-- Next: version 3 ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md)): the
-  device speaks first and every message travels inside a Noise channel (`NK` to connect, `NX` to
-  pair); `h` replaces the `challenge`'s nonce, and pairing adds the `pake-*`, `pair` and `paired`
-  messages.
+- Voice (#119, epic #102): `listen-start` (`event`, with `format` and `rate` when audio
+  follows), the audio as **binary frames** (a kind byte, a sequence number, 16 kHz mono raw PCM or
+  IMA ADPCM), `listen-end` (send), and the hub's `stop` (stop streaming: the cap, refused, not set
+  up, busy). Additive: a device that does not listen never sends a binary frame and never gets
+  `stop`. On version 3 an audio frame travels inside the link as its binary kind (`0x02`), on
+  version 2 as a binary WebSocket frame. Byte-exact in
+  [the protocol README](../packages/protocol/README.md#voice).
+  The board (#123) sends `pcm16` in 20 ms frames (645 bytes) and only after the hub's `ack` of
+  its `listen-start`: a hub that refuses (`stop`) or does not know voice (`error`) answers before
+  any `ack`, so no audio reaches it.
+- Pairing (#125): the `pake-start`, `pake-reply`, `pake-confirm`, `pake-fail`, `pair` and
+  `paired` messages inside `NX`, their own unions (`PairHubMessage`, `PairDeviceMessage`), read
+  only by the hub's pairing core; on a connect link they are fatal. `pairing` (hub → device,
+  #132, version 2 only): a pairing window opened or closed, so a board paired the old way asks to
+  pair and moves to the encrypted link; additive.
 - Next: firmware updates ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), accepted, epic
   #174): `update`, `update-state`, `update-cancel` and a binary chunk frame, pulled by the device.
   They are the **lifeline**: stable across all versions, so a shrimp refused for everything else
   can still be updated. The hub then speaks protocol N and N-1 instead of refusing every other
   version.
-- Later: audio frames for push-to-talk.
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
-LAN at the `--lan` listener ([docs/agents/hub.md](agents/hub.md)).
+LAN at the `--lan` listener ([docs/agents/hub.md](agents/hub.md)); `?v=3` on either is the
+encrypted link.
 
 ## Scene policy (the "OS")
 
@@ -148,7 +192,10 @@ plus `sceneOf(state)`. It runs in the hub per device and in the lab's simulator,
 the same; the device animates between the scenes it is sent.
 
 **Inputs** are the scenario step kinds: widget added, updated, status changed, dismissed; button
-pressed (short or long); touch input on a widget; plus `tick` for time rules. The OS keeps only
+pressed (short or long); touch input on a widget (a choice, a toggle) and a **tap on a pane**
+(`tap`, #145: the middle button on the thing touched; flicks arrive as the buttons they equal);
+plus `tick` for time rules. A notice the user opened goes quiet when they leave it (round 7:
+seeing is quiet and by itself). The OS keeps only
 what the policy needs per widget: its status, its own surface override (white behind a code to
 scan), its insertion order and when its status last changed. Never the content: collapse is the
 renderer's job, driven by the pane's size class.
@@ -226,6 +273,15 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   buttons and touches go out as `event`s, `define`/`patch`/`scene` come in; the hub serves
   the built lab so `openshrimp serve` is also the simulator's address). Motion is data too: `interpolate(sceneA, sceneB, t)` gives the
   frame to draw, timed by the `motion` tokens, so the device can animate the same way.
+- **The phone app** (`packages/app`, a PWA the hub serves under `/app/`): round 6's language
+  for the owner's phone (pairing, connections and approvals, asks, settings). It draws a
+  shrimp's screen with the lab's `SceneView` at thumbnail size and talks to the hub through one
+  `HubClient` interface; today a mock stands behind it. The hub's side of the real link is built
+  (ADR 0014, #156): the phone is a paired peer of kind `phone`, enrolled by `openshrimp phone`
+  (a QR code, a link and a code that work once), speaking the **owner role** inside the same
+  encrypted link (`/device?v=3`; messages in `@openshrimp/protocol`, the client in
+  `@openshrimp/owner-client`); the app's real `HubClient` on it comes next
+  ([agents/app.md](agents/app.md)).
 - **Rust core** (`crates/shrimp-core`, `no_std + alloc`): the _device truth_. Compiled widget
   (`define`) + pane → layout and collapse → **display list** (flat draw commands in 1/16 device
   pixels, each with its bounds) → **rasterizer** (feature `raster`) that draws any rectangle of
@@ -286,16 +342,194 @@ Grants at keep, wave 1: `screen`, `store` and `schedule` are approved automatica
 answer says what the app may do; any other grant waits for `openshrimp app approve`. Built-in
 apps (Reminders, a manifest in the repo) are installed and upgraded at start, keep the user's
 items, and can be paused but not removed or overwritten. The CLI (`openshrimp app list / show /
-pause / resume / remove / approve`) reads the data dir and hands changes to the running hub
-through request files, so the hub's memory and its files never disagree.
+pause / resume / remove / approve / revoke / answer`) reads the data dir and hands changes to
+the running hub through request files, so the hub's memory and its files never disagree.
+
+**Apps reach connections** (#139): `tools.mcp.call("mail", "list_unread", args)` in the
+sandbox is bridged out to the hub's MCP client, which adds the credential; nothing secret enters
+the sandbox. Each connection and tool the code names (string literals only) is a grant of its
+own, `mcp:mail/list_unread`, shown in words and never approved automatically. At run time the
+tool's own setting decides: a tool that runs, runs; one that asks shows the app's own orange
+card (No / Yes), answered like any outside action (the hub's CLI, a paired shrimp on an
+encrypted link), and a press on the app's own widget on such a shrimp is the consent for one
+call. Caps (one place, `apps/mcp.ts`): 10 calls a run, 60 an hour per app and connection, 120
+an hour per connection for all apps, 30 s a call, 60 s for a run that calls one. Test runs at
+save never touch the world (approved read tools only; `mcpSamples` otherwise). A problem a person
+fixes (a sign-in, a removed connection, access taken back) turns the app's calm widgets stale
+(the warning badge, "mail: fix at the hub" in the Detail line) and is one line in `app_list`; a scheduled
+firing it hits is settled, not retried. The example: "Mail count".
+
+## The brain
+
+[ADR 0012](adr/0012-the-brain-over-acp.md); how to configure, run and test it:
+[agents/hub.md](agents/hub.md#the-brain-the-assistant-over-acp). The hub's `brain/` module puts
+every provider behind one interface (`Brain`: `send(text)` → a stream of events: text, tool
+calls, approval requests, the end with its reason; `cancel`, `answerApproval`, `status`, `stop`,
+`session`, `rotate`, and `onUnprompted` for turns the brain starts by itself), in two **roles**:
+the **assistant** (one persistent session) and the **cheap** model (one-off text jobs:
+`compress`, `complete`). Each role is an ACP agent or a model through an OpenAI-compatible API,
+configured in `brain.json` in the config dir (no keys in it); no file means no brain.
+
+```
+ hub ── stdio, ACP ──▶ claude-agent-acp (pinned) ──▶ Claude Code (bundled, unmodified)
+  ▲                                                        │
+  └──────────── /mcp over HTTP, the brain's own token ◀────┘   the hub's tools, nothing else
+```
+
+- **The ACP assistant (Claude Code first):** a child process the hub starts on first use and
+  stops on shutdown (by PID, with its children); one session, its id in the data dir, resumed
+  after a restart (a new one when that fails), **rotated daily** with a summary handed over; its
+  own working directory under the data dir.
+- **The harness's own tools** are the user's choice (`tools`: `default`, the assistant's
+  default; `none`; or a list): Claude Code runs in its own permission mode `default`, and what it
+  asks for comes to the hub as an approval.
+- **Fenced, always:** none of the user's settings, plugins, hooks or MCP servers, none of the
+  account's connectors or synced plugins and skills, no automatic approval mode, our instructions
+  instead of the harness's. The hub checks exactly that plus the configured tools after every new
+  and resumed session and on every turn (Claude Code names its tools only then: the first turn is
+  held back until the check passes) and refuses the turn, closes the session and says why
+  otherwise.
+- **Tools and approvals belong to the hub:** the brain reaches the hub's MCP server with a token
+  the hub mints for itself in memory. One table in `brain/policy.ts` says which tools run without
+  asking (reading, `reply`, `say`, the screen tools for its own widgets, `app_call` and the
+  running apps' own actions; of the harness's: web search, fetching a page, and reading and
+  writing files inside its own folder) and which ask (creating, testing, keeping, editing,
+  pausing or removing an app, a shell command, reading or writing a file elsewhere, and anything
+  unknown); those become the talk flow's approval, Yes / No on the device. A Yes comes from the
+  person (a device on the hub's machine, or `openshrimp say` there; LAN and proxied devices only
+  with `--remote-talk`), never from a token, and names the question it answers. The tools that
+  act through the user's account or outlive the session (`RemoteTrigger`, `PushNotification`,
+  the claude.ai projects and pages, the account's other sessions) are denied (`deny`).
+- **Turns the brain starts by itself** (its own background tasks and scheduling bring it back
+  after `reply(done)`): Claude Code's session state marks them; they reach the talk flow as a
+  turn like any other, under the same policy, at most 12 an hour. No turn runs longer than 10
+  minutes; a cancel a wedged agent ignores stops its process after 10 s.
+- **The cheap role:** Claude Code with `haiku`, no tools and no MCP server at all, a fresh
+  session for every job on a warm process, no transcript kept. No caller in the hub yet;
+  `openshrimp brain cheap` runs one job.
+- **Credentials:** the login belongs to the harness; the hub never reads, copies, stores or asks
+  for a login or a key.
+- A scripted `FakeBrain` stands in for tests; one opt-in smoke test runs the real one.
+
+### The talk flow
+
+A sentence reaches the hub (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
+device's voice, below, as its transcript), goes to the assistant's brain as one turn, and
+comes back as the **talk state**, one per hub, which every device gets as the `talk` message:
+
+```
+ idle ─listen-start─▶ listening ─listen-end (a sentence)─▶ thinking; (nothing said)─▶ idle
+ idle ─say─▶ thinking ─reply(done)──▶ reply ──4 s after the turn (longer text: its time)──▶ idle
+               │       ─reply(awaits)▶ reply (awaits) ─a message's time─▶ listening ─30 s─▶ idle
+               ├─ approval (No / Yes) ─answer, or 120 s = No─▶ thinking
+               └─ error (no brain, resting, failed) ──5 s──▶ idle
+ dismiss: cancels the running turn, idle at once (after reply(done): closes the bubble, the turn works on)
+ the brain by itself: say ─▶ reply (from idle; else it waits for idle)
+```
+
+- **The overlay on the device** (#118): a double press of the middle button opens it listening
+  at once (`listen-start`; the hub shows `listening` everywhere, 30 s at most); one middle press
+  sends (`listen-end`, with the typed sentence in the simulator); left dismisses (`talk`
+  `dismiss`). **Timers:** the device owns the short ones: the double press's window (250 ms),
+  closing a listening overlay after 8 s without speech (only on the device that opened it or
+  sent last; it says `dismiss`), closing an error bubble after 5 s (it says nothing) and turning
+  the pages of a long text. The hub owns the exchange: how long a reply stays, when a reply that
+  awaits turns to listening, the approval's time-out. A device that may not talk (`mayTalk`:
+  a clear-text LAN link, or an unpaired device behind a proxy, without `--remote-talk`;
+  docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
+  yet."), so its overlay never hangs.
+- **One exchange at a time:** a sentence while the user's turn runs is refused ("busy"); no
+  queue for sentences. The next sentence continues the session from any other state.
+- **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its
+  own brain: at most 140 characters (the description says so; a longer text is refused with the
+  limit, so the model shortens it), and it aims for 80 or fewer (the description and the
+  instructions say so: one bubble at the floor size, no paging). A reply that awaits shows for a message's time (4 s + 1.5 s
+  per further line of ~17 characters; a reply past four lines for all its pages: the device
+  pages four lines at a time, each a message's time, and the hub keeps it up until the last
+  page has had its time, `pagesMs`), then the state is `listening` (the exchange stays open
+  30 s; the device that sent the sentence opens its microphone for it by itself, see
+  [Voice](#voice)). Plain text the model writes without it is a fallback,
+  cut at the limit; neither is a short error bubble. A turn that ends at a usage limit shows a
+  calm "resting" bubble.
+- **`say(text, done)`** lets the brain speak up by itself later (after it said it would report
+  back): from idle it opens the overlay; inside the user's turn it is `reply`; while the user is
+  in an exchange it waits (up to 3) and shows once the overlay is idle. A turn the brain starts
+  by itself opens the overlay only when it speaks or needs an approval; its plain text is not
+  shown; the user's next sentence takes over from it.
+- **The daily rotation:** the first sentence after the hub's local day changed (never while the
+  shrimp waits for an answer) first asks the old session for a short summary, then the session
+  rotates and the summary goes to the new one with that sentence.
+- **The persona** for the overlay is one small file (`brain/instructions.md`): the shrimp on the
+  desk, speech to text, answer through `reply`, short and spoken, do rather than describe, a
+  widget for what should stay.
+- **The brain log:** what was sent to the brain and what came back (sentences, tool calls with
+  their results, approvals, replies, how each turn ended; no tokens), an append-only file in the
+  data dir, read with `openshrimp brain log`.
+
+### Voice
+
+Double press, speak, press: a device streams the person's voice to the hub, which turns it into a
+sentence for the talk flow (`packages/hub/src/voice/`, #119; epic #102, spike #88). Audio never
+leaves the hub and is never written to disk.
+
+```
+ device ── listen-start {format} ──▶ intake (in order, gaps counted, ≤ 30 s; `ack` at once)
+        ── audio frames ─────────▶      │                              talk: listening
+        ── listen-end ───────────▶ voice detector (Silero) ─ no speech ─▶ idle, quietly
+                                        │ speech
+                                   Parakeet TDT 0.6B v3 ─▶ the sentence (source: voice) ─▶ thinking …
+```
+
+- **Speech to text** is Parakeet TDT 0.6B v3 (int8, 25 European languages, English and German
+  among them, the language found by itself) through sherpa-onnx's Node addon, in a **worker
+  process** of its own: it loads when a device starts listening (so it loads while the person
+  speaks, ~2.2 s) and stops after 10 idle minutes (`--voice-idle`); ~1 GB while loaded, nothing
+  after. Silero VAD in front: silence and noise send no sentence (the recognizer makes words up
+  on noise), and only the span of speech is recognized. ~0.3 s for a 5 s clip on this machine's
+  CPU.
+- **The model** (~670 MB) is fetched once by `openshrimp voice setup` into the data dir, each
+  file checked against its SHA-256; without it the hub says "voice is not set up" and everything
+  else works.
+- **Listening the hub opens** (after a reply that awaits): the device that sent the sentence the
+  reply answers starts capture for it by itself (`listen-start`, as for a double press); every
+  other device shows the bubble and keeps its microphone shut. **The cap:** at 30 s of audio the
+  hub says `stop` (`cap`) and hears what it has at once, without the press. The board keeps the
+  first 500 ms of a listen out of the speech check (the codec settling) and sends nothing before
+  the hub's `ack` of its `listen-start` ([the protocol README](../packages/protocol/README.md#voice),
+  [agents/firmware.md](agents/firmware.md#voice-capture-123)).
+- **A sentence is sent only on the person's press** (`listen-end`): no end-of-speech detection
+  and no auto-send after a pause; no phrase grammar (everything goes to the brain); no hosted
+  speech to text.
+- A `FakeSpeech` stands in for tests; `openshrimp voice transcribe` and `voice say` try it with a
+  WAV file and no board ([docs/agents/hub.md](agents/hub.md#voice-speech-to-text)).
 
 ## Integrations and plugins
 
 [ADR 0008](adr/0008-integrations-plugins-and-secrets.md). The hub is an **MCP client** of the
-servers the user connects (in the companion app), used by apps and the brain; our MCP server is
-a **gateway** to them for an external assistant, with two tools (`search`, `call`) limited to
-the caller's grant. Credentials live in the hub's secret store: one interface, the strongest
-backend the platform offers ([ADR 0013](adr/0013-the-secret-store.md)). **Plugins** are hub
+outside services the owner connects (**connections**, `packages/hub/src/connections/`, #129;
+`openshrimp connection …` now, the companion app later): Streamable HTTP or a program over
+stdio, through the official SDK's client (the 2026-07-28 revision, falling back to older
+servers). The hub's own brain reaches them through **three tools** of the hub's MCP server
+(`connection_tools` to find a tool, `connection_call` to call one, `connection_set` to change
+whether one asks), not one tool per upstream tool: they cost the same whatever is connected.
+Each tool is **read** or **changes things** (the server's `readOnlyHint`; unknown changes
+things) and set to **runs** or **asks** (reading runs, changing asks, fixed at first sight);
+the hub enforces it, asks on the overlay itself, and writes an audit line per call. A Yes for
+an outside action counts only from the hub's CLI key until the device link is encrypted and
+paired. A connection may **sign in with OAuth** (#137, `connections/oauth/`): the MCP
+authorization spec's discovery, PKCE, a client the owner registered (its id and secret in the
+secret store) or the registration the server offers; `openshrimp connection login` opens the
+browser, which comes back to the hub's own loopback listener (or, for a hub reached over SSH,
+the person pastes the address it ended on); the tokens are one value in the secret store,
+renewed before expiry and once on a 401, and a renewal the server refuses shows as "sign in
+again", never a retry loop. **A server's own confirmation mid-call** (MCP form elicitation, how
+Google's servers confirm sending) becomes an approval on the overlay by the same rule, in the
+hub's frame; anything richer than a yes or no is declined. Apps reach the same connections
+through `tools.mcp` (#139, [Apps](#apps)), with a grant per tool and the same per-tool setting;
+other clients (the gateway, per-token grants) come next.
+Credentials live in the hub's secret store: one interface, the strongest backend the platform
+offers ([ADR 0013](adr/0013-the-secret-store.md)); a connection names its secrets, never holds
+them. **Plugins** are hub
 modules behind one interface (intake APIs, entity kinds, widget templates, MCP tools, OS behaviour), in three trust
 tiers: built-in, official from a curated marketplace, anything a technical user installs. The
 agents domain is the first built-in one.
@@ -308,6 +542,40 @@ agents domain is the first built-in one.
   and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and the
   integration API need a bearer token per client; tokens are stored hashed outside the repo
   (`~/.config/openshrimp/`) and revoked with `openshrimp token revoke`. Refusals are logged.
+- **Secrets the hub must use** (an MCP server's key, a provider key) go through one secret
+  store ([ADR 0013](adr/0013-the-secret-store.md), `packages/hub/src/secrets/`), never
+  anywhere else on disk. The hub picks the backend and says which at start, in `/health` and in
+  `openshrimp secret status`: **`systemd-creds`** in user scope with the host key (systemd 256
+  or newer; the key is root's, the hub never sees it; a copy of the config dir is useless
+  elsewhere, root on the machine can still read them), else **the encrypted file**
+  (AES-256-GCM, the name bound to each value, its key outside the config dir: an env var, a
+  mounted file, a systemd credential, or by default `~/.local/state/openshrimp/secrets.key`,
+  which protects a copy of the config dir but not someone who can read the whole home). Values
+  arrive on stdin or a prompt without echo (never an argument), and the hub log, the brain log
+  and an agent's stderr redact every value the process has read or written.
+- **Connections** (outside services, #129): only the hub's own brain reaches them so far, through
+  the hub's MCP server. A tool that changes things asks by default; the setting is enforced at
+  the hub, not by the harness. **A Yes for an outside action** (a connection's tool, loosening a
+  setting) **counts only from `openshrimp say --yes` on the hub's machine and from a device on
+  an encrypted (version 3), paired link** (one predicate, `mayApproveOutside`): never from a
+  token, an unencrypted (version 2) device, an unpaired or `--dev` simulator, or because of
+  `--remote-talk`; such a device gets a calm "I can't take a Yes over this link." and the
+  question stays open. Tightening applies at once; loosening needs **a Yes on a shrimp** (from
+  the brain's request: the CLI key or any paired device its record trusts, every paired device
+  by default since 2026-12-10, the phone included; one the owner set to `device trust <name> off`
+  gets "Say Yes on your shrimp.") or the owner at the hub's shell (`connection allow`) or on the
+  phone (at once, with an undo; ADR 0014). An audit line
+  per call. A stdio server runs without a shell, with `PATH` and its declared environment only
+  (secrets from the store), in its own process group. Content from a connection is data: once a
+  session has read some, the brain's web fetch asks for the rest of it.
+- **Signing in to a connection** (OAuth, #137): the redirect lands on the hub's loopback listener
+  and is accepted from this machine only (no proxy's headers), bound by an unguessable state to
+  one waiting sign-in, once, for 10 minutes; the authorization server's `iss` is checked before
+  the code is used; PKCE `S256` is required. Tokens live only in the secret store (one value per
+  connection) and are redacted from every log; a pasted address is read without echo and sent
+  in a request body. A server's own confirmation is shown as its words inside the hub's frame
+  ("mail asks: …") and accepted only by a Yes that may approve an outside action; a Yes picks
+  the server's "once" choice, never a standing permission there.
 - Composing the screen is a grant on the token (`compose`: the assistant role,
   [ADR 0006](adr/0006-assistant-and-agent-roles.md)). A token without it (a watched agent; also
   every token from before grants) sees no MCP tools and reports through the agents API only.
@@ -315,43 +583,74 @@ agents domain is the first built-in one.
   Ed25519 key pair and signs a fresh per-connection challenge bound to this hub's id, the protocol
   version and its own key, under a fixed domain separator (byte-exact in
   [the protocol README](../packages/protocol/README.md#sign-in)); the hub keeps only public keys,
-  in `devices.json` next to the tokens (only the CLI writes it; the hub's last-seen times are in
-  `devices-seen.json`). Registered by hand for now (`openshrimp device add`,
-  `list`, `remove`; removal closes the live connection), then the pairing flow of ADR 0010. The
+  in `devices.json` next to the tokens (the CLI and, for shrimps paired from the phone, the hub
+  write it under its lock; the hub's last-seen times are in `devices-seen.json`). A phone is a
+  record of kind `phone` ([ADR 0014](adr/0014-the-phone-app-and-the-hub.md)): it signs in with
+  the owner role only, and only from the hub's shell is one enrolled (`openshrimp phone`: a
+  128-bit secret, one use, ten minutes, the same SPAKE2 as a shrimp's QR path). The hub serves
+  the phone app over HTTPS (a proxy's `X-Forwarded-Proto`) or loopback only. Paired by the six digits the device shows (`openshrimp device pair`, the
+  pairing core, #125) or by hand (`device add`); `list` and `remove` cover both (removal closes
+  the live connection). The
   hub knows which device sent each event (who answered an ask). Failed sign-ins are answered
   after a delay and closed; logs show key fingerprints, never keys, and a flood of refusals is
   summarised once a minute instead of one line each.
+- **Audio follows the talk rule:** devices on the hub's machine, paired devices on the encrypted
+  link (its binary kind `0x02`), anyone else only with `--remote-talk` (the same switch as
+  talking; no second one); the board's audio reaches the user's hub once its firmware speaks
+  version 3.
 - **LAN opt-in:** `--lan <address>[:port]` (env `OPENSHRIMP_LAN`) adds a second listener that
   serves `/device` alone, to paired devices with a valid signature; everything else there,
   browsers included, gets an empty 404. Off by default and logged at start.
-- **Known limits until ADR 0010 is built:** on loopback an unsigned device (the simulator) still
-  gets in, so any local process can act as a device; the LAN link is not encrypted, and the
-  device cannot yet authenticate the hub. `--lan-allow-unsigned` is a temporary, loudly logged
-  development switch for the firmware's first link check that lets unsigned devices in on the
-  LAN; it goes away with the pairing epic (#103).
+- **The encrypted link** (protocol version 3, #121): Noise `NK` to the hub's link key (an
+  X25519 key in `hub-link.key`, 0600, created at the first start, never logged; its fingerprint
+  is printed), the device's signature over the handshake hash, every message sealed. A replayed,
+  reordered, changed or truncated frame closes the link. A device that knows another key, or
+  asks to pair while no window is open, gets no answer at all. **Who may talk to the brain** (a
+  Yes can run a command): devices on this machine, and **paired devices on an encrypted link**
+  wherever they are; a clear-text (version 2) LAN device or an unpaired one behind a proxy only
+  with `--remote-talk`.
+- **Pairing** (#125): every device pairs, the simulator too: a window opened on the hub
+  (`openshrimp device pair`, over loopback with the hub's local key; 5 minutes, one shrimp at a
+  time, three wrong codes close it), the six digits the device shows typed on the hub's machine,
+  SPAKE2 bound to the handshake hash (measured on the board, #110), the device's identity only
+  after the hub's confirmation, the hub's key pinned by the device. Watching needs pairing too.
+- **Known limits:** a board flashed before #132 still speaks version 2, a clear-text LAN link that
+  cannot authenticate the hub, until it is paired again by code (a key paired by code signs in
+  encrypted only, ADR 0010 amendment 33); the hub serves both. A key read out of a board (no flash
+  encryption) lets someone pose as it until `device remove`. `serve --dev` (development only) lets
+  an unsigned or unpaired simulator in on loopback and gives it the hub's key (`GET /link-key`).
+  `--lan-allow-unsigned` is a temporary, loudly logged development switch for version 2's first
+  link check. No mDNS yet: the board uses the configured address.
 - **Reverse-proxy opt-in (playtest / expert escape hatch):** `--allow-host <name>` (repeatable,
   env `OPENSHRIMP_ALLOW_HOSTS`) adds an exact host name to the Host and Origin checks, for a
   proxy on the same machine such as `tailscale serve`. Off by default, the hub still binds
-  127.0.0.1, and it logs a warning at start: until pairing exists, anyone who can reach that name
-  can see the screen and answer asks. Safe by default, open on purpose (principles 5 and 8).
+  127.0.0.1, and it logs a warning at start: anyone who can reach that name can ask to pair
+  while a window is open (they still need the six digits), and under `--dev` can see the screen
+  and answer asks. Safe by default, open on purpose (principles 5 and 8).
 - Generated code (app functions) runs only on the hub, sandboxed (QuickJS-NG in WebAssembly, a
   fresh instance per run: no network, file system or host globals, limits per run), limited to
   the tools it uses (its grants, derived from the code), after the user approved those grants
   (wave 1: `screen`, `store` and `schedule` are approved automatically, and the assistant tells
-  the user what a kept app may do). Integration credentials are encrypted at rest;
-  grants per client and per app are the real fence.
+  the user what a kept app may do; a connection's tool, `mcp:<connection>/<tool>`, only after
+  `openshrimp app approve`, and each call again by the tool's own setting). Integration
+  credentials are encrypted at rest and never enter the sandbox; grants per client and per app
+  are the real fence.
 - Widgets have owners (`token:<name>`, `agents`, `app:<id>`; hub state, never sent to a
   device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
   reads the screen with the `list` tool; a watched agent cannot.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
+- The brain (when configured) is fenced and checked on every session and turn (see
+  [The brain](#the-brain)); its MCP token lives in the hub's memory only, never in `tokens.json`.
 - **Pairing and link encryption** ([ADR 0010](adr/0010-device-pairing-flow-and-link-encryption.md),
-  accepted, being built in #103): the device link runs inside Noise (`NK` to connect, with the
-  hub's link key pinned at pairing; `NX` to pair), and the device signs in over the handshake
-  hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
-  unknown devices are refused silently otherwise): it shows a QR code (scanned by the PWA, later)
-  and a six-digit code the user types into the CLI or the PWA. The code authenticates the
-  handshake through a PAKE bound to the handshake hash (SPAKE2, proposed until a spike measures
-  it on the board): one guess per attempt for an active attacker, a fresh code per attempt,
+  accepted, epic #103; the link (#121), the pairing core with the CLI flow (#125) and the board's
+  side (#132) are built): the device link runs inside Noise
+  (`NK` to connect, with the hub's link key pinned at pairing; `NX` to pair), and the device
+  signs in over the handshake hash. A new shrimp pairs only during a window opened on the hub (5 minutes, one at a time;
+  unknown devices are refused silently otherwise): it shows a six-digit code that the user types
+  on the hub's machine (`openshrimp device pair`) and a QR code for the phone (the scan comes with
+  the phone app's link, ADR 0014). The code authenticates the
+  handshake through a PAKE bound to the handshake hash (SPAKE2, measured on the board in #110:
+  87 ms): one guess per attempt for an active attacker, a fresh code per attempt,
   nothing to test offline for a passive one. The QR path carries the device's key and a 128-bit
   secret and ends in the same stored keys. One pairing core with pluggable flows (CLI code, PWA
   QR) and transports (WebSocket now, Bluetooth later); Wi-Fi setup over USB now.
@@ -375,7 +674,9 @@ agents domain is the first built-in one.
 | Radios                             | Wi-Fi 6, BLE 5, 802.15.4           | Wi-Fi 4, BLE 5                                     |
 | Rust toolchain                     | stock (`riscv32imac-esp-espidf`)   | Espressif's Xtensa fork (`espup`)                  |
 
-Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, CST9220 touch, ES8311 codec +
+Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, Hynitron CST92xx touch (the C6 board's
+controller reports itself as a **CST9220**; Waveshare's board code names it CST9217; the family's
+protocol is one) on I2C 0x5A, ES8311 codec +
 ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three
 buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
 [C6](https://docs.waveshare.com/ESP32-C6-Touch-AMOLED-2.16),
@@ -400,20 +701,38 @@ brightness, speed, the hub link and power off: `shrimp_core::control`, no hub ne
 held on, powers the board off through its power chip (#69). Moves run
 at a device speed factor (2× the tokens by default); after a while without a press or news the
 screen dims, then turns off, and a press or a widget that wants attention wakes it (settings
-kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS, paired by
-hand) and signs only for the first hub that let it in. Its own screens (boot, "no hub", "not
-paired" with the key's fingerprint) are widgets drawn by the same core. Wi-Fi
-credentials and the hub URL are baked in at build time from `.local/` (until ADR 0010's setup
-over USB). Guide:
+kept in NVS). It signs in with its own Ed25519 key (drawn at first boot, kept in NVS) and pairs by the code it
+shows (or by hand): the hub's key is then pinned and the link is Noise (version 3, #132); a board
+not yet paired that way keeps to version 2 and signs only for the first hub that let it in. Its
+own screens (the splash and the pairing moment of round 7 with the QR code and the empty state,
+"no hub", "not paired" with the key's fingerprint) are drawn by the same core (#147). A double press of the
+middle button opens the shrimp overlay over the dimmed scene (#118); touch (#145) is read on
+the panel's interrupt by a task of its own, recognised by the core (`shrimp_core::touch`: a tap,
+a flick in four directions, the top edge; no hold, no tracking) and applied with the core's rule
+set as the presses it equals (a `tap` event for a pane, `choose` for an option, the buttons for
+flicks, `dismiss` for a notice flicked away); while it listens, an audio
+task reads the ES7210's MIC1 over I2S (16 kHz, gain 37.5 dB) and streams 20 ms frames to the hub,
+and the overlay's level follows the microphone (#123). The Wi-Fi network, its password and the
+hub's URL live in NVS (setup over USB, ADR 0010 amendment 34, #168): the default build carries
+none, and `openshrimp device setup` writes them over the cable; a build with them (from `.local/`)
+writes them there once, the migration. CI builds the secret-free image. It comes up in
+stages (power, panel, the splash, storage, the network, touch, audio) and keeps the stage in
+progress in RTC memory: three boots in a row that die before they are healthy (a frame drawn and
+a minute up, the hub not needed) bring up **safe mode** (the panel, a calm card, the console and,
+unless they are the suspect, Wi-Fi and the link; the suspect and what follows stay off), a power
+or panel failure a halt with a slow retry (#105). No setup record, or a password that does not
+join, is never a failure: "Set me up over USB" or "Joining Wi-Fi". Guide:
 [agents/firmware.md](agents/firmware.md).
 
-Input: push-to-talk on a button first (no always-on wake word: battery, privacy, and the C6
-can't do it reliably). Speech-to-text runs on the hub.
+Input: a double press to talk, a press to send (no always-on wake word: battery, privacy, and
+the C6 can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#voice)).
 
 ## Not decided yet
 
-- Push-to-talk audio format (speech to text is decided: Parakeet through sherpa-onnx on the hub,
-  spike #88).
+- The rest of the phone's design: [ADR 0014](adr/0014-the-phone-app-and-the-hub.md) is
+  proposed, partly decided and built (its open questions are listed there).
 - How third-party plugins are isolated.
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).
+- The brain over a direct API (the `api` provider and the cheap role through it are configured
+  but not built) and a first caller for the cheap role.

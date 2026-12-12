@@ -613,6 +613,17 @@ nav a:focus-visible {
 .sim-link.ok i {
   background: #1f1f20;
 }
+.sim-forget {
+  box-sizing: border-box;
+  min-height: 32px;
+  border: 1px solid #bdbdbd;
+  background: #fbfbfb;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
 
 /* Phones and other touch screens: every control is a thumb-sized target (44 px). */
 @media (max-width: 719px), (pointer: coarse) {
@@ -620,7 +631,8 @@ nav a:focus-visible {
   .poke button,
   .sim-panel select,
   .scenario-tabs button,
-  .sim-source button {
+  .sim-source button,
+  .sim-forget {
     min-height: 44px;
   }
   .sim-panel select {
@@ -698,4 +710,30 @@ nav a:focus-visible {
   .sizes-row > .rl {
     width: 100%;
   }
+}
+/* Talking with the shrimp (#108, #118): the overlay itself is drawn by sim/Overlay.tsx. */
+.talk-say {
+  display: flex;
+  gap: 8px;
+}
+.talk-say input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 32px;
+  border: 1px solid #bdbdbd;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+}
+.talk-say button {
+  box-sizing: border-box;
+  min-height: 32px;
+  border: 1px solid #bdbdbd;
+  background: #fbfbfb;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }

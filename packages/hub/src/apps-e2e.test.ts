@@ -39,6 +39,7 @@ type Env = ReturnType<typeof setup>;
 async function hub(env: Env, extra: Partial<ServeOptions> = {}) {
   const lines: string[] = [];
   const serving: Serving = serve({
+    dev: true,
     port: 0,
     tokens: env.tokens,
     dataDir: join(env.dir, "data"),

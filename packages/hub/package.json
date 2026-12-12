@@ -12,11 +12,20 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.116.0",
+    "@agentclientprotocol/sdk": "2.13.2",
+    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@openshrimp/link": "workspace:*",
     "@openshrimp/os": "workspace:*",
     "@openshrimp/protocol": "workspace:*",
     "@openshrimp/schema": "workspace:*",
     "quickjs-wasi": "3.7.1",
+    "sherpa-onnx-node": "2.0.3",
+    "uqr": "0.1.3",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@openshrimp/owner-client": "workspace:*"
   }
 }

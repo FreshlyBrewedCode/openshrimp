@@ -21,7 +21,10 @@ nix develop -c bun run demo --port 7975
 ```
 
 Without a build (`packages/lab/dist`; `OPENSHRIMP_LAB_DIR` points elsewhere) the hub says so at
-start and serves no files. For lab development keep the dev flow: `bun run hub serve` plus
+start and serves no files. **The phone app** is served under `/app/` once built (`bun run
+app:build`, `packages/app/dist`; `OPENSHRIMP_APP_DIR` points elsewhere), with a strict content
+security policy (`static.ts`, `APP_CSP`); `/app/` without a build says how to build it. The lab
+stays at `/`. See [app.md](app.md). For lab development keep the dev flow: `bun run hub serve` plus
 `bun run lab` (Vite on 7971, whose simulator talks to the hub on 7970, or `?hub=ws://127.0.0.1:7975/device`
 for another port; the hub accepts the page's loopback origin).
 
@@ -73,6 +76,15 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
   agents/agent-<id>.json  each reported agent: its last report filled in, its answer, its timers (≤ 8 KiB)
   requests/               changes the CLI asked for (openshrimp app pause …), until a hub applies them
+  brain/assistant.json    the assistant's session id (resumed after a restart; see the brain below)
+  brain/assistant/        the brain's working directory (empty: it has no file tools)
+  brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
+  brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
+  voice/                  speech to text, fetched by openshrimp voice setup for the language setting (never by the hub itself):
+    parakeet-tdt-0.6b-v3-int8/  the multilingual recognizer (CC-BY-4.0: NOTICE; auto, en, de,en; 671 MB),
+    fastconformer-de-int8/      the German one (CC-BY-4.0; de, de,en; 137 MB), whisper-tiny-int8/ the
+    language detector (MIT; de,en; 104 MB), silero_vad.onnx the voice detector (MIT),
+    ready.json                  the parts set up, written once every file matched its checksum
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -169,28 +181,140 @@ at start (their widgets too), their triggers and schedules fire, device events o
 run their functions, all without a model. At start it installs (or upgrades) the built-in
 **Reminders** app and prints the apps it keeps. Assistants use apps through MCP (`reminders_add`,
 `app_list`, `app_call`, `app_define`, `app_keep`, …); `openshrimp app list / show / pause / resume
-/ remove / approve` looks after them from the terminal, and a running hub applies a change within
-half a second. The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
+/ remove / approve / revoke / answer` looks after them from the terminal, and a running hub
+applies a change within half a second. Apps reach the connections through `tools.mcp` (#139). The manifest, the tools, Reminders, grants, the CLI and how to try it by hand:
 [apps.md](apps.md).
 
-## Devices: pairing by hand
+## Setting up a new shrimp (`device setup`)
 
-A board has its own Ed25519 key pair and signs in on every connection
-([ADR 0009](../adr/0009-device-identity-and-pairing.md); the wire format, with a test vector, is in
-[packages/protocol/README.md](../../packages/protocol/README.md#sign-in)). The hub keeps the public
-keys of paired devices; step 1 pairs them by hand (the pairing flow of
-[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md) comes next, epic #103):
+A shrimp keeps its Wi-Fi and the hub's address in its own memory (NVS); the firmware image
+carries neither ([ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md), section 4
+and amendment 34). A new shrimp shows **"Set me up over USB · openshrimp device setup"**. Plug it
+into the hub's machine (or any computer with the repo) and run:
 
 ```sh
-nix develop -c bun run hub device add desk <public key>   # 43 characters of base64url, from the flash script
-nix develop -c bun run hub device list                    # name, fingerprint, added, last seen, key
+nix develop -c bun run hub serve --lan 192.0.2.10:7979      # the hub, with its LAN listener (another terminal)
+nix develop -c bun run hub device setup                     # finds the shrimp on USB, then asks
+```
+
+1. **The port:** the one Espressif board on USB (vendor `303a`); with several it asks which;
+   `--serial /dev/ttyACM1` (or `--port /dev/ttyACM1`) names it.
+2. **The Wi-Fi:** the networks **the shrimp** sees (its own scan, so the hub's machine needs no
+   Wi-Fi): a number from the list or a name. The C6 has 2.4 GHz only.
+3. **The password,** not shown as you type (or `--wifi-password-file <file>` for scripts; its
+   trailing newline is dropped). It goes to the shrimp in one line over the cable and nowhere
+   else: never an argument, an environment variable, a log line or an error message.
+4. **The hub's address** the shrimp connects to: the running hub's `--lan` listener (asked over
+   loopback, as `device pair` does; a wildcard `0.0.0.0` becomes this machine's first LAN
+   address), else `OPENSHRIMP_LAN`; shown and editable (`--hub 192.0.2.10:7979` skips the
+   question).
+5. The shrimp **tries** the new Wi-Fi and keeps it only once it has joined: `Joined "Home".`, then
+   `The shrimp reached the hub.` (its link to the hub opened). A wrong password: "the password is
+   wrong (or the signal is too weak)", asked again (three times); the shrimp keeps the Wi-Fi it had,
+   or stays "Set me up over USB". A network it does not see, or no join within 30 s, says so.
+6. **Pairing** follows (`device pair`: the six digits), unless `--no-pair` or the shrimp is
+   paired already (moving a paired shrimp to new Wi-Fi does not pair it again).
+
+Clear messages for: no shrimp on USB (or a charge-only cable), the port held by another program
+(`espflash`, a serial monitor, `flash.sh`: by name and pid), no permission (Linux: the `dialout`
+group), a device that does not answer (firmware from before device setup), and the hub not
+reachable from the shrimp's network (is the hub running with that `--lan`, is that this machine's
+address on the shrimp's network, does the firewall let the port in).
+
+```sh
+nix develop -c bun run hub device setup --status                                  # what it has; changes nothing
+nix develop -c bun run hub device setup --keep-wifi --hub 192.0.2.20:7979         # the hub moved: the address alone
+nix develop -c bun run hub device setup --wifi-ssid Home --wifi-password-file pw --hub 192.0.2.10:7979 --no-pair
+```
+
+**Serial access** is plain file I/O on the tty with `stty` (coreutils) setting raw mode, no echo
+and no hang-up on close (`serial.ts`; no native module, nothing added to `package.json`). Opening
+the port does not reset the board. **Linux:** your user in the `dialout` group. **macOS (not
+tested):** `stty -f`, the port is `/dev/cu.usbmodem*`; no vendor ids, so name the port if
+there are several. **Windows:** not supported (no `stty`; Web Serial from the phone app is the
+idea for later). The serial lines and the device's side: [firmware.md](firmware.md#setup-over-usb).
+Tests: `device-setup.test.ts` runs the whole command against a fake shrimp on a pseudo-terminal
+(`fake-shrimp.ts`, `posix_openpt` through `bun:ffi`, Linux only), including the wrong password,
+the hub out of reach, a busy port and the CLI as a script runs it.
+
+## Devices: pairing
+
+A device has its own Ed25519 key pair and signs in on every connection
+([ADR 0009](../adr/0009-device-identity-and-pairing.md); the wire format, with a test vector, is in
+[packages/protocol/README.md](../../packages/protocol/README.md#sign-in)). The hub keeps the public
+keys of paired devices. Two ways to pair: **by the six digits** the shrimp (or the simulator)
+shows ([ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md), #125, protocol
+version 3), or **by hand** (the key from the flash script; the desk board on version 2):
+
+```sh
+nix develop -c bun run hub device pair                    # opens the running hub's window; type the digits, name it
+nix develop -c bun run hub device pair --keep-open        # … for several shrimps, one after the other (Ctrl-C ends)
+nix develop -c bun run hub device add desk <public key>   # by hand: 43 characters of base64url
+nix develop -c bun run hub device list                    # name, fingerprint, how, link, last seen, trust, key
+nix develop -c bun run hub device trust lab off           # its Yes no longer counts as "a Yes on a shrimp" (on: again)
 nix develop -c bun run hub device remove desk             # a running hub closes its connection at once
 ```
 
+**`device pair`** talks to the running hub over loopback with its local key
+(`<data dir>/brain/say.key`, as `say` does), so it takes the same `--port`, `--data-dir` and
+`--config-dir` as `serve` (it checks the hub's id against `hub.json`). It opens the **pairing
+window** (5 minutes, one shrimp at a time), waits for a shrimp that is not paired (it asks by
+itself every few seconds), asks "Type the six digits it shows", then "Name it [simulator]", writes
+`devices.json`, and the hub tells the shrimp `paired`; it pins the hub's key and reconnects. A
+wrong code: "That code did not match. Type the new code your shrimp shows" (the shrimp shows a new
+one after 10 s); three wrong codes close the window ("something else may be answering"); five
+minutes without a pairing close it too. The code is read from the terminal and sent in a request
+body over loopback: never on a command line, in a URL or in a log. Outside a window a pair-mode
+connection gets no answer (one log line, then a summary a minute). A key paired before keeps its
+name ("paired again").
+
+**A key paired by code signs in encrypted only** (ADR 0010, amendment 33): its record has `via`,
+so on version 2 (plain `/device`, loopback or `--lan`) it gets the same `not-paired` as an
+unknown key, and the log says `desk: paired for the encrypted link; the old link is refused`
+(once per connection, through the refusal throttle). A key added by hand (`device add`) keeps
+version 2. `device list` shows which: `encrypted link only` or `old link allowed`. After
+**Forget** on the shrimp, the board therefore shows "Ready to pair" and pairs again by code
+(`device pair`; same key, same name, "paired again"); it does not slip back in over clear text.
+A board whose firmware was **rolled back** to one without the encrypted link (`0.1.0+2b708e1`
+and older): `device remove desk`, then `device add desk <key>` (by hand, version 2 again).
+
+**A board paired the old way** (by hand, version 2: the desk board before #132) learns that a
+window opened: the hub sends `{"t":"pairing","open":true}` to every signed version 2 device when
+`device pair` opens one (and after the `welcome` of one that connects meanwhile; `open: false`
+when it closes; `hub.ts` `pairingWindow`, the core's `onWindow`). Firmware from #132 on leaves
+version 2, asks to pair and shows its code; the same `device pair` then takes the six digits, and
+the key keeps its name (`desk`). Released firmware ignores the message. Tests: `pairing.test.ts`
+("the window notice") and `crates/shrimp-core/tests/pair_with_hub.rs` (the firmware's Rust
+sessions against this core, `device-peer.ts`).
+
+The pieces: `pairing.ts` (the core: the window, the session, the limits, the two seams: a
+**flow** brings the secret and the name, a **transport** brings the shrimp), `pair-api.ts` (the
+CLI's flow over `/api/pair`), `cli-pair.ts` (the command), `secure-link.ts` (the LAN/loopback
+transport). Tests: `pairing.test.ts` and, end to end with the simulator's client and the CLI,
+`packages/lab/src/device/pair.test.ts`.
+
 - They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
-  only, nothing secret. **Only the CLI writes it** (`add`, `remove`); a running hub only reads it
-  on every sign-in and watches it (once a second), so `add` and `remove` work without a restart,
-  and the hub can never put a removed device back or lose an added one.
+  only, nothing secret. The CLI writes it (`pair`, `add`, `remove`, `phone`) and, since the phone
+  pairs and forgets shrimps, the hub does too; both read, change and replace it under
+  `devices.json.lock`, so neither puts back a removed device or loses an added one. A running hub
+  reads it on every sign-in and watches it (once a second), so changes work without a restart.
+- **Both kinds in one file, readable by an earlier hub:** a device paired by code gets optional
+  fields (`via: "code"`, `pairedAt`, `device`, `profile`, `firmware`) that an earlier hub's
+  schema skips; a device added by hand keeps exactly its old record. A rollback to the previous
+  hub reads the file and lets both keys sign in (tested with the earlier schema; that hub also
+  lets a key paired by code in over version 2 again). An earlier CLI
+  that rewrites the file drops the new fields, nothing else.
+- **Trust: whose Yes is "a Yes on a shrimp"** (`trusted`, optional, an earlier hub skips it):
+  loosening a connection's tool from asks to runs needs it (below). Absent, **every paired
+  device is trusted**: a board, the simulator (it pairs with a firmware starting with `lab`) and
+  the phone (the user's decision of 2026-12-10 on epic #104: a paired phone or browser is a
+  trusted device; the guard is against the agent loosening its own rules, which stays an ask).
+  `device trust <name> off` takes it back for one device (`on` again); a re-pairing keeps it; the
+  hub reads it at each answer, so a change applies without a reconnect. `device list` shows
+  `trusted` or `not trusted`.
+- **Simulators** are listed as such (`simulator`). A browser whose storage was cleared has a new
+  key and pairs again; the old entry stays with its last-seen time: remove it with
+  `device remove <name>`.
 - "Last seen" is the hub's alone: it notes each connect and disconnect in `devices-seen.json`
   next to it (mode 0600, atomic write, only paired devices; missing or corrupt means "never").
   `device list` merges the two files. An older `devices.json` that still has a `lastSeen` field
@@ -203,6 +327,128 @@ nix develop -c bun run hub device remove desk             # a running hub closes
 - The hub logs which device did what: who connected, who chose an answer
   (`w-1a2b: "yes" chosen on device desk (21fe-31df-a154)`), dismissed or toggled; an `ask`'s
   answer keeps the device that gave it (`Outcome.by`).
+
+## Phones: enrolment and the owner role (ADR 0014)
+
+A phone is **a paired peer of kind `phone`**: its own Ed25519 key (WebCrypto, not extractable),
+enrolled by `openshrimp phone`, speaking the **owner role** inside the same encrypted link a
+shrimp uses ([ADR 0014](../adr/0014-the-phone-app-and-the-hub.md); messages:
+[packages/protocol/README.md, "The owner role"](../../packages/protocol/README.md#the-owner-role)).
+A paired phone is a trusted device (the user's decision, #104).
+
+```sh
+nix develop -c bun run hub phone                                  # link, QR code, code to type; once, 10 minutes
+nix develop -c bun run hub phone --url https://hub.example.ts.net # the address the phone should use
+nix develop -c bun run hub serve --public-url https://hub.example.ts.net   # … set once (env OPENSHRIMP_PUBLIC_URL)
+nix develop -c bun run hub device list                            # phones show as `phone`
+nix develop -c bun run hub device remove pixel                    # its link closes at once (not-paired)
+```
+
+- **`openshrimp phone`** reaches the running hub like `device pair` (loopback, the local key;
+  `POST /api/phone`, `GET /api/phone/events`, `POST /api/phone/name`, `DELETE /api/phone`;
+  `phone-api.ts`, `cli-phone.ts`). The hub opens the **phone window** (its own pairing core,
+  `accepts: ["join"]`: a shrimp asking to pair never takes it) and draws a 128-bit secret; the
+  command prints the link `<origin>/app/#join=<secret>&hub=<hub id>`, its QR code and the secret
+  as a typed code (Crockford base32, `XXXX-XXXX-…`), with "Open this on the phone, inside the
+  installed OpenShrimp app" and the iOS order. The phone enrols over `/device?v=3&join` (`NX`,
+  SPAKE2 with the password `join:`·secret); the CLI asks for a name (`--name`), writes the phone
+  into `devices.json` with `kind: "phone"` (no `via`), and the hub tells the phone. One use; the
+  window closes after a pairing, ten minutes, three wrong attempts or when the command ends. The
+  hub logs the window (`phone: window open for 10 min`), never the secret.
+- **The address in the link** (`origin`): `--url`, else `serve --public-url`, else
+  `https://<the one --allow-host>`, else `http://127.0.0.1:<port>` (this computer only; the
+  command says so). `--public-url` adds its name to the allowed hosts.
+- **The owner role** (`owner/`): a link whose first message is `owner-hello` goes to it; the key
+  must be a `phone` record (a shrimp's or simulator's key: `owner-error not-a-phone`; unknown:
+  `not-paired`; a bad signature: `sign-in`); a phone's key in the device role is refused like an
+  unknown key. State is pushed per topic while subscribed (`hub`, `shrimps`, `apps`,
+  `connections`, `asks`, `settings`, `screen:<shrimp>`), looked at every 250 ms
+  (`OWNER_TICK_MS`) and sent only when changed; never a secret, token, credential or the brain
+  log. Requests: answer an ask (the first answer wins; a late one hears who won), set a tool's
+  approval (both ways at once; the reply has `before` for the undo; an audit line with the
+  phone's name), an app on or off, forget a shrimp (the hub writes `devices.json` under its
+  lock), open a pairing window and relay a shrimp's QR address or typed code (the hub stores and
+  names it), hand over, start a sign-in and take the address the browser ended on, set a role's
+  provider and model among those in `brain.json` (the hub writes it and swaps that brain; refused
+  while it works, and for a role whose `tools` or `deny` were set at the hub: another provider
+  would drop them). Every request is logged `owner: phone <name>: …` (one line: control
+  characters a phone sent become `?`).
+- **Limits per phone** (`owner/service.ts`): at most 16 topics on a link (`MAX_OWNER_TOPICS`), 8
+  requests open at once (`MAX_OWNER_INFLIGHT`), a bucket of 40 requests refilled at 10 a second
+  (`OWNER_BURST`, `OWNER_RATE`; beyond it `unavailable`, never queued), 3 links per phone (a
+  newer one closes the oldest, `MAX_PHONE_LINKS`). Each request first looks the phone up again:
+  a removed phone is closed even before the file watch sees it, and `device trust <name> off`
+  applies to the next request (such a phone may tighten a tool, not loosen one).
+- **The lab's policy:** the lab shares the app's origin (the phone's key is in that origin's
+  IndexedDB), so it is served with `LAB_CSP` (`static.ts`: scripts only from the hub's files and
+  their WebAssembly, no plug-ins, no `<base>`); nothing else of the lab is fenced.
+- **Asks, three kinds** (`owner/asks.ts`): the talk flow's approval (`talk:<id>`), an app's ask
+  and an agent's widget ask (`widget:<id>`, a needs-you widget with a Choice). The phone's answer
+  goes through the same paths as a shrimp's (`TalkFlow.answer` with the source `phone`;
+  `Hub.chooseAsOwner`), so the one rule of who may approve decides (`connections/approver.ts`:
+  `phone` counts for an outside action and, unless `device trust <name> off`, for the agent's
+  loosening).
+- **The app over plain HTTP** away from this machine is refused with a page that says why
+  (`/app/` only; `X-Forwarded-Proto: https` or `Forwarded: proto=https` from the proxy, or a
+  request from this machine, pass); `serve --app-plain-http` allows it.
+- **Trying it by hand** (temp dirs, a free port):
+
+  ```sh
+  export OPENSHRIMP_CONFIG_DIR=$(mktemp -d) OPENSHRIMP_DATA_DIR=$(mktemp -d) OPENSHRIMP_STATE_DIR=$(mktemp -d)
+  nix develop -c bun run hub serve --port 7976 --dev &        # stop it by its PID afterwards
+  nix develop -c bun run hub phone --port 7976 --name my-phone &
+  nix develop -c bun packages/owner-client/scripts/try.ts '<the link it printed>'   # enrols, prints the state
+  nix develop -c bun run hub device list
+  ```
+
+- Tests: `owner.test.ts` (enrolment end to end with the CLI's code; the secret used twice,
+  expired, wrong; who may speak the role; every request and topic; the race on an ask),
+  `packages/lab/src/device/owner-pair.test.ts` (a shrimp paired from the phone by its QR code and
+  by its code, the simulator's client as the shrimp), `proxy.test.ts` (HTTPS only, the policy).
+
+## The encrypted link (protocol version 3)
+
+Code: `secure-link.ts` (the hub's side of a connection), `link-key.ts` (the key), and the shared
+crate `crates/shrimp-link` as WebAssembly (`@openshrimp/link`; [link.md](link.md)). Wire format:
+[packages/protocol/README.md, "Link"](../../packages/protocol/README.md#link-version-3); the why:
+[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md).
+
+- A device that opens **`/device?v=3`** (on loopback or the LAN listener) speaks first: a Noise
+  `NK` handshake to the hub's link key, then every message sealed. Plain **`/device`** is
+  version 2, byte for byte as before (a `challenge` first, clear text): firmware from before
+  #132 keeps working unchanged (the firmware of #132 speaks version 3 once it is paired by code,
+  and keeps to version 2 until then). The log says `encrypted` or
+  `not encrypted` per connection; `GET /health` counts them (`link: {encrypted, plain}`).
+- **The link key** (X25519) is created at the first start in the config dir as
+  `hub-link.key` (32 bytes of base64url, mode 0600, written atomically) and never logged; the
+  start log prints its fingerprint (`link    key ff6b-37f8-b142`). The public half is derived from
+  it, so `hub.json` (the hub id) and `devices.json` stay exactly as an earlier hub wrote them: a
+  rollback to an earlier hub reads the config dir unchanged and ignores the new file. **Back it
+  up** with the config dir: a hub without it is a new hub to every paired device (once the
+  firmware pins it). Deleting it makes a new one at the next start.
+- **Sign-in** on version 3: `hello` must carry `key` and `sig`, the signature over the handshake
+  hash `h` instead of a nonce. Only paired keys get in, on both listeners; under `serve --dev`
+  an unpaired key gets in on loopback too (logged as `lab-sim-… (unpaired 21fe-…)`).
+- **Pair mode** (`NX`) is answered only while a pairing window is open (above), for one shrimp
+  at a time.
+- **Silent refusals** (no reply, the socket closes, one line in the throttled refusal log): no
+  handshake within 5 s, another version, a text frame on `?v=3`, a device that knows another
+  hub key, and pair mode outside a window (its own throttle: a line, then a summary a minute).
+- **Frames that do not verify** (replayed, reordered, changed, truncated) close the link; the hub
+  sees an ordinary disconnect. Binary frames inside the channel (kind `0x02`) are voice's audio
+  frames, read as a version 2 binary frame is.
+- **`serve --dev`** (the development flag; `bun run demo` passes it): unsigned version 2 devices
+  and unpaired version 3 keys get in on loopback, and `GET /link-key` answers with the public
+  key (`{v: 3, dev: true, key, fingerprint, hubId}`, CORS for the page's checked origin), so the
+  lab's simulator connects without pairing. Without `--dev` it answers `{v: 3, dev: false}` and
+  the simulator pairs. **Never on a hub you use:** under `--dev` any process on the machine (and
+  anyone behind `--allow-host`) is a device.
+
+```sh
+nix develop -c bun run hub serve --port 7975 --config-dir /tmp/x --data-dir /tmp/y   # prints "link    key …"
+nix develop -c bun run hub device pair --port 7975 --config-dir /tmp/x --data-dir /tmp/y
+curl -s http://127.0.0.1:7975/health                               # … "link":{"encrypted":1,"plain":0}
+```
 
 ## On the LAN (`--lan`)
 
@@ -219,23 +465,32 @@ OPENSHRIMP_LAN=192.0.2.10 nix develop -c bun run hub serve
   header, i.e. a browser) gets an empty 404. MCP, the API and the lab stay loopback-only.
 - An IP address, not a name. A wildcard (`0.0.0.0`, `::`) works only with a port of its own
   (`--lan 0.0.0.0:7976`): it can't share the loopback listener's port.
-- The start log says so, with a warning: **the link is not encrypted yet** (decided with the
-  pairing task (D4, to be filed)). Use it on a network you trust.
+- The start log says so, with a warning: **version 2 is not encrypted** (a board
+  flashed before #132, or not yet paired by code; version 3, `/device?v=3`, is:
+  [above](#the-encrypted-link-protocol-version-3)). Use it on a network you trust until the
+  board is paired by code.
 - A failed sign-in is answered after a second, then closed; the log names the remote address
   and the key's fingerprint. Refusals are throttled in the log: after 20 lines within a minute
   the hub prints one line saying further ones are being counted, then one summary line a minute
   (`refusals: 812 in the last minute`) until fewer than 20 a minute come in. This covers failed
   sign-ins, connections that never say hello and browsers (an `Origin` header) on the LAN
   listener.
-- **`--lan-allow-unsigned`** (temporary, off by default, loudly logged): unsigned devices get in
-  on the LAN listener too. Only for the firmware's first link check (#34), before the board can
-  sign; it goes away with the pairing task (D4, to be filed). Never leave it on.
-- On loopback nothing changes for the simulator: an unsigned `hello` gets in there (it pairs
-  with step 2). A device that does sign in on loopback is checked like on the LAN.
+- **`--lan-allow-unsigned`** (temporary, off by default, loudly logged): unsigned version 2
+  devices get in on the LAN listener too (never an unpaired version 3 one). Only for the firmware's first link check (#34), before the board can
+  sign (the pairing by code of #125 and #132 replaces it). Never leave it on.
+- On loopback an unsigned `hello` gets in only under `--dev`, or from a tool on this machine that
+  shows the local key (`openshrimp voice say`). A device that signs in on loopback is checked
+  like on the LAN.
+- **Talking to the brain** (a sentence, an approval's Yes, and a device's voice) is open to a LAN
+  device only when it is **paired and on the encrypted link** (version 3); a version 2 LAN
+  device, signed or not, needs `--remote-talk` ([who may talk](#talking-to-the-brain-the-talk-flow)).
 
 Agents: tests use `lan: { hostname: "127.0.0.1", port: 0 }` (or the CLI's `--lan 127.0.0.1:0`)
-and a temp `--config-dir`; never listen on a real LAN address from a test, never touch the
-firewall.
+and a temp `--config-dir` and `--data-dir`; never listen on a real LAN address from a test, never
+touch the firewall. Every `bun test` run preloads `scripts/test-preload.ts` (`bunfig.toml`),
+which points `OPENSHRIMP_CONFIG_DIR`, `OPENSHRIMP_DATA_DIR` and the XDG dirs at temp dirs, so a
+test (or a CLI it spawns) that forgets the flags never reaches the real ones; a manual `serve`
+for a check needs both flags too.
 
 ## Connect Claude Code
 
@@ -248,6 +503,632 @@ the assistant the MCP server. Everything about it, including what is reported an
 [claude-code.md](claude-code.md). The tools show up as `mcp__openshrimp__show` and friends. By
 hand, for any other MCP client, create a token with `--role assistant` and add the server with
 `--header "Authorization: Bearer <token>"`.
+
+## The brain (the assistant over ACP)
+
+ADR [0012](../adr/0012-the-brain-over-acp.md); code: `packages/hub/src/brain/`. The hub can drive
+the assistant's **brain** itself: an agent it starts and talks to over ACP (Claude Code first),
+with one persistent session. What the user says reaches it through the talk flow
+([Talking to the brain](#talking-to-the-brain-the-talk-flow)): `openshrimp say`, `POST /api/say`
+or the simulator's text field.
+
+### Roles: `brain.json`
+
+Two roles: the **assistant** (the persistent session) and the **cheap** model (one-off text
+jobs). Each is configured in `brain.json` in the config dir (next to `tokens.json`), written by
+hand until the phone app has settings; the hub reads it at start:
+
+```json
+{
+  "assistant": { "acp": { "agent": "claude-code", "model": "sonnet", "tools": "default" } },
+  "cheap": { "acp": { "agent": "claude-code", "model": "haiku" } }
+}
+```
+
+- **No file, or no role in it: no brain.** The hub runs as before; the banner says
+  `brain   off (no …/brain.json)` and `GET /health` has `"brain": {"assistant": "off", "cheap": "off"}`.
+- `acp.agent`: only `claude-code` (every agent needs its own fence). `model`: an alias or id the
+  agent knows; default: the account's for the assistant, `haiku` for the cheap role.
+- `acp.tools`: the harness's own tools. `"default"` (all of them, as the harness ships them; the
+  assistant's default), `"none"` (only the hub's tools) or a list of the harness's tool names
+  (`["WebSearch", "WebFetch"]`). The cheap role has no tools at all: leave it out or say
+  `"none"`.
+- `acp.deny`: the harness's tools the role never gets, whatever `tools` says. Default
+  (`DEFAULT_DENY` in `brain/roles.ts`): the tools that **act through the user's account or
+  outlive the session**, kept out like the account's connectors: `RemoteTrigger` (cloud
+  routines), `PushNotification`, `SendToProject`, `SendToProjectContext`, `Artifact`,
+  `ArtifactComments`, `ArtifactData`, `DesignSync`, `ListAgents` and `SendMessage` (the
+  account's other Claude sessions, the user's own coding sessions among them), and subagents
+  (`Agent`, and its older name `Task`: slow and of no use on the desk; the first spoken
+  playtest's weather lookup ran a fetch and a subagent for the same address, 21 s). Web search
+  and fetch, files, the shell and Claude Code's own scheduling inside the session
+  (`CronCreate`, `ScheduleWakeup`) are not on it. A list replaces the default (a `brain.json`
+  with its own `deny` keeps subagents unless it names `Agent`); `[]` denies none.
+- `api`: any OpenAI-compatible address. **Not built yet**: shown as `failed` ("the API provider
+  is not built yet"), every turn ends at once.
+- **No keys in it.** A field that looks like a key, token, secret, password, env or auth is
+  refused, and so is any unknown field; a refused file turns the brain off with the reason in the
+  log and the status (the hub still starts). A brain needs a data dir.
+- Status per role: `off`, `stopped` (configured; starts on first use), `starting`, `ready`,
+  `busy` (a turn runs), `failed` (the reason in the log; the next sentence tries again).
+  `/health` shows the states, the banner the providers.
+
+### Claude Code, fenced
+
+- **The adapter is pinned exactly:** `@agentclientprotocol/claude-agent-acp` and
+  `@agentclientprotocol/sdk` in `packages/hub/package.json` (no ranges, like json-render). The
+  adapter bundles the Claude Code CLI it runs (through `@anthropic-ai/claude-agent-sdk`); the
+  user's own `claude` is not used (`CLAUDE_CODE_EXECUTABLE` is removed from its environment).
+- **One process, one session.** The hub starts `bun <adapter>` on the first sentence and keeps it
+  (~390 MB, idle costs nearly nothing); `serve`'s shutdown stops it by PID, with its children
+  (SIGTERM, then SIGKILL after 3 s). If it dies, the next sentence starts it again. The session
+  id is kept in `<data dir>/brain/assistant.json` and resumed (`session/resume`) after a restart;
+  when the resume fails, a new session replaces it, and **every day** the session rotates (see
+  [the daily rotation](#the-daily-rotation)). Its working directory is
+  `<data dir>/brain/assistant/`, so Claude Code files its transcripts under
+  `~/.claude/projects/<that folder>/`, away from the user's projects; its file tools work in that
+  folder without asking.
+- **The harness's own tools** follow `tools` in `brain.json` (default: all of them). Claude Code
+  runs in its own permission mode `default` and decides itself what it asks for; the hub does not
+  second-guess it. What it asks for reaches the talk flow as an approval (the table below). Seen
+  on 2026-12-09 with the pinned adapter: 31 tools, among them `WebSearch`, `WebFetch` (through
+  `ToolSearch`), `Bash`, `Read`, `Write`, `Edit`, `Task`, `CronCreate`, `ScheduleWakeup`,
+  `Monitor`; with the default `deny` (#117's review, a real run) 21–22: the ten denied ones are
+  gone (Claude Code's `disallowedTools`). Claude Code runs read-only commands without asking (a
+  background `sleep 30` ran without a question) and asks before reading a file outside the
+  session's folder.
+- **What runs without a question, and why the hub never sees it** (the first spoken playtest,
+  2026-12-10: `sleep 10` in the background, no approval). In mode `default` Claude Code decides
+  in its Bash tool, before any permission request, that a command is read-only and runs it; the
+  adapter only forwards what Claude Code asks, so such a command never reaches the talk flow
+  (and the hub's tripwire for its own files never sees it either). The list is Claude Code's own
+  (its `readOnlyValidation`, in the pinned SDK 0.3.337): **any arguments** `cat`, `head`,
+  `tail`, `wc`, `stat`, `strings`, `od`, `hexdump`, `diff`, `cmp`, `cut`, `tr`, `sort`-like
+  text tools, `ls`, `cd`, `echo`, `true`, `false`, `sleep`, `seq`, `expr`, `date`, `uptime`,
+  `uname`, `id`, `df`, `du`, `free`, `nproc`, `basename`, `dirname`, `realpath`, `readlink`;
+  **no arguments** `pwd`, `whoami`, `alias`; **flags checked** `grep`, `rg`, `find` (no
+  `-exec`, `-delete`, `-fprint`), `sed` (read-only expressions), `jq`, `file`, `tree`,
+  `xargs`, `which`, `hostname`, `ps`, `pgrep`, `lsof`, `ss`, `netstat`, `ifconfig`, `printf`,
+  `test`, the checksum tools; **read-only subcommands** of `git` (`status`, `log`, `diff`,
+  `show`, …; they ask in a repository the user has not trusted), `gh` (`pr view`, `issue list`,
+  `api` with GET, `auth status`, …) and `docker` (`ps`, `images`, `logs`, `inspect`). File
+  paths in them are still checked: a read outside the session's folder asks. What is in that
+  class that matters: `gh` read-only calls act through the user's GitHub login (private
+  repositories, `gh api` GETs), `docker logs` and `inspect` can show a container's secrets, and
+  `ps` shows other processes' command lines; next to a web fetch that runs without asking,
+  their output could leave the machine in a URL. Open: deny `Bash(gh *)` and `Bash(docker *)`
+  in the session (Claude Code's rule syntax in `disallowedTools`), checked with a real turn
+  first; until then `tools` without `Bash`, or `deny: [..., "Bash"]`, takes the shell away.
+- **The fence** (each default was found wrong, in spike #93 or #107's smoke test), the same for
+  every role whatever `tools` says. Every session is opened with: none of the user's settings
+  (`settingSources: []`: no hooks, no plugins, no CLAUDE.md, no permission rules, no MCP
+  servers), only our MCP server (`strictMcpConfig`; the cheap role: none at all), the account's
+  claude.ai connectors off, the plugins and skills the account syncs from claude.ai off
+  (`syncClaudeAiPlugins: false`, `syncClaudeAiSkills: false`), no automatic approval mode
+  (`disableAutoMode`, `disableBypassPermissionsMode`, `allowDangerouslySkipPermissions: false`;
+  all of these are passed for this session only and change no file of the user's), no skills,
+  the harness's tools as configured (`tools`: Claude Code's preset, `[]` or the list) minus the
+  denied ones (`deny`, passed as `disallowedTools`), our
+  instructions instead of Claude Code's system prompt, and the permission mode `default` (the
+  adapter's own default is `auto`, a classifier that approves tool calls).
+- **The check.** After every `session/new` and `session/resume` the hub sets the mode and reads
+  it back. Claude Code names its tools, MCP servers and plugins only at the start of a turn (its
+  init message), so the **first turn of every session is held back** until that message passes:
+  every MCP tool is the hub's (`mcp__openshrimp__…`), every other tool is one the config gives
+  (`default`: any built-in tool; a list: only those; `none`: no other tool), no denied tool, the
+  only MCP server
+  is the hub's, the mode is `default`, and no plugin is loaded but Claude Code's **own built-in
+  ones** (`cc-plugin-*`,
+  shipped inside the pinned binary and loaded whatever the settings say; any plugin whose files
+  are in the Claude Code config dir or the session's folder fails, whatever its name). A failed
+  check refuses the turn (none of its events reach the caller, every approval it asks for is
+  refused), closes the session, stops the process and keeps the reason in the status. The check
+  runs again on every turn.
+- **The login belongs to the harness** (ADR 0012): to use Claude Code as the brain, sign in to
+  Claude Code on the hub's computer; the brain runs on whatever it is signed in with. The hub
+  never reads, copies, stores or asks for a login or a key, and never signs in. The adapter gets
+  the hub's environment, minus a parent Claude Code session's markers (`CLAUDECODE`,
+  `CLAUDE_CODE_*`), the adapter's own switches (`CLAUDE_AGENT_*`: `CLAUDE_AGENT_LOGS` would
+  write the session's options, the brain's token among them, to a file), `MCP_*` and the hub's
+  own `OPENSHRIMP_*` (Claude Code reads what is left, `ANTHROPIC_*` included, itself). The
+  agent's stderr reaches the hub's log with the hub's tokens redacted.
+- **Processes:** a crash of the hub closes the adapter's stdin, and the adapter then ends its
+  sessions and exits; under systemd the unit's control group stops whatever is left. A process
+  the brain starts with `Bash` (after the user's Yes) is a child of Claude Code and stops with
+  it, unless it detaches itself (`setsid`, `nohup … &`): then only the unit's control group (or
+  the user) stops it.
+- **Outside the hub's dirs** Claude Code itself writes, as for any session: the transcript under
+  `~/.claude/projects/<slug of the brain's folder>/` (the assistant; the cheap role keeps none),
+  its own bookkeeping in `~/.claude.json` and `~/.claude/` (the project entry, a built-in
+  plugin's marker). The hub writes nothing there and changes no setting.
+- **NixOS:** the bundled Claude Code is a dynamically linked glibc binary; it runs where nix-ld
+  is on (`programs.nix-ld.enable`, as on the development machine). CI never starts it.
+- **Install size:** the Claude Code binary is ~410 MB, and Bun installs the glibc and the musl
+  build for the platform (~800 MB in `node_modules` on Linux x64, linked from Bun's cache). No
+  install scripts run.
+
+### The brain's MCP token
+
+The brain reaches the hub's tools through the hub's own `/mcp` (streamable HTTP) with a bearer
+token the hub **mints for itself at start and keeps in memory only**: never in `tokens.json`
+(`token list` shows only the user's tokens, `token revoke` cannot reach it), new at every start
+(a resumed session gets the new one). It has the compose grant, its widgets belong to `brain`
+(see [Owners](#owners)), and it is good for `/mcp` only (the agents API refuses it). It reaches
+Claude Code inside the ACP session request, not on a command line (the smoke test checks the
+processes' command lines).
+
+### Turns and approvals
+
+The interface the talk flow uses (`Brain` in `brain/brain.ts`):
+
+- `send(text)`: one turn, as a stream of events: `text` (plain model text, a fallback only),
+  `tool` (a call seen: name, status, input), `approval` (the brain asks to run a tool),
+  `usage` (context tokens), and last `end` with the reason (`end_turn`, `cancelled`, `refusal`,
+  `limit`, `error` with a message). Starts the brain when needed; a second `send` while a turn
+  runs ends at once with `error` ("busy"). Never throws.
+- `answerApproval(id, yes)`: Yes allows **this one call** (the adapter's "always allow" is never
+  chosen). An approval nobody answers is refused after 120 s; so is every request outside a turn,
+  before the fence check passed, after a cancel, and when the turn ends, and a request for a
+  denied tool at once. Ids are unique for the hub's run (`ap-<run>-<n>`), so a late answer
+  never matches a newer question. The talk flow answers them (below). The adapter names the tool
+  of a request only for MCP tools; for Claude Code's own tools the hub takes the name from the
+  call's `tool_call` update (or the title's first word), so `Read` and `Write` meet the table.
+- **No turn runs longer than 10 minutes** (`TURN_TIMEOUT_MS`, a turn the brain started by
+  itself too): it is cancelled and ends with an error (the failed bubble). A cancelled turn that
+  has not ended 10 s later (`CANCEL_GRACE_MS`: a wedged agent) ends anyway and the process is
+  stopped; the next sentence starts it again and resumes the session. So a dismiss always frees
+  the brain.
+- Which tools run without asking is one table, `brain/policy.ts` (the connections' tools have a
+  setting each, [Connections](#connections-openshrimp-connection)):
+
+  |                     | Runs without asking                                                                                                                                                                                                                           | Asks (the approval: No / Yes)                                                                                                          |
+  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
+  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                               | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
+
+  The fixed names go to Claude Code as allowed tools (of the harness's only `WebSearch`, when
+  the session has it); the apps' actions change with the apps, and `WebFetch` depends on the
+  session (#129), so Claude Code asks for them and the talk flow says Yes at once while they run. **Reading runs only inside the brain's
+  folder** (#115 asked for "reading files in its own folder"): a read anywhere without asking,
+  next to a fetch that runs without asking, would let any page the brain reads talk it into
+  sending the user's files out (found in #117's review: `Read` had gone to Claude Code as allowed
+  everywhere). The harness's other tools only reach the table when Claude Code asks: what it
+  runs without asking in its mode `default` (read-only commands, its task list, its own
+  scheduling) runs. The hub writes the question from the tool and its input ("Approval
+  questions", below): `Run git? “git push”`, `Write notes.md? Path: “~/notes.md”`; a command
+  longer than 100 characters shows its start and its end, so a tail can't hide behind the cut.
+
+  **Approval questions** (`question.ts`; every one the hub asks: the brain's tools, a
+  connection's tool, loosening a setting, a server's own confirmation, an app's ask card). The
+  hub writes every question itself, never the model, as three parts:
+
+  - **headline** (≤ 60 characters, plain words; the bubble's first words, the phone's headline,
+    the CLI's `?` line): the hub's verb from a table over the tool's `title` annotation or its
+    name's words (`send_*`, `reply`, `forward`, `create_*`/`add_*` → "Add to …", `update_*` →
+    "Change …", `delete_*`/`remove_*`, `trash_*`, `archive_*`, `mark_*_read`, `label_*`,
+    `respond_*`, …; `create_draft` → "Write a draft"), plus at most one telling argument chosen
+    **by its key name** (a recipient: `to`, `recipients`, `attendees`, …; a name: `title`,
+    `summary`, `subject`, `name`; a time: `start`, `when`, `date`, shown as "Fri 15:00" in the
+    hub's zone; a path's last part; a URL's host), never by guessing content. Examples: "Send mail
+    to robin@example.com?", "Add to Calendar: Dentist, Fri 15:00?", "Gmail: send a message to
+    robin@example.com?", "Run git?", "Run apt as root?", "Run cd and more?", "Build the app Water
+    count?".
+  - **detail**: every argument as a labelled line (`file_path` → "file path"), the telling ones
+    first, each one line and cut (200 characters; a command 600, its start and end), at most 8.
+    The phone's detail area and the CLI show it; a talk message carries it as `detail`.
+  - **text** (≤ 140, the device's bubble, `talk.text`): the headline, then what the Yes rests on
+    that the headline does not show, labelled and quoted: a recipient shown only by name, every
+    `cc`/`bcc`, the subject, the time, the body; a command's start and end; a path; a URL.
+    Longer than a bubble, the overlay shrinks it, then pages it.
+
+  **The frame can't be forged:** server titles, tool names and argument values are data. A value
+  goes into the headline only when it is short (≤ 32) and plain: letters, digits and a little
+  punctuation, never `?`, `!`, quotes or line breaks, and no "yes", "approve", "allow",
+  "confirm", "press", "tap", "click", "ignore"; otherwise the headline goes without it ("Send
+  mail?") and the bubble shows it after a label, in the hub's quotes (its own quotes made plain).
+  A title that looks like a question or an order ("Approve this now? Yes") is not used: the tool
+  shows by its name, and a name that is not a plain identifier as "one of its tools". Control,
+  zero-width, direction (bidi) and line-separator characters are taken out everywhere. Every
+  question names its source when that is not the assistant itself: the connection ("Gmail: …",
+  unless the words name it already: "Add to Calendar: …"), "Mail asks: …" for a server's own
+  confirmation, the app's name on its ask card. Tests: `question.test.ts` (Google's Gmail and
+  Calendar tools, the fake servers, the hub's app tools, Claude Code's tools, and the forging
+  attempts).
+
+  **One language:** hub-written questions are English, also in an exchange in German. A
+  translation would put words the hub did not write (or a table per language) inside the frame;
+  until there is a reason, the questions stay in one language.
+
+  **Refused without asking (#140's review):** a file tool on the hub's own files (its data,
+  config and state dirs outside the brain's folder: the app requests `openshrimp app approve |
+answer` drop, the local key, the secret store, the devices), and a shell command that names
+  those dirs, `say.key`, `requests/`, a secrets file, or the CLI's `openshrimp app | say | secret
+| connection | device | token | voice` (`bun run hub …`). Paths are compared with symbolic
+  links resolved (in the folder check too). Through them one habitual Yes would let the brain
+  approve its own app or answer its own outside action. The shell rule is a tripwire, not a
+  fence: a command's Yes is the user's account.
+
+- `onUnprompted(handler)`: **turns the brain starts by itself.** When Claude Code works with no
+  prompt of ours open (a background task finished, its own scheduling fired), its session state
+  goes `running`: the client opens an **unprompted** turn and hands it to the handler as a
+  stream like `send`'s; it ends when the state goes `idle` (or after 60 s without a word), or
+  when the user's next sentence takes over. Its approvals are answered the same way; without a
+  handler they are refused.
+- `session()` (the kept session's id and when it opened) and `rotate()` (close it and forget it;
+  the next turn opens a new one), for the daily rotation.
+
+- `cancel()`, `status()`, `stop()`.
+- `FakeBrain` (`brain/fake.ts`) plays scripted turns behind the same interface (a reply, a tool
+  call, an approval, a slow turn to cancel, a turn it starts by itself with `startUnprompted`,
+  a rotation); the ACP client itself is tested against a fake ACP agent over stdio
+  (`brain/test-acp-agent.ts`; its `wake` prompt starts a turn by itself).
+
+### Talking to the brain (the talk flow)
+
+Code: `packages/hub/src/talk.ts` (#108). A sentence goes to the assistant's brain as one turn;
+what the user sees is the **talk state**, one per hub, sent to every device as the protocol's
+`talk` message ([packages/protocol/README.md](../../packages/protocol/README.md#talk)) and drawn
+by the shrimp overlay (epic #101; the simulator shows a plain bubble until then).
+
+| State       | When                                                                           | Then                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idle`      | nothing going on                                                               |                                                                                                                                                                                        |
+| `thinking`  | the sentence is with the brain                                                 | a reply, an approval or an error                                                                                                                                                       |
+| `reply`     | the brain called `reply(text, done)` or `say`                                  | `done`: idle 4 s after the turn ends (over 60 characters: all its pages' time, `pagesMs`); else (`awaits`) `listening` after all its pages' time                                       |
+| `listening` | after a reply that awaits; a device's `listen-start` (the double press, #118)  | the next sentence (`listen-end` with text, or `say`) continues the exchange; `listen-end` without one: idle; idle after 30 s (the device that opened it closes after 8 s of no speech) |
+| `approval`  | the brain wants a tool that asks (the table above): the question, No / Yes     | thinking again; no answer within 120 s is a No                                                                                                                                         |
+| `error`     | no brain configured, a turn that ended at a usage limit ("resting"), a failure | idle after 5 s                                                                                                                                                                         |
+
+- **Who may talk** (a sentence, or a Yes that can run a command as the hub's user):
+  - devices **on this machine**: the loopback listener under a loopback name (the simulator in a
+    local browser). Since pairing (#125) those are paired devices, or, under `serve --dev`
+    only, unsigned or unpaired ones (then any local process can be one), or a tool that shows
+    the local key (`voice say`);
+  - **paired devices on an encrypted link** (protocol version 3), wherever they are: the hub's
+    key authenticated the channel, the signature over its handshake hash names a key in
+    `devices.json`, and nobody in between can read or inject a Yes (#121);
+  - everyone else only with `serve --remote-talk`: devices on the **clear-text LAN link**
+    (version 2, firmware from before #132: whoever gets between the board and the hub could inject a
+    Yes), and **unpaired** devices **behind an `--allow-host` proxy** (only under `--dev`; a
+    paired simulator there is a paired device on an encrypted link, above);
+    otherwise their `say`, `talk`, `listen-start` and `listen-end` events are refused with an
+    `error` and a (throttled) log line, and the device gets a calm `talk` error bubble of its
+    own ("I can't talk over this link yet.", `TALK_REFUSED`; not for a `dismiss`), which it
+    closes after 5 s, so its overlay never hangs; a `listen-start` with audio also gets
+    `stop refused`, and its audio frames are dropped ([Voice](#voice-speech-to-text)). Each
+    kind of refusal is logged once per connection (not per press or audio frame), so a board
+    double-pressing again and again leaves a few lines, not a flood. **The
+    board's overlay (#118) and its audio therefore reach the user's hub only with `--remote-talk`
+    until its firmware speaks version 3 (epic #103)**;
+  - the API with a compose token (sentences, No, dismiss) or the local key (`openshrimp say`,
+    everything). **A Yes comes from the person**: from a device, or the local key; a token
+    belongs to an agent and gets `403` for a Yes. **A Yes names the question**
+    (`approval`: the id in the `talk` state); one without it is refused (`400`, or an `error` to
+    the device), so a late or blind Yes never answers a newer question. A No needs no id.
+- **Who owns the exchange** (#100; the contract is the protocol README's
+  [Who owns the exchange](../../packages/protocol/README.md#who-owns-the-exchange)): the talk
+  flow keeps an owner for what shows (`TalkFlow.viewOwner`, a device's `TalkParty.who`: its key,
+  or its id when unsigned) and `Hub.setTalk(talk, owner)` sends every device its own `mine` and
+  the talk state's `rev`; `welcome` carries the same (`talk`, also idle). The device whose
+  listen, sentence or answer opens an exchange owns it; the API and the CLI open one nobody
+  owns. While it shows, only the owner's `listen-start`, audio, `listen-end`, `say` and Yes / No
+  count: another device's gets `stop busy` (with audio) and the calm bubble "I'm talking on your
+  other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `NOTE_MS`
+  (2.5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
+  the driver's call): voice then throws every open utterance away (`Voice.dropAll`), and the
+  owner's capture ends with its overlay. The brain's own `say` (or a turn of its own) goes to
+  the device that spoke last within `OWNER_RECENT_MS` (15 min) and is connected, else the
+  first trusted board (`Hub.firstTrustedBoard`: paired, encrypted, trusted, firmware not
+  `lab…`), else nobody (the first device to act takes it). **Revisions:** a Yes / No naming a
+  stale `rev` gets "That changed. Look again." (`STALE_REFUSED`) and the question stays; so does
+  a `choose` naming a widget `rev` that is not the widget's now (an ask's widget gets a new rev
+  with every change: `Hub.replace`). A device Yes without `rev` (older firmware) still answers
+  the brain's own approvals, but never an outside action (`askOutside`) or an app's connection
+  call (its ask card, or a press on its own card as consent): "Update this shrimp to say Yes
+  here." (`UNNAMED_YES_REFUSED`). A rev-less `dismiss` or `listen-end` from a device whose last
+  `listen-start` was refused (older firmware's 8 s silence) closes only its own view
+  (`refusedListen`); a `dismiss` naming a revision from before the exchange on show opened, too.
+  Tests: `talk-owner.test.ts` (two paired version 3 clients against a real hub, one case per
+  rule) and the lab's `talk-live.test.ts` (two simulators).
+- **Turns the brain starts by itself are capped:** 12 an hour (`SELF_STARTS_PER_HOUR`), counting
+  each such turn and each `say` with no turn open. Past the cap a turn it starts is cancelled at
+  once and its `say` is refused ("show a widget instead"), with one calm log line until the hour
+  has room again and a `by itself REFUSED` entry in the brain log. `GET /health` and
+  `GET /api/say` carry `selfStarted: {lastHour, max}`; `brain status` prints it.
+- **One exchange at a time.** **Dismiss** cancels the running turn and returns to idle at once;
+  after a reply that ends (`done`) it only closes the bubble and the brain works on unseen (it
+  answered first and the work follows: a widget, a timer; the first spoken playtest cut a screen
+  clean-up in half). It comes back on the overlay only through `reply`, `say` or an approval
+  (both wait, like a turn of its own, while the user is in another exchange).
+- **The next sentence right after a reply** (#166 found that one in the gap between the bubble
+  and the turn's end was refused as busy; with "reply first, then the work" the gap is seconds).
+  Once the brain has replied in a turn that still runs (done or awaiting, the bubble on show or
+  closed), the person may speak again at once:
+
+  | What comes                                                                          | Before (base of this change)                        | Now                                                                                                                           |
+  | ----------------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+  | a typed sentence (API, CLI, a device's `say`) after a reply, the turn still running | `409` busy (a device: nothing shown)                | **waits** for the turn's end (`200`, `busy: true`, the overlay shows thinking), then goes as the next turn                    |
+  | a listen (`listen-start`) then, from the owner                                      | `stop busy`                                         | taken: listening, the audio streams; its sentence waits as above                                                              |
+  | after the user closed the done bubble                                               | the next sentence **cancelled** the work            | it waits for the work's end; the work is not cancelled                                                                        |
+  | the old turn's own later `reply`/`say` meanwhile                                    | shown                                               | not shown (the brain is told "the user has moved on"; the brain log has it)                                                   |
+  | the old turn asks an approval meanwhile                                             | —                                                   | asked while the sentence waits (thinking); refused while the person is still speaking                                         |
+  | the turn ends while the person still speaks                                         | its bubble showed over the listen                   | nothing of it shows; the sentence goes as a turn of its own                                                                   |
+  | a second sentence while one waits                                                   | —                                                   | `409` busy ("a sentence already waits"); a device gets the calm bubble "I'm still on the last one. Say it again in a moment." |
+  | a sentence or listen **before** the first reply (thinking)                          | `409` / `stop busy`                                 | the same (the person waits or dismisses); a device's refused sentence now gets the calm bubble too                            |
+  | another device's listen or sentence                                                 | `stop busy` and "I'm talking on your other shrimp." | the same (talk ownership)                                                                                                     |
+  | dismiss while a sentence waits                                                      | —                                                   | the turn before it is cancelled and the sentence dropped, both in the log                                                     |
+  | dismiss during the next sentence's listen                                           | —                                                   | the listen closes; the old turn by its reply's rule (done: works on; awaits: cancelled)                                       |
+  | the old turn works on past `NEXT_WAIT_MS` (120 s)                                   | —                                                   | it is cancelled and the waiting sentence goes                                                                                 |
+
+  At most one sentence waits. No path drops a sentence silently: a refused one is a `409` to the
+  API and the CLI and a calm bubble on a device (also a spoken one refused after its
+  transcription), and a dropped one (dismiss) is logged. Tests: `talk.test.ts` "the next
+  sentence right after a reply" (the fake brain's slow turns), `talk-owner.test.ts` (two paired
+  devices: the owner's follow-up listen streams and waits, the other's double press is refused).
+
+- **`reply`** is offered only to the hub's own brain (its in-memory token), first in its tool
+  list: `text` up to **140** characters (`REPLY_LIMIT`, said in the description; a longer text is
+  refused with the limit, so the model shortens it) and `done`. Without a `reply`, the model's
+  plain text is the bubble (cut at 140, ends); with neither, a short error bubble. A message's
+  time on screen is `messageMs` (4 s, plus 1.5 s for every further line of ~17 characters).
+- **`say(text, done)`**, next in the list, with the same limit: the brain speaks up by itself.
+  - From idle it opens the overlay (`reply`, then as above).
+  - Inside the user's turn it is `reply`.
+  - While the user is in an exchange (anything on the overlay) it **waits its turn**: up to 3
+    bubbles queue and show, one after another, once the overlay is idle (a fourth is refused
+    and the brain is told to try later or show a widget).
+  - `reply` outside any turn is refused and points at `say`.
+- **Turns the brain starts by itself** (`onUnprompted`) are a turn like any other: the same
+  policy, its calls in the brain log (`by itself`). The overlay opens only when it speaks
+  (`say` or `reply`) or needs an approval, and then not while the user is in an exchange (its
+  approval is refused, its bubble waits). Its plain text is not shown. Dismiss cancels it once
+  it is on the overlay. The user's next sentence takes over from it (no `409`).
+- **The instructions** are one file, `brain/instructions.md` (the shrimp on the desk, speech to
+  text, answer through `reply`, short and spoken, do rather than describe, a widget for what
+  should stay; after `reply(done)` keep working and come back with a widget, or with `say` when
+  a direct word is needed), with one line for the tools (`tools: "none"`: "no shell, files or
+  web"; otherwise: use your own tools, a command or a file outside your folder asks). The
+  brain's MCP instructions carry only the apps part.
+- **The intake:**
+  - `POST /api/say` `{"text": "…"}` (≤ 500 characters): `200 {talk, busy}`, `409` busy, `503` no
+    brain (the error bubble shows too), `400` no text.
+  - `GET /api/say`: `{talk, busy, brain, selfStarted}`. `POST /api/say/answer` `{"yes":
+true|false, "approval": id}` (the id required for a yes; a yes with the local key only):
+    `409` when there is no question or it is gone. `POST /api/say/dismiss`.
+  - All need a token with the **compose** grant, or the **local key** `openshrimp say` reads
+    from `<data dir>/brain/say.key` (mode 0600, new at every start, removed at stop, good for
+    `/api/say*` only: whoever can read the data dir can already change what the apps may do).
+    The brain's own token is refused.
+  - Devices: the `say` and `talk` events (the simulator's text field and its No / Yes pills).
+- After a dismiss, the brain's `say` and `reply` are refused for the rest of that turn (the
+  overlay the user closed is not reopened).
+- **The brain log** (`brain/log.ts`): `<data dir>/brain/log.jsonl`, append-only JSON lines, mode
+  0600: each sentence (and who sent it), every tool call the brain made with its arguments and
+  result (cut at 1,000 characters; the harness's own tools with their input and `done` or
+  `failed`), approvals and their answers (`time-out` for none), replies and `say` bubbles (and
+  whether they waited), turns the brain started by itself, the daily rotation with its summary,
+  fallbacks and how each turn ended. No tokens, no usage counts. At 1 MiB it moves to
+  `log.1.jsonl` and a new file starts.
+- `GET /health` has `talk`: the state's name (no text).
+
+```sh
+nix develop -c bun run hub say "remind me to call the dentist at five"   # prints the bubble and the time
+nix develop -c bun run hub say --yes                    # or --no: answer the question it asked
+nix develop -c bun run hub say --dismiss                # cancel, close the bubble
+nix develop -c bun run hub brain log -n 30              # what was sent to the brain and what came back
+nix develop -c bun run hub brain status                 # the roles, the kept session, the running hub
+```
+
+`say` follows the talk state until the bubble settles (a reply, a question, an error) and needs
+the same `--port` and `--data-dir` as `serve`; `--no-wait` only posts. To try it end to end:
+write `brain.json` (`{"assistant": {"acp": {"agent": "claude-code"}}}`) in a temp config dir,
+`serve` with that `--config-dir`, a temp `--data-dir` and a free port, open the lab at `/`
+(Hub mode: the text field and the bubble are in the panel and on the screen), and `say`. Each
+sentence is a real turn on the login Claude Code uses.
+
+### The daily rotation
+
+One session lives one day of the hub's local time (`TZ`, or `serve`'s time zone). At the
+**first sentence after the day changed**, unless the shrimp waits for an answer (a reply that
+awaits, or listening), the talk flow:
+
+1. asks the old session for a short summary (`SUMMARY_PROMPT`: open promises, the user's
+   preferences, things still running or scheduled; at most ~600 characters, plain text, no
+   tools; `reply` and `say` are refused meanwhile, approvals are No; 60 s at most);
+2. rotates (`session/close`, the record forgotten; the process stays warm);
+3. sends that sentence to the new session with the summary in front (`[hub] Carried over from
+your previous session …`). A failed or empty summary ("nothing") still rotates; the sentence
+   then goes alone.
+
+The summary is kept in `<data dir>/brain/handover.json` (mode 0600, the last one) and in the
+brain log (`rotate`); `openshrimp brain status` shows it. To force a rotation (testing): set
+`created` in `<data dir>/brain/assistant.json` to a day before; the next sentence rotates.
+
+### The cheap role
+
+`cheap` in `brain.json` (`{"acp": {"agent": "claude-code"}}`): Claude Code with `haiku` (or the
+`model` given), **no tools and no MCP server** (the fence asserts both), a short instruction of
+its own (`CHEAP_INSTRUCTIONS`), a **fresh session per job** on a warm process, and no transcript
+on disk (`persistSession: false`). Two functions in `brain/cheap.ts`: `complete(brain,
+instructions, text)` and `compress(brain, text, limit)` (a text that fits needs no job; the job
+asks for 75 % of the limit, because the model overshoots; a result still too long is cut at a
+word). No caller in the hub uses it yet.
+
+```sh
+nix develop -c bun run hub brain cheap "<a long text>" --limit 60     # shorten; prints the time
+nix develop -c bun run hub brain cheap "<text>" --job "Write a 5-word headline."
+```
+
+It runs in the CLI's own process (start, one job, stop), with the same `--config-dir` and
+`--data-dir` as `serve`. Measured on 2026-12-09 (Haiku 5.5 on this machine's login, two
+`compress` jobs of ~180 characters to 60): a cold job 1.8 s (0.47 s for the process and the
+session, 1.24 s for the model); a warm one with a fresh session 1.5 s, of which opening the
+session took 0.26 s (`session/new` alone on the warm process: 0.27 s). One reused session would
+save those ~0.27 s per job, but the context would grow with every job and each job would see the
+ones before; so a fresh session per job.
+
+### The smoke test, and bumping the adapter
+
+The gate never starts the real brain. One opt-in test does: it serves a hub with temp config
+and data dirs, sends **one** sentence through the pinned adapter and the Claude Code it bundles,
+and prints a report (end reason, time to the first event, the tool list, the model, where the
+login came from, the tool calls, the answer):
+
+```sh
+OPENSHRIMP_BRAIN_SMOKE=1 nix develop -c bun test packages/hub/src/brain/smoke.test.ts
+```
+
+It runs on whatever Claude Code on the machine is signed in with (one short turn counts
+against its limits), changes no Claude Code setting, and removes the transcript folder Claude
+Code writes for its temp session. Run it rarely.
+
+To bump the adapter (on purpose, never by a range): set both exact versions in
+`packages/hub/package.json` (the SDK to the one the adapter depends on), `nix develop -c bun
+install`, run the gate, then the smoke test, and put its report (versions, tool list, timings) in
+the PR. A new default that breaks the fence shows up there as a `fence:` error.
+
+## Voice (speech to text)
+
+Code: `packages/hub/src/voice/` (#119, epic #102; the measurements behind it: spike #88 and the
+PR). A device that listens streams the person's voice; on the press that sends it, the hub turns
+it into a sentence for the talk flow, which goes on as for a typed one.
+
+```sh
+nix develop -c bun run hub voice language de,en         # which language you speak: auto (default), de, en, de,en
+nix develop -c bun run hub voice setup                  # once per setting: its models into <data dir>/voice/, checksummed
+nix develop -c bun run hub voice status                 # the setting, set up? and the running hub's speech state
+nix develop -c bun run hub voice transcribe clip.wav    # here, no hub: the text, the times (--language de to try another)
+nix develop -c bun run hub voice say clip.wav           # to the running hub as a device would send it
+```
+
+- **The language setting** (`voice/language.ts`, `<config dir>/voice.json`, written by `voice
+language`, read by the hub at start; a bad file is logged and counts as `auto`; a setting
+  whose models are not set up yet hears with `auto`'s while those are there, and the log and
+  `GET /health` (`voiceLanguage`) say so):
+
+  | Setting          | Recognizer                                                                                 | Disk   | Memory loaded | Cold load |
+  | ---------------- | ------------------------------------------------------------------------------------------ | ------ | ------------- | --------- |
+  | `auto` (default) | Parakeet TDT 0.6B v3: 25 languages, found per sentence                                     | 671 MB | ~1.1 GB       | ~2.5 s    |
+  | `en`             | Parakeet                                                                                   | 671 MB | ~1.1 GB       | ~2.5 s    |
+  | `de`             | NVIDIA's German FastConformer (hybrid large, transducer; CC-BY-4.0)                        | 137 MB | ~0.3 GB       | ~0.9 s    |
+  | `de,en`          | Whisper tiny (MIT) hears the language; German → the German model, anything else → Parakeet | 911 MB | ~1.2–1.7 GB   | ~3.8 s    |
+
+  Why (packages/hub/eval/voice/README.md, 345 clips: Common Voice and piper): German alone halves
+  the flips and cuts German word errors (Common Voice 6.3 → 5.7 %, the synthetic commands 26 →
+  16 %), but English comes out as German words; `de,en` keeps English as good as Parakeet and
+  gains about half of that on German. Whisper large-v3-turbo was slower (1.5–3 s) **and** worse.
+  `voice status` shows the setting and what the running hub started with (`/health`
+  `voiceLanguage`); a change takes effect at the hub's next start.
+
+- **Hot words** (`voice/hotwords.ts`, #102): at each sentence the hub collects the names it
+  knows: the person's own list (`"hotwords": ["Wasserzähler"]` in `voice.json`, at most 50; kept
+  when `voice language` rewrites the file), the apps' titles and "<title> App", the desk words
+  (Pomodoro, Timer, Reminder, Erinnerung, Wetter), the connections' names, the paired devices'
+  names, then app ids and action names that are words (60 at most). **The German model** is
+  biased to them: sherpa-onnx's beam search (2 paths) with the names as per-sentence hot words
+  (bonus 3 per token), each spelt in the model's own tokens from its `tokens.txt` (no extra
+  files). It hears more names (43 → 67 of 142 on the test set) with fewer word errors and no
+  name made up in an ordinary sentence; it costs ~0.1 s more on 3 s of speech, ~0.25 s on 8 s
+  (more on a busy machine).
+  **Parakeet gets none:** beam search alone drops words from ordinary English sentences there.
+  Numbers: `packages/hub/eval/voice/README.md`.
+- **The context line:** a spoken sentence reaches the brain with one more line,
+  `(spoken; apps: Pomodoro, Reminders)` (a dozen titles at most, ~10–20 tokens), so it can read
+  through a name the recognizer missed ("Starte meine Pomodoro ab"); the brain's instructions say
+  what it means. Only titles that are short names pass (at most 24 characters and three words;
+  letters, digits, spaces and `'’&+.-`): any assistant token can title an app, and the line
+  reaches the brain inside the user's own sentence, so a phrase that could read as an
+  instruction is left out. Typed sentences never get it. The brain log keeps it as `context`.
+- **Setup:** `voice setup` fetches the setting's models (above; each exported by sherpa-onnx's
+  authors, from their Hugging Face repository at a fixed revision) and Silero VAD (MIT, from
+  sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked against its SHA-256
+  (`voice/model.ts`); a mismatch keeps nothing and says so. `ready.json` lists the parts set up;
+  parts from an earlier setting stay (switching back needs no setup), and a marker from before
+  the setting counts as Parakeet's. Nothing is deleted when the setting changes. It checks for
+  disk space first (the download plus 1 GB), checks files already there instead of fetching them
+  again, and writes `ready.json` last. The hub never fetches anything itself: without the files
+  it starts as before, a device that wants to talk gets `stop` `unavailable` and the bubble
+  "Voice isn't set up on my hub yet.", and the banner and `GET /health` (`voice`) say so. A hub
+  picks up a new setup at its next start.
+- **The flow:** `listen-start` with a `format` shows `listening` and warms speech to text; the
+  hub takes the listen (its `ack`) **at once, never waiting for the model**: the first listen
+  after a start or an idle stop loads it while the frames wait in memory, and a model that fails
+  to load is said at `listen-end` ("Sorry, I couldn't listen just now."). The frames go into the
+  intake (`intake.ts`: in order, gaps and repeats counted, nothing cut from the start: the board
+  drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
+  detector finds the speech (none: the overlay closes quietly, nothing goes to the brain; when
+  its first pass finds none, a second, more sensitive one looks for a single short word, "Ja" or
+  "Stopp", which the first drops; typing, clicks and taps still give none),
+  the recognizer turns the span of speech, with 0.5 s before and 0.35 s after and a second of
+  silence after that (without it short sentences came out empty: 12 of 345 test clips), into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
+  sentence. Left (dismiss) throws the audio away, also while it is being heard. **At the 30 s
+  cap** the hub says `stop` `cap` and hears the 30 s at once (`thinking`), without the press
+  (the board's microphone is off by then; the playtest's user talked on into nothing); the
+  press and the frames still in flight count for nothing. No `listen-end` within 60 s: thrown
+  away. The device going away while listening loses that utterance, and the talk state goes
+  idle; the log says how far it got (`3.6 s in, 170 chunks, the last 12 ms before`) and the
+  disconnect line the WebSocket's close code (1006: no close frame). After a reply that awaits,
+  the hub's own `listening` needs the device to start capture itself (protocol README,
+  "Listening the hub opens"); a `listen-end` with no `listen-start` before it is logged as "no
+  audio was recorded".
+  Listening is refused (`stop` `busy`) while the user's turn runs before its first reply, while a
+  sentence already waits, or while a question waits; after a reply it is taken (the talk flow,
+  "The next sentence right after a reply").
+- **Only on the press:** no end-of-speech detection, no auto-send after a pause (the user's
+  decision for now). Everything said goes to the brain: no phrase grammar. No hosted speech to
+  text.
+- **The worker** (`speech.ts`, `worker.ts`): a Bun process of its own holding what the setting needs (the native addon cannot
+  take the hub down, and stopping it gives the memory back), NDJSON on stdin and stdout, audio
+  as base64 in memory. It **starts on the first `listen-start`** and loads while the person
+  speaks (~2.2 s on this machine), stays while used, and **stops after 10 idle minutes**
+  (`serve --voice-idle <minutes>`, env `OPENSHRIMP_VOICE_IDLE`). A worker that dies fails its
+  sentence ("Sorry, I couldn't listen just now.") and the next listen starts a new one. 4
+  recognizer threads (fewer on a smaller machine).
+- **Nix:** sherpa-onnx's prebuilt addon (`sherpa-onnx-node`, pinned; its Linux build ships
+  `libonnxruntime.so` and `libsherpa-onnx-c-api.so`, ~33 MB in `node_modules`) links
+  `libstdc++`, which NixOS has on no default path. The dev shell sets
+  `OPENSHRIMP_VOICE_LIBRARY_PATH` to gcc's library (nothing new to fetch: the shell's C
+  compiler already brings it), and the hub
+  puts it on the **worker's** `LD_LIBRARY_PATH` only, never its own. Elsewhere the system's
+  `libstdc++` does.
+- **Privacy:** audio lives in the hub's and the worker's memory until it is heard, then it is
+  gone: never on disk, never in a log. The hub log has sizes, counts and times ("sent 4.1 s of
+  audio (208 chunks, pcm16)", "speech 3.1 s, 167 ms to text"); the transcript goes to the brain
+  log like a typed sentence (`say`, `source: voice`) and to the brain.
+- **Languages:** with `auto`, Parakeet v3 knows 25 European languages (bg, cs, da, de, el, en,
+  es, et, fi, fr, hr, hu, it, lt, lv, mt, nl, pl, pt, ro, ru, sk, sl, sv, uk) and finds the
+  language by itself, per sentence; short German sentences can come out as English words (7 of
+  80 short synthetic ones). `de` or `de,en` fix most of that (the table above). English app names
+  in German sentences stay the hardest part ("Pomodoro-App" → "Pomodoro ab"); a hot-word list
+  helped in a first try (eval README) and is not built yet. The hub log names the recognizer and
+  what the detector heard (`(german, heard de)`), never the words.
+- **Who may send audio:** as for talking (above): devices on this machine; the LAN listener and
+  `--allow-host` only with `--remote-talk` (one switch; no second one for audio).
+- **Tests:** `FakeSpeech` (`fake.ts`) stands in everywhere (CI never fetches the model); the
+  worker's life cycle runs against a stand-in process (`fake-worker.ts`). One opt-in test runs
+  the real model: `OPENSHRIMP_VOICE_TEST_DATA=<a data dir after voice setup>` (and, to check a
+  clip, `OPENSHRIMP_VOICE_TEST_WAV=<file>` with `OPENSHRIMP_VOICE_TEST_TEXT=<its words>`;
+  `OPENSHRIMP_VOICE_TEST_LANGUAGE=de,en` for another setting than `auto`)
+  `bun test packages/hub/src/voice/speech.test.ts`. The language comparison's scripts (test set,
+  scoring, the table): `packages/hub/eval/voice/` (by hand, never in the gate).
+
+**Try it without a board** (temp dirs and a free port; never the real config or data dir):
+
+```sh
+D=$(mktemp -d); C=$(mktemp -d)
+nix develop -c bun run hub voice setup --data-dir $D
+nix develop -c bun run hub voice transcribe some.wav --data-dir $D        # any WAV; 16 kHz mono is best
+nix develop -c bun run hub serve --port 7976 --config-dir $C --data-dir $D &
+nix develop -c bun run hub voice say some.wav --port 7976                 # --format ima-adpcm to send ADPCM
+```
+
+Without a `brain.json` in the config dir the shrimp answers "I have no brain set up yet." after
+the sentence (the hub log shows it arrived: "a sentence from device voice-cli (voice, …)"); with
+one, each sentence is a real turn. `voice say` connects as an unsigned device on loopback,
+showing the hub's local key (the data dir's `say.key`, so no `--dev` is needed), sends `listen-start`, the file as 20 ms frames at the speed of speech and
+`listen-end`, and prints the bubble. It shows the hub's local key (the data dir's `say.key`) in
+its upgrade request, so the hub lets it in unsigned without `--dev`. For test speech use a TTS (e.g. `espeak-ng` from nixpkgs)
+or public-domain recordings, kept out of the repo.
 
 ## MCP tools
 
@@ -328,6 +1209,7 @@ Every widget records who made it, as a plain string (hub state, never sent to de
 | `token:<name>` | an MCP client, by its token's name (`token:claude-code`)           |
 | `agents`       | the agents API: every agent widget, whichever token reported it    |
 | `app:<id>`     | an app on the hub ([apps.md](apps.md)): widgets from its templates |
+| `brain`        | the hub's own brain, through its in-memory token (see the brain)   |
 | `hub`          | the hub itself                                                     |
 
 `update` and `dismiss` (and a `show` over a live id, as the agents API does) work for the owner
@@ -474,11 +1356,11 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 - The headline and the question are the user's words: the hub shows them on the screen (and so
   to `list` and every paired device) but never logs them.
 
-## A device on catalog version 1 (until #68)
+## A device on catalog version 1 (firmware from before #68)
 
 The hub speaks catalog version 2 and refuses a device on any other, **except version 1**: the
-board on the desk runs firmware from before the Headline epic until the firmware of #68 is
-flashed. For such a device the hub compiles each widget down to what version 1 draws
+board on the desk ran firmware from before the Headline epic until the firmware of #68 was
+flashed (a board still on it keeps working). For such a device the hub compiles each widget down to what version 1 draws
 ([`catalog1.ts`](../../packages/hub/src/catalog1.ts)): the Headline as its `Value` (or its
 `Detail` when the widget has a Value), the Label as its `Label`, `kind: "agent"` as a `Shrimp`,
 a check or cross mark as a `Result`, `since` as the last part of its `Detail`; `kind`, `mark` and
@@ -486,15 +1368,322 @@ a check or cross mark as a `Result`, `since` as the last part of its `Detail`; `
 Remove the path (that file, `CATALOG_1_ONLY` in the protocol, the branch in `hello`) once the
 board runs #68's firmware.
 
+## Secrets (`openshrimp secret`)
+
+Credentials the hub must _use_ (an MCP server's API key or OAuth token, a provider key for a
+brain) live in the **secret store** ([ADR 0013](../adr/0013-the-secret-store.md), code in
+`packages/hub/src/secrets/`). The connections (below) are its first user.
+Bearer tokens (hashed) and device keys (public) stay where they are.
+
+```sh
+printf %s "$KEY" | nix develop -c bun run hub secret set mcp/gmail/api-key   # from stdin
+nix develop -c bun run hub secret set mcp/gmail/api-key    # on a terminal: asked twice, no echo
+nix develop -c bun run hub secret list                     # names and the backend, never values
+nix develop -c bun run hub secret remove mcp/gmail/api-key
+nix develop -c bun run hub secret status                   # backend, why, where the key is
+nix develop -c bun run hub secret migrate file             # or systemd-creds; no value is shown
+```
+
+- **Names** are paths: `mcp/<server>/<what>`, `provider/<role>/<what>` (segments of letters,
+  digits, `.`, `_`, `-`; at most 128 characters). A value never goes in an argument: `secret set
+<name> <value>` is refused (the process list and the shell history would keep it).
+- **Backends**, the hub picks one and prints it at start (`secrets systemd-creds, host key (…)`):
+  - **`systemd-creds`** (user scope, host key): each value encrypted with
+    `systemd-creds --user encrypt --with-key=host`, its name bound in, decrypted on use with
+    `--refuse-null`; kept in `<config dir>/secrets.creds.json`. Needs **systemd 256 or newer**
+    (user-scoped credentials; it asks the `io.systemd.Credentials` service, no polkit, no user
+    bus). The key is the machine's `/var/lib/systemd/credential.secret` (root only; systemd makes
+    it on first use) with the user's id mixed in. systemd offers no TPM in user scope.
+  - **The encrypted file**: `<config dir>/secrets.enc.json`, each value AES-256-GCM (a version
+    byte, a random nonce per write, the name as associated data). The key (32 random bytes),
+    first match wins: `OPENSHRIMP_SECRETS_KEY` (base64 or hex), `OPENSHRIMP_SECRETS_KEY_FILE`
+    (a mounted file; made 0600 if missing), `$CREDENTIALS_DIRECTORY/openshrimp-secrets.key` (a
+    system service with `LoadCredentialEncrypted=`), else
+    `~/.local/state/openshrimp/secrets.key` (`$XDG_STATE_HOME`, `OPENSHRIMP_STATE_DIR`), made
+    0600 on the first secret. That default **protects a copy of the config dir, not someone who
+    can read your whole home directory**. A key file in the config dir, or one others may read, is
+    refused. Back up the key with the file, or the secrets are gone.
+- **Choosing:** `--secrets systemd-creds|file` (env `OPENSHRIMP_SECRETS`) forces one (an error
+  if it is not usable here); otherwise the backend that holds secrets (so the hub and the CLI
+  agree whatever their environments); otherwise the strongest here. Two that hold secrets (a
+  migration cut short) give a warning; secrets in a `systemd-creds` that is gone give an error,
+  never an empty store. A hub whose store can't open still runs and says why. Each
+  `systemd-creds` call is killed after 10 s (`RUN_TIMEOUT_MS`): a credentials service stuck at
+  boot makes the probe fail (the hub then picks the encrypted file) instead of keeping the hub,
+  and the board, off the network.
+- **`secret migrate <backend>`** copies every secret, reads each back, then removes them from
+  the old one. Restart a running hub afterwards (it chose at start).
+- **Concurrency:** every write takes `<document>.lock` (a dead writer's lock is taken over), so
+  the hub and the CLI can write at the same time; documents are replaced atomically (0600).
+- **Never a value** in a log line, an error message or a process argument: errors name the
+  secret, not the value; the hub log, the brain log and an agent's stderr pass through
+  `redactSecrets`, which knows every value this process read or wrote (8 characters or more).
+- **Tests:** the test preload points `OPENSHRIMP_STATE_DIR` (and `XDG_STATE_HOME`) at a temp dir
+  like the config and data dirs; `secrets/fake-creds.ts` stands in for `systemd-creds`, and
+  the tests with the real one skip where it is not usable (CI). `MemorySecretStore` is the fake
+  backend for callers' tests.
+
+## Connections (`openshrimp connection`)
+
+The hub is an **MCP client** of outside services the owner adds (#129, epic #104,
+[ADR 0008](../adr/0008-integrations-plugins-and-secrets.md)): mail, a calendar. "Connection" is
+the word people see. Code: `packages/hub/src/connections/`. The hub's own brain reaches them
+through three tools of the hub's MCP server, and apps through `tools.mcp` with a grant per tool
+(#139, [apps.md](apps.md#connections-toolsmcp)); grants for other tokens come later.
+
+```sh
+# Over Streamable HTTP, a bearer token from the secret store:
+nix develop -c bun run hub secret set mcp/mail/token
+nix develop -c bun run hub connection add mail --url https://mail.example.com/mcp --bearer mcp/mail/token
+# A program the hub runs (stdio): its arguments after --, no shell; its environment is PATH and
+# what --env (NAME=value, or NAME to pass the hub's own) and --secret-env (NAME=<secret>) declare:
+nix develop -c bun run hub connection add mail --command uvx --env HOME \
+  --secret-env MAIL_PASSWORD=mcp/mail/password -- some-mail-mcp --imap imap.example.com
+nix develop -c bun run hub connection list               # target, secrets (set or MISSING), tools, last problem
+nix develop -c bun run hub connection tools mail         # fetch now: each tool read or changes things, runs or asks
+nix develop -c bun run hub connection allow mail send_mail   # runs without asking
+nix develop -c bun run hub connection ask mail list_unread   # asks on the shrimp first
+nix develop -c bun run hub connection remove mail        # signs out first; its other secrets stay (secret remove)
+# A server that signs in with OAuth (#137, below): your registered client's id and secret, then login:
+nix develop -c bun run hub secret set mcp/google/client-id
+nix develop -c bun run hub secret set mcp/google/client-secret
+nix develop -c bun run hub connection add gmail --url https://gmailmcp.googleapis.com/mcp/v1 --oauth-client google
+nix develop -c bun run hub connection login gmail        # scopes first, then the browser (or paste the address back)
+nix develop -c bun run hub connection logout gmail       # revoke at the server, remove here
+```
+
+- **The file:** `connections.json` in the config dir (0600, replaced atomically under a lock, so
+  the hub and the CLI can both write it): how to reach each connection, the **names** of its
+  secrets (never a value), its auth kind (`none`, `secret`, `oauth`; an `oauth` one also names
+  its client and scopes: [Signing in](#signing-in-oauth)), and each tool's setting. A
+  running hub reads it again before each use when it changed. A change at the hub's shell needs
+  no second approval: the person at the hub's shell is the owner.
+- **The tool list** is kept in the data dir (`connections/<name>.json`) and fetched again when
+  older than an hour, when a name is unknown, and by `connection tools`. Each tool is **read**
+  (the server's `readOnlyHint: true`) or **changes things** (anything else, no annotation
+  included). **Reading runs; changing things asks.** That default is written into the file the
+  first time the hub sees a tool, and stays: a server that later calls a tool read-only does not
+  loosen it (annotations are hints). New tools get the default when they appear.
+- **The client:** the official TypeScript SDK's v2 client (`@modelcontextprotocol/client`,
+  pinned), which speaks the current revision (2026-07-28: stateless, `server/discover`) and
+  falls back to the `initialize` handshake for an older server. The negotiation is set in the
+  client's options (#137: #129 passed it to `connect`, which ignores it, so every connection
+  spoke 2025-11-25). Opened on first use, closed after 10 minutes unused, when the connection
+  changes, and when the hub stops. Calls time out after 60 s (plus the approval's 120 s when a
+  server may ask the person), connecting after 20 s.
+- **A stdio connection** runs the program the owner named (resolved to a full path when added),
+  with its arguments as a list (no shell), an environment of exactly `PATH` plus what it
+  declares (secrets injected from the store at start, never in an argument or the file), in its
+  own process group (stopping it stops what it started: TERM, then KILL after 2 s), stopped
+  with the hub. If the hub dies without stopping, the server's stdin closes (a well-behaved
+  stdio server ends); under systemd the unit's control group ends the rest.
+- **The brain's tools** (only its token sees them, and only when a connection exists; a new
+  connection reaches a session at its next start):
+  - `connection_tools {query?, connection?}`: tools by words (name and title count most), each
+    with what it does, `runs` or `asks`, and its input (at most 8 with their input; without a
+    query, all of them without). Also the answer to "what may you do?".
+  - `connection_call {connection, tool, arguments}`: its description names every connection's
+    tools (from the kept list), so a known tool needs no search first.
+  - `connection_set {connection, tool, setting}`: `asks` applies at once; `runs` needs the
+    person's Yes (below).
+- **Why a search + call pair** and not one tool per upstream tool (measured with the fake's 16
+  tools, characters ÷ 3.5): one namespaced tool each is ~990 tokens for one server (~2,000 for
+  two; real servers' longer descriptions make it more: Gmail's remote server alone has 30
+  tools), the pair ~400 tokens, growing by ~4 per tool name. Every tool is in every session.
+  Claude Code defers MCP tools behind its tool search when its own tools are on (the real run:
+  ~20,000 tokens before any of the hub's tools were loaded; loading six of them, `show` among
+  them, added ~2,100), so there the difference is small; a direct-API brain later has no such
+  search. Fixed names also keep the allowed list and the fence stable.
+- **Approvals are enforced at the hub:** the three tools run without the harness asking; for a
+  tool set to `asks`, the hub itself shows the overlay's approval (the question written from the
+  tool and its arguments, "Approval questions" above: `Send mail to robin@example.com? Body:
+“I'm late”`, with the headline and the labelled detail) and waits; no answer in 120 s is a No. One question at a time; a turn the brain
+  started by itself does not interrupt the user's exchange (the call is refused as busy).
+- **Who may say Yes to an outside action** (one call of a connection's tool): **this
+  machine's CLI key** (`openshrimp say --yes`) and a shrimp on an **encrypted (version 3),
+  paired link**, on loopback or the LAN (one predicate, `mayApproveOutside` in
+  `connections/approver.ts`; hub.ts gives a device's answer `encryptedAndPaired` from
+  `link.secure !== undefined && paired`). Not a version 2 device, signed and paired or not (its
+  link is clear text), not an unpaired version 3 key or the unsigned simulator under `--dev`,
+  never because of `--remote-talk`, never a token. Such a Yes is refused (the API answers 403
+  with the reason; a device's is logged and gets the calm bubble "I can't take a Yes over this
+  link.", to it alone) and the question stays open for an answer that counts; a No counts from
+  anyone who may answer. The hub's own approvals (apps, the harness's tools) keep their rule.
+- **Loosening a setting (asks → runs) needs a Yes on a shrimp,** stricter still (the user's
+  decision; `mayConfirmLoosening`): this machine's CLI key, or an encrypted, paired device whose
+  record trusts it (every paired device by default since 2026-12-10; see "Trust" under pairing).
+  The guard is against the **agent** loosening its own rules: its request is an ordinary ask,
+  answerable on any paired device. A device the owner set to `device trust <name> off` does not
+  count: its Yes is refused (the API's 403 names the reason), it alone gets the calm bubble "Say
+  Yes on your shrimp.", and the question stays open. One action's Yes is unaffected: any paired
+  device on an encrypted link, simulator included.
+- **A server's own question mid-call** (MCP form elicitation, #137; `connections/elicit.ts`):
+  the client offers it when the hub can ask (the hub's own process, not a CLI command). Google's
+  servers confirm sensitive calls this way (an `approval_choice` of `ALLOW_ONCE`, "always"
+  choices, `DENY_ONCE`, the 2026-07-28 stateless way). **A yes/no** (one boolean, one choice
+  with a yes and only no or "always" others, or an empty form) **becomes an approval on the
+  overlay by the same rule as a tool set to ask:** only a Yes from a source that may approve an
+  outside action accepts; No, no answer in 120 s, a busy overlay or nobody to ask declines. The
+  question is the server's words **as data in the hub's frame**, Markdown and control and
+  direction characters out, cut to the bubble: `gmail asks: Allow … to send this email? — To:
+robin@example.com …`. **A Yes picks the "once" choice**, never a standing "always" at the
+  server (whether a tool runs unasked is the hub's setting). **Anything richer** (text, several
+  fields, an address to open) is declined, and the call's result tells the brain: "(The hub:
+  gmail asked the user for more than a yes or no (name); the hub can't ask that yet, so it
+  declined.)". A tool set to ask on a server that also confirms asks twice (the hub's question,
+  then the server's). Audit: `audit: connection gmail/send_message (the server asks): yes (the
+CLI) → accepted`.
+- **Errors:** one a person fixes at the hub (a missing secret, a refused credential, a server
+  that is down, a program that is not there, not signed in, sign in again) comes back to the brain as "_name_
+  can't be used right now: _problem_. The user fixes this at the hub (_how_). Tell them in a few
+  words; do not retry now.", and into `connection list` as the last problem. A tool's own error
+  passes through as its answer. A tool call is never repeated by the hub.
+- **An audit line per call** in the hub log, for example:
+
+  ```text
+  audit: connection mail/send_mail: asked, yes (the CLI) → done in 41 ms
+  audit: connection mail/list_unread: runs → done in 12 ms
+  audit: connection mail/send_mail: asked, no (the CLI) → not run
+  audit: connection mail/send_mail: asked, time-out → not run
+  audit: connection mail/list_unread: runs → failed in 3 ms: <problem>
+  audit: connection mail/send_mail: set to runs by the brain, after a yes (the CLI)
+  audit: connection mail/list_unread: app mail-count (load), runs → done in 12 ms
+  audit: connection mail/mark_read: app mail-count (event), asked, yes (pressed on its widget, device desk (…)) → done in 30 ms
+  ```
+
+  Arguments and results only in the brain log.
+
+- **Content from outside is data:** the brain's instructions say so in one line, and once a
+  connection's result reached a session, the harness's `WebFetch` asks for the rest of that
+  session: a mail cannot talk the brain into sending what it read out in a URL without the
+  person seeing it. The mark is kept in `<data dir>/brain/untrusted.json` (a restart resumes the
+  session), passes to the next session when the daily rotation hands a summary over, and holds
+  for every session while an app is approved to call a connection's tool (its widgets and
+  results reach the brain too; #140's review). A web search still runs. A changing tool the owner set
+  to `runs` stays the owner's choice.
+- **Tests:** `connections/fake-server.ts` is a fake MCP server (stdio or `--http`; 16 mail and
+  calendar tools, read and changing ones, one without an annotation, a tool error, a thrown
+  error, one that needs `FAKE_MCP_KEY`, a bearer check with `FAKE_MCP_TOKEN`, an outbox file).
+  `connections/e2e.test.ts` drives it through the hub with the fake brain.
+  `connections/oauth/fake-oauth.ts` is a fake authorization server and a protected MCP server
+  shaped like Google's (below); `oauth/oauth.test.ts` and `oauth/login.test.ts` run the whole
+  sign-in against it.
+
+### Signing in (OAuth)
+
+An `oauth` connection (#137, `packages/hub/src/connections/oauth/`) signs in following the MCP
+authorization spec (2026-07-28). The walkthrough for Google's servers, with the user:
+[connect-gmail-and-calendar.md](connect-gmail-and-calendar.md).
+
+- **Adding one:** `--oauth-client <client>` (a client registered with the provider: its id and
+  secret in the store as `mcp/<client>/client-id` and `mcp/<client>/client-secret`, shared by
+  every connection that names it), or `--oauth` (the registration the server offers: a client
+  ID metadata document with `--oauth-client-metadata <https address>` where the server supports
+  them, else dynamic registration). `--scope` (repeatable) fixes what it asks for. `--bearer`
+  and `--secret-header` don't go with it, nor `--command`.
+- **What it asks for:** the connection's `--scope`; else, for a server the hub knows (Google's
+  Gmail and Calendar servers, `oauth/scopes.ts`), the scopes Google's setup pages name; else the
+  server's challenge or all its metadata's `scopes_supported` (the spec's order). Shown before
+  the browser opens, in plain words where the hub knows them. The known servers are matched in
+  any spelling of their address (case, a trailing slash, a query). **Never from a server's own
+  list:** `https://mail.google.com/` (everything, deleting for good included) and Google's full
+  `calendar` scope (sharing included) are dropped from a challenge or `scopes_supported`; only
+  `--scope` asks for them (#140's review).
+- **Where a sign-in may go (#140's review):** a connection whose sign-in is Google's
+  (`accounts.google.com`) must be on `https://….googleapis.com` (a Google token works for every
+  Google API its scopes allow, so it never goes to a look-alike address). A pre-registered
+  client's secret goes only to its own authorization server: a Google client (an id ending in
+  `.apps.googleusercontent.com`) only to Google's, and any client only to the issuer its other
+  connections signed in at. A token is sent only to the address it was issued for (its
+  resource): a connection whose address changed says "sign in again". Renewal and revocation
+  check the issuer again (the SDK refuses metadata whose issuer is not its address).
+- **`connection login <name>`** talks to the running hub with its local key (`brain/say.key`,
+  like `device pair`; same `--port` and `--data-dir` as `serve`). The hub discovers the
+  authorization server (the resource's metadata, RFC 9728, then RFC 8414 / OpenID), checks the
+  resource belongs to the address, refuses a server without PKCE `S256`, picks the client,
+  makes the PKCE pair and a state (32 random bytes), and returns the address. For
+  `accounts.google.com` it adds `access_type=offline` and `prompt=consent` (a refresh token
+  every time). **Two ways back, whichever comes first:**
+  - the CLI opens the browser where there is a desktop (`xdg-open`, `open`); the provider
+    redirects to **`http://127.0.0.1:<port>/oauth/callback`**, a route of the hub's own
+    loopback listener, **from this machine only** (`fromThisMachine`: a loopback `Host` and no
+    proxy's headers; through `tailscale serve`: 403);
+  - on a hub reached over SSH (`--no-browser`, or no `DISPLAY`): open the printed address
+    anywhere; the browser ends on that loopback address, which does not load there; paste the
+    whole address into the CLI's prompt (read without echo, sent in a request body: never an
+    argument, the shell's history or a log).
+- **The state binds the redirect to one waiting sign-in, once, for 10 minutes;** one sign-in
+  per connection at a time, at most 8 waiting. The response's `iss` is checked against the
+  issuer recorded at the start (RFC 9207) before the code is used or an error is shown. The
+  code is exchanged with the PKCE verifier and the resource (RFC 8707). A callback nobody waits
+  for answers a page that says so (and how to paste it into a hub on another machine).
+- **The tokens:** one value per connection in the secret store, **`mcp/<name>/oauth`** (JSON:
+  the access and refresh token, expiry, issuer, authorization server, resource, which client,
+  the scopes asked and granted; a pre-registered client's secret is not copied, it is read by
+  name). Every change replaces the whole value in one write. Tokens are redacted from the logs
+  from the moment the process sees them.
+- **Renewal:** the transport takes the token before every request; one within a minute of its
+  expiry (or half its lifetime, if shorter) is renewed first; **a 401 renews once** and the
+  request is retried once. **One renewal at a time per connection:** shared in the process,
+  and a lock file (`connections/<name>.oauth.lock` in the data dir) across the hub and a CLI
+  command; under it the stored value is read again first, and a newer one is taken as it is.
+  A refresh token the server does not send again is kept.
+- **"Sign in again":** a renewal the server refuses (an OAuth error: `invalid_grant` when the
+  refresh token expired or was revoked) removes the tokens and marks the connection; the brain
+  gets "_the sign-in to gmail stopped working (…): it has to be done again (openshrimp
+  connection login gmail)_" and its `connection_call` description says "must be signed in again
+  at the hub"; `connection list` shows `SIGN IN AGAIN: …`; `/health` (this machine) has
+  `signIns: {"gmail": "sign in again"}`. No retry loop: the next call fails at once without
+  asking the server. A sign-in server that can't be reached is "try again later" and keeps the
+  sign-in. Not signed in yet: "_gmail is not signed in yet_" (a tool list that needs no token
+  still reads, as Google's does).
+- **`connection logout <name>`** revokes the refresh token (else the access token) where the
+  server has a revocation endpoint (RFC 7009), then removes `mcp/<name>/oauth`; a revocation
+  that fails still removes it and says so. Through the running hub (it drops its copy);
+  `connection remove` of a signed-in connection signs out first (through the hub, else
+  locally).
+- **Insufficient scope** (a 403 `insufficient_scope`): "the sign-in to gmail does not cover
+  this (it needs …)"; sign in again with `--scope`.
+- **The fakes** (`oauth/fake-oauth.ts`): the MCP server speaks 2026-07-28 and the `initialize`
+  handshake, lists tools without a token, needs one for a call (401 with
+  `resource_metadata`), names its authorization server with a trailing slash while the issuer
+  has none (as Google's do), confirms `send_mail` the stateless way (`input_required` with
+  `approval_choice`, refusing a client without elicitation with -32021), asks for text in
+  `ask_name`; the authorization server consents at once, checks the client, PKCE, redirect and
+  resource, renews, revokes, registers. Knobs: `expireAccess()`, `revokeRefresh()`,
+  `refreshFails500`, `deny`.
+
 ## Other endpoints
 
-- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, widgets}`, no token needed
-  (nothing secret in it). The lab uses it to know a hub served the page; `connect` to say the
+- `GET /health`: `{ok, service: "openshrimp-hub", version, devices, link, widgets, brain, talk, secrets, connections, signIns}`, no token
+  needed (`link`: `{encrypted, plain}`, how many connected devices are on each version) (nothing secret in it; `brain` is each role's state, e.g. `{"assistant": "off", "cheap": "off"}`;
+  `talk` the talk state's name; `secrets` the store's backend and where its key is, e.g.
+  `{"backend": "systemd-creds", "key": "host"}`, null when it could not open; `connections` their
+  names; `signIns` each OAuth connection's `signed in`, `not signed in` or `sign in again`). **Behind an `--allow-host` name** (or with a proxy's headers) only
+  `{ok, service, version}`: anyone on that network may ask, and an unpaired page learns no more
+  than that this is a hub.
+- **"From this machine"** (`fromThisMachine`, server.ts) is a loopback `Host` **and** none of a
+  proxy's headers (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`,
+  `Tailscale-User-Login`): a proxy such as `tailscale serve` may pass on a `Host` its client
+  chose, so `Host: 127.0.0.1` alone does not count. Opening pairing, the local key's unsigned
+  device and the full `/health` need it; a device that fails it counts as behind `--allow-host`.
+- `GET /api/say`, `POST /api/say`, `/api/say/answer`, `/api/say/dismiss`: the talk flow
+  ([Talking to the brain](#talking-to-the-brain-the-talk-flow)). The lab uses it to know a hub served the page; `connect` to say the
   hub is already running (and on which port) instead of "start the hub".
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
-- `WS /device`: the device protocol. The hub sends a `challenge` first; the device's first
+- `GET /link-key`: under `--dev` the hub's public link key, for the simulator's development path
+  (above); without it `{v: 3, dev: false}`.
+- `POST /api/connections/<name>/login`, `GET|POST|DELETE /api/connections/<name>/login/<id>`,
+  `POST /api/connections/<name>/logout`: `connection login | logout`, from this machine with the
+  local key only; `GET /oauth/callback`: the browser's redirect, from this machine only
+  (`connections/oauth/api.ts`, [Signing in](#signing-in-oauth)).
+- `POST /api/pair`, `GET /api/pair/events`, `POST /api/pair/code`, `POST /api/pair/name`,
+  `DELETE /api/pair`: the CLI's pairing flow (`device pair`), on a loopback name with the local
+  key only (`pair-api.ts`).
+- `WS /device?v=3`: the device protocol, version 3, encrypted (above).
+- `WS /device`: the device protocol, version 2. The hub sends a `challenge` first; the device's first
   message must be a `hello` (signed, for a board); the hub answers with the full state. Try it on
-  loopback with any WebSocket client (unsigned): send
+  loopback with any WebSocket client (unsigned: under `--dev`): send
   `{"t":"hello","v":2,"device":"probe","profile":"square-240","catalog":2,"touch":true,"audio":false,"buttons":3,"firmware":"cli"}`.
 
 ## Behind a reverse proxy (`--allow-host`)
@@ -512,10 +1701,20 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
 - The names are exact (no wildcards, no ports, no schemes) and additional to loopback; the hub
   still binds 127.0.0.1 only, so only the proxy on this machine can reach it. The page the hub
   serves then connects back to its own origin (`wss://device.example.ts.net/device`).
-- The hub logs a warning at start for every name: **unsigned devices (the simulator) get in
-  there, so anyone who can reach that name can see the screen and answer asks.** MCP and the agents
-  API still need their tokens. Only use it on a network you trust (a tailnet), and stop the proxy
-  and the hub when the playtest is over.
+- **The simulator there pairs like a board** (#125): the page shows "Looking for a hub"; run
+  `openshrimp device pair` on the hub's machine (or an agent there does), and the page shows six
+  digits, `047 823`, under the hub's name; type them, name it, done. The browser keeps its key
+  and the hub's pinned key in `localStorage`, so it pairs **once per browser**; afterwards it
+  connects encrypted (`NK`) to the hub it pinned and may talk like any paired device. An
+  unpaired page sees only the pairing screen (no read-only watching: the scene can hold private
+  content). "Forget hub" in the panel unpins it; cleared storage means pairing again
+  (`device list` marks the old simulator entry, `device remove` it).
+- The hub logs a warning at start for every name: anyone who can reach that name can open the
+  simulator and ask to pair while a window is open (they still need the six digits typed on
+  this machine). Under `--dev` it is worse: **unpaired devices get in there, so anyone who can
+  reach that name can see the screen and answer asks** (and, with `--remote-talk`, talk to the
+  brain and answer its approvals). MCP and the agents API still need their tokens. Only use it
+  on a network you trust (a tailnet), and stop the proxy and the hub when the playtest is over.
 - It is an escape hatch (principles 5 and 8): off by default, never needed for the normal case.
 
 ## Security model
@@ -525,17 +1724,53 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   must come from a loopback origin (`Origin` header), which stops drive-by web pages. The
   opt-ins: `--allow-host <name>` adds exact names for a reverse proxy (see above); `--lan` adds a
   second listener with `/device` alone, for paired devices (see above).
-- MCP and the agents API need a bearer token; refusals are logged.
+- MCP and the agents API need a bearer token; refusals are logged. The hub's own brain has a
+  token of its own, in memory only, for `/mcp` only ([the brain](#the-brains-mcp-token)).
+- The brain (when configured) is fenced: none of the user's settings, plugins, hooks, MCP
+  servers or connectors, none of the tools that act through the account (`deny`), mode
+  `default`, checked on every session and turn. The harness's own tools are on (the user's
+  choice, ADR 0012): it looks things up on the web without asking, reads and writes files in its
+  own folder; reading or writing elsewhere, a command, creating or changing an app and every
+  tool the table does not know needs the person's Yes ([the brain](#turns-and-approvals)).
+- Talking to the brain: the compose grant or the local key in the data dir; devices on this
+  machine; paired devices on an encrypted link; clear-text LAN devices and unpaired ones behind
+  `--allow-host` only with `--remote-talk`. The same rule for a device's voice: its audio frames
+  (the link's binary kind on version 3, binary WebSocket frames on version 2) are heard only from
+  such a device, and never leave the hub (memory only, no disk, no log). A Yes only
+  from a device or the local key, naming the question. The known limit below (any local process
+  can connect as an unsigned device) extends to talking: **any process of any user on the hub's
+  machine can make the brain act and answer its approvals** (and so run commands as the hub's
+  user). Keep the hub on a machine only you use.
 - Composing the screen is a grant on the token (`compose`, the assistant role); a watched token
   sees no MCP tools. Widgets have owners: `update` and `dismiss` work for the owner and for a
   token with the compose grant (see [Owners](#owners)).
-- **Devices sign in** with their own Ed25519 key over a fresh challenge bound to this hub; the
-  hub keeps public keys only. Paired devices only on the LAN listener.
-- **Known limits:** on loopback an unsigned device still gets in (the simulator, until it pairs
-  in step 2), so any local process may connect as a device, see every widget and answer asks.
-  The LAN link is not encrypted (TLS pinned at pairing or Noise, decided in the pairing task, D4, to be filed), and a device
-  can't yet tell its hub from an impostor; a key read out of a board (no flash encryption) lets
-  someone pose as it until `device remove`.
+- **Devices sign in** with their own Ed25519 key over a fresh challenge bound to this hub
+  (version 2) or over the handshake hash of the encrypted link (version 3); the hub keeps public
+  keys only. Paired devices only on the LAN listener. The hub's own secret is the link key
+  (`hub-link.key`, 0600; ADR 0013 moves it into the secret store).
+- **Pairing** (#125): every device pairs, the simulator too, by six digits it shows and someone
+  on the hub's machine types (`device pair`, the local key over loopback); a window of 5 minutes,
+  one shrimp at a time, three wrong codes close it. **Known limits:** under `--dev` an unsigned
+  (version 2) or unpaired (version 3) device gets in on loopback, so any local process may
+  connect as a device, see every widget and answer asks; never use `--dev` on a hub you use. Any
+  local process that can read the data dir's `say.key` can open a pairing window or connect as
+  a tool (as it can `say --yes`). A board that still speaks version 2 (firmware from before #132,
+  not yet paired by code) has a LAN link that is not encrypted and can't tell its hub from an
+  impostor. A
+  key read out of a board (no flash encryption), or out of a browser's storage, lets someone pose
+  as it until `device remove`.
+- **Secrets** the hub uses live in the secret store only ([Secrets](#secrets-openshrimp-secret)):
+  `systemd-creds` (host key) or the encrypted file (its key outside the config dir); never in an
+  argument, a log line or an error.
+- **Connections** ([Connections](#connections-openshrimp-connection)): only the brain's token
+  and apps with an approved grant per tool (`tools.mcp`, the credential added outside the
+  sandbox) reach them; a tool that changes things asks by default, enforced at the hub; a Yes for an
+  outside action counts only from `openshrimp say --yes` on this machine or a shrimp on an
+  encrypted (version 3), paired link; an audit line per call; a stdio server runs without a shell, with a
+  minimal environment, in its own process group. After a connection's content the brain's web
+  fetch asks. An OAuth sign-in's redirect is accepted from this machine only, bound to one
+  waiting sign-in by its state, once; its tokens live in the secret store only; a server's
+  own confirmation needs the same Yes as an outside action.
 - One scene for all: every connected device (several simulator tabs, a board) sees the same
   screen, and a button on one changes it for all. The profile is `square-240`.
 - Widgets shown over MCP live in memory: a restart starts without them. Reported agents and

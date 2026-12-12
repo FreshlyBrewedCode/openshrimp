@@ -1,9 +1,11 @@
 # 0010: Device pairing flow and link encryption
 
 - Status: **accepted (2026-12-09)**: the user's decisions below (epic
-  [#103](https://github.com/FreshlyBrewedCode/openshrimp/issues/103)). **Proposed** where marked:
-  how the six-digit code authenticates the handshake (SPAKE2 inside the Noise channel, section 3)
-  waits for a small spike on the board and the user's confirmation, and so do the attempt limits.
+  [#103](https://github.com/FreshlyBrewedCode/openshrimp/issues/103)). The PAKE (SPAKE2 inside the
+  Noise channel, section 3) is **measured on the board** (spike
+  [#110](https://github.com/FreshlyBrewedCode/openshrimp/issues/110), 2026-12-10) and kept; the
+  attempt limits were accepted by the driver. **Amended 2026-12-10** where the build (#121, #125)
+  deviated: see [Amendments](#amendments-2026-12-10); setup over USB as built is amendment 34.
   Builds on [ADR 0009](0009-device-identity-and-pairing.md) (step 1 is built). The link numbers are
   measured on the board in spike [#83](https://github.com/FreshlyBrewedCode/openshrimp/issues/83)
   (2026-12-08), not estimated.
@@ -32,19 +34,263 @@
 Each with the recommendation.
 
 1. **How the typed code authenticates the handshake: SPAKE2 inside the Noise `NX` channel,**
+   _(measured: spike #110 confirmed it on the C6; numbers in the amendments below)_
    bound to the handshake hash, with key confirmation (section 3). Through RustCrypto's `spake2`
    crate, pinned `=0.4.0`. It is a standard construction (a balanced PAKE, the way Magic Wormhole
    uses short codes), it gives an active attacker exactly one guess per attempt, and a passive
    one nothing. The spike "SPAKE2 on the C6" (section 3) measures it on the board before the
    pairing tasks start.
-2. **Attempt limits:** a fresh code for every attempt, one attempt per code, at most three failed
+2. **Attempt limits** _(accepted by the driver, built in #125)_: a fresh code for every attempt, one attempt per code, at most three failed
    attempts per window on the hub and three per button press on the shrimp. That is at most
    3 × 10⁻⁶ for an attacker per window you open.
 3. **The PWA flows wait for a confidential PWA ↔ hub link.** A code or QR secret typed or scanned
    on a phone travels to the hub. On plain HTTP over the LAN a passive listener would read it and
    win the attempt. The CLI is not affected: it talks to the hub over loopback.
 
-## What you will do, and what it protects you from
+## Amendments (2026-12-10)
+
+What the build ([#121](https://github.com/FreshlyBrewedCode/openshrimp/issues/121), PR #124;
+[#125](https://github.com/FreshlyBrewedCode/openshrimp/issues/125);
+[#132](https://github.com/FreshlyBrewedCode/openshrimp/issues/132);
+[#147](https://github.com/FreshlyBrewedCode/openshrimp/issues/147), the pairing moment of
+design round 7) and spike #110 changed. The
+sections below keep the original text; where they disagree, this list wins.
+
+**From spike #110 (SPAKE2 on the C6).**
+
+- **Measured, and kept:** the shrimp's side of one exchange takes 87 ms (89 ms over the LAN inside
+  `NX`); with `NX` (69 ms) and the signature over `h` (26 ms) a pairing costs the device about
+  185 ms of CPU (197 ms wall). 6.5 KB of stack for the PAKE, 8.8 KB for the whole session (it fits
+  the 12 KB link thread with 3.5 KB to spare, so no new task); under 0.4 KB of heap; +40.6 KB of
+  flash, session code included. The hub's side takes 1.1 ms in WebAssembly under Bun.
+- **The exact construction** is the python-spake2 / Magic Wormhole variant that `spake2 =0.4.0`
+  ports, not RFC 9382: its own M and N, the password scalar from HKDF-SHA256 (info `SPAKE2 pw`,
+  48 bytes mod ℓ), the key `SHA-256(SHA-256(pw) ‖ SHA-256(idA) ‖ SHA-256(idB) ‖ X ‖ Y ‖ K)`, and
+  33-byte messages (a side byte `A`/`B` and a point). python-spake2 0.9 reproduces it byte for byte
+  (2 of 2 pairings against the board). Our HKDF + HMAC confirmation takes the place of RFC 9382's
+  KcA/KcB; RFC 9382 stays the background reference.
+- **Wire sizes:** `pake-start` 33 bytes, `pake-reply` 33 bytes and a 32-byte mac, `pake-confirm` a
+  32-byte mac (base64url in the JSON messages).
+- **`pake-fail`** (hub → device, new): sent before the hub closes when the device's mac did not
+  check out, so a device tells "wrong code" (show "Pairing failed", count the attempt, pause 10 s)
+  from a dropped link.
+- **CPace** stays the documented fallback: 55 ms, 5.8 KB of stack, but +53.7 KB of flash, and
+  `pake-cpace` 0.1.7 follows an old draft with no second implementation; a fallback should use an
+  implementation of the current CFRG draft.
+- `spake2` shares `curve25519-dalek` 4 and `sha2` 0.10 with `ed25519-dalek` (no third copy); the
+  WebAssembly side needs `getrandom` 0.2 with `js` through `rand_core` 0.6, next to 0.4's `wasm_js`.
+
+**From the link crate (#121, PR #124).**
+
+1. The device asks for version 3 in the URL (`/device?v=3`); plain `/device` stays version 2 byte
+   for byte, and an older hub's text `challenge` reads as "Hub too old".
+2. Version 2 stays served on both listeners (counted "not encrypted") until the firmware task, so
+   the desk board's released firmware keeps working; refusing it later is a small change.
+3. Every transport message starts with a kind byte (`0x01` JSON, `0x02` binary, others ignored),
+   so voice's audio frames (#119) travel inside the channel as version 2's binary frames do.
+4. `hub.json` gets no `linkKey` and no `name`: the public key is derived from `hub-link.key`, and
+   the `hub` message's name is `"OpenShrimp hub"` (a `serve` option) until `hub name` exists.
+5. On loopback a signed but unpaired version 3 key got in, as the unsigned simulator did; since
+   #125 only under `serve --dev`.
+6. `GET /link-key` (a development path) gave the simulator the hub's key before pairing existed;
+   since #125 it carries the key only under `--dev` (otherwise `{v: 3, dev: false}`).
+7. A text frame on `?v=3` is closed silently instead of answered with a clear-text `error`.
+8. The PAKE's vectors come from the crate, checked against python-spake2 (now also by #110).
+9. No `snow` resolver over dalek 4: the firmware carries two copies of `curve25519-dalek` and
+   `sha2` until that alignment is done.
+10. `PROTOCOL_VERSION` is 3 and `PLAIN_PROTOCOL_VERSION` 2; the `hub` message is `HubIntro`, frame
+    2's payload, outside the `HubMessage` union.
+
+**From the pairing core and the CLI flow (#125).**
+
+11. The pairing messages (`pake-*`, `pair`, `paired`) are their own unions (`PairHubMessage`,
+    `PairDeviceMessage`), read only by the pairing session; on a connect link any of them is
+    fatal (`error invalid`). `pair-failed` is not an error code: `pake-fail` says it.
+12. The CLI reaches the hub with the hub's **local key** (`<data dir>/brain/say.key`, the one
+    `openshrimp say` uses) on a loopback name, not a new owner credential in the config dir: one
+    local credential, already 0600 and rewritten at every start.
+13. **The seams, settled:** a flow is `secret(pending, signal)`, `name(device, signal)` and
+    `report(event)`; `name` resolves once the flow has stored the device (the CLI writes
+    `devices.json`, its single writer) and the core checks the store before it sends `paired`. A
+    transport runs `NX` through `shrimp-link` itself and hands the core an encrypted channel (send a
+    JSON message, close, `h`), not raw frames.
+14. **Stored devices:** `devices.json` keeps `version: 1` and its records; a device paired by a
+    flow gets optional fields an earlier hub skips (`via`, `pairedAt`, `device`, `profile`,
+    `firmware`); a device paired by hand keeps exactly its old record (no `via: "hand"`). A
+    rollback reads the file (tested with the earlier schema).
+15. **Limits as built:** a window of 5 min, one session, three wrong codes close it; a session's
+    device has 15 s to answer each step; a link that drops (or answers out of order) ends the
+    attempt without counting it; a good code with a bad `pair` signature counts as a failure.
+    The window also closes when the CLI has not polled for 30 s (it died) and on Ctrl-C.
+16. **mDNS is not built.** Bun has none, a JavaScript responder would bind UDP 5353 next to Avahi,
+    and this task opens no ports; the hub stays at the configured address (what the desk board
+    uses), and advertising moves to the firmware task with the browse.
+17. Not built yet: `device pair`'s question "Let shrimps on your network reach this hub?" (`--lan`
+    stays the way), `device setup`, `hub` / `hub name`, `unpair` from the device. The name
+    proposed is `shrimp` for a board and `simulator` for the lab's, then `-2`, `-3`.
+18. **`serve --dev`** admits an unsigned version 2 device and an unpaired version 3 key on
+    loopback and serves `/link-key`; `bun run demo` passes it. Without it the simulator pairs. A
+    tool on the hub's machine that shows the local key (`openshrimp voice say`) connects unsigned
+    without `--dev`.
+19. **Watching needs pairing too:** an unpaired page sees only the pairing screen, on loopback and
+    behind `--allow-host` alike (the scene can hold private content). Under `--dev` it watches.
+20. **The simulator** keeps its pins per hub URL in `localStorage` (seed and pins: one pairing
+    per browser profile; cleared storage pairs again and `device list` marks the stale
+    simulator), closes its link on `pagehide`, asks every 2 s while no window is open (every 6 s
+    after a minute), and draws its pairing screens itself (the board's come with the firmware
+    task and the splash-screen round). Pair-mode refusals outside a window get their own log
+    throttle: one line, then a summary a minute.
+
+**From the firmware (#132).**
+
+21. **The desk board migrates by a notice, not by probing.** A board with no pinned hub keeps
+    version 2. The hub tells signed version 2 devices that a window opened
+    (`{"t":"pairing","open":true}`, also after a `welcome` while it is open; additive), and only
+    then does the board ask to pair (`NX`, five asks 2 s apart; none answered: back to version 2,
+    notices ignored for 20 s). Probing pair mode next to a live version 2 link would cost a
+    second socket and a key pair every few seconds on the daily device. A forged notice on the
+    clear-text link can only make the board ask a hub to pair, which still needs the code typed
+    there.
+22. **No pin, version 2 refused:** the board looks for a window (every 2 s, 6 s after a minute)
+    and tries version 2 again every tenth ask, so a key added by hand still gets in.
+23. **Pinned: `NK` only, never clear text.** The hub closing before frame 2, a frame 2 that does
+    not verify or names another hub id: "Can't verify" (the hub's name above it), every 2 s. Clear
+    text on `?v=3`: "Hub too old", every 5 s. **The way back is forgetting the hub**: the serial
+    `forget-hub` or KEY held 3 s at boot (both back to version 2). "Forget hub" in the control
+    centre waits for design round 7. `not-paired` over a verified `NK` link unpins and looks.
+24. **Three wrong codes in a row:** a board that has version 2 goes back to it (notices ignored
+    for a minute); one that was looking stops until a press.
+25. **NVS:** `h0_id`, `h0_key`, `h0_name` only (no `h0_addr`, `h0_fixed` while mDNS is not
+    built); `h0_id` is written last and removed first. `seed`, `hub_id`, `settings` are never
+    rewritten, so firmware from before #132 still boots and connects the old way.
+26. **Screens** (plain until design round 7): the code as a Value widget (`481 516`, the hub's
+    name in the byline, "type it on your hub"); "Not paired · on the hub: device pair" for
+    looking (the fingerprint in the byline); "Can't verify" and "Hub too old" short enough to keep
+    the line that says what to do. The serial `pair-code` prints the code only while it is on
+    screen (for setup at the cable).
+27. **The audio settle** drops 8 blocks after a fresh start (160 ms), not 15.
+
+**From the splash and the pairing moment (#147, design round 7).**
+
+28. **A wrong code shows for about 2 s, not 10** (the user: "Why do we wait 10s in between, it
+    seems quite long."): "Wrong code" with the cross badge and "A new code follows" ("That was
+    the third"), then the new code at once, its byline counting the try ("2 of 3"). The board's
+    plan (`FAILURE_PAUSE_MS`, `shrimp_core::splash::WRONG_MS`) and the simulator's client
+    (`failurePauseMs`) wait 2 s; the hub never enforced a pause. **The security is unchanged:**
+    it rests on one guess per code (a fresh code per pair-mode connection, one PAKE per typed
+    code) and the stop after three (the hub closes the window, the shrimp waits for a press or
+    a tap: "Pairing paused · Press or tap to retry"), not on the time between guesses. A wrong
+    code still costs the person a new pairing connection, which the hub limits to one session
+    per window.
+29. **The pairing address is fixed** (section 4's proposal, now built: `shrimp_link::address`,
+    a test vector in the crate, the WebAssembly build and the protocol README):
+    `openshrimp:pair?v=1&k=<device key>&s=<QR secret>`, the Ed25519 public key (32 bytes) and a
+    16-byte secret, both unpadded base64url, in exactly this order: 90 characters, a QR code of
+    version 6 at level M (41 modules) in byte mode. The device draws the secret per pair-mode
+    connection, like the code, and answers `pake-start` with `via: "qr"` with it as the
+    password (`qr:` · 16 bytes); the hub's side of the scan comes with the phone app (ADR 0014),
+    so today the typed six digits are the way, and the screen says so by showing them. Encoded
+    on the device by Nayuki's QR Code generator (`qrcodegen-no-heap =1.8.1`, MIT, no heap) and in
+    the simulator by `uqr` (the same generator in TypeScript): the same modules, tested.
+30. **The screens** are design round 7's (`R7Build`), replacing amendment 26's plain ones: the
+    title card on orange ("Ready to pair", `openshrimp device pair`) while it waits for a window;
+    P2, the QR code in a white pane of 148 over the six digits at 40 in a black one, the hub's
+    name in the byline (a tap or the middle button shows the code alone, 164 units); "Checking
+    the code"; the celebration (confetti, a check, "Paired · with <hub>", 3 s, **no shrimp**),
+    then the overlay's shrimp rises over it, dimmed, and says "Here I am." (4 s), sinks, and the
+    hub's first pane grows over it. "Can't verify the hub" keeps no button that pairs again: the
+    way out is "This shrimp" (the middle button or a tap), **Forget**, and the OS's own question
+    "Forget <hub>?".
+31. **"Forget" in the control centre** (amendment 23's "waits for design round 7"): behind the
+    hub tile, on "This shrimp" (Back and Forget, answered like an ask: a tap, or a hold of left or
+    right), then the confirm. It does what the serial `forget-hub` does (the pinned hub's
+    `h0_*` keys and the version 2 binding go, the device key stays) and never touches the hub's
+    side (`device remove` there). On a shrimp that is not paired the second button is **Pair**:
+    it looks for a window, as the press after three wrong codes does.
+32. **`welcome` names the device** (`name`, optional, additive): the name in the hub's device
+    list, for the control centre's corner and "This shrimp". An older hub sends none, an older
+    device ignores it.
+
+**After the review of #146 and #148 (the hub's side of Forget).**
+
+33. **A key paired by code has no clear-text way in.** Amendment 23 keeps a pinned board off
+    version 2, but the hub still let the same key sign in over version 2, so a board after
+    Forget (or anything holding its key) got an unencrypted session: a downgrade path. Now a
+    record **paired by a flow** (it has `via`; `device list` says "paired by code … encrypted
+    link only") is refused on version 2, on loopback and the LAN listener, with exactly the
+    `not-paired` an unknown key gets, and one log line per connection
+    (`desk: paired for the encrypted link; the old link is refused`). A record added by hand
+    (`device add`, no `via`: "old link allowed") keeps version 2 as before. Nothing new is
+    stored: the rule reads `via`, so `devices.json` is unchanged and an earlier hub (which
+    still lets the key in over version 2) reads it. **What the person sees:** after Forget the
+    board shows "Ready to pair" (amendment 22: version 2 refused, it looks) and pairs again by
+    code (`device pair`); the hub knows the key and keeps its name ("paired again").
+    **No escape hatch:** a board rolled back to firmware without the encrypted link
+    (`0.1.0+2b708e1` and older speak only version 2) gets in again after `device remove <name>`
+    and `device add <name> <key>` on the hub, which makes it a hand-added record; no flag needed.
+
+**From the phone's side of the PWA flows (#156, ADR 0014).**
+
+- **The hub's side of the QR path and of the code typed on the phone is built:** the phone (the
+  owner role, ADR 0014) opens the shrimps' window (`pair-open`) and relays the scanned pairing
+  address or the typed six digits (`pair-submit`); a flow of its own (`OwnerPairFlow`) hands
+  them to the core, and **the hub writes `devices.json` for this flow** (under the file's lock,
+  which the CLI takes too), naming the shrimp `shrimp`, `shrimp-2`, … (a key paired before keeps
+  its name). The QR path checks that the key in `pair` is the one the QR code named.
+- **A third password in the PAKE seam:** `join:` · 16 bytes, a phone's enrolment secret drawn by
+  the hub (`openshrimp phone`). It runs only on the phone's own window (a second core, reached by
+  `/device?v=3&join`), so a shrimp asking to pair never meets it, and the reverse.
+
+**Setup over USB, as built (section 4; part of #103).**
+
+34. **What was built.** The Wi-Fi network, its password and the hub's URL are one NVS record
+    (namespace `shrimp`, key `setup`: a version byte and three length-prefixed values, written
+    whole, so a power cut leaves the old record or the new one), not the keys `wifi_ssid` and
+    `wifi_pass` section 5 proposed. Setup never writes or removes another key (`seed`, `hub_id`,
+    `settings`, `h0_*`). The rules are host-tested in `shrimp_core::setup`; the firmware carries
+    them out (`setup.rs`, `net.rs`, `console.rs`); the CLI is `openshrimp device setup`
+    (`device-setup.ts`, `serial.ts`). The firmware builds with no secrets by default; CI's dummy
+    values are no longer needed.
+    - **The migration, not a removal:** the build-time values stay supported. A firmware built
+      with them writes them into the record on the first boot that finds none; from then on the
+      record wins, so the desk board takes its values from one private build and every build
+      after it can be secret-free. A record of another version is never overwritten by a build's
+      values; a failed write uses them for that boot only.
+    - **The serial lines** differ from section 4's sketch: one atomic `setup ssid=<hex>
+pass=<hex> hub=<hex> crc=<crc32>` (not `wifi …` then `hub …`), so the network and the hub
+      change together or not at all; `hub=` alone changes the address (the hub moved). The
+      CRC-32 over the rest of the line refuses a line cut short or run together with a half-typed
+      one (the CLI sends a newline before each command, which would otherwise run a stale half
+      line). Also `setup-status` (what is set; `pass=set`, never the password), `wifi-scan` (the
+      networks **the device** sees, so the hub's machine needs no Wi-Fi) and `setup-clear`.
+      Replies are `SETUP|…` lines on stdout; the line itself is never logged or echoed.
+    - **The old values are kept until the new ones have joined** (the user's question, decided
+      here): new Wi-Fi is tried; it is saved only once the station has an address. Three
+      disconnects that say the key exchange failed are "wrong password", three that say no
+      network answered are "no network", nothing within 30 s is "timeout"; then the old values
+      come back, or "Set me up over USB" on a new device. A wrong password therefore never
+      strands a working shrimp, and a new one stays recoverable over the cable. Joining, not
+      reaching the hub, is the test: a hub that is down at setup time must not undo good Wi-Fi.
+      The hub's address alone is saved at once. The CLI then waits for `SETUP|hub|reached` (the
+      next connection opened) and says so when the hub is not reachable from the shrimp's network.
+    - **The CLI:** finds the port by Espressif's vendor id in sysfs (or `--serial`; several:
+      asked), refuses a port another program holds (by name and pid), asks for the network from
+      the device's scan, the password hidden (or `--wifi-password-file`), the hub's address (the
+      running hub's `--lan`, from a new loopback endpoint `GET /api/pair/hub`, shown and
+      editable), then runs `device pair` unless `--no-pair` or the shrimp is paired already.
+      `--keep-wifi` changes the address alone; `--status` reads only.
+    - **Serial from Bun** (section "not verified" above): no native module. `stty` puts the tty in
+      raw mode without echo or hang-up on close, the fd is opened non-blocking and polled; an
+      unprivileged user needs the `dialout` group on Linux; macOS uses `stty -f` and
+      `/dev/cu.usbmodem*` (not tested). Tested end to end against a fake shrimp on a
+      pseudo-terminal. **Not yet verified on the board** (the night run after the PR).
+    - `flash.sh` no longer runs `device setup` (section 4's last line): the migration build does
+      the desk board's part, and `flash.sh --send` refuses a `setup` line (it would put the
+      password in the process list).
+    - **Still open:** Bluetooth setup (later, as decided); the hub moving to another address is
+      handled by hand (`device setup --keep-wifi --hub …`) until mDNS (amendment 16) finds it;
+      Web Serial from the phone app; a network set up before it is in reach (the trial needs it
+      in reach).
 
 _For someone who has never heard of Noise or a PAKE._
 
@@ -479,13 +725,13 @@ guarantee), and the code is thrown away anyway. In detail:
 
 **What limits the attempts** (proposed numbers):
 
-| Limit                                | Where      | Effect                                                                                                                    |
-| ------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A fresh code per attempt             | the shrimp | a code is drawn per pair-mode connection and dies with it; a guess that failed is worth nothing later                     |
-| One attempt per code                 | the hub    | a typed code is used for one SPAKE2 run; after a failure the CLI asks for the shrimp's next code                          |
-| Three failed attempts                | the hub    | the window closes ("something else may be answering"); the user opens a new one                                           |
-| Three failed attempts, then a press  | the shrimp | after a failure it waits 10 s before it tries again; after three it stops and shows "Pairing failed · press to try again" |
-| The window: 5 minutes, one at a time | the hub    | pairing exists only while the user asks for it, for one session at a time; other attempts get no reply                    |
+| Limit                                | Where      | Effect                                                                                                                                              |
+| ------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A fresh code per attempt             | the shrimp | a code is drawn per pair-mode connection and dies with it; a guess that failed is worth nothing later                                               |
+| One attempt per code                 | the hub    | a typed code is used for one SPAKE2 run; after a failure the CLI asks for the shrimp's next code                                                    |
+| Three failed attempts                | the hub    | the window closes ("something else may be answering"); the user opens a new one                                                                     |
+| Three failed attempts, then a press  | the shrimp | after a failure it shows "Wrong code" 2 s, then a new code (amendment 28; was 10 s); after three it stops: "Pairing paused · Press or tap to retry" |
+| The window: 5 minutes, one at a time | the hub    | pairing exists only while the user asks for it, for one session at a time; other attempts get no reply                                              |
 
 So an attacker's chance is at most **3 × 10⁻⁶ per window the user opens** against the hub, and at
 most 3 × 10⁻⁶ per press of a button against a shrimp, and every guess costs it a code the user
@@ -608,8 +854,8 @@ on your phone?", four digits, No / Yes) show the comparison that is dropped.
 | In a pairing session         | the QR code and the code, `481 516`; small: the hub's name | `A shrimp is asking to pair. Type the six digits it shows (Ctrl-C if it shows none):`                                           |
 | Code typed, PAKE running     | "Checking…"                                                | `Checking…`                                                                                                                     |
 | The code matched             | **Pair 3:** celebration, "Paired", the hub's name          | `Name it [shrimp]:` then `Paired: desk (21fe-31df-a154)`                                                                        |
-| The code did not match       | "Pairing failed", then a new code after 10 s               | `That code did not match. Type the new code your shrimp shows.` After three: `Pairing closed: something else may be answering.` |
-| Three failures on the shrimp | "Pairing failed" · "press to try again"                    |                                                                                                                                 |
+| The code did not match       | "Wrong code" for 2 s, then the new code (amendment 28)     | `That code did not match. Type the new code your shrimp shows.` After three: `Pairing closed: something else may be answering.` |
+| Three failures on the shrimp | "Pairing paused" · "Press or tap to retry"                 |                                                                                                                                 |
 | Window closed meanwhile      | back to "Looking for a hub"                                | (the command has ended)                                                                                                         |
 
 If the shrimp in front of the user shows no code while the CLI asks for one, another device holds
@@ -681,6 +927,9 @@ storage of a browser page is readable by any script on that origin, which is acc
 development tool.
 
 ### 4. Getting Wi-Fi and the hub's address onto a new device
+
+_Built as amendment 34 describes (one atomic `setup` line with a CRC, the trial, the migration
+of build-time values); where this section differs, the amendment wins._
 
 **Now: setup over USB serial.** `openshrimp device setup`:
 

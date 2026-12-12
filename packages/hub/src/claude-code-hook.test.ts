@@ -40,7 +40,7 @@ const sh = (cwd: string, ...cmd: string[]) => {
 function start() {
   const configDir = temp("config");
   const tokens = new TokenStore(configDir);
-  const serving: Serving = serve({ port: 0, tokens, log: () => {}, version: "test" });
+  const serving: Serving = serve({ dev: true, port: 0, tokens, log: () => {}, version: "test" });
   cleanups.push(() => serving.stop());
   const { token } = tokens.create("claude-code");
   return { serving, tokens, token, configDir, url: serving.url };
@@ -601,7 +601,7 @@ describe("hook script → hub", () => {
     // Nothing configured at all.
     await quiet(event("UserPromptSubmit"), { OPENSHRIMP_CONFIG_DIR: temp("empty") });
     // A hub that is not running (a port nothing listens on).
-    const closed = serve({ port: 0, tokens: new TokenStore(temp("c")), log: () => {} });
+    const closed = serve({ dev: true, port: 0, tokens: new TokenStore(temp("c")), log: () => {} });
     const gone = closed.url;
     await closed.stop();
     const down = await quiet(event("UserPromptSubmit"), {

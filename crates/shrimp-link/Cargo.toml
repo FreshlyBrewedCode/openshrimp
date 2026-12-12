@@ -1,0 +1,40 @@
+[package]
+name = "shrimp-link"
+description = "The device link (ADR 0010): framing, Noise NK to connect and NX to pair, the signed payload, the pairing code's PAKE. State machines over bytes, no I/O; for the board and, as WebAssembly, the hub and the browser."
+version.workspace = true
+edition.workspace = true
+license = "Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+# no_std + alloc: the board links this crate natively, the hub and the browser as WebAssembly.
+# Security dependencies are pinned exactly (ADR 0010); a change of version is a reviewed change.
+# Noise: 25519, ChaChaPoly, SHA-256 on snow's pure-Rust resolver. It brings curve25519-dalek 5
+# and sha2 0.11 next to the ones below (ADR 0010, "Dependencies": accepted duplicates for now).
+snow = { version = "=0.10.3", default-features = false, features = [
+  "use-chacha20poly1305",
+  "use-sha2",
+  "use-curve25519",
+  "use-getrandom",
+] }
+# The pairing code's PAKE (behind `pake`, swappable): SPAKE2 on Ed25519, and the key
+# confirmation (HKDF and HMAC over SHA-256). The same curve25519-dalek 4 and sha2 0.10 as the
+# device's Ed25519 key (shrimp-core), so no third copy.
+spake2 = { version = "=0.4.0", default-features = false }
+hkdf = { version = "=0.12.4", default-features = false }
+hmac = { version = "=0.12.1", default-features = false }
+sha2 = { version = "=0.10.9", default-features = false }
+# The device's signature over the handshake hash (the same crate and version as shrimp-core).
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["zeroize"] }
+# Randomness: the system's (the hardware RNG on the board, crypto.getRandomValues in the browser).
+getrandom = { version = "=0.4.4", default-features = false }
+rand_core = { version = "=0.6.4", default-features = false }
+
+[features]
+# The fixed-key test vectors (`vectors`): for tests and the WebAssembly build's vector check only.
+test-vectors = []
+
+[dev-dependencies]
+shrimp-link = { path = ".", features = ["test-vectors"] }
+serde_json = { version = "1", features = ["std"] }
+ed25519-dalek = { version = "=2.2.0", features = ["std"] }

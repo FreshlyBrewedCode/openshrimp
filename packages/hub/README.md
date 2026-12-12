@@ -28,6 +28,9 @@ How to run it, the HTTP and MCP surface and the security model: [docs/agents/hub
   written by the CLI only; the hub's last-seen times go in `devices-seen.json`) and the hub id
   (`hub.json`). `refusal-log.ts`: the throttled log line for refused connections. `device-cli.ts`: `openshrimp device add|list|remove`.
 - `lan.ts`: the opt-in LAN listener (`--lan`): `/device` only, no browsers.
+- `secure-link.ts`: protocol version 3 on a socket that asked for `/device?v=3`: the Noise
+  handshake through `@openshrimp/link` (WebAssembly), silent refusals, then the hub core over the
+  sealed link. `link-key.ts`: the hub's link key (`hub-link.key`, 0600, never logged).
 - `connect.ts`: `openshrimp connect|disconnect claude-code` (token, client file, MCP entry, plugin
   via the `claude` CLI).
 - `data.ts`, `store.ts`, `schedule.ts`, `wallclock.ts`: the data dir (what survives a restart):
@@ -45,5 +48,44 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   into a store), `builtins.ts` + `builtin/reminders.json` (the built-in apps, installed and
   upgraded at start), `admin.ts` (the CLI's reading of the data dir and its requests to a running
   hub), `guide.ts` (what `guide {"topic": "app"}` teaches). `test-apps.ts`: the apps the tests use.
+- `brain/`: the brain (ADR 0012, guide: [docs/agents/hub.md](../../docs/agents/hub.md#the-brain-the-assistant-over-acp)).
+  `brain.ts` (the `Brain` interface, its events, the turn stream, approvals), `roles.ts`
+  (`brain.json`: provider and model per role), `acp.ts` (`AcpBrain`: the adapter as a child
+  process, one persistent session, resume, the fence check, approvals, cancel), `claude-code.ts`
+  (the pinned adapter, its environment, the lean session options and the checks),
+  `process-tree.ts` (stop a process with its children), `api.ts` (the direct-API provider, not
+  built yet), `fake.ts` (`FakeBrain`, scripted turns for tests), `index.ts` (`Brains`: the roles
+  at start, the status, the brain's in-memory MCP token), `policy.ts` (the one table: which tools
+  run without asking, which ask), `instructions.md` (the brain's persona, one file), `log.ts`
+  (the brain log). `test-acp-agent.ts`: a fake ACP agent for the tests; `smoke.test.ts`: the
+  opt-in test of the real one.
+- `talk.ts`: the talk flow (#108): a sentence to the brain, the talk state (thinking, reply that
+  ends or awaits, approval, error) to the devices, the `reply` tool's rules. `cli-talk.ts`:
+  `openshrimp say` and `openshrimp brain log | status`.
+- `voice/`: voice (epic #102, guide: [docs/agents/hub.md](../../docs/agents/hub.md#voice-speech-to-text)).
+  `voice.ts` (`Voice`: listen-start, audio chunks, listen-end per device connection into the talk
+  flow), `intake.ts` (an utterance's chunks in order: gaps, repeats, the
+  30 s cap), `speech.ts` (the `SpeechToText` interface and `WorkerSpeech`: the warm worker
+  process, its load on the first listen and its idle stop), `worker.ts` (the worker itself:
+  Silero VAD and Parakeet through sherpa-onnx), `model.ts` (the model files, their checksums,
+  `voice setup`), `fake.ts` (`FakeSpeech` for tests) and `fake-worker.ts` (a stand-in worker
+  process for the life-cycle tests), `wav.ts` (WAV files in and out). `cli-voice.ts`:
+  `openshrimp voice setup | status | transcribe | say`.
+- `secrets/`: the secret store (ADR 0013, guide: [docs/agents/hub.md](../../docs/agents/hub.md#secrets-openshrimp-secret)).
+  `store.ts` (the `SecretStore` interface, names), `document.ts` (one JSON document per
+  backend, the lock, atomic writes), `file.ts` (the encrypted file: AES-256-GCM, where its key
+  comes from), `systemd-creds.ts` (user scope, host key; the probe), `index.ts` (choosing a
+  backend), `redact.ts` (values kept out of logs), `memory.ts` (`MemorySecretStore` for tests),
+  `fake-creds.ts` (a stand-in `systemd-creds`), `cli.ts` (`openshrimp secret …`).
+- `connections/`: the hub as an MCP client and the brain's proxy (#129, guide:
+  [docs/agents/hub.md](../../docs/agents/hub.md#connections-openshrimp-connection)). `store.ts`
+  (`connections.json`: how to reach each, its secrets by name, each tool's setting),
+  `tools.ts` (the kept tool lists, read or changes things, the defaults), `client.ts`
+  (`Upstream`: one connection's SDK client, `ConnectionProblem` for what a person fixes),
+  `transport.ts` (stdio: no shell, a minimal environment, its own process group),
+  `proxy.ts` (`Connections`: the brain's three tools, approvals, the audit line),
+  `approver.ts` (who may approve an outside action: `mayApproveOutside`, the seam for the
+  encrypted link), `cli.ts` (`openshrimp connection …`), `fake-server.ts` (the fake MCP server
+  for tests and runs).
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).

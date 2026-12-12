@@ -14,6 +14,7 @@ import {
   type ElementType,
 } from "@openshrimp/schema";
 import { z } from "zod";
+import { AUDIO_FORMATS, AUDIO_RATE } from "./audio.ts";
 import { Scene, WidgetId } from "./scene.ts";
 import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
 
@@ -38,10 +39,20 @@ import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from
  */
 
 /**
- * Version 2: the sign-in (a `challenge` opens every connection, `hello` carries `key` and `sig`).
+ * Version 3: the encrypted link (ADR 0010; README, "Link"). The device opens `/device?v=3` and
+ * speaks first with a Noise handshake (`@openshrimp/link`); every message below then travels
+ * inside it, `hello` signs the handshake hash instead of a challenge's nonce, and `challenge` is
+ * gone. The messages themselves are those of version 2.
+ */
+export const PROTOCOL_VERSION = 3;
+
+/**
+ * Version 2: the clear-text link with the sign-in (a `challenge` opens every connection, `hello`
+ * carries `key` and `sig`). The hub still serves it, byte for byte, to firmware released before
+ * version 3 (served as "not encrypted"), until the firmware speaks version 3 (epic #103).
  * Version 1 was wave 1 (hello, welcome, define, patch, scene, forget, event, ack, error).
  */
-export const PROTOCOL_VERSION = 2;
+export const PLAIN_PROTOCOL_VERSION = 2;
 
 /** A device's own id: stable across reboots, no secrets, no serial numbers. */
 export const DeviceId = z
@@ -111,12 +122,23 @@ export const ButtonEvent = z.strictObject({
   press: z.enum(["short", "long"]),
 });
 /** A Choice or PhoneOption answered: `value` is the option's `value`. */
+/**
+ * The revision of what was on screen when the person answered (talk ownership, #100): on
+ * `choose` the widget's `rev` (the ask's id is the widget's), on `talk` the talk state's `rev`.
+ * Optional and additive: a device sends it only to a hub whose `welcome` carried `talk` (a hub
+ * that reads it; an older hub's strict schema would refuse the event), and the hub refuses an
+ * answer whose revision is stale. An answer without it keeps the old behaviour for the hub's own
+ * asks, but never approves an outside action or an app's connection call.
+ */
+const Rev = z.number().int().min(0).max(0xffff_ffff);
 export const ChooseEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("choose"),
   widget: WidgetId,
   element: ElementKey,
   value: z.string().min(1).max(32),
+  /** The widget's `rev` the device showed when the finger landed or the button went down. */
+  rev: Rev.optional(),
 });
 /** A Toggle flipped: `value` is the new state the device already shows. */
 export const ToggleEvent = z.strictObject({
@@ -126,17 +148,88 @@ export const ToggleEvent = z.strictObject({
   element: ElementKey,
   value: z.boolean(),
 });
-/** The user dismissed a widget on the device (only a notice can be: "seen"). */
+/**
+ * The user dismissed a widget on the device (only a notice can be: a flick to the side, or the
+ * hold on left whose word is "Dismiss").
+ */
 export const DismissEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("dismiss"),
   widget: WidgetId,
+});
+/**
+ * A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched. In a
+ * stack it opens that pane, on the open pane it goes full screen, full screen it goes back to the
+ * stack; on a rising peek it looks at it. Flicks up and down are `button` presses (bottom, top).
+ */
+export const TapEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("tap"),
+  widget: WidgetId,
+});
+/** The longest sentence a device (or the hub's API) may say: what a short spoken request needs. */
+export const SAY_MAX = 500;
+/**
+ * The person said something to the shrimp (the talk flow, #108): the simulator's text field
+ * now, a transcript from voice later. The hub hands it to its brain; the answer comes back as
+ * `talk`. A sentence while one is still being answered is refused (the `talk` state says why).
+ */
+export const SayEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("say"),
+  text: z.string().min(1).max(SAY_MAX),
+});
+/**
+ * The person answered the talk overlay: `yes` / `no` an approval (`approval` names the one the
+ * `talk` message showed, so a late press can't answer a newer one), `dismiss` closes the
+ * overlay and cancels what the shrimp is working on.
+ */
+export const TalkEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("talk"),
+  answer: z.enum(["yes", "no", "dismiss"]),
+  approval: z.string().min(1).max(32).optional(),
+  /** The `rev` of the hub's `talk` the device showed (see `Rev`). */
+  rev: Rev.optional(),
+});
+// ---------- voice (epic #102) ----------
+/**
+ * The shrimp overlay opened, listening (#118: the double press of the middle button, or the
+ * middle button on a reply that awaits): the hub shows `listening`. With `format` (and `rate`),
+ * the device streams the user's voice as binary audio frames from now on (`audio.ts`) and the hub
+ * warms speech to text; without, it has no microphone and the person types (the simulator's text
+ * field, sent with `listen-end`). Only from devices that may talk (`--remote-talk` for the LAN):
+ * audio crosses the link only once it is encrypted (epic #103), or on purpose.
+ */
+export const ListenStartEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("listen-start"),
+  /** The audio format of the frames that follow (`pcm16` or `ima-adpcm`). */
+  format: z.enum(AUDIO_FORMATS).optional(),
+  /** Samples per second: 16000 (the only rate so far; the default with a `format`). */
+  rate: z.literal(AUDIO_RATE).optional(),
+});
+/**
+ * The person sent what they said (the middle press while listening). `text`: the typed stand-in
+ * for speech (the simulator's text field); after audio the hub turns the audio since
+ * `listen-start` into a sentence for the brain; with neither nothing was said and the overlay
+ * closes. Throwing it away is `talk` `dismiss`.
+ */
+export const ListenEndEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("listen-end"),
+  text: z.string().min(1).max(SAY_MAX).optional(),
 });
 export const Event = z.discriminatedUnion("kind", [
   ButtonEvent,
   ChooseEvent,
   ToggleEvent,
   DismissEvent,
+  TapEvent,
+  SayEvent,
+  TalkEvent,
+  ListenStartEvent,
+  ListenEndEvent,
 ]);
 export type Event = z.infer<typeof Event>;
 
@@ -161,6 +254,69 @@ export const Challenge = z.strictObject({
 });
 export type Challenge = z.infer<typeof Challenge>;
 
+/**
+ * What the shrimp overlay shows (the talk flow, #108; drawn by the overlay, epic #101). Not a
+ * widget: the overlay always ranks above the widget UI. One per hub; the hub sends it on every
+ * change and after `welcome` when it is not `idle` (and inside `welcome`, always: `talk`). A
+ * device that does not know it ignores it.
+ *
+ * - `idle`: no overlay. `listening`: the shrimp waits for the person's next sentence (after a
+ *   reply that awaits, once its message has been on screen; voice listens then).
+ * - `thinking`: the sentence is with the brain (the dots).
+ * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
+ *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
+ * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
+ *   labels, `approval` the id a `talk` event's answer names. The hub writes every question
+ *   itself (never the model): `text` is the bubble's (a short headline, then what the Yes rests
+ *   on, labelled and quoted); `headline` and `detail` (additive) are the same question for a
+ *   screen with room for more (the phone's ask, the CLI): the headline alone, and the arguments
+ *   as labelled lines. Both are data written into the hub's frame; a device that does not know
+ *   them shows `text`.
+ * - `error`: a short bubble (no brain set up, the brain is resting, the turn failed); it closes
+ *   by itself.
+ */
+export const TALK_STATES = ["idle", "listening", "thinking", "reply", "approval", "error"] as const;
+/** The longest text a `talk` message carries (the `reply` tool's limit on the hub). */
+export const TALK_TEXT_MAX = 140;
+/** An approval's headline (`talk.headline`): about one bubble at full size, with room. */
+export const TALK_HEADLINE_MAX = 80;
+/** An approval's detail: at most this many lines, each a label and a value. */
+export const TALK_DETAIL_LINES = 8;
+export const TALK_DETAIL_VALUE_MAX = 600;
+export const TalkDetailLine = z.strictObject({
+  label: z.string().min(1).max(24),
+  value: z.string().min(1).max(TALK_DETAIL_VALUE_MAX),
+});
+export type TalkDetailLine = z.infer<typeof TalkDetailLine>;
+export const Talk = z.strictObject({
+  t: z.literal("talk"),
+  state: z.enum(TALK_STATES),
+  text: z.string().min(1).max(TALK_TEXT_MAX).optional(),
+  awaits: z.boolean().optional(),
+  approval: z.string().min(1).max(32).optional(),
+  /** An approval's question as a headline alone (see above). Absent from an older hub. */
+  headline: z.string().min(1).max(TALK_HEADLINE_MAX).optional(),
+  /** An approval's arguments as labelled lines (untrusted data, one line each). */
+  detail: z.array(TalkDetailLine).max(TALK_DETAIL_LINES).optional(),
+  no: z.string().min(1).max(10).optional(),
+  yes: z.string().min(1).max(10).optional(),
+  /**
+   * Whether this device owns the exchange (talk ownership, #100): only the owner's listen,
+   * audio and answers count, and only the owner's microphone opens by itself (a reply that
+   * awaits turning to `listening`). Per recipient; absent from an older hub (the device then
+   * guesses from what it sent last).
+   */
+  mine: z.boolean().optional(),
+  /**
+   * The talk state's revision: it changes with every state the hub sends to every device. A
+   * device names it in its answers (`talk` events), so the hub can tell a late answer, or a
+   * dismiss of something that is gone, from one to what shows now. Absent from an older hub.
+   */
+  rev: z.number().int().min(0).max(0xffff_ffff).optional(),
+});
+export type Talk = z.infer<typeof Talk>;
+export type TalkState = (typeof TALK_STATES)[number];
+
 /** The answer to a good `hello`. The device drops every define it holds; the full state follows. */
 export const Welcome = z.strictObject({
   t: z.literal("welcome"),
@@ -176,8 +332,39 @@ export const Welcome = z.strictObject({
    * none (the device then shows no time), an older device ignores it.
    */
   utcOffset: z.number().int().min(-720).max(840).optional(),
+  /**
+   * The name the hub knows this device by (its record in `devices.json`), for the device's own
+   * screens (#147: the control centre's corner and "This shrimp"). Optional: an unpaired
+   * development device has none, an older hub sends none, an older device ignores it.
+   */
+  name: z.string().min(1).max(64).optional(),
+  /**
+   * The talk state as it is now, for this device (`mine`, `rev`), also when it is `idle`: a
+   * device that reconnects (the link dropped, the hub restarted mid-exchange) shows the truth
+   * at once instead of a stale bubble. Its presence also says that the hub reads `rev` on
+   * answers. Optional: an older hub sends none, an older device ignores it.
+   */
+  talk: Talk.optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
+
+/**
+ * Version 3: the payload of the hub's handshake message (frame 2), never a transport message.
+ * The device signs `hello` with this `hubId` (in connect mode it must be the id it pinned).
+ */
+export const HubIntro = z.strictObject({
+  t: z.literal("hub"),
+  /** The protocol version the hub speaks (3). */
+  v: z.number().int().positive(),
+  /** This hub's id (16 bytes, unpadded base64url), fixed for the hub's config dir. */
+  hubId: Base64url(HUB_ID_BYTES),
+  /** The hub's name, for the pairing screen and the control centre. */
+  name: z.string().min(1).max(64),
+});
+export type HubIntro = z.infer<typeof HubIntro>;
+
+/** Parse the payload of frame 2. */
+export const parseHubIntro = (text: string): Parsed<HubIntro> => parse(HubIntro, text);
 
 /**
  * Props of a compiled element: the catalog's plain values, plus the typed time bindings where
@@ -270,6 +457,35 @@ export const Ack = z.strictObject({
 });
 export type Ack = z.infer<typeof Ack>;
 
+/**
+ * Stop streaming audio (voice, epic #102): `cap` the utterance reached the longest the hub keeps
+ * (the audio so far is kept; `listen-end` still sends it), `refused` this device may not send
+ * audio (a device on the LAN listener without `--remote-talk`: the link is not encrypted yet),
+ * `unavailable` voice is not set up on the hub (`openshrimp voice setup`) or failed, `busy` the
+ * shrimp is still on the last sentence or waits for an approval's answer. The device
+ * stops capturing; the `talk` state says what the person sees.
+ */
+export const STOP_REASONS = ["cap", "refused", "unavailable", "busy"] as const;
+export const StopMessage = z.strictObject({
+  t: z.literal("stop"),
+  reason: z.enum(STOP_REASONS),
+});
+export type StopMessage = z.infer<typeof StopMessage>;
+
+/**
+ * A pairing window opened (`open: true`) or closed on the hub (#132, ADR 0010). Sent on the
+ * clear-text version 2 link only, to signed devices: a board paired the old way (its key in
+ * `devices.json`, no pinned hub key) leaves version 2 when a window opens and asks to pair, so
+ * it is migrated to the encrypted link by the six digits without a cable. Additive: a device
+ * that does not know it ignores it (the Rust core reads it as an unknown message). Nothing
+ * secret: whether a window is open is no more than a pair-mode connection would learn.
+ */
+export const PairingNotice = z.strictObject({
+  t: z.literal("pairing"),
+  open: z.boolean(),
+});
+export type PairingNotice = z.infer<typeof PairingNotice>;
+
 export const ERROR_CODES = [
   /** The device speaks another protocol version. Fatal. */
   "version",
@@ -313,8 +529,14 @@ export const HubMessage = z.discriminatedUnion("t", [
   Forget,
   Ack,
   ErrorMessage,
+  Talk,
+  StopMessage,
+  PairingNotice,
 ]);
 export type HubMessage =
+  | Talk
+  | StopMessage
+  | PairingNotice
   | Challenge
   | Welcome
   | Define

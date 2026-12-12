@@ -56,12 +56,21 @@ exit 0
   return { bin, calls };
 }
 
+// A port nothing listens on: `connect` asks the hub's port whether a hub runs there, and the
+// default (7970) may be a real hub on the machine that runs the tests. Never ask that one.
+const closedPort = (() => {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const port = s.port!;
+  void s.stop(true);
+  return port;
+})();
+
 function run(args: string[], env: Record<string, string> = {}, path?: string) {
   const p = Bun.spawnSync(["bun", cli, ...args], {
     env: {
       ...process.env,
       OPENSHRIMP_CONFIG_DIR: "",
-      OPENSHRIMP_PORT: "",
+      OPENSHRIMP_PORT: String(closedPort),
       ...(path !== undefined ? { PATH: path } : {}),
       ...env,
     },
@@ -279,7 +288,7 @@ describe("connect claude-code", () => {
   test("the hooks work with what connect wrote (end to end with a real hub)", async () => {
     const config = tempDir("config");
     const { bin } = stubClaude();
-    const serving = serve({ port: 0, tokens: new TokenStore(config), log: () => {} });
+    const serving = serve({ dev: true, port: 0, tokens: new TokenStore(config), log: () => {} });
     try {
       const port = String(serving.port);
       expect(
@@ -312,7 +321,12 @@ describe("connect claude-code", () => {
 
 describe("connect checks whether the hub runs", () => {
   test("probeHub finds a running hub by /health and nothing on a closed port", async () => {
-    const serving = serve({ port: 0, tokens: new TokenStore(tempDir("config")), log: () => {} });
+    const serving = serve({
+      dev: true,
+      port: 0,
+      tokens: new TokenStore(tempDir("config")),
+      log: () => {},
+    });
     const port = serving.port;
     try {
       expect(await probeHub(port)).toMatchObject({ port });

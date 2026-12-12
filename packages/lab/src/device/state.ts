@@ -1,4 +1,12 @@
-import type { Define, Event, HubMessage, Patch, Scene } from "@openshrimp/protocol";
+import type {
+  Define,
+  Event,
+  HubMessage,
+  Patch,
+  Scene,
+  StopMessage,
+  Talk,
+} from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import { renderable } from "./renderable.ts";
 
@@ -13,6 +21,8 @@ import { renderable } from "./renderable.ts";
  * - `define`: a new `id` or `rev` replaces the widget; the same `id` + `rev` again is a no-op.
  * - `patch`: replaces whole prop values, only for the widget's current `rev`.
  * - `scene`: always the whole scene. `forget`: free the widget.
+ * - `talk`: the shrimp overlay's state (the talk flow), kept as it comes; `welcome` clears it
+ *   (the hub sends it again after the full state when it is not idle).
  * - A choice shows as chosen at once and stays so (patches keep it) until a new `rev` or a
  *   patch to that Choice.
  * - Events carry a number; they stay `pending` until the hub's `ack` and are re-sent after a
@@ -26,6 +36,29 @@ import { renderable } from "./renderable.ts";
  * again would not help.
  */
 export type Link = "connecting" | "connected" | "reconnecting" | "unreachable" | "refused";
+
+/**
+ * Pairing as the simulator shows it (ADR 0010, section 3, "What each side shows"; #125). Null
+ * while it is not pairing (connected, or connecting to the hub it pinned).
+ */
+export type PairingView =
+  /** Not paired, no window open: it keeps asking. */
+  | { step: "looking" }
+  /**
+   * In a pairing session: the code to type on the hub, the pairing address its QR code carries,
+   * and the wrong codes so far (the byline counts the try under way: "2 of 3").
+   */
+  | { step: "code"; code: string; hub: string; address: string; failures: number }
+  /** The code was typed: the PAKE runs. */
+  | { step: "checking"; hub: string }
+  /** Paired: the celebration, then it connects. */
+  | { step: "paired"; hub: string; name: string }
+  /** The code did not match ("Wrong code", 2 s): a new one after the pause. */
+  | { step: "failed"; failures: number; until: number }
+  /** Three failures: it waits for a press. */
+  | { step: "stopped" }
+  /** The pinned hub does not answer with its key (replaced, or someone in the middle). */
+  | { step: "cant-verify"; hub: string };
 
 export interface Held {
   define: Define;
@@ -50,17 +83,34 @@ export interface DeviceState {
   attempts: number;
   /** The hub's version, from `welcome`. */
   hub: string | null;
+  /** The link is encrypted (protocol version 3); false: the clear-text version 2. */
+  encrypted: boolean;
+  /** Pairing on screen (the simulator's own screens, not the hub's); null: not pairing. */
+  pairing: PairingView | null;
   /** Hub clock minus device clock (ms): add it to the device clock for the hub's time. */
   clockOffset: number;
   widgets: Record<string, Held>;
   scene: Scene;
   /** The last `error` the hub sent. */
   error: { code: string; message: string } | null;
+  /** What the shrimp overlay shows (the hub's talk flow). */
+  talk: Talk;
+  /**
+   * Where `talk` came from: `welcome` carries the talk state as it is (#100; the overlay shows
+   * the truth, `sim/overlay.ts` `welcome`), or the hub's `talk` message.
+   */
+  talkVia: "welcome" | "talk";
+  /** The hub reads revisions on answers (its `welcome` carried `talk`, #100): a choice names one. */
+  named: boolean;
+  /** The hub's last `stop` (`n` counts them): the overlay ends a listen on it (`sim/overlay.ts`). */
+  stopped: { reason: StopMessage["reason"]; n: number } | null;
   /** Events sent and not yet acknowledged, oldest first. */
   pending: Pending[];
   /** The number the next event gets (0 … 2³² − 1, wrapping). */
   next: number;
 }
+
+export const IDLE_TALK: Talk = { t: "talk", state: "idle" };
 
 /** What is on screen before the hub says anything: nothing, calm and black. */
 export const EMPTY_SCENE: Scene = { profile: "square-240", layout: "focus", panes: [] };
@@ -71,10 +121,16 @@ export function initial(first: number): DeviceState {
     link: "connecting",
     attempts: 0,
     hub: null,
+    encrypted: false,
+    pairing: null,
     clockOffset: 0,
     widgets: {},
     scene: EMPTY_SCENE,
     error: null,
+    talk: IDLE_TALK,
+    talkVia: "talk",
+    named: false,
+    stopped: null,
     pending: [],
     next: first,
   };
@@ -88,8 +144,8 @@ const hold = (define: Define): Held => ({ define, spec: renderable(define) });
 /** Apply one message from the hub; `deviceNow` is the device clock when it arrived (ms). */
 export function receive(s: DeviceState, m: HubMessage, deviceNow: number): DeviceState {
   switch (m.t) {
-    // The simulator doesn't sign in yet (it pairs with step 2, ADR 0009): an unsigned hello
-    // gets in on loopback, so the challenge needs no answer.
+    // Version 2 only: the simulator's clear-text fallback sends an unsigned hello, which gets in
+    // on loopback, so the challenge needs no answer. (Version 3 signs the handshake hash.)
     case "challenge":
       return s;
     case "welcome":
@@ -102,7 +158,23 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
         widgets: {},
         scene: EMPTY_SCENE,
         error: null,
+        // The talk state as it is now (#100), or an older hub's idle (it sends its state after
+        // `welcome` when not idle); a fresh object, so the overlay hears every welcome.
+        talk: m.talk ?? { ...IDLE_TALK },
+        talkVia: "welcome",
+        named: m.talk !== undefined,
       };
+    case "talk":
+      return { ...s, talk: m, talkVia: "talk" };
+    // A pairing window on the hub (#132): for version 2 boards paired the old way. The
+    // simulator pairs on version 3 by itself (client.ts), so it has nothing to do.
+    case "pairing":
+      return s;
+    // Stop streaming audio: the simulator sends none (it has no microphone yet), but the
+    // overlay ends its listen (`sim/overlay.ts` `stop`, as the core does): a refused or
+    // unavailable listen shows the calm error bubble, `cap` and `busy` the dots.
+    case "stop":
+      return { ...s, stopped: { reason: m.reason, n: (s.stopped?.n ?? 0) + 1 } };
     case "define": {
       const held = s.widgets[m.id];
       if (held && held.define.rev === m.rev) return s;
@@ -156,7 +228,12 @@ export type Action =
   | { kind: "button"; button: "top" | "middle" | "bottom"; press: "short" | "long" }
   | { kind: "choose"; widget: string; element: string; value: string }
   | { kind: "toggle"; widget: string; element: string; value: boolean }
-  | { kind: "dismiss"; widget: string };
+  | { kind: "dismiss"; widget: string }
+  | { kind: "tap"; widget: string }
+  | { kind: "say"; text: string }
+  | { kind: "talk"; answer: "yes" | "no" | "dismiss"; approval?: string; rev?: number }
+  | { kind: "listen-start" }
+  | { kind: "listen-end"; text?: string };
 
 /**
  * Number an action and keep it until it is acknowledged. A toggle also shows its new state at
@@ -167,7 +244,11 @@ export function act(
   a: Action,
   deviceNow: number,
 ): { state: DeviceState; event: Event } {
-  const event = { t: "event", n: s.next, ...a } as Event & { n: number };
+  // A choice names the widget's revision it answered, to a hub that reads it (#100); an older
+  // hub's strict schema would refuse the field.
+  const held = a.kind === "choose" ? s.widgets[a.widget] : undefined;
+  const rev = held && s.named ? { rev: held.define.rev } : {};
+  const event = { t: "event", n: s.next, ...a, ...rev } as Event & { n: number };
   let widgets = s.widgets;
   if (a.kind === "toggle") {
     const held = s.widgets[a.widget];

@@ -18,8 +18,10 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 - `espflash` and ESP-IDF print the chip's MAC address, and a connected station logs its IP
   address and the network name. Never paste raw output into the repo, issues or PRs: use the
   redacted log `flash.sh` writes.
-- Secrets (Wi-Fi credentials, the hub URL) are baked in at build time and live only in
-  `.local/`. A built image contains them: don't copy images out of `target/`.
+- The Wi-Fi credentials and the hub URL live in the board's NVS, set over USB
+  (`openshrimp device setup`, [Setup over USB](#setup-over-usb)): a default build contains no
+  secrets. Only the **migration build** (`with-env.sh`, values from `.local/`) carries them: such
+  an image stays in `.local/` (mode 0700) and never leaves `target/` otherwise.
 - The board's **public key** is not a secret, but it identifies a real board: it goes into
   `.local/` and the `device add` command, never into the repo, an issue or a PR (use its
   fingerprint there). The private seed never leaves the board's NVS; nothing logs it.
@@ -28,20 +30,25 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 
 ## What it does
 
-| Module                | What                                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                |
-| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout)                      |
-| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                    |
-| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`          |
-| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                 |
-| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                  |
-| `keys.rs`             | The device key (Ed25519 seed in NVS) and the hub it is bound to                                                                                         |
-| `console.rs`          | Serial commands from the USB port: `forget-hub`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then)                 |
-| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                              |
-| `screens.rs`          | The device's own screens, made of the same widgets: boot, "no hub", "not paired", "sign-in failed", "other hub", the "No hub" strip                     |
-| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                             |
-| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off |
+| Module                | What                                                                                                                                                                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                                                                                              |
+| `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132); joins with the values setup gives it, scans for `wifi-scan`                               |
+| `setup.rs`            | Setup over USB: the record in NVS (key `setup`), the migration of a build's values at boot; the rules and the trial are `shrimp_core::setup`                                                                                                                                          |
+| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                                                                                              |
+| `hub.rs`              | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device                                                                                                                                                                                  |
+| `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                                                                                                        |
+| `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                                                                                               |
+| `motion.rs`           | A move between two frames: the core's content morph on an absolute frame schedule, the crisp fallback, and its numbers                                                                                                                                                                |
+| `keys.rs`             | The device key (Ed25519 seed in NVS), the hub it is bound to (version 2) and the hub it pinned at pairing (version 3)                                                                                                                                                                 |
+| `console.rs`          | Serial commands from the USB port: `setup`, `setup-status`, `wifi-scan`, `setup-clear`, `safe-mode …`, `reboot`, `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then); `talk`, `talk-stop`, `scene`, `mic` for measuring |
+| `boot.rs`             | Safe mode (#105): the boot record in RTC memory, the stages, the halt; `safe-mode …` and `reboot` (run on the console's own thread)                                                                                                                                                   |
+| `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                                                                                               |
+| `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                                                                                                   |
+| `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                                                                                                            |
+| `screens.rs`          | What shows without the hub's scene (#147): `moment` maps a `Why` to the splash's title card or a pairing screen (`shrimp_core::splash`), the version 2 refusals' plain widgets, the "Reconnecting" strip                                                                              |
+| `screen.rs`           | Draws a display list in column strips, right to left; skips strips (and rows) whose commands did not change                                                                                                                                                                           |
+| `panel.rs`, `pmic.rs` | The CO5300 over QSPI (brightness, sleep, wake), the AXP2101's rails, the panel's power-cycle reset, the battery and the power key (read), the power-off                                                                                                                               |
 
 **The connection** (protocol version 2, `packages/protocol/README.md`, "Sign-in"): the hub
 sends `challenge` when the socket opens; the board signs it and answers `hello` (profile
@@ -58,23 +65,26 @@ hub sends right after the upgrade (the `challenge`) waits until more data comes 
 with the client's own ping (spike #9 saw this as "the first message is 10 s late"). The firmware
 sends a WebSocket ping as soon as the socket opens; the hub's pong releases the challenge (it arrives 5 to 410 ms after the socket opens).
 
-**Screens:** the device's own screens are catalog-2 widgets (`screens.rs`, #68): the byline's
-kind icon and name, a headline, a detail; `cargo run --release -p shrimp-render --bin control --
-out.png` draws them after the control centre's (the same display lists the board draws).
+**Screens:** design round 7's splash (#147, [The splash, the pairing moment and the empty
+state](#the-splash-the-pairing-moment-and-the-empty-state-147)); `cargo run --release -p
+shrimp-render --bin pairing <out-dir>` draws what the board shows for each case through the
+firmware's own `screens::moment` (the same display lists).
 
-- **Boot:** orange from edge to edge, the shrimp (the `agent` icon) and "ShrimpOS" in the byline,
-  the version (`v0.1.0`) as the headline, the commit and "starting". It stays until Wi-Fi is up
-  (at least 1.5 s).
-- **No hub:** black, the device's icon and "ShrimpOS", "No hub" and why in the detail:
-  "joining Wi-Fi", "hub not answering", "refused: <code>" (a fatal `error`), or "Not set up / no
-  Wi-Fi in this build". Shown until the hub's first scene.
+- **The title card** from the first frame (before Wi-Fi starts: the orange shrimp and the word),
+  "Joining Wi-Fi", "Connecting to <the pinned hub>" ("the hub" when it has no name or the name
+  does not fit), "Connected" held until the splash has been up 1.2 s (and drawn at least once,
+  also after a slow connect); then the hub's first pane grows over it (a move from the empty frame with the card drawn under the panes). "Set me up over
+  USB" (no Wi-Fi in NVS and none in the build) and "Ready to pair" (looking for a window, or asking after the hub's
+  notice) are full orange. "Hub too old" carries the warning badge.
 - **The hub away** (the link dropped after the hub was there): the hub's last scene stays, its
-  time values keep ticking, and after 3 s (so a quick hub restart does not flash it) a strip
-  rises over the bottom edge: the device's icon, "No hub" and "hub away" (or "joining Wi-Fi"),
-  black, or grey over a black pane. It sinks again when the hub is back. Buttons still work:
-  presses wait for the link (below).
-- **The sign-in's screens**, black like "no hub", shown at once (no grace) and kept while the
-  hub keeps answering the same way. The plain column, no mark: the full-screen outcome a mark
+  time values keep ticking, and after 3 s (so a quick hub restart does not flash it) the strip
+  rises over the bottom edge: the device's icon, "Reconnecting" and the hub's name (or "hub
+  away" / "joining Wi-Fi"). After two minutes without the hub (from boot too) the sleeping
+  card: "No hub since HH:MM" when the device knows its zone (`utcOffset`), else "No hub"; when a
+  connection gets under way the splash connects again. Buttons still work: presses wait for the
+  link (below).
+- **The sign-in's screens** (version 2's refusals; plain catalog-2 widgets, not redesigned),
+  black, shown at once (no grace) and kept while the hub keeps answering the same way. The plain column, no mark: the full-screen outcome a mark
   makes drops the detail under a two-line headline, and the detail says what to do.
   - **Not paired** (the hub's `not-paired`): "key 21fe-31df-a154" (the key's fingerprint) in the
     byline, "Not paired", "add it on the hub".
@@ -85,6 +95,224 @@ out.png` draws them after the control centre's (the same display lists the board
 - **The hub's scene**, redrawn when a message changes something on screen and when a time value
   on it ticks; a new scene moves there (Motion, below).
 - **Dimmed, then dark** after a while without a press or news (Dim and screen off, below).
+
+## The splash, the pairing moment and the empty state (#147)
+
+Design round 7 ([design README](../design/README.md#the-splash-the-pairing-moment-the-empty-state-round-7),
+`R7Build`). The main loop keeps the decision (`Showing`: `NoHub(Why)` mapped by
+`screens::moment`, `Connected`, `Handover`, `Hub`), the core draws (`shrimp_core::splash`).
+
+- **Drawing:** a splash moment is its own display list (cached until the moment changes); its
+  frame has no panes. When the hub's scene arrives, the move from that empty frame takes what
+  the splash drew last as an **underlay** (`splash::insert_under`: after the screen clip and the
+  black fill, before the panes), so the first pane grows over the card or the celebration. The
+  empty state's shrimp is the same kind of underlay under an empty scene.
+- **The hand-over:** `Paired` starts `Handover`; a second `Overlay` (not the hub's talk) is fed
+  `Handover::talk`: idle for 3 s (the celebration), then "Here I am." (rise 640 ms, 4 s), then
+  idle (it sinks); the celebration is dimmed under it with the overlay's `dim`. The `NK`
+  connection and the hub's scene come meanwhile; the scene waits until the hand-over ends.
+- **The QR code:** at the code, `shrimp_link::address` (the device key, the session's QR
+  secret) encoded by `Qr::encode` once per code (`NUM|pair|qr_us=…|modules=41`). The middle
+  button or a tap on the white pane shows it alone; any button or tap goes back.
+- **The empty state:** drawn while the hub's scene has no pane at all and the link is there;
+  its step from the clock since boot (`splash::empty_step`), a wake-up at the next step, which
+  redraws its two boxes (the strip cache skips the rest): `NUM|empty_frame|…`. No wake-up while
+  the panel is dark, a preview or the tiles show: the empty state never holds the screen on.
+- **Too low to start:** at boot on the battery (no USB) at or under 2 % the card shows 3 s,
+  then the power goes (`tune poweroff=dry` boots on).
+- **The control centre:** the tiles' corner shows the device's name (`welcome`'s `name`);
+  "This shrimp" has Back and Forget (Pair when not paired), answered by a tap or a hold of left
+  or right; Forget asks "Forget <hub>?" (the OS's question, like "Power off?") and then does
+  what the serial `forget-hub` does. "Can't verify the hub": the middle button or a tap opens
+  "This shrimp".
+- **To measure on the board** (night window): the title card's and the pairing screens' frames
+  against the budget (`NUM|redraw`, `NUM|msg_to_flush_us`), the arrival over the card, the
+  hand-over's frames (`NUM|talk_frame` does not count them: the hand-over's overlay is its own),
+  `NUM|empty_frame` and that the panel still dims and goes off with an empty scene, free heap,
+  flash.
+
+## Setup over USB
+
+ADR 0010 section 4 and amendment 34. The Wi-Fi network, its password and the hub's URL are one
+record in NVS (namespace `shrimp`, key **`setup`**: a version byte and three length-prefixed
+values, written whole, so a power cut leaves the old record or the new one). Setup never writes
+or removes any other key: `seed`, `hub_id`, `settings` and the pinned hub (`h0_*`) stay
+(`shrimp_core::setup` tests it on the desk board's NVS as a map). The station starts at every
+boot, set up or not (the scan needs it, and the key's RNG the radio).
+
+**The migration (the desk board):** at boot the record wins whenever it is there. A firmware
+built **with** values (`with-env.sh`) writes them into the record on the first boot that finds
+none, logs `setup: this build's Wi-Fi and hub written to NVS (the migration)`, and uses them; from
+then on every build reads the record, so the next build can be secret-free. A firmware built
+**without** values reads the record, or shows "Set me up over USB" when there is none. Why the
+desk board cannot be stranded by it: the migration build connects exactly as today's (its own
+values, the same keys, pairing untouched), also when the write fails (then for that boot only);
+a secret-free build on a board whose record is missing shows "Set me up over USB" and is set up
+over the cable (or the migration build flashed again); a record of another version (a later
+firmware's) is never overwritten by a build's values; firmware from before setup ignores the key
+(a rollback connects with its own values). `NUM|setup|boot|nvs=…|source=nvs|build|none|baked=…`
+says which at every boot.
+
+**The serial lines** (the console; replies are plain `SETUP|…` lines on stdout, between the log):
+
+| Line                                                  | Reply                                                                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `setup-status`                                        | `SETUP\|status\|state=not-set-up\|trying\|joining\|joined\|ssid=<hex>\|pass=set\|open\|none\|hub=<url>\|source=…\|baked=…\|wifi=…\|link=…\|paired=…\|last=…` |
+| `wifi-scan`                                           | `SETUP\|ap\|ssid=<hex>\|rssi=<dBm>\|auth=password\|open` (strongest first, one per name, at most 20), then `SETUP\|scan\|done\|n=<k>` (or `scan\|failed`)    |
+| `setup ssid=<hex> pass=<hex> [hub=<hex>] crc=<crc32>` | `SETUP\|accepted\|trying`, then `SETUP\|joined` or `SETUP\|fail\|wrong-password\|no-network\|timeout\|reason=<n>` and `SETUP\|kept\|old\|none`               |
+| `setup hub=<hex> crc=<crc32>`                         | `SETUP\|saved\|hub` (the address alone, kept at once; the link starts over)                                                                                  |
+| `setup-clear`                                         | `SETUP\|cleared` (the record goes: "Set me up over USB"; nothing else changes)                                                                               |
+| a refused line                                        | `SETUP\|error\|bad-line\|bad-hex\|bad-crc\|bad-ssid\|bad-password\|bad-hub\|too-long\|no-hub\|no-wifi\|not-saved`                                            |
+
+After a join (or a saved hub) the next connection that opens says `SETUP|hub|reached`.
+
+- **Values in hex** (either case), so spaces, `=`, `|` and any UTF-8 survive the line; an empty
+  `pass=` is an open network. The SSID is 1 to 32 bytes, the password 8 to 63 printable ASCII
+  characters or 64 hex digits, the hub `ws://…` up to 128 bytes without spaces or `|`.
+- **The CRC-32** (zlib's) of everything before ` crc=` comes last: a line cut short, or a
+  half-typed line that the host's next newline ends, is refused (`bad-crc`), never kept shorter.
+  The CLI sends a newline before every command for that reason. A line over 512 bytes is dropped
+  whole (`too-long`), never cut and run (the console's limit used to cut lines at 200 and run
+  the rest).
+- **The password** is never logged, echoed or printed: the console hands setup's lines to
+  `shrimp_core::setup::parse` before anything logs a line, `Debug` of the values prints lengths
+  only, `setup-status` says `pass=set`. Log lines say `NUM|setup|command|Wifi { .., hub: true }`,
+  `NUM|setup|refused|<code>`, `NUM|setup|saved`, `NUM|wifi|join|ssid_bytes=…|open=…`.
+- **The trial:** new Wi-Fi is tried (the screen says "Joining Wi-Fi") and kept only once the
+  station has an address. Three disconnects that say the key exchange failed (reasons 2, 14, 15,
+  202, 204) are a wrong password; three that say no network answered (201, 210–212) are
+  `no-network`; nothing within 30 s is `timeout`. Then the old values come back (or "Set me up
+  over USB"). After a join that replaced a live association, "up" counts only once the old one
+  has been seen gone. A new `setup` during a trial replaces it.
+- **The owner at the cable:** nothing else protects these lines; the USB cable is physical access
+  (ADR 0010). `flash.sh --send` refuses a `setup` line (it would be an argument in the process
+  list); `openshrimp device setup` sends it ([hub.md](hub.md#setting-up-a-new-shrimp-device-setup)).
+- `flash.sh` redacts `ssid=<hex>` in replies and ESP-IDF's `connected with <ssid>` even when the
+  build does not know the network.
+
+To measure on the board (night window): the migration's first boot (`NUM|setup|boot|nvs=none|
+source=build`), the next boot (`source=nvs`), the secret-free build connecting from NVS, a scan
+(`NUM|setup|scan|networks=…`; the time it takes), a wrong password's reason codes on this
+router, the trial's join time, free heap after a scan.
+
+## Safe mode (#105)
+
+The device review's finding 11 (#159): any boot step that failed (the PMIC, the panel, NVS, Wi-Fi)
+ended `main` with `?`, and a firmware that hung at boot has happened on the bench (a larger TCP
+buffer hung the network task; the idle task's watchdog printed every 10 s, nothing restarted).
+Now the board comes up in stages, remembers which one was in progress, and after three failed
+boots in a row comes up in safe mode instead of trying the same thing again. The rules are the
+core's (`shrimp_core::boot`, host-tested); `boot.rs` keeps the record and does what they say.
+
+**The record** (24 bytes, a CRC-32 at the end) lives in the C6's LP SRAM, in ESP-IDF's
+`.rtc_noinit` section (`RTC_NOINIT_ATTR`): nothing initialises it, so it survives `esp_restart`,
+a panic, the watchdogs and a deep sleep (the C6 keeps its LP SRAM powered in deep sleep: ESP-IDF
+5.5 has no power-down option for it there). A brownout may or may not keep it. A power-on leaves garbage there: the CRC (and the reset reason) start
+the counter from zero. No NVS: no flash wear, and no existing NVS key is ever rewritten. It
+holds the image it was written by (the first four bytes of the ELF's SHA-256), the counter, the
+stage in progress, the mode, the last failure (stage and how), the owner's wish for the next
+boot, a test failure, the halts in a row and the boots since the record began.
+
+**The stages**, in order, each written to the record before it starts (`NUM|boot|stage|…`, which
+also feeds the watchdog):
+
+| Stage     | What                                                                     | On an error before (`?` ended `main`: the main task was deleted, no restart)          | On an error now                                                                                        |
+| --------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `power`   | the PMIC on I2C: chip id, DCDC1, ALDO1–4 on                              | dead, panel dark, nothing logged after the error                                      | **halt** (below)                                                                                       |
+| `panel`   | the SPI bus, ALDO3's power cycle, the init, the buffers                  | dead, panel dark                                                                      | **halt**                                                                                               |
+| `splash`  | the first card on the panel; the buttons' task                           | dead on a dark panel (buttons: a warning)                                             | **halt** (the panel took no pixels); buttons: a warning, `soft=buttons`                                |
+| `storage` | KEY held at boot; NVS; the settings line                                 | dead on the card; a settings line that does not parse was already the defaults        | the defaults, not kept, and no network (the key is in NVS): `soft=storage` / `soft=settings`           |
+| `network` | the setup record, the Wi-Fi driver (create, start, join), the device key | dead on the card                                                                      | offline this boot, "Joining Wi-Fi" stays when values are set: `soft=wifi` / `soft=keys` / `soft=setup` |
+| `touch`   | the touch task; the controller answering                                 | a warning (`touch: not read`), or a task that polls a silent controller               | the same, plus `soft=touch`                                                                            |
+| `audio`   | the ES7210 answers a register read (nothing written)                     | not checked at boot: `NUM\|capture\|error` at the first listen                        | no listening this boot (the double press does nothing, `capture.start` refuses): `soft=audio`          |
+| any       | a hang (an I2C read that never returns, a starved idle)                  | frozen until the power was cut (the main task was watched only from the loop's start) | the main task is watched from `main`'s first line (30 s, a panic): a restart, the stage blamed         |
+| any       | a panic or a watchdog                                                    | a reboot loop for as long as it lasts                                                 | counted: three in a row, safe mode (or a halt)                                                         |
+
+**With setup over USB** (#168): the network stage reads the Wi-Fi and the hub's address from the
+setup record (above). **No record, or a password that does not join, is not a failure**: the
+stage completes, the device shows "Set me up over USB" (nothing set) or "Joining Wi-Fi" (set, not
+joined), the main loop runs and draws, and the boot turns healthy after 60 s like any other. A
+record that does not open fails soft (`soft=setup`): this build's own values for this boot, if
+it has any. The record is read whenever storage is up, also in safe mode with the network off,
+so `setup-status` answers there; a `setup` line that needs the station then ends in `timeout`
+(nothing to join with).
+
+**Healthy** (`shrimp_core::boot::healthy`, one function for the counter and, later, an update's
+proof): the main loop has drawn a frame and 60 s have passed since boot (twice the main task's
+watchdog, so a hang that starts at boot fires first). Reaching the hub is **not** part of it: a
+hub that is away never pushes the device into safe mode. A healthy boot in normal mode clears
+the counter (`NUM|boot|healthy|…`).
+
+**The counter** counts boots in a row that ended in a **fault reset** (`panic`, `int-watchdog`,
+`task-watchdog`, `watchdog`, `cpu-lockup`) before they were healthy; the stage in the record is
+blamed. A clean restart (`software`), a deep-sleep wake, a brownout, USB, JTAG or an unknown
+reset neither counts nor clears. A power-on, an unreadable record and **another image** (a flash
+over USB or, later, over the air) start from zero. **K = 3:** two could be bad luck (a power dip
+while the radio starts); three of the same kind are a loop.
+
+**What a boot comes up as** (`decide`):
+
+- **Safe mode** after three failures whose stage is `splash` or later: the panel, the safe card
+  ("Something failed · Hold left + right to retry", the warning badge as on "Hub too old"; "Safe
+  mode" when the owner asked), the serial console, and storage and the network (Wi-Fi and the
+  link, so the hub sees the device and a later update over the air can fix it) unless the
+  suspect is storage (no key) or the network itself. The suspect and every stage after it stay
+  off; touch only stays on when the suspect is audio; audio and the overlay's listening never
+  run. Hub messages are applied but not drawn (the card stays), the hub's `talk` is ignored, a
+  press only wakes the screen. The screen still dims and goes dark as usual.
+- **Halt** after three failures in `power` or `panel`, at once on an error there (retrying at
+  once is the loop), and when safe mode itself dies before it is healthy (safe mode never
+  loops): no panel, the console only. The main task feeds the watchdog and logs
+  `NUM|halt|suspect=…|retry_in_s=…|usb=…|…` every 30 s. With a USB host (start-of-frame packets,
+  not a charger) it waits awake; on its own it stays awake a minute (to plug in and read), then
+  sleeps deeply for the rest. The backoff is 1, 5, 15 minutes, then every hour; then one normal
+  try. A reset storm cannot drain the battery: at worst a boot a minute, then fewer.
+- **Normal** otherwise, and once after the owner asked (below) or after a halt's backoff.
+
+**Leaving it:** `reboot` on the serial console, or **left and right held together 3 s (at most
+15 s), then let go**, the middle button untouched: a restart into one normal try. If that boot
+fails too, it is straight back to safe mode (the counter is still at 3), no three more tries. A
+healthy normal boot clears everything; so does a new image. The gesture cannot happen by
+accident and does not fight the boot's own button rules: it fires on the release, so nothing is
+held when the board restarts (KEY held at boot forgets the hub; BOOT is a strapping pin), the
+middle button is the PMIC's power key (touching it cancels the gesture), and a pair held longer
+than 15 s is a weight, not a person. It exists only in safe mode.
+
+**Serial** (handled on the console's own thread before its table, so they work in a halt and
+when the main loop is stuck):
+
+```sh
+./with-env.sh ./flash.sh --send "safe-mode" $PORT 3             # the boot line again
+./with-env.sh ./flash.sh --send "safe-mode next" $PORT 3        # the next boot comes up in safe mode
+./with-env.sh ./flash.sh --send "safe-mode fail network" $PORT 3  # the next 3 normal boots panic there
+./with-env.sh ./flash.sh --send "safe-mode fail touch 1" $PORT 3  # … once
+./with-env.sh ./flash.sh --send "safe-mode fail off" $PORT 3
+./with-env.sh ./flash.sh --send "safe-mode clear" $PORT 3       # counter, blame, wish, test failure
+./with-env.sh ./flash.sh --send "reboot" $PORT 30               # from safe mode or a halt: one normal try
+```
+
+`status` adds `NUM|status_boot|reset=…|mode=…|suspect=…|fails=…|stage=…|last=<stage>:<how>|ask=…|test=…|halts=…|boots=…|off=…|soft=…|audio=…`.
+At boot: `NUM|boot|reset=…|start=<PowerOn|Lost|NewImage|Kept|Counted>|image=…|…` and, in safe
+mode or a halt, `boot: SAFE MODE` / `boot: HALT` with the suspect and what is off.
+
+**With updates over the air** (ADR 0015, proposed; design only here): a new image boots
+`PENDING_VERIFY` and proves itself with `shrimp_core::boot::proven`: **healthy (the same
+function) and** `welcome` over `NK` from its pinned hub, within 2 minutes (`PROOF_MS`). Healthy
+needs 60 s, so the proof comes between 60 and 120 s. An image that dies before is rolled back by
+the bootloader at its **first** fault reset, long before the counter reaches 3; the image before
+then finds a record written by another image and starts from zero (the rollback was the fix). So
+rollback comes first, and safe mode is for an image with nothing to roll back to (proven, then
+broken by something it meets later: a setting, a pinned hub, a part). Two rules for the OTA
+work: safe mode never marks an image valid (it may run on a pending image only when the owner
+asked for it), and in safe mode the link stays up so the update that fixes it can arrive; the
+safe card will say "Waiting for an update" while one is offered. The 64 KB `coredump`
+partition the ADR reserves is where a crash's backtrace goes next
+(`CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH`, with the new table): `status` can then say what
+crashed, not only in which stage.
+
+**Not changed:** `EspDefaultNvsPartition::take()` erases an NVS partition that is full or of a
+newer version and starts again (esp-idf-svc's own rule): the device then boots, but with a new
+key and unpaired. The panic handler stays ESP-IDF's default (print, restart).
 
 ## Keys and pairing by hand
 
@@ -129,11 +357,89 @@ ADR 0009, step 1. The hub side (`openshrimp device add/list/remove`, `--lan`) is
   another hub.
 - **Forget the hub** (to pair the board with another hub, or a hub with a new config dir), the
   key stays:
-  - hold **KEY** (the **right** one of the three buttons, GPIO 10) while the board boots, for 3 s
-    (the boot screen stays meanwhile), or
+  - hold **KEY** (the **right** one of the three buttons, GPIO 10) while the board boots, for 3 s,
+    then let go (the boot screen stays meanwhile; a button still held after 15 s is stuck and
+    forgets nothing, `keys: KEY still held after 15 s`), or
   - the serial command `forget-hub`: `./with-env.sh ./flash.sh --send forget-hub $PORT 10`.
 
   The next hub that lets the board in becomes its hub.
+
+## The encrypted link and pairing (#132)
+
+ADR 0010 with its amendments; the device side step by step in [link.md](link.md); the plan and
+the sessions are host-tested in `shrimp_core::link` (feature `link`, the firmware's).
+
+**Which connection, from what is stored** (`shrimp_core::link::Plan`):
+
+| The board has                                                                                                                                                                | It connects                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| no pinned hub (paired the old way, or forgotten)                                                                                                                             | **version 2, exactly as before** (`/device`, the challenge, a signed `hello`); flashing this firmware changes nothing on the wire                                           |
+| no pinned hub, and the hub says `pairing {open: true}` (sent to signed version 2 devices when `openshrimp device pair` opens a window, and after `welcome` while it is open) | leaves version 2 and asks to pair (`/device?v=3`, `NX`) up to 5 times, 2 s apart; no answer: back to version 2, notices ignored for 20 s                                    |
+| no pinned hub, version 2 refused (`not-paired`, `sign-in`, …)                                                                                                                | looks for a window: asks to pair every 2 s (6 s after a minute), version 2 again every 10th try (a key added by hand still gets in); "Not paired · on the hub: device pair" |
+| a pinned hub (`h0_id`, `h0_key`, `h0_name`)                                                                                                                                  | **`NK` only** (`/device?v=3`). Never version 2 again until the hub is forgotten                                                                                             |
+
+**Pairing on the board:** frame 1 (`NX`), the hub's frame 2 (its key and name), then a fresh
+code from the hardware RNG (radio on) on the panel: black, the hub's name in the byline, the six
+digits (P2, with the QR code of the pairing address; #147). `openshrimp device pair` asks for
+them; "Checking the code", then `pake-confirm` is checked before the board sends `pair` (signed
+over `h`); `paired` pins the hub (NVS) and the board reconnects with `NK` after 1.5 s while the
+celebration and the hand-over play (8.3 s in all). A wrong code: "Wrong code" for 2 s, then the
+new code ("2 of 3"); three in a row: a board that has version 2 goes back to it (notices ignored
+for a minute), a board that looks stops ("Pairing paused · Press or tap to retry": any button or
+a tap). The serial command `pair-code` prints the code while it is on screen (for setup at the
+cable without eyes on the panel); nothing else prints it.
+
+**Pinned:** `NK` to the pinned key; frame 2 must verify and name the pinned hub id, then `hello`
+(v 3) signed over `h`, sealed. The hub closes before frame 2 (another key: its config dir was
+replaced, or someone in the middle), or frame 2 does not verify: **"Can't verify · hold KEY at
+boot"**, tried again every 2 s, never in clear text. A hub that answers `?v=3` in clear text:
+"Hub too old" (every 5 s). `not-paired` over a verified `NK` link (`device remove`): the pin is
+forgotten and the board looks for a window. **The way back** from either: forget the hub (the
+serial `forget-hub`, KEY held 3 s at boot, or **Forget** in "This shrimp" behind the control
+centre's hub tile, after "Forget <hub>?"; #147): back to version 2. A hub refuses version 2
+for a key it paired by code (ADR 0010, amendment 33), so a forgotten board shows "Ready to pair"
+and pairs again with `device pair` (same key, same name); only a key added by hand
+(`device add`) still gets in over version 2.
+
+**NVS** (namespace `shrimp`, `shrimp_core::link::store`, host-tested against the desk board's
+keys): pairing **adds** `h0_id` (16 bytes), `h0_key` (32), `h0_name` and never writes `seed`,
+`hub_id`, `settings` or the Wi-Fi driver's namespace. `h0_id` is written last and removed first,
+so a power cut leaves the board unpaired, never half paired. Firmware from before #132 reads none
+of the new keys: **a downgrade boots and connects the old way** (version 2 with `hub_id`, its key
+still in `devices.json`), and an upgrade again finds the pin.
+
+**Threads and memory:** the handshakes run on the **link thread** (`link.rs`, 12 KB stack from
+the heap while it lives; `NK` ends after frame 2, pairing lives as long as the session). Its
+`NUM|link|thread_end|stack_used=…` line is the high-water mark. After `NK` the main loop sends the
+sealed `hello` and owns the link: every message is sealed under the socket's lock (main loop,
+audio task) into a buffer kept with the socket, and opened in place into a buffer `Net` keeps
+(no allocation per message once grown).
+
+**The watchdog** (the device review): from the main loop's start the task watchdog watches the
+main task as well as the idle task, with a 30 s time-out, and a task that does not check in
+restarts the board (`NUM|wdt|main|…` at the start; ESP-IDF's settings until then). The loop
+checks in at least once a second. Before, the watchdog only printed, and a main loop that hung
+left the board frozen until its power was cut.
+
+**Measured on the board** (#132, 2026-12-10, the desk board on the user's hub over the LAN,
+the screen on, release build `0.1.0+104ee0f`):
+
+| What                              | Measured                                                                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NK`, the device's work           | frame 1 45–48 ms; frame 2 + `hello` signed over `h` 69–70 ms                                                                                |
+| `NK`, socket open → `welcome`     | 248–296 ms (5 connects)                                                                                                                     |
+| Pairing, the device's work        | frame 2 46 ms (the code drawn), `pake-reply` 89 ms, `pake-confirm` checked + `pair` signed 47 ms                                            |
+| Link thread stack (of 12,288 B)   | `NK` 9,460–9,600 B; pairing 9,860 B                                                                                                         |
+| Free heap                         | 128 KB at rest (version 2 before: 129–133 KB); a handshake dips it by about 4 KB; 105 KB while listening; the boot's low point 88.6–93.6 KB |
+| Reconnect after `wifi-drop`       | 6.2 s and 7.0 s from the drop to `welcome` (#126 on version 2: 6.8 s)                                                                       |
+| Reconnect after a hub restart     | 1.8 s from the close to `welcome`                                                                                                           |
+| Moves (the #126 bench, `speed=2`) | as before or better: split 20.8 fps, ask leaving 20.8, full screen 22.9, peek 30.4 (PR #134)                                                |
+| Flash                             | app image 5,053,728 B (+224,112 B against `2b708e1`): 60.2 % of the partition                                                               |
+
+**Numbers in the log:** `NUM|link|nk|frame1_us=…|frame2_and_hello_us=…`, `NUM|link|nk_up|…`,
+`NUM|link|nx|frame1_us=…`, `NUM|link|pair_step|n=…|us=…` (frame 2, the PAKE, the confirmation and
+`pair`), `NUM|link|pair_end|…|session_ms=…`, `NUM|link|ended|attempt=…|ending=…|next=…`, and
+`status` gains `attempt`, `encrypted`, `pinned`.
 
 **Serial commands:** `console.rs` reads lines from the USB serial port (the USB-Serial-JTAG
 driver, next to ESP-IDF's console, which still writes the log). They stay in release builds:
@@ -141,7 +447,8 @@ they are harmless, and agents and the playtest use them.
 
 | Command                            | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `forget-hub`                       | forget the hub the board is bound to (the key stays)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `forget-hub`                       | forget the hub the board is bound to and the hub it pinned at pairing (the key stays): back to version 2                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `pair-code`                        | print the pairing code (`PAIR\|code=…`), only while the pairing screen shows it (the owner at the cable); otherwise `PAIR\|no code on screen`                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `key`                              | print the `KEY\|` line again                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `press <button> [long\|hold=<ms>]` | a press of `top`, `middle`, `bottom`: the button's down edge now and its up edge after the hold (timed by the main loop: a thread per press leaked about 200 bytes each on ESP-IDF, 70 KB in the first soak) (60 ms; `long` 1200 ms; `hold=` 1 to 15000 ms), the same two edges a real button sends, so a hold of any length runs exactly as a finger would; also by place (`left`, `right`), by what it does (`up`, `select`, `down`) or by pin (`boot`, `pwr`, `key`). `top` = `left`. The first press on a dimmed or dark screen only wakes it, as a real one |
 | `wifi-drop <seconds>`              | disconnect the station for 1 to 600 s, then let it rejoin: link loss without touching the network                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -258,6 +565,67 @@ has seen.
 
 **Hold KEY (the right button) at boot for 3 s** still forgets the hub (above); the button driver
 starts after it and ignores a button that is already held.
+
+## Touch (#145)
+
+Round 7's **B · direct, as flicks** (the rules: [the design README](../design/README.md#touch)).
+`src/touch.rs` drives the panel's controller; the core decides (`shrimp_core::touch`: the
+recogniser, the hit areas, the rule set, the CST92xx report), so the simulator does the same.
+
+- **The part:** a Hynitron CST9220 (the board's controller says so itself; Waveshare's board
+  code names it CST9217: one CST92xx protocol) at I2C **0x5A** on the PMIC's bus (SDA 8,
+  SCL 7, 100 kHz), **INT = GPIO 5** (a falling edge per report), **RST = GPIO 11**. Sources:
+  Waveshare's board code for this board (`XiaoZhi-v2.2.5/main/boards/waveshare/esp32-c6-touch-amoled-2.16/`:
+  `esp_lcd_touch_cst9217`, `TP_INT_GPIO 5`, `TP_RST_GPIO 11`, `swap_xy`, `mirror_y`), its Arduino
+  example (`08_LVGL_V8_Test/lcd_touch.cpp`: the report and the mapping written out), Waveshare's
+  `esp_lcd_touch_cst9217` component and LilyGo's SensorLib `TouchDrvCST92xx` (the command
+  registers, sleep, the read acknowledge); spike #88 saw the chip answer at 0x5A.
+- **The report:** write `D0 00`, read 10 bytes (one point and the header): byte 6 is `AB`, byte
+  5's low bits count the points, a point's low nibble `06` touches, x `b1<<4 | b3>>4`, y
+  `b2<<4 | b3&0F` (the controller's axes). Then `D0 00 AB` is written (SensorLib's
+  acknowledge; `tune touch_ack=off` drops it). On the screen: x = 479 − y_raw, y = x_raw
+  (`Map::BOARD`, both Waveshare sources agree; `tune touch_map=<0…7>`: bit 1 swap, 2 mirror x, 4
+  mirror y).
+- **The task:** sleeps on the interrupt (a FreeRTOS notification from the pin's ISR), reads the
+  report, feeds the recogniser and sends only its word to the main loop (`Event::Touch`: a contact
+  down, a gesture, a cancel). Nothing is read per frame. With a finger down and no interrupt for
+  80 ms it reads once more (a missed lift must not leave a contact down). At start: a reset (low
+  20 ms, then 100 ms), the command mode for the chip's id, resolution and check code (logged as
+  `touch: CST9220 at 0x5a …`), a reset again.
+- **The main loop:** touch events do not clear the layouts a move reuses. A contact down wakes a
+  dimmed or dark screen and does nothing else (`Idle::touch`), is ignored while asleep by the
+  Sleep tile (the controller sleeps then: command mode, `D1 05`; a reset wakes it), ends a
+  preview, and on a live option shows it pressed (the hold's fill, whole). **Live** (the device
+  review, `touch::live`): nothing moves, and the scene and the option's widget stood still for
+  0.4 s **before the finger landed**: an ask that arrives, moves or changes in place under a
+  resting finger answers nothing (`input: … changed under the finger; not answered`). A held
+  left or right does not answer an ask that changed while it was held either. A gesture goes to the tiles (`touch::rules::control`), the overlay
+  (`Overlay::touch`) or the scene (`touch::rules::scene`: `tap`, `choose` with "got it",
+  `button top|bottom`, `dismiss`); a flick down from the top band opens the tiles from anywhere.
+- **The hold's word:** left held on a notice shows "Dismiss" where its byline's time was
+  (`control::push_hold_word`), from 0.3 s, as `control-centre.md` drew "Seen".
+- **Serial:** `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge` inject a
+  gesture (a contact down first) without a finger, in design units. `tune touch_log=on` logs
+  every report.
+- **The log:** `NUM|touch|down|x=…|y=…|raw=…` per contact, `NUM|touch|gesture|…|contact_ms=…`,
+  `NUM|touch|frame|<what>|contact_to_frame_ms=…|gesture_to_frame_ms=…` at the first frame drawn
+  after a gesture acted (the latency), `NUM|status_touch|touch_reports=…|touch_downs=…|touch_errors=…|touch_stale=…|touch_ints=…`
+  with `status`.
+
+**To verify on the board** (built without one; the first night window):
+
+1. The chip answers and says `CST9220` (the board's own answer; the code knows `9217` too); `status_touch` shows reports and interrupts
+   only while a finger is on the glass (none at rest: the interrupt, not a poll).
+2. The orientation: a tap at the top left logs `down` near (0, 0), at the bottom right near
+   (240, 240); if not, find the bits with `tune touch_map=` and fix `Map::BOARD`.
+3. A lift always reports (`touch_stale` stays near 0); whether the acknowledge write matters
+   (`tune touch_ack=off`, then taps and flicks again).
+4. Touch latency: contact to the first frame of the move (`NUM|touch|frame|…`), the pressed
+   option within two frames; frame pacing of the moves against #138's numbers with the touch
+   task running; free heap (`status`); false touches while idle for 15 minutes
+   (`touch_downs` before and after); the wake (a touch on a dark screen only wakes; after the
+   Sleep tile only a button does).
+5. The top edge's band of 4 mm and the overlay's pills by finger (needs the user).
 
 ## The control centre
 
@@ -382,6 +750,264 @@ in [design/README.md](../design/README.md#position-dots)) and keeps their clock 
   the shrink, 20 rows for an ask's dot arriving; in a move's full frame they add 0.6 ms. The log
   says `NUM|dots_frame|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…` for a redraw only the
   dots asked for.
+
+## The shrimp overlay (talking, #118)
+
+The hub's `talk` message drives `shrimp_core::overlay` (the design in
+[design/README.md](../design/README.md#the-shrimp-overlay-talking)); the firmware wires it to the
+buttons, the link and the frame loop. Flashed and measured on the board in #123 (below).
+
+- **Opening:** a single middle press on the hub's scene (link up, no "No hub" strip) waits 250 ms
+  (`overlay::DOUBLE_MS`) before it goes to the hub; a middle press going down inside that window
+  opens the overlay, listening, sends `listen-start` and is swallowed (its hold clock does not
+  run). Where a double press means nothing (the tiles, a dark screen, the overlay open, no hub)
+  a press acts as before.
+- **While it is open** every short press goes to `Overlay::press` (its events: `listen-end`,
+  `talk` `dismiss` / `no` / `yes`), never to the hub's OS; left and right holds answer nothing
+  (no option fills under it). The middle hold still opens the control centre and powers off;
+  **a listen of this device ends there** (the device review): whenever the overlay cannot be
+  seen (the tiles, "Keep holding", "Off", a preview, a dark panel) it says `dismiss` and the
+  microphone closes (`NUM|talk|hidden|listen_ends|…`).
+  The screen stays lit (`idle.hold`); a `talk` that opens the overlay wakes a dimmed or dark
+  screen. The link going down while it listens or thinks shows "I lost the connection. Try
+  again." for 5 s (`Overlay::lost`, `NUM|talk|link_lost|was=…`); anything else closes. On
+  `welcome` the overlay takes the talk state it carries (`Overlay::welcome`, #100: the truth at
+  once, also after a hub restart mid-exchange; the link-lost bubble stays its 5 s when the hub
+  says idle); from an older hub it closes and the hub's `talk` follows when not idle.
+- **Whose exchange, and revisions** (#100, the protocol README's "Who owns the exchange"): the
+  hub's `mine` decides whose exchange it is (the capture runs only while the overlay listens and
+  is `mine`, so a listen the hub gives to another device stops at once); on `stop` with any
+  reason the capture stops and the gate closes, and `busy` shows the dots (never a listening
+  whose silence would dismiss). A hub whose `welcome` carried `talk` reads revisions
+  (`answers_named`): a `choose` then names the widget's rev the choice was picked at
+  (`ButtonChoice::rev`: the down edge of a hold, the finger landing), and the overlay's
+  `talk` events name the hub's talk `rev`. An older hub gets neither (its strict schema would
+  refuse the event). `hub: welcome (…, talk Some("idle"))` in the log says which hub it is.
+- **Drawing:** after the scene's compose (and the dots) the list is dimmed (`overlay::dim`) and
+  the overlay pushed. **The scene changes as a cut while the overlay shows** (the first spoken
+  playtest; #123 held it): a move under the overlay ran about 10 ms a frame slower on the board
+  (below) and every one fell back to crisp, so a new scene from the hub is drawn at rest under
+  the dim, one redraw, scenes within `CUT_COALESCE_MS` (120 ms) of the first in one
+  (`NUM|talk|scene_cut|panes=…`, then `NUM|talk_frame|scene_cut|…|draw_us=…|strips=…|rows=…`);
+  a widget that changes in place is redrawn as it is, not morphed (`talk: the scene changes as
+a cut under the overlay` / `moves again`). Moves come back once the shrimp has sunk. A move
+  already under way when the overlay opens plays to its end; a cut interrupts it.
+  `Overlay::next_at` schedules its own frames: 30 fps while the shrimp rises or sinks, then a
+  dot step every 300 ms, a page turn, or nothing.
+- **The log:** `NUM|talk|open|double_press|…`, `NUM|talk|hub|state=…|pages=…|size=…` for each
+  `talk`, `talk: <button> on <state> -> <state>`, `talk: <Event> to the hub`, and
+  `NUM|talk_frame|<state>|up=<0…100>|level=<bool>|compose_us=…|render_us=…|draw_us=…|strips=…|rows=…`
+  for a redraw only the overlay asked for (a frame of the rise, a dot step, a page, the level).
+  `NUM|steady` has `talk=<state>` and `capture=<sink>`.
+- **On the user's hub** the board's events are refused (it connects over the LAN listener)
+  unless the hub runs with `--remote-talk` or the link is encrypted (epic #103): the board then
+  shows the calm bubble "I can't talk over this link yet." for 5 s (the hub's own after `stop`,
+  or the board's after an older hub's `error`).
+
+**Measured on the board** (#123, `0.1.0+2b708e1`, the night of 2026-12-10, nobody at the desk;
+the overlay and the bench scenes made on the board with the serial commands below, `speed=2`,
+`morph=all`, `budget=55`, `floor=on`):
+
+| What                                                         | Draw (to the panel) | Strips / rows |
+| ------------------------------------------------------------ | ------------------- | ------------- |
+| The first frame with the dim (opening, the whole scene)      | 42 ms (render 25.8) | 10 / 4800     |
+| The first frame back in full colour (after the sink)         | 31.8 ms             | 10 / 4800     |
+| A frame of the rise or the sink (53 frames)                  | 11 ms p50, 20 max   | ≤ 6 / 2880    |
+| A thinking dot step (10)                                     | 3.7 ms              | 2 / 56        |
+| A page turn of a long reply                                  | 27.8 ms             | 8 / 1370      |
+| A step of the level                                          | 5.4 ms              | 4 / 92        |
+| The bubble appearing (the rise done: reply, error, approval) | 28 to 50 ms         | 8–11          |
+
+A move under the overlay (before the hold): split settling 20.7 → 17.9 fps, busy p50 49 → 60 ms,
+12 of 12 fell back to crisp; a full-screen move 21.6 → 18.7 fps, busy p50 45 → 53 ms; the peek
+rising unchanged (31.2 fps). Hence the hold. Free heap with the overlay open: 116 to 128 KB.
+Flash: +47 KB for the overlay (#118) against `ee06a3c`.
+
+## Voice capture (#123)
+
+`audio.rs` streams the microphone to the hub while this device's overlay listens, in the frame
+format of #119 ([the protocol README](../../packages/protocol/README.md#voice),
+`shrimp_core::audio`). Spike #88 did it first (`spike/88-voice`); the register sequence, the pins
+and the gain come from there.
+
+- **Hardware:** the ES7210 four-channel ADC (0x40) on I2C0 with the PMIC (0x34). `pmic.rs` owns
+  the bus (ESP-IDF's legacy I2C driver on port 0); `audio.rs` talks to the codec through the same
+  port with the driver's own calls, which take the port's lock per transaction. I2S0 with the C6
+  as master: MCLK GPIO 19 (4.096 MHz), BCLK 20, LRCK 22, DIN 21; 16 kHz, 16 bit, Philips, MIC1
+  left and MIC2 right; MIC1 is sent. The codec's gain is **37.5 dB** (the maximum, the spoken
+  test's choice), set while the codec is set up, before the stream starts (a gain change in a
+  stream clicks).
+- **When:** the double press (or the middle press on a reply that awaits, or the hub turning
+  this device's exchange to listening: `Overlay::hub` returns `listen-start`,
+  `NUM|talk|listen_again|by=hub`) opens the overlay listening; the firmware starts the capture
+  and sends
+  `{"t":"event","kind":"listen-start","format":"pcm16","rate":16000,"n":…}`. The capture runs
+  while the overlay listens, this device opened it and the link is live; it stops on the middle
+  press (`listen-end`), left (`talk` `dismiss`), 8 s without speech, the hub's `stop` (any reason;
+  `cap` turns the overlay to the dots at once and sends nothing: the hub transcribes what it
+  has), a `talk` that changes the state, the link going down, the overlay hidden (above), and
+  **35 s after the `listen-start` in any case** (`overlay::LISTEN_CAP_MS`, the device review: the
+  hub's cap is 30 s of audio; should its `stop` never come, the device ends the listen as the
+  middle press does). The socket's audio gate closes whenever the capture stops, and opens only
+  for a capture this `listen-start` started, once it is on the wire. 25 I2S reads in a row
+  that bring no block end a capture (`NUM|capture|error|…`) instead of spinning the audio task. Only the device the exchange
+  belongs to listens again (`Overlay::mine`: it opened the exchange or sent the sentence the reply
+  answers; the protocol README's "Listening the hub opens"); a `listen-start` made while the hub's messages are
+  handled goes out after them, and only while the link is live (never from the outbox after a
+  reconnect). With no link the double press does not open the overlay.
+- **Nothing goes out before the hub takes the listen:** the frames wait for the hub's `ack` of
+  that `listen-start`. A hub that refuses answers `stop` (and its calm bubble) before the `ack`; a
+  hub that does not know voice (the brain stack before #119) answers `error`: the firmware then
+  shows the overlay's "I can't talk over this link yet." itself and forgets the `listen-start` (it
+  is not sent again after a reconnect). Until the `ack` the task keeps the last 5 blocks (100 ms)
+  and sends them first, numbered from 0. The device cannot buffer an utterance.
+- **The frames:** `01`, the sequence number (u32 LE, from 0 per listen), 640 bytes of s16le mono:
+  645 bytes every 20 ms, one WebSocket binary frame each, sent from the audio task
+  (`net::send_audio`: ESP-IDF's client locks per send, so they go beside the main loop's text
+  frames; a send waits up to `net::SEND_MS`, 2 s, for room in the socket: see "When a send
+  stalls" below). On version 3 (#132) each is sealed
+  as the link's binary kind (`0x02`, 662 bytes on the wire) under the socket's lock, so the
+  nonces stay in the order the frames go out. The socket's audio gate opens once the `listen-start` is out (`capture.go()` too, so no frame
+  precedes it on the wire) and closes,
+  under the same lock, just before the `listen-end` (or the answer) that ends the listen: a
+  frame still in flight is dropped on the board, not after `listen-end` on the wire (the board
+  showed the last frame arriving after it every time, and the hub dropping it).
+  The playtest's dropped links and what the board does about them: "When a send stalls" below.
+- **When the audio starts** (#102, after #134): on the encrypted link the frames stream as soon
+  as `listen-start` is out, not after the hub's `ack`. Every version 3 hub knows voice, and a
+  refusal answers `stop` (or `error`) before any `ack` and closes the gate. On version 2 they
+  still wait for the `ack`, with the last 500 ms kept (`PREROLL`, 25 blocks). #134's slow `ack`
+  (1.5 s once in seven listens, the hub had it 1.49 s after the board sent it: a TCP
+  retransmission on Wi-Fi, lwIP's RTO starts at 1.5 s) then cost no speech. **The codec starts
+  on the first middle press** (into the null sink, at most 2 s): a double press finds it settled
+  (the warm capture becomes the listen in place, `NUM|capture|switch`: its next block is the
+  listen's first, instead of the codec's start and 8 settle blocks, about 190 ms); a single
+  press stops it, and it lingers 30 s as after any capture (15 KB of heap meanwhile; nothing
+  leaves the board without the link sink).
+- **The audio task:** started at the first listen with a 6 KB stack, above the main loop's
+  priority; it blocks on the I2S read and never busy-waits. After a capture it keeps the codec
+  and the I2S channel open for 30 s (a conversation's next turn starts at once, dropping one block
+  of the ring), then powers the codec down, deletes the channel and ends. A fresh start drops the
+  first 8 blocks (160 ms) while the codec settles (15 until #132; #123 measured the level
+  settled within about 8).
+- **The level:** every 100 ms the task sends the main loop a reading (RMS and peak, dBFS). The
+  overlay's bars follow it in 8 steps from −60 dBFS (flat) to −30 (the design's bars), redrawn
+  only when the step changes (`NUM|talk_frame|listening|…|level=true`). Whether it is speech
+  (the microphone turns to waves; it holds the 8 s silence close) is `shrimp_core::audio::
+SpeechGate`'s, a new one per listen: speech is some dB above the room as measured in that
+  listen (core.md, "Speech"), not a fixed level. `NUM|talk|first_speech|rms_dbfs=…|floor_dbfs=…`
+  and `NUM|talk|speech_ends|…` say what it decided. The night room is −62 at this gain, speech −42.
+- **`hello`** says `"audio": true`.
+
+**Speech: what a board run should measure** (the gate's constants are guesses until then; not
+run yet). With the user at the desk, in the safe window, the board on USB:
+
+1. **The room for a minute:** a listen with nobody speaking (and the 35 s cap twice), at the
+   desk's usual state (the fan, the computer) and quiet: the histogram of the 100 ms readings
+   (`rms_dbfs`, 1 dB bins), their 10th percentile and their spread. This sets
+   `SPEECH_MIN_DBFS` and `SPEECH_ON_DB` (the spread of the room must sit below the floor + 6).
+2. **Speech at the desk:** the person reading a sentence at 50 cm and at 1 m, normal and quiet:
+   the readings during words and in the pauses between them (sets `SPEECH_ON_DB`,
+   `SPEECH_OFF_DB`, `SPEECH_OFF_READINGS`).
+3. **The settling:** the first 1 s of ten listens (each 100 ms reading): when it reaches the
+   room (sets `SETTLE_MS`; today 500).
+4. **Sounds that are not speech:** a key pressed, typing for 2 s, a cup set down, a door: how
+   many readings above the room each makes (sets `SPEECH_ON_READINGS`).
+5. **The result:** ten listens with nobody speaking all close at 8 s (`talk: closes (no speech
+for 8 s)` and no `first_speech`), ten with a sentence turn to waves within 300 ms of the first
+   word and close 8 s after the last.
+
+Every listen logs what it read when its capture ends: `NUM|talk|levels|floor_dbfs=…|
+speech_heard=…|hist=-62:41,-61:73,…` (1 dB bins of its 100 ms readings after the settling, from
+`SpeechGate::levels`), next to `first_speech` / `speech_ends` with the floor at that moment.
+
+**When a send stalls** (the first spoken playtest: the board closed the link three times
+0.14 to 3.6 s after a `listen-start`; the hub logged nothing of its own). ESP-IDF's WebSocket
+client (`esp_websocket_client` 1.8.0) **aborts the connection itself when a write does not finish
+within the send's timeout** (`esp_transport_write() returned 0`, then `Disconnected`: the board
+closes), and returns without writing when it cannot take its lock in time (the receive path holds
+that lock while it reads a whole frame from the hub). The audio's timeout was 50 ms against a
+socket buffer of 5760 bytes (174 ms of audio) and Wi-Fi power save (the hub's ACKs wait for the
+next beacon): one stall of a few hundred ms ended the link. And a frame sealed but never written
+left a hole in the nonces that the hub can never open past. Now:
+
+- every send waits up to 2 s (`net::SEND_MS`, above lwIP's first retransmission, 1.5 s); a stall
+  costs audio (the I2S ring overruns; `NUM|capture|send_slow|seq=…|ms=…|overruns=…` for a send
+  over 200 ms), not the link;
+- the client sends with its own lock (`CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK`), so a large frame
+  from the hub no longer holds up the microphone. The socket's send buffer stays at lwIP's
+  default (5,760 bytes): 11,520 (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT`) **hung lwIP's task at boot
+  on the board** (the task watchdog every 10 s, `CPU 0: tiT`, right after Wi-Fi started; seen
+  2026-12-10). The 2 s wait, not the buffer, is what keeps the link through a stall;
+- the first 500 ms of a listen never count as speech (`audio::SETTLE_MS` in the core's gate): a
+  codec that has just started read −50 dBFS at ~220 ms in a quiet room and turned the microphone
+  to waves at once;
+- Wi-Fi power save is off while the microphone streams (`NUM|wifi|power_save=false`, back on
+  after);
+- a sealed frame the client did not write while still connected is sent once more (it is still
+  the next in nonce order: nothing else seals under the lock); if it cannot go, the socket is
+  marked broken, nothing more is sealed on it, and the main loop closes it
+  (`NUM|link|send_fail|who=audio|…`, then `NUM|link|close|by=board|reason=send-failed-audio`).
+
+**Why a connection closed** is always in the log now: `NUM|link|close|by=board|reason=…` for the
+board's own closes (`open-failed` after `NUM|link|open_fail|…`: a frame from the hub did not open,
+out of order or damaged; `send-failed-…`; `link-thread-ended-…`; `clear-text-on-v3`;
+`clear-text-on-encrypted-link` (a text frame after `NK`: the hub sends only sealed frames there,
+so it is never obeyed); `frame-too-large` (a frame over 65,535 bytes, `net::MAX_FRAME`); `forget-hub`;
+`pair-asked`; …), `NUM|link|close|by=wifi` (the station dropped), and
+`NUM|link|close|by=socket|…|talk=…|capture=…|since_listen_start_ms=…` when the hub closed it or the
+client gave up (the `websocket_client` / `transport_base` error line and `NUM|ws|event_error|…`
+just before say which; `NUM|ws|close_frame|…|code=…` when the hub sent a close frame).
+
+**Measured on the board** (playtest 1's fixes, `0.1.0+2d2c84b` / `99cd132`, 2026-12-10, the
+desk in the day, the user's hub at `931eac4`): 27 listens (20 in a row: normal, dismissed
+mid-listen, three that ran 8 s of room noise, three right after a `say` from the CLI; then the
+follow-up listen, the cap, a forced Wi-Fi drop, five more) with **no link closed** but the forced
+drop's (`send-failed-audio`, `connected=false`, by design), no `send_slow`, `send_retry` or
+`send_fail`, 0 overruns; the hub had every chunk; a send took 2.2 ms p50, 4.6 ms at most. A
+scene cut under the overlay: 46 ms (full screen) and 53 ms (a split), one redraw each. The forced
+drop: the link-lost bubble, back in 8.7 s (5 s of it the held Wi-Fi), the next listen fine.
+
+**Measured on the board** (#123, `0.1.0+2b708e1`, the night room):
+
+- **Set-up:** the I2S channel takes 8.5 KB of heap and 1 ms, the codec's set-up 26 ms. After a
+  fresh start the first three blocks are zeros, then the codec settles from −47 to the room's
+  −62 dBFS within about 8 blocks (160 ms): the 15 dropped blocks are generous. A capture while the
+  codec lingers starts at once (one block, −63).
+- **The loop:** 0 overruns and 0 short reads in 24,869 blocks (four runs, up to 2.6 minutes, with
+  moves drawing); reads 20.25 ms apart (max 21.4); a block's work 0.15 ms (max 2 ms); a send
+  into the TCP sink 0.55 ms p50, 1.9 p99, 3.0 max. The task's stack: 3.4 KB used of 6 KB. The
+  room: RMS −61 dBFS, peaks −42 to −52.
+- **Over Wi-Fi** (the tcp sink, `capture.py`): 8,827 frames of 645 bytes in 177 s, kind `0x01`,
+  sequence numbers 0 to 8826 with no gap, none malformed, arriving 20.0 ms apart (p99 34, max 49).
+- **Heap:** a capture takes about 20 KB (the ring, the stack, its buffers). Lowest free with the
+  overlay open and capturing, no moves (as in use, the scene holding): 94 to 99 KB. With bench
+  moves drawing meanwhile: 92 KB (null sink), 77 KB (streaming over Wi-Fi). #79's lowest was
+  104.8 KB without capture. The codec closing gives the 8.5 KB back.
+- **Moves while capturing** (bench, no overlay): into the null sink nothing measurable (split
+  20.3 → 20.0 fps, busy p50 50 → 51 ms); streaming over Wi-Fi costs 4 to 7 ms a frame (split
+  18.2 fps, 11 of 11 crisp), as spike #88 found; in use no move runs while the board streams (the
+  hold).
+- **On the user's hub** (it does not know voice yet): the double press sent `listen-start` with
+  `pcm16`; the hub's `error` came 89 ms later; the board showed the refused bubble and stopped the
+  capture with 0 frames sent (5 blocks kept, dropped).
+- **Flash:** +71 KB against the overlay's build (I2S driver, capture, bench commands); IRAM
+  +1.1 KB, static RAM +64 bytes.
+
+**Measuring without a hub that takes audio** (serial commands; nothing reaches the hub):
+
+```sh
+./with-env.sh ./flash.sh --send "talk listening" $PORT 3        # the overlay as if the hub said so
+./with-env.sh ./flash.sh --send "talk reply How many legs? Ten." $PORT 3   # also thinking, approval, error, awaits, idle
+./with-env.sh ./flash.sh --send "talk-stop refused" $PORT 3     # the hub's stop
+./with-env.sh ./flash.sh --send "scene focus-a" $PORT 3         # bench widgets: focus-a, focus-b, peek, split
+./with-env.sh ./flash.sh --send "mic 60 null" $PORT 70          # capture 60 s, frames built and dropped
+./with-env.sh ./flash.sh --send "mic 60 tcp" $PORT 3 && python3 capture.py <board address> 60   # frames over Wi-Fi
+./with-env.sh ./flash.sh --send "press middle double" $PORT 5   # the double press, as by hand
+```
+
+`capture.py` checks every frame (kind, size, sequence numbers, timing, level) and keeps nothing.
+A bench scene stays until the hub's next scene or sign-in (`wifi-drop 3` gets the hub's back).
 
 ## Settings kept over a reboot
 
@@ -688,11 +1314,15 @@ nix develop -c ./with-env.sh ./flash.sh --monitor $PORT 600   # log only (the mo
 nix develop -c ./with-env.sh ./flash.sh --send key $PORT 10   # a serial command, then 10 s of log (no reset)
 ```
 
-**Build-time secrets:** `with-env.sh` runs a command with `OPENSHRIMP_WIFI_SSID`,
-`OPENSHRIMP_WIFI_PASS` and `OPENSHRIMP_WS_URL` (the hub's LAN listener, e.g.
-`ws://192.0.2.10:7979/device`) from `.local/wifi.env` in the main checkout (or the file in
+**No secrets by default:** `cargo build --release` alone makes an image with no Wi-Fi and no hub
+URL in it; the board reads them from NVS ([Setup over USB](#setup-over-usb)). CI needs no dummy
+values any more (the firmware workflow on PR #157's branch sets some: they can go).
+**The migration build** (the desk board's, once): `with-env.sh` runs a command with
+`OPENSHRIMP_WIFI_SSID`, `OPENSHRIMP_WIFI_PASS` and `OPENSHRIMP_WS_URL` (the hub's LAN listener,
+e.g. `ws://192.0.2.10:7979/device`) from `.local/wifi.env` in the main checkout (or the file in
 `OPENSHRIMP_ENV`). It splits each line on the first `=`, never sources the file and echoes
-nothing. Without them the firmware builds and boots, and shows "Not set up".
+nothing. Such a firmware writes them into NVS on the first boot that finds none; NVS wins from
+then on. `with-env.sh` around `flash.sh` still helps the redaction (the SSID in plain text).
 
 `flash.sh` checks the sdkconfig (above), flashes with the bootloader ESP-IDF just built and the
 crate's `partitions.csv`, then runs `espflash monitor` (which resets the board, so the log
@@ -703,9 +1333,13 @@ second one (a new key is drawn, unlogged, on the first). Agent shells are not in
 USB-serial port re-enumerates on reset: if it is briefly missing, wait a few seconds and retry
 before concluding the passthrough is down.
 
-**Not in CI:** a CI job would need the ESP-IDF download and a nightly std build (many minutes per
-run). Until that is worth it, build and clippy the crate in its shell before every commit that
-touches it or `shrimp-core`.
+**In CI, apart from the gate:** `.github/workflows/firmware.yml` builds the crate in release and
+runs clippy with `-D warnings` for `riscv32imac-esp-espidf` in the crate's own dev shell, on
+every pull request or push to main that touches `crates/` (the firmware's inputs: itself and
+`shrimp-core`). It builds the secret-free image (no build-time values, as setup over USB
+made the default) and uploads nothing. The Nix store and the cargo registry plus `target` (ESP-IDF's build included) are
+cached; a cold run takes about 8 minutes, a warm one less. Still build and clippy the crate
+yourself before a commit that touches it: the job only tells you afterwards.
 
 ## Run a hub for the board
 
@@ -726,7 +1360,9 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
   in `networking.firewall.allowedTCPPorts`. Changing that is the user's call, not an agent's.
 - Listen only for the duration of the test, and stop the hub afterwards.
 - A board paired with a test hub is **bound** to that hub's id: `forget-hub` before you hand it
-  back (or it shows "Other hub" at the user's hub).
+  back (or it shows "Other hub" at the user's hub). A board **pinned** to a test hub by pairing
+  (version 3) shows "Can't verify" at any other hub: `forget-hub` (or KEY held at boot) takes it
+  back to version 2, and the user's hub pairs it again by its code.
 - What the board shows is what the simulator shows in Hub mode for the same hub (`bun run demo`
   on the same port, then open it), at rest.
 
@@ -734,32 +1370,37 @@ curl -s -X PUT http://127.0.0.1:7978/api/agents/demo -H "Authorization: Bearer $
 
 Lines starting with `NUM|` carry the numbers (grep them out of the redacted log):
 
-| Line                                                                    | Says                                                                                                                                                                                                                             |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NUM\|heap\|<when>\|free=…\|min_free=…`                                 | free heap at boot, after the screen, Wi-Fi up, socket open                                                                                                                                                                       |
-| `NUM\|boot_screen\|…`                                                   | compose, render and draw time of the boot screen                                                                                                                                                                                 |
-| `NUM\|wifi_up_ms\|since_boot=…`                                         | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                                                                                                                                        |
-| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`                               | socket open, and how long the hub's challenge took to arrive                                                                                                                                                                     |
-| `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                                                  |
-| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                                                          |
-| `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                                                   |
-| `NUM\|dots_frame\|…`                                                    | a redraw for the position dots alone (their brief ending, a frame of the shrink): compose, render, draw, strips, rows                                                                                                            |
-| `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                                                       |
-| `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`, `moving_fallbacks`), presses, events sent/acked                                                      |
-| `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `floor`, `budget`, `moving_at`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy` |
-| `morph: frames over …`                                                  | a move fell back to crisp                                                                                                                                                                                                        |
-| `NUM\|clock\|…`                                                         | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                                                                                                                                 |
-| `NUM\|resend\|events=…`                                                 | events sent again after a `welcome`                                                                                                                                                                                              |
-| `NUM\|wifi_drop\|…`, `NUM\|status\|…`                                   | the serial commands `wifi-drop` and `status`                                                                                                                                                                                     |
-| `NUM\|bench\|…`, `NUM\|tune\|…`                                         | the serial commands `bench` and `tune`                                                                                                                                                                                           |
-| `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                                                |
-| `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                                                |
-| `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                                                            |
-| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens                                             |
-| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                                                         |
-| `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                          |
-| `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                               |
-| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                 |
+| Line                                                                    | Says                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NUM\|heap\|<when>\|free=…\|min_free=…`                                 | free heap at boot, after the screen, Wi-Fi up, socket open                                                                                                                                                                                                                                                                                                                   |
+| `NUM\|boot_screen\|…`                                                   | compose, render and draw time of the boot screen                                                                                                                                                                                                                                                                                                                             |
+| `NUM\|wifi_up_ms\|since_boot=…`                                         | Wi-Fi joined (and `wifi_up_again` after a drop); `wifi_disconnected` with the reason code                                                                                                                                                                                                                                                                                    |
+| `NUM\|ws_open\|…`, `NUM\|challenge_ms\|…`                               | socket open, and how long the hub's challenge took to arrive                                                                                                                                                                                                                                                                                                                 |
+| `NUM\|signed_hello\|…`                                                  | the challenge signed and `hello` sent: `sign_us` (Ed25519), `total_us` (with encoding and send)                                                                                                                                                                                                                                                                              |
+| `NUM\|first_welcome\|…`, `NUM\|reconnect_ms\|…`                         | in at the hub; after a drop, from the drop to `welcome`                                                                                                                                                                                                                                                                                                                      |
+| `NUM\|msg_to_flush_us\|…`                                               | from a hub message's arrival to the last strip on the wire, with compose / render / draw time and strips drawn                                                                                                                                                                                                                                                               |
+| `NUM\|dots_frame\|…`                                                    | a redraw for the position dots alone (their brief ending, a frame of the shrink): compose, render, draw, strips, rows                                                                                                                                                                                                                                                        |
+| `NUM\|redraw\|…`                                                        | a redraw without a message (screen change)                                                                                                                                                                                                                                                                                                                                   |
+| `NUM\|steady\|…`                                                        | every minute: uptime, heap, link, clock, widgets, messages, redraws, ticks, moves (`morphs`, `in_place`, `crisp_fallbacks`, `moving_fallbacks`), presses, events sent/acked                                                                                                                                                                                                  |
+| `NUM\|move\|<from>-><to>\|…`                                            | a move (`<frame>:in-place`: content in place): `done` or `interrupted`, `morph`, `floor`, `budget`, `moving_at`, `crisp_at`, frames, `late`, `slowed`, compose/render averages, `prepare_us`, `morph_heap`, `free`, `iv`, `busy`                                                                                                                                             |
+| `morph: frames over …`                                                  | a move fell back to crisp                                                                                                                                                                                                                                                                                                                                                    |
+| `NUM\|clock\|…`                                                         | SNTP took over (`step_ms`: how far the hub's clock was off), or how far a later `welcome` is off                                                                                                                                                                                                                                                                             |
+| `NUM\|resend\|events=…`                                                 | events sent again after a `welcome`                                                                                                                                                                                                                                                                                                                                          |
+| `NUM\|wifi_drop\|…`, `NUM\|status\|…`                                   | the serial commands `wifi-drop` and `status`                                                                                                                                                                                                                                                                                                                                 |
+| `NUM\|bench\|…`, `NUM\|tune\|…`                                         | the serial commands `bench` and `tune`                                                                                                                                                                                                                                                                                                                                       |
+| `button: <boot\|pwr\|key> (<left\|middle\|right>) down\|up`, `input: …` | a button edge; what a press did (woke the screen, answered a Choice, went to the hub, as which name, waits for the link, ignored)                                                                                                                                                                                                                                            |
+| `NUM\|idle\|…`, `idle: …`                                               | the screen dims, goes off, wakes (sleep-out time, the first draw)                                                                                                                                                                                                                                                                                                            |
+| `NUM\|battery\|…`                                                       | at boot and every 5 minutes: USB, battery, charger phase, percent, mV                                                                                                                                                                                                                                                                                                        |
+| `NUM\|press\|<act>`, `NUM\|hold_frame\|…`, `NUM\|os_frame\|…`           | what a press did (`Short`, `Long`, `Tiles`, `KeepHolding`, `StayOn`, `Off`, `PowerOff`); a frame of a hold over the hub's scene; a frame of the control centre or the hold's screens                                                                                                                                                                                         |
+| `NUM\|pmic\|power_key\|…`, `NUM\|power_off\|…`, `control: …`            | REG 27H / 22H at boot and T; the power-off (`dry` or `real`, the register read and written); what the tiles did and show                                                                                                                                                                                                                                                     |
+| `NUM\|talk\|…`, `NUM\|talk_frame\|…`                                    | the overlay: opened by a double press, each `talk` from the hub, `stop`, `listen_taken` (the hub's `ack`: audio goes out), `listen_refused` (an `error` before it), `listen_again` (the hub turned it to listening), `first_speech`, `link_lost`, `scene_cut`; a redraw only the overlay asked for (`level=true`: the level's step changed; `scene_cut`: the scene under it) |
+| `NUM\|link\|close\|by=…`, `NUM\|link\|send_fail\|…`, `NUM\|ws\|…`       | why a connection closed (the board's reason, Wi-Fi, or the socket), a sealed frame that did not go out, the client's error event and the hub's close frame ([Voice capture](#voice-capture-123), "When a send stalls")                                                                                                                                                       |
+| `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack`                                                         |
+| `NUM\|boot\|…`, `NUM\|halt\|…`, `NUM\|status_boot\|…`                   | safe mode (#105): the boot's decision, each stage, healthy, the serial commands; a halt every 30 s; the boot's part of `status` ([Safe mode](#safe-mode-105))                                                                                                                                                                                                                |
+| `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                                                                                      |
+| `NUM\|setup\|…`, `NUM\|wifi\|join\|…`, `SETUP\|…`                       | setup over USB: where the Wi-Fi came from at boot, a command (never its values), saved, refused, a scan; the station joining new values; the replies for the host ([Setup over USB](#setup-over-usb))                                                                                                                                                                        |
+| `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                                                                           |
+| `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                                                                                                                                                             |
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 
@@ -779,6 +1420,8 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
   3), VBAT 0x34/0x35 (13 bits, mV; ADC channel on: 0x30 bit 0). Read only. The power key (the
   middle button): REG 27H OFFLEVEL 6 s (0x14), REG 22H 0x06; the power-off is REG 10H bit 0
   ([The hold and power off](#the-hold-and-power-off)).
+- **Touch:** Hynitron CST9220 (CST92xx family) at I2C 0x5A (the PMIC's bus), INT = GPIO 5, RST = GPIO 11
+  ([Touch](#touch-145)).
 - **Radio:** Wi-Fi 6 on **2.4 GHz only**. A 5 GHz-only network never shows up in a scan.
 - **Buttons** (left to right on the top edge, confirmed on the board in #58): BOOT = GPIO 9 (0 =
   pressed), PWR = the PMIC's PWRON inverted onto GPIO 18 (1 = pressed), KEY = GPIO 10 (0 =

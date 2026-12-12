@@ -42,6 +42,7 @@ The machine-readable source is [`packages/schema/tokens.json`](../../packages/sc
 | track on orange | `#C9502C` | bar and gauge tracks on the orange surface; the dimmed button on orange |
 | off on grey     | `#6E6964` | the dimmed button on the working surface                                |
 | off on white    | `#B4AEA6` | the dimmed button on the white surface; quiet dots on white             |
+| orange half     | `#80351F` | the empty state's shrimp: the orange at half, as the overlay's dim      |
 
 Every fill is opaque: nothing on the device blends a translucent layer (no blur, no dimming
 overlay). Where something is "dimmed" (the button not chosen) it takes an opaque muted colour of
@@ -125,6 +126,11 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
 - A notice goes quiet (calm surface, calm priority) after five minutes on screen. New content
   is news again: an `update` that replaces the widget with a different one (not just new state
   values) restarts the five minutes, also from notice to notice, and wakes a quiet notice.
+- **Seeing is quiet and by itself** (round 7, the user's pick on #105): a notice the user opened
+  (focused or opened with a button or a tap) goes quiet when they leave it: the calm surface and
+  rank, its mark stays, it keeps its place. Nothing is removed. Dismissing is on purpose and only
+  for what is finished (a flick to the side, the hold on left: [Touch](#touch)). The five minutes
+  still quiet a notice nobody opened.
 - **Order by attention (the agents, by default):** widgets keep their place, except the agents,
   which the hub orders by attention (the user's verdict after the playtest: "the ordering looks
   right"): an agent that asks moves to the top (below an older ask), a finished one above the
@@ -168,6 +174,66 @@ draw and time them alike.
   its widget asks and goes when it is answered (a scene with new statuses; no new brief).
 - **A setting, later:** `always` (all of them all the time) and `off` exist on the device as
   `tune dots=brief|always|off` (kept); nothing on the device or the phone offers it yet.
+
+### The shrimp overlay (talking)
+
+Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
+boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
+after a few days of use. Its own category: not a widget and not a way for one to arrive, but a
+layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
+The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
+from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
+
+- **The stage:** the scene underneath keeps playing, **dimmed to half** (every colour at 0.5: a
+  second palette, opaque, no blending). While the overlay shows, a change of the scene underneath
+  is a **cut** (no move: the C6 cannot afford one under the overlay), changes close together in
+  one; moves come back once the shrimp has sunk. So a widget the shrimp puts up while it answers
+  appears behind the bubble at once (the first spoken playtest asked for this: it confirms what
+  the reply says). The
+  assistant's orange shrimp (112) rises from the bottom edge in 640 ms and sits 36 below it (47
+  of it above the edge: 12 lower than first drawn); its eye is wider while it listens.
+- **The bubble:** warm white with a 3-unit black ring, centred, its bottom edge 72 above the
+  screen's, so a conversation is one bubble whose content changes; it shows once the shrimp is
+  up. Listening: a **microphone** (the glyph `mic`, 30, black, in the middle) until the first
+  speech, then the level of the voice (the waves; flat dots in a pause, never the microphone
+  again in that listen; the playtest: "a microphone first that transitions to the waves when you
+  start speaking"); thinking: three dots, one lifting
+  2 and turning black every 300 ms, then a beat with none; a reply, an approval's question or an
+  error: the text, with a **tail** down to the shrimp (only when the shrimp speaks).
+- **Text:** 17 / 600 (line 21), up to three lines in 176 units; longer, **15 (the floor, line
+  19), up to four lines**; longer still, **pages of four lines at 15** that turn by themselves
+  at reading pace (each page a message's time: 4 s + 1.5 s per further line) and start again; a
+  page that goes on ends in " …". The bubble keeps the width of its widest page.
+- **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
+  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top).
+- **Buttons while it is open** (they never reach the scene; a hold means nothing there):
+
+  | The overlay               | Left          | Middle               | Right         |
+  | ------------------------- | ------------- | -------------------- | ------------- |
+  | listens                   | dismisses     | sends (`listen-end`) | —             |
+  | thinks                    | dismisses     | —                    | —             |
+  | shows a reply that ends   | sends it away | sends it away        | sends it away |
+  | shows a reply that awaits | dismisses     | listens now          | —             |
+  | asks for approval         | No            | —                    | Yes           |
+  | shows an error            | closes        | closes               | closes        |
+
+- **Opening:** a double press of the middle button (the second press within 250 ms of the first
+  one's release) opens it listening as the second press goes down; every single middle press
+  acts 250 ms later where a double press means something (the hub's scene on screen, the link
+  up). In the tiles, on a dark screen and while the overlay is open a press acts at once.
+- **Listening again:** when a reply that awaits turns to listening (the hub's, after its
+  message's time), the device the exchange belongs to (it opened it or sent the last sentence)
+  opens its microphone by itself, as after the double press (the microphone again, the same 8 s).
+- **The microphone closes:** after 30 s of listening (the hub's cap) the overlay shows the dots
+  at once, as after the middle press, so nobody talks on into a closed microphone. When the link
+  drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
+  and closes after 5 s; anything else just closes.
+- **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);
+  an error bubble after 5 s; a reply that ends after 4 s (a longer one: a message's time); a reply
+  that awaits turns to listening after a message's time.
+- **Open, for the design round:** the right button while it listens or thinks; sending after a
+  pause; the level without a microphone; the dim at half on the AMOLED; moves under the overlay
+  on a faster board (the S3; the C6 cuts).
 
 ### Motion
 
@@ -251,7 +317,9 @@ tell apart on the device. The rules:
   the content from what each pane drew at that moment (its items, a snapshot), morphing on to
   the new end. The pane colour starts from its mix. Touch targets travel with their elements
   (a button both ends have moves with it; one only an end has is there while that end shows
-  more), so a pane can be touched all through its move.
+  more), so a pane can be touched all through its move. **An option answers only at rest**: once
+  its pane has been still for 0.4 s (`metrics.Touch.liveMs`), so nothing is answered under a
+  finger that was aiming at something else ([Touch](#touch)).
 - **At rest** nothing changes: every pane draws exactly its layout (checked pixel for pixel),
   and the first and last frames of every move are one frame of eased motion away from rest
   (`packages/lab/src/sim/transitions.test.ts` checks every transition of every scenario).
@@ -299,19 +367,26 @@ text run with its position, **a scale and an origin**, and an opacity.
 
 The device has three physical buttons on its **top edge**, left to right: **left**, **middle**,
 **right** (the simulator draws them the same way). One rule runs through every layout: **left
-means up** (the pane above, the previous widget, the first one or option), **right means down**
-(the pane below, the next widget, the last one or the second option). The reducer calls them
-`top` and `bottom`; they are names for the directions, left = `top`, right = `bottom`.
+means up** (the pane above, the previous widget, the first option), **right means down** (the
+pane below, the next widget, the second option). The reducer calls them `top` and `bottom`; they
+are names for the directions, left = `top`, right = `bottom`.
 
-| Button           | Stack or accordion                                                                                                                                 | Focus                       | While a peek rises       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| left (`top`)     | open the pane above (nothing open: the first one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
-| right (`bottom`) | open the pane below (nothing open: the last one); past the last, back to equal panes (an accordion stops at the last)                              | next widget full screen     | settle it into the split |
-| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                | back to the stack, it open  | look at it (focus)       |
-| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "seen" (dismiss it)                                      | the same                    | the same, on the peek    |
-| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                    | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                              | the same                    | the same                 |
-| double middle    | reserved for talking, a later voice feature (`R5dTalk`, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#talking)); not built            | the same                    | the same                 |
+| Button           | Stack or accordion                                                                                                                                | Focus                       | While a peek rises       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen     | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open  | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                    | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                    | the same, on the peek    |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                    | the same                 |
+| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                    | the same                 |
+
+**From an even split one button steps through everything** (the user's rule, 2026-12-11): right
+opens the first pane and every further right press the next one, until past the last the panes
+are equal again; left the other way round, from the last pane up. #60 (2026-12-08) had each
+button open the pane at its own end, so its next press was already past that end: each button
+only toggled one pane and the even split, and nobody could step through the widgets with one
+button.
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
@@ -323,19 +398,29 @@ power chip would. Where a hold means nothing (left or right on a calm or working
 tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
 arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
 could have a different icon then. Like a back icon"). The tiles show the time at the top left
-(`HH:MM`, from the hub's `utcOffset` in `welcome`) and "ShrimpOS" dim at the right; the control
-centre's rules and boards: [control-centre.md](rounds/control-centre.md#decided-and-built).
+(`HH:MM`, from the hub's `utcOffset` in `welcome`) and **the device's name** dim at the right (as
+the hub knows it, `welcome`'s `name`; "ShrimpOS" before a hub has named it; round 7). **"This
+shrimp"**, behind the hub tile, names the device as its headline, its hub, key and version, with
+two buttons answered like an ask's: **Back** and **Forget** (a tap, or a hold of left or right;
+a short middle is Back). Forget asks first, the OS's own question on orange, "Forget <hub>?"
+(Cancel, Forget), and forgets only the device's side; on a shrimp that is not paired the second
+button reads **Pair**. The control centre's rules and boards:
+[control-centre.md](rounds/control-centre.md#decided-and-built), round 7's
+[`R7Pair`](rounds/png/R7Pair.png).
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
 unanswered ask on screen, if there is exactly one. While left or right is held on an ask, the
 option it picks fills from the held button's side and the other dims; at 0.8 s it is chosen and
-shows "got it". The first option is the left one on screen, so the left button takes it.
+shows "got it". The first option is the left one on screen, so the left button takes it. On a
+notice, from 0.3 s the time at the right of its byline gives its place to the hold's word,
+**"Dismiss"** (15, weight 600, the text colour; it said "Seen" until round 7, when seeing became
+quiet and by itself), and at 0.8 s the notice leaves.
 
 Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
 owner removes them). Touching a choice on a peeking widget settles the peek.
 
-**A device without touch answers on the device itself:** the C6 board decides from the scene
+**The buttons answer on the device itself** (touch or not): the C6 board decides from the scene
 whether a hold means something (the looked-at pane holds an unanswered Choice whose buttons
 show, or it is a notice), shows the hold at once, and at 0.8 s chooses the option itself ("got
 it") and sends `choose`; for a notice it sends the long `top` and the hub's OS dismisses it. Long
@@ -346,11 +431,117 @@ KEY.
 **A dimmed or dark screen** (the device dims after a while without a press or news, then turns
 off): the first press only wakes it and does nothing else; a widget that wants more attention
 than before wakes it too: it becomes a notice or starts asking (also a done agent that asks), or
-it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 0.8 s). _From the C6 firmware (#58, #69)._
+it asks something new; the same state again does not. The middle button's hold counts on from a dark screen (the control centre at 0.8 s). _From the C6 firmware (#58, #69)._ The first touch
+on a dimmed or dark screen only wakes it too; a screen put to sleep by the control centre's
+Sleep tile wakes only on a button (that is how the glass is wiped), and its touch panel sleeps
+([Touch](#touch)).
 
 **A pane you opened stays yours.** The OS folds back only what it opened itself: a pane opened
-or focused with the buttons stays when the ask that came along is answered or goes, until you
-move it again. There is no visual cue for this yet.
+or focused with the buttons (or a tap) stays when the ask that came along is answered or goes,
+until you move it again. There is no visual cue for this yet.
+
+### Touch
+
+Round 7's **B · direct, as flicks** (the user's pick on #105, 2026-12-10;
+[round 7](https://github.com/FreshlyBrewedCode/openshrimp/pull/133),
+`rounds/round-7-touch-splash-pairing.md` and the boards `R7TouchRules`, `R7TouchTargets`,
+`R7TouchOptions` there), built in #145. **Touch the thing, flick the stack:** every gesture is a press
+the OS already has, so the reducer and the buttons do not change; nothing follows the finger and
+nothing is drawn for touch (no handle, no chevrons, no scroll bar: black when calm applied to
+chrome). What touch does show is the answer to a touch: the option fills on touch-down, the ring
+lands on the tile, the dots come up after a flick. The core (`shrimp_core::touch`) and the
+simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the same gesture traces
+(`packages/schema/touch-gestures.json`).
+
+| Gesture                      | Does                                                                       | The same on the buttons                          |
+| ---------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------ |
+| tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
+| tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
+| tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
+| flick up / down              | the next / the previous widget or pane                                     | right / left                                     |
+| flick to the side            | dismisses what is finished (a notice, a settled answer, a quiet outcome)   | hold left ("Dismiss")                            |
+| flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
+| flick down on the overlay    | the shrimp sinks                                                           | left                                             |
+| a hold, two fingers          | nothing                                                                    | a hold on a button still means what it means     |
+
+- **A tap** fires on release, if the finger moved under 12 units and was down under 0.5 s.
+- **A flick is a decision, not a drag:** recognised the moment it has travelled 24 units within
+  0.4 s, mostly straight (along its axis at least twice across it); then the move the OS already
+  has plays. Between 12 and 24 units a touch is neither and nothing happens. Flicks are vertical
+  because the stack, the dots and the motion are: up is next (right), down is previous (left);
+  the dots show for 2 s after a flick, as after a press.
+- **The top edge:** a flick down that starts in the top 24 units (4 mm, where the buttons are)
+  opens the tiles; lower it is the previous widget. To be tried on the panel: if the band is not
+  found reliably, this one gesture goes and the hold stays.
+- **A tap on an option answers without a hold**: a fingertip on the word can mean nothing else.
+  On touch-down the option fills and the other dims (the hold's picture, at once); on release it
+  is chosen and "got it" shows for a second; sliding off first answers nothing. An option is
+  live only while its pane is at rest and has been for 0.4 s; panes that only navigate stay
+  touchable through a move.
+- **The overlay** takes every touch while it is up, as it takes every press: a pill answers (each
+  from its half of the top band, 120 × 46), the bubble sends while the shrimp listens, a flick
+  down dismisses, a tap anywhere sends away a reply that ends and closes an error. Opening it
+  stays on the button (the double press: the microphone opens from a button you can feel).
+- **In the tiles:** a tap on a tile rings and presses it (each answers from its cell of 63 × 63);
+  a tap on the battery's detail or "This shrimp" goes back to the tiles; on "Power off?" a tap on
+  Cancel or Turn off answers; a flick up closes the control centre from any page.
+
+**Accidents.** Touch has no hold: a contact that rests 0.5 s is a grip and is ignored altogether,
+also when it moves or lifts later (picking the device up is a thumb that rests). Two contacts or
+more (a palm, a cloth) are no gesture, and touch is ignored until 0.5 s after the last one lifts.
+The first touch on a dimmed or dark screen only wakes it; asleep by the Sleep tile, only a button
+wakes it. Only a tap on a target that acts does something you cannot take back; a flick only
+navigates or sends away something that is finished, so the worst a brush of the glass does is
+turn a page.
+
+**Buttons only:** power off (the long hold), opening the overlay to talk (the double press), and
+waking a shrimp put to sleep by the Sleep tile. **Touch only:** nothing you need; a shrimp with a
+dead touch panel works as before.
+
+**Decided while building (#145), where the boards are silent** (the calmest reading of the table;
+say if any is wrong):
+
+- A tap on nothing (empty black, the device's own screens) does nothing; on "Pairing paused" a tap
+  asks again, as a press does.
+- A tap on an option that is not live yet does nothing at all (no answer, and no navigation
+  instead: a tap on "Yes" never opens the pane).
+- A flick during a move navigates as a press during a move does (the next move starts from where
+  the panes are). A flick that starts on an option navigates: flicks never answer.
+- A sideways flick acts on the widget under the finger: full screen the one in view, in a stack
+  the pane it began on, a peek itself; a notice is dismissed, anything else does nothing.
+- A tap while a peek rises: on the peek it looks at it (as middle), on the pane under it settles
+  the peek (as left and right). At full screen a tap anywhere but an option goes back to the
+  stack; with one widget alone a tap does nothing.
+- On the overlay: a flick down on an approval does nothing (left there is "No"; a flick never
+  answers); a tap on a reply that awaits does nothing (listening again is the button's).
+- The tiles: as above; other flicks there do nothing.
+- While a button is held, during the power-off and over a panel preview, touches do nothing (a
+  touch ends a preview, as a press does).
+
+#### Touch targets
+
+Two classes (`R7TouchTargets`): **a target that acts** (answers, presses) needs **44 × 44 units**
+(7 mm, a fingertip) on its hit area, with at least 8 between the shapes; the hit area may be
+larger than the picture, and two neighbours meet in the middle of their gap. **A target that
+navigates** may be as low as **30 units at the full width**: a miss is the wrong pane, which shows
+at once and costs one tap. Nothing is drawn larger for touch.
+
+| Element                               | Drawn (units)    | On the panel  | Touch                                                                                                     |
+| ------------------------------------- | ---------------- | ------------- | --------------------------------------------------------------------------------------------------------- |
+| choice buttons, full                  | 85 × 46          | 13.7 × 7.4 mm | a target as drawn                                                                                         |
+| choice buttons, opened pane and half  | 85 × 40          | 13.7 × 6.5 mm | hit area down into the padding to the pane's bottom (≥ 44), split in the middle                           |
+| choice buttons, a third               | 86 × 34, 8 apart | 13.9 × 5.5 mm | hit area: the pane's lower 44 (or more), split in the middle                                              |
+| a tile                                | 54, 9 apart      | 8.7 mm        | a target; cell 63 × 63                                                                                    |
+| the overlay's pills                   | 56 × 28          | 9.1 × 4.5 mm  | hit area 120 × 46 each (half the top band)                                                                |
+| a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                                                                                 |
+| a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                                                                            |
+| a roster icon (the grid)              | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins; to be tried (fallback: a tap on the roster steps on, `ROSTER_STEPS_ON`) |
+| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44                                                           |
+| position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                            |
+
+The numbers are `metrics.Touch` in `tokens.json`: `tapTravel` 12, `tapMs` 500, `flickTravel` 24,
+`flickMs` 400, `straight` 2, `palmQuietMs` 500, `edgeBand` 24, `liveMs` 400, `target` 44,
+`navigate` 30, `pillHitW` / `pillHitH` 120 / 46, `tileCell` 63.
 
 ## What a pane says (round 5)
 
@@ -545,26 +736,26 @@ with them two more sizes the device need not bake.
 Seventeen elements (catalog version 2, [ADR 0002](../adr/0002-widget-format.md), amendment 2),
 plus the root.
 
-| Element      | Rule                                                                                         |
-| ------------ | -------------------------------------------------------------------------------------------- |
-| Widget       | the root: `status`, `surface?`, `kind?` (the icon), `mark?` (the badge), `since?` (the time) |
-| label        | the byline's name, beside the icon at every size; cut last                                   |
-| headline     | a phrase (≤ 40); the hero of a widget without a value; steps down, cut last, never drops     |
-| value        | a number, a time or a one-word measurement (≤ 12); never drops, only scales                  |
-| unit         | rides on the value, smaller above the strip                                                  |
-| detail       | one dim line; full screen only                                                               |
-| bar          | thins at a third; becomes the pane's bottom edge below that                                  |
-| edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          |
-| steps        | up to seven segments; ends in a check; drops below a third                                   |
-| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     |
-| toggle       | becomes the words on / off below a half                                                      |
-| choice       | two buttons, down to a third; long left / right answer it                                    |
-| trend        | up to twelve bars; full and half only                                                        |
-| celebrate    | happy shrimp and confetti; full screen only, ends a flow                                     |
-| code to scan | QR, always black on white; full screen only                                                  |
-| short code   | up to six characters to compare; full and half                                               |
-| handoff      | device-to-phone glyph; a phone mark below a half                                             |
-| phone option | either choice button can send the step to the phone; as choice                               |
+| Element      | Rule                                                                                         | Touch                                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Widget       | the root: `status`, `surface?`, `kind?` (the icon), `mark?` (the badge), `since?` (the time) | its pane navigates: a tap opens it (then full screen, then back); a notice flicked to the side is dismissed |
+| label        | the byline's name, beside the icon at every size; cut last                                   | — (the pane's)                                                                                              |
+| headline     | a phrase (≤ 40); the hero of a widget without a value; steps down, cut last, never drops     | — (the pane's)                                                                                              |
+| value        | a number, a time or a one-word measurement (≤ 12); never drops, only scales                  | — (the pane's)                                                                                              |
+| unit         | rides on the value, smaller above the strip                                                  | —                                                                                                           |
+| detail       | one dim line; full screen only                                                               | —                                                                                                           |
+| bar          | thins at a third; becomes the pane's bottom edge below that                                  | —                                                                                                           |
+| edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          | —                                                                                                           |
+| steps        | up to seven segments; ends in a check; drops below a third                                   | —                                                                                                           |
+| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     | not yet (rows of 26; ticking by touch needs 44)                                                             |
+| toggle       | becomes the words on / off below a half                                                      | not yet (as list rows)                                                                                      |
+| choice       | two buttons, down to a third; long left / right answer it, so does a tap                     | a tap answers at once (hit area ≥ 44: as drawn at 46, into the padding at 40 and 34)                        |
+| trend        | up to twelve bars; full and half only                                                        | —                                                                                                           |
+| celebrate    | happy shrimp and confetti; full screen only, ends a flow                                     | —                                                                                                           |
+| code to scan | QR, always black on white; full screen only                                                  | —                                                                                                           |
+| short code   | up to six characters to compare; full and half                                               | —                                                                                                           |
+| handoff      | device-to-phone glyph; a phone mark below a half                                             | —                                                                                                           |
+| phone option | either choice button can send the step to the phone; as choice                               | as choice                                                                                                   |
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and
 **result** (it is the root's `mark`, with warning and info added).
@@ -572,19 +763,67 @@ Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait 
 ## The shrimp
 
 The hero icon (`kind: "agent"`) and a component of the kit, not the theme (`R2Shrimp.png`): the
-celebrating shrimp with confetti ends a flow; the assistant's orange shrimp is kept for elevated
-moments (the celebration, the toast of round 5, not designed yet); playful state shrimps are for
-the multi-entity grid of a later round.
+celebrating shrimp with confetti ends a flow; the assistant's orange shrimp (`assistant`) is kept
+for elevated moments: the celebration and the [shrimp overlay](#the-shrimp-overlay-talking) (the
+toast of round 5 is dropped); playful state shrimps are for the multi-entity grid of a later
+round. **The splash's shrimp** (round 7) is the mark at 88: orange on black while the device gets
+on by itself, black on full orange when it is your turn, asleep in the dim grey when the hub is
+away; the overlay's shrimp is unchanged. (Round 7's first pass, "white is the OS, orange is the
+assistant", is dropped.)
 
-## Pairing and handoff
+## The splash, the pairing moment, the empty state (round 7)
 
-QR code as the entry point for pairing, ending in the celebration (`R4Handoff.png`; the device's
-own widgets take `kind: "device"`). Pair 2's code to compare is superseded by
-[ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md): the shrimp shows a QR code
-and six digits that the user types on the hub's side, with no Yes on the shrimp. That screen
-belongs to the splash screen and gets its own design round. A step that moves to the phone
-shows the handoff glyph and stays calm while you are away; the answer comes back as a notice
-with a check.
+Chosen on 2026-12-10 ([round-7-touch-splash-pairing.md](rounds/round-7-touch-splash-pairing.md),
+boards `R7Splash`, `R7Pair`, `R7Empty`; **`R7Build`** is the builders' sheet: positions, sizes,
+type, tokens, times). Built in the core (`shrimp_core::splash`), the firmware and the simulator
+(#147).
+
+**The splash, A · the title card.** The mark (88) at (76, 32), "ShrimpOS" (36 / 38, 700) at top
+126, a line at 168, then three dots of 8 at 200 or a second line at 190: a fixed grid, so nothing
+jumps between states. Black with the orange shrimp while it gets on by itself (cold boot, "Joining
+Wi-Fi" with the first dot, "Connecting to <hub>" with the second, "Connected" in warm white with
+all three; "Hub too old" with a warning badge); **full orange with a black shrimp when it is your
+turn** ("Set me up over USB", "Ready to pair" with the command); the sleeping shrimp in the dim
+grey for "No hub since 14:32"; the battery for "Plug me in · Too low to start" (3 s, then off).
+The lit dots are warm white: the shrimp is the only orange. Nothing on the splash takes a tap.
+
+- **Into the scene:** "Connected" is held until the splash has been up 1.2 s; then the scene
+  arrives as on any empty screen, its first pane growing from the bottom edge over the card
+  (960 ms). With no widget at all the card gives way to the empty state, a cut.
+- **The link drops:** the last scene stays; after 3 s the strip rises at the bottom edge,
+  "Reconnecting" and the hub's name; after two minutes without the hub the sleeping card takes
+  the screen (back again, the splash connects: dots two and three).
+
+**The pairing moment, P2 · two panes.** The QR code of the pairing address
+([ADR 0010](../adr/0010-device-pairing-flow-and-link-encryption.md)) in a warm white pane of
+148: **version 6, level M, 41 modules of 3 units** (6 px, whole pixels), 123 at (58.5, 12.5);
+under a gap of 2 a black pane with the byline (the device's icon, "Pair", the hub's name) and
+the six digits at 40 / 42 (`481 516`). A tap on the code or the middle button shows it alone at
+4 units a module (164); a tap or any button goes back. The typed digits are the way today; the
+phone app scans the code later (ADR 0014). Then:
+
+- "Checking the code", three dots, under a second;
+- **the celebration:** seven still confetti, a warm white disc with a check, "Paired · with
+  <hub>", 3 s, **no shrimp** (on the phone it is still saying goodbye); **the hand-over:** the
+  overlay's shrimp rises over it, dimmed, and says "Here I am." (4 s), sinks, and the hub's first
+  pane grows over the celebration;
+- **a wrong code** is no alarm and short: "Wrong code" with the cross badge, "A new code follows",
+  **2 s**, then the new code at once, its byline counting "2 of 3"; after the third "That was the
+  third", then "Pairing paused · Press or tap to retry";
+- **"Can't verify the hub"** (a paired shrimp whose hub answers with another key): the warning
+  badge, the hub's name and "retrying"; no button that pairs again: the way out is "This shrimp"
+  (the middle button or a tap), Forget, and the confirm.
+
+**The empty state, E1 · the shrimp alone** (the screen must not look switched off): with no widget
+at all, one shrimp of 36 (the heavy cut) in the **orange at half** (`orangeHalf`), its eye black,
+nothing to read. Its centre steps 2 units round the square (72, 72)–(168, 168) every 15 s, its
+position taken from the clock (nothing stored; a lap in 48 minutes); a step redraws its box of 40. It follows the screen's dim and off timers and never holds the screen on, is no touch target,
+never shows beside a widget nor while the hub is away or before the first `welcome` (those are
+the splash's); the first widget's pane grows over it.
+
+**Handoff:** a step that moves to the phone shows the handoff glyph and stays calm while you are
+away; the answer comes back as a notice with a check (`R4Handoff.png`; Pair 2's code to compare
+is superseded by ADR 0010).
 
 ## Proposed, not yet confirmed by the user
 
@@ -602,8 +841,12 @@ with a check.
 - Whether strips of 27–34 units are readable at arm's length on the real device (test early).
 - The checklist is the least smooth widget under the one-layout rule (list at full, "next item
   - count" at a third, "Packing 2/4" at strip).
-- Choice buttons assume touch (the board has touch; confirm it feels right).
-- The QR codes in the boards encode placeholders (`OPENSHRIMP://PAIR/7K2-94Q`, `OPENSHRIMP://PR/482`).
+- Touch on the panel (#145): the top edge's band of 4 mm, the roster by touch, touch latency
+  (the pressed option within two frames), false touches; built, to be tried on the board.
+- The QR codes in the round 4 boards encode placeholders (`OPENSHRIMP://PAIR/7K2-94Q`,
+  `OPENSHRIMP://PR/482`); round 7's encode a real pairing address with made-up values.
+- Round 7 on the panel: the QR code with two or three phones (an AMOLED flickers and reflects),
+  the splash's frames and the empty state's redraw against the frame budget.
 - Bar tracks on the white and orange surfaces appear on no board; the lab picked track on white
   and track on orange (above). Check them on the device.
 - The value weight: round 3's ladder uses 600 at full and half, every later board 700;
@@ -635,9 +878,52 @@ with a check.
   favourites were Ember (`Main.png`), Signal and Shrimp (`Mascot.png`); `Perimeter` survives only
   as the edge gauge.
 
+## Phone
+
+The phone app's language: design round 6, **A · Ember refined**, chosen on 2026-12-09 and
+confirmed on 2026-12-10 ([#106](https://github.com/FreshlyBrewedCode/openshrimp/issues/106);
+the round and its boards `R6rLight`, `R6rDark`, `R6rOnboarding`, `R6rHome`, `R6rOpen` on the
+branch `design/round-6-mobile`, PR #112). The user's later changes win over the boards: no copy
+of the shrimp's screen after pairing; a shrimp's screen as a thumbnail only on Shrimps and the
+home stack; a loosening on the phone applies at once with an undo, and one the agent asks for is
+an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.md)).
+
+- **Surfaces:** light and dark follow the phone (light: warm white `warmWhite`, the second tone
+  `warmWhite2`, ink black, detail `dimOnWhite`; dark: the device's `black`, `calm2`, `dim`);
+  **orange** is the surface of what waits for you, the same in both, never text. The roles are
+  `packages/schema/src/phone.ts` over `tokens.json`.
+- **Type:** Space Grotesk with a floor: nothing in mixed case under 15, sentences at 16 and more,
+  capitals at 12 for labels only; headlines 44, names 26 to 30. The system font is the fallback
+  for detail text if a real phone says Space Grotesk does not hold (one CSS variable).
+- **Components** (`src/ui/kit.tsx`): the **screen** (a byline: kind icon, whose page, a count or
+  a step; **one headline**: names for places, sentences for steps); **panes**, full width, in the
+  two calm tones; the **orange pane** that needs you (it opens the ask; it has no Yes of its own);
+  the **bottom strip** (back on the left, the screen's one action on the right, where the device
+  answers; the panes scroll under it; none on the home stack); the **two-way control** (Runs |
+  Asks, On | Off); **filter chips** (All, Asks, Runs); **sheets** for short flows (the login step,
+  forgetting a shrimp); the line with the **undo**.
+- **The home stack:** the state as the headline ("All calm", "Needs you"), the asks on top
+  (newest first), then Shrimps, Apps, Connections, Settings in an order that never changes. No
+  tab bar.
+- **Approvals:** two panes in a fixed order (only reads, changes things), the server's order
+  inside; a change applies where the row stands.
+- **The shrimp** is on the phone only in the first run (its three bubbles, the hint on the first
+  scan) and at the hand-over that ends every pairing (it sinks off the phone in 640 ms, a 300 ms
+  beat, then "Continue on your shrimp's screen"). With reduced motion it goes without moving.
+- **Adding this phone** (#162; not on the boards, drawn in their language): the first screen
+  while the app has no key is a step ("Add this phone", one line: run `openshrimp phone`, scan
+  its code), the scanner the pairing uses, "Type it" as the strip's action; the typed code in one
+  calm field. No shrimp here: it comes after, in the first run. Its variants keep the layout:
+  "Add this phone again" (the key was lost), "This phone was removed", "Add it in the app" (an
+  iPhone's tab opened with the link).
+- **The link's states:** the home stack's headline says "Connecting" or "Reconnecting"; on every
+  other screen a calm pill in the strip, between back and the action, says "Reconnecting…" (never
+  orange: it is not your turn). While it shows, an ask's keys give way to one line.
+
 ## Board index
 
-Most relevant first: round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
+Most relevant first: round 7 (`R7Build`, `R7Splash`, `R7Pair`, `R7Empty`, `R7TouchRules`,
+`R7TouchTargets`, `R7TouchOptions`; [round-7-touch-splash-pairing.md](rounds/round-7-touch-splash-pairing.md)), round 5 refined (`R5bSizes`, `R5bLen*`, `R5bCompare`, `R5bOutcomes`,
 `R5bMixed`, `R5bIcons`, `R5bMoments`; [round-5.md](rounds/round-5.md)), round 4 (`R4Outcome`, `R4Handoff`, `R4Elements`, `R4Motion-frame1..4`),
 round 3 (`R3Stack`, `R3Ladder`, `R3Elements`, `R3Motion-frame1..5`), round 2 (`R2Split`,
 `R2Motion-frame1..5`, `R2Status` (palette A chosen), `R2Shrimp`), round 1 (`Main`,

@@ -44,20 +44,34 @@
 //! from then on; holding KEY (the right button) for 3 s at boot or the serial command `forget-hub` ([`console`])
 //! forgets it. Numbers go to the log on lines starting with `NUM|` (see
 //! docs/agents/firmware.md).
+//!
+//! The encrypted link and pairing (#132, ADR 0010): `shrimp_core::link::Plan` says what each
+//! connection asks for. A board without a pinned hub keeps version 2 until the hub says a
+//! pairing window is open (`pairing`), then asks to pair (`NX`, the code on screen); once paired
+//! it connects with `NK` only, never in clear text again ("Can't verify the hub" if the hub
+//! cannot prove its key; forgetting the hub is the way back). The handshakes run on the link
+//! thread ([`link`]); the main loop seals and opens everything after them ([`net`]).
 
+mod audio;
+mod bench;
+mod boot;
 mod buttons;
 mod clock;
 mod console;
 mod hub;
 mod keys;
+mod link;
 mod motion;
 mod net;
 mod panel;
 mod pmic;
 mod screen;
 mod screens;
+mod setup;
 mod store;
+mod touch;
 
+use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -67,30 +81,41 @@ use esp_idf_svc::{
     nvs::EspDefaultNvsPartition,
     sys,
 };
+use shrimp_core::boot::{Leave, Mode as BootMode, Stage};
 use shrimp_core::buttons::Button;
 use shrimp_core::control::{self, Control, Effect as CcEffect, Page};
-use shrimp_core::display::{compose_answered, compose_cached, LayoutCache};
+use shrimp_core::display::{compose_cached, Cmd, DisplayList, LayoutCache};
 use shrimp_core::dots::{self, Dots};
 use shrimp_core::font::FontMeasure;
 use shrimp_core::frame::{frame_of, Frame, FrameLayout};
 use shrimp_core::idle::{self, Idle, News, Power, Seen};
 use shrimp_core::input::{button_choice, ButtonChoice, Outbox};
 use shrimp_core::layout::Answer;
+use shrimp_core::link::shrimp_link::Kind;
+use shrimp_core::link::{Attempt, Connected, Ending, PairShow, Pin, Plan, Shows};
 use shrimp_core::morph::Content;
+use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, PROTOCOL_VERSION,
+    AudioFormat, Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, StopReason,
+    TalkState, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
+use shrimp_core::splash::{self, Card, Handover, Qr};
 use shrimp_core::tokens::{Status as WidgetStatus, Step, Surface};
+use shrimp_core::touch::rules::{
+    self as touch_rules, Action as TouchAction, Moment as TouchMoment, On,
+};
+use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
+use shrimp_core::touch::{live as touch_live, Gesture, Touch};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
 use motion::{Before, Move, Start};
-use screens::{Local, Why};
+use screens::{Ctx, Local, Moment, Why};
 
 /// The firmware's version and the commit it was built from.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -102,20 +127,28 @@ const PCLK_HZ: u32 = 40_000_000;
 /// Keep the hub's last picture this long after the link drops before the "No hub" strip (a
 /// hub restart takes about a second).
 const GRACE_US: i64 = 3_000_000;
+/// Scene changes while the overlay shows are cut in together when they come within this long
+/// of each other (ms): the brain often puts up a widget and changes it again at once.
+const CUT_COALESCE_MS: i64 = 120;
 /// After the socket opens, say in the log once if no `challenge` came within this long (no
 /// challenge, no `hello`: the hub closes the connection after its own 5 s).
 const CHALLENGE_WAIT_US: i64 = 3_000_000;
 /// KEY (the right button: GPIO 10, low when pressed) held this long at boot forgets the hub.
 const KEY_GPIO: i32 = 10;
 const FORGET_HOLD_US: i64 = 3_000_000;
-/// Show the boot screen at least this long.
-const BOOT_MIN_US: i64 = 1_500_000;
+/// … and is let go within this long (the device review): a button held longer is stuck (a case,
+/// a weight on the board), not a person, and the hub stays.
+const FORGET_STUCK_US: i64 = 15_000_000;
+/// At boot on the battery, at or below this (percent): too low to start (#147).
+const LOW_BATTERY_PERCENT: u8 = 2;
 /// Heap and link state in the log this often.
 const STEADY_US: i64 = 60_000_000;
 /// The battery in the log this often.
 const BATTERY_US: i64 = 300_000_000;
 /// A brightness fade steps this often (ms).
 const FADE_STEP_MS: i64 = 20;
+/// The task watchdog's time-out once the main loop runs (ms; see [`watch_main_loop`]).
+const WDT_MS: u32 = 30_000;
 
 pub fn now_us() -> i64 {
     unsafe { sys::esp_timer_get_time() }
@@ -128,6 +161,33 @@ pub fn heap() -> (u32, u32) {
             sys::esp_get_minimum_free_heap_size(),
         )
     }
+}
+
+/// The task watchdog over the main task (the device review). Until then the watchdog watched
+/// only the idle task and printed: a main loop that hung (a lock never let go, an I2C read that
+/// never returned) or was starved by a task above it left the board frozen on the desk until
+/// its power was cut. The main task is watched too, and a task that does not check in within
+/// [`WDT_MS`] (the loop checks in at least once a second) restarts the board. Since safe mode
+/// (#105) from the first line of `main`: a boot that hangs in a stage restarts and the stage
+/// is blamed (`boot::enter` feeds it), and an idle task starved at boot (the bench's hung
+/// network task, which only printed every 10 s) restarts too.
+fn watch_main() {
+    let cfg = sys::esp_task_wdt_config_t {
+        timeout_ms: WDT_MS,
+        // The C6's one core: its idle task stays watched, as before.
+        idle_core_mask: 1,
+        trigger_panic: true,
+    };
+    let mut r = unsafe { sys::esp_task_wdt_reconfigure(&cfg) };
+    if r == sys::ESP_ERR_INVALID_STATE as sys::esp_err_t {
+        r = unsafe { sys::esp_task_wdt_init(&cfg) };
+    }
+    let added = unsafe { sys::esp_task_wdt_add(core::ptr::null_mut()) };
+    log::info!(
+        "NUM|wdt|main|timeout_ms={WDT_MS}|panic=true|config_ok={}|added={}",
+        r == sys::ESP_OK,
+        added == sys::ESP_OK
+    );
 }
 
 fn log_heap(tag: &str) {
@@ -144,6 +204,18 @@ pub enum Event {
     Closed(u32, i64),
     /// A text frame from client `.0`.
     Text(u32, i64, String),
+    /// A binary frame from client `.0` (version 3: a handshake frame or a sealed message).
+    Binary(u32, i64, Vec<u8>),
+    /// Client `.0` received a frame larger than any the hub sends (`net::MAX_FRAME`).
+    TooLarge(u32, i64),
+    /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
+    LinkUp(u32, Box<Connected>),
+    /// The link thread's connection `.0` ended this way (with the pin after `paired`).
+    LinkEnd(u32, Ending, Option<Pin>),
+    /// The pairing screen changes (the code, "Checking").
+    PairShow(u32, PairShow),
+    /// Serial command `pair-code`.
+    PairCode,
     /// A button went down (true) or up, from the buttons or the serial command `press`.
     Edge(Button, bool, i64),
     /// Serial command `press <button> hold=<ms>`: the console sent the down edge; the main loop
@@ -151,6 +223,13 @@ pub enum Event {
     Press(Button, u32),
     /// Serial command `wifi-drop <seconds>`.
     WifiDrop(u32),
+    /// A setup line from the serial console (`setup`, `setup-status`, `wifi-scan`,
+    /// `setup-clear`), or why it was refused.
+    Setup(Result<shrimp_core::setup::Command, shrimp_core::setup::ParseError>),
+    /// The Wi-Fi station dropped, or a join failed: ESP-IDF's reason code.
+    WifiReason(u16),
+    /// A `wifi-scan`'s results are in (or it failed).
+    ScanDone,
     /// Serial command `forget-hub`.
     ForgetHub,
     /// Serial command `key`: print the key line again.
@@ -173,7 +252,29 @@ pub enum Event {
     PreviewFault(Fault),
     /// Serial command `preview off`.
     PreviewOff,
+    /// Serial command `press <button> double`: the console sent the first down edge; the main
+    /// loop sends the rest.
+    Double(Button),
+    /// A hub message made on the board (serial commands `talk`, `talk-stop`, `scene`; `bench`):
+    /// handled as if the current connection had sent it.
+    Local(String),
+    /// Serial command `scene <name>`.
+    Scene(String),
+    /// Serial command `mic <seconds> <sink>` (None: `mic stop`).
+    Mic(Option<(u32, audio::Sink)>),
+    /// The audio task's reading of the voice: RMS and peak, dBFS.
+    Level(f32, f32),
+    /// Capture `.0` ended (stopped, its seconds were up, or it could not start).
+    CaptureEnded(u32),
+    /// The touch panel's recogniser (#145, `touch.rs`): a contact down, a gesture, a cancel, at
+    /// the report's time (µs).
+    Touch(Touch, i64),
+    /// Serial command `touch …`: a gesture as if a finger made it (a contact down first).
+    TouchSim(Gesture),
 }
+
+/// The generation [`Event::Local`] messages pass as.
+const LOCAL: u32 = u32::MAX;
 
 /// A panel preview on screen.
 struct Preview {
@@ -290,10 +391,33 @@ impl Tune {
 /// What is on screen.
 #[derive(Clone, Debug, PartialEq)]
 enum Showing {
+    /// The title card at boot, before Wi-Fi starts.
     Boot,
+    /// No hub's scene: the splash, a pairing screen, a refusal ([`screens::moment`]).
     NoHub(Why),
-    /// The hub's scene; with the "No hub" strip while the link is down.
+    /// The hub is there, its scene too, but the splash holds "Connected" until it has been up
+    /// [`splash::MIN_MS`] (#147).
+    Connected,
+    /// After pairing: the celebration, then the overlay's shrimp says "Here I am." (#147).
+    Handover,
+    /// The hub's scene; with the "Reconnecting" strip while the link is down.
     Hub(Option<Why>),
+    /// Safe mode's card, for the whole boot (#105); `true`: the owner asked for it.
+    Safe(bool),
+}
+
+impl Showing {
+    /// Drawn by the splash (an empty frame with the card under it), not by a widget.
+    fn splash(&self) -> bool {
+        match self {
+            Showing::Boot | Showing::Connected | Showing::Handover | Showing::Safe(_) => true,
+            Showing::NoHub(w) => !matches!(
+                w,
+                Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
+            ),
+            Showing::Hub(_) => false,
+        }
+    }
 }
 
 /// Where the connection to the hub is.
@@ -302,20 +426,31 @@ enum Link {
     Down,
     /// Socket open, waiting for the hub's `challenge` since this time.
     Challenge(i64),
+    /// Version 3: socket open, the link thread runs the handshake (or the pairing session).
+    Handshake,
     /// `hello` sent, waiting for `welcome`.
     Hello,
     Live,
 }
 
-/// A signed `hello`: the public key and the signature, unpadded base64url.
-fn hello_json(key: &str, sig: &str) -> String {
+/// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
+/// base64url.
+fn hello_json(v: u32, key: &str, sig: &str) -> String {
     let firmware = format!("{VERSION}+{BUILD}");
     let mut h = Hello::new(DEVICE, &firmware);
+    h.v = v;
     // Three buttons, no touch: a Choice is answered with the buttons.
     h.touch = false;
+    // The microphones (ES7210): voice capture (#123).
+    h.audio = true;
     h.key = Some(key);
     h.sig = Some(sig);
     h.to_json()
+}
+
+/// The `hello` of version 3 (signed over `h`), for the link thread.
+fn hello_v3(key: &str, sig: &str) -> String {
+    hello_json(shrimp_core::protocol::LINK_PROTOCOL_VERSION, key, sig)
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -328,8 +463,10 @@ fn log_key(keys: &keys::Keys) {
     );
 }
 
-/// Whether KEY (the right button) is held for 3 s from boot (the boot screen stays meanwhile). Raw GPIO calls, and
-/// the pin is reset afterwards, so the button code can take it as usual.
+/// Whether KEY (the right button) is held for 3 s from boot (the boot screen stays meanwhile)
+/// and then let go within 15 s: a button still held then is stuck, and forgets nothing. Raw
+/// GPIO calls; the button thread already runs (safe mode reads its buttons from the splash on),
+/// so the pin goes back as that thread reads it ([`buttons::input`]), not merely reset.
 fn key_held_at_boot() -> bool {
     let pressed = || unsafe { sys::gpio_get_level(KEY_GPIO) } == 0;
     unsafe {
@@ -347,18 +484,31 @@ fn key_held_at_boot() -> bool {
         }
         if !held {
             log::info!("keys: KEY released early; the hub stays");
+        } else {
+            log::info!("keys: KEY held 3 s; let go to forget the hub");
+            while held && now_us() - t0 < FORGET_STUCK_US {
+                std::thread::sleep(Duration::from_millis(20));
+                held = pressed();
+            }
+            if held {
+                log::warn!("keys: KEY still held after 15 s: a stuck button; the hub stays");
+                buttons::input(KEY_GPIO);
+                return false;
+            }
+            held = true;
         }
     }
-    unsafe { sys::gpio_reset_pin(KEY_GPIO) };
+    buttons::input(KEY_GPIO);
     held
 }
 
-/// The device's own widgets: the boot and "no hub" screens, the strip, the power-off confirm.
+/// The device's own widgets: the refusals' screen, the strip, the OS's questions.
 struct Locals {
-    boot: Local,
     no_hub: (Why, Local),
-    link: (Why, Widget),
+    link: (Why, Option<String>, Widget),
     confirm: Widget,
+    /// "Forget <hub>?" for the hub it names.
+    forget: (String, Widget),
 }
 
 impl Locals {
@@ -369,10 +519,17 @@ impl Locals {
         &self.no_hub.1
     }
 
-    fn link(&mut self, why: &Why) {
-        if self.link.0 != *why {
-            self.link = (why.clone(), screens::link(why));
+    fn link(&mut self, why: &Why, hub: Option<&str>) {
+        if self.link.0 != *why || self.link.1.as_deref() != hub {
+            self.link = (why.clone(), hub.map(String::from), screens::link(why, hub));
         }
+    }
+
+    fn forget(&mut self, hub: &str) -> &Widget {
+        if self.forget.0 != hub {
+            self.forget = (hub.into(), control::forget_widget(hub));
+        }
+        &self.forget.1
     }
 }
 
@@ -387,10 +544,10 @@ impl Content for Shown<'_> {
     fn widget(&self, id: &str) -> Option<&Widget> {
         let l = self.locals;
         match id {
-            _ if id == l.boot.widget.id => Some(&l.boot.widget),
             _ if id == l.no_hub.1.widget.id => Some(&l.no_hub.1.widget),
-            _ if id == l.link.1.id => Some(&l.link.1),
+            _ if id == l.link.2.id => Some(&l.link.2),
             _ if id == l.confirm.id => Some(&l.confirm),
+            _ if id == l.forget.1.id => Some(&l.forget.1),
             _ => self.hub.widget(id),
         }
     }
@@ -434,8 +591,10 @@ enum Side {
     Ask(ButtonChoice),
     /// A notice you look at: left marks it seen.
     Notice(String),
-    /// The control centre's "Power off?".
+    /// The control centre's "Power off?" or "Forget <hub>?".
     Confirm(ButtonChoice),
+    /// "This shrimp": left is Back, right Forget (or Pair).
+    Shrimp,
 }
 
 /// The pane you look at in a frame: the only one, or the open pane of a stack (clearly the
@@ -480,24 +639,46 @@ fn main() -> anyhow::Result<()> {
     });
     log_heap("boot");
     let t_boot = now_us();
-
-    let p = Peripherals::take()?;
-    let sysloop = EspSystemEventLoop::take()?;
-    let nvs = EspDefaultNvsPartition::take()?;
-
-    // Power and panel: the PMIC's rails on, the panel power-cycled (it has no reset line).
-    let i2c_cfg = i2c::I2cConfig::new().baudrate(Hertz(100_000));
-    let mut pmic = pmic::Pmic::new(i2c::I2cDriver::new(
-        p.i2c0,
-        p.pins.gpio8,
-        p.pins.gpio7,
-        &i2c_cfg,
-    )?);
-    pmic.init()?;
-    match pmic.battery() {
-        Ok(b) => log::info!("NUM|battery|boot|{}", b.fields()),
-        Err(e) => log::warn!("pmic: battery not readable ({e})"),
+    // Safe mode (#105): the watchdog first, then the record of the boots before this one says
+    // how this one comes up (`boot`, `shrimp_core::boot`). From here on nothing ends `main`:
+    // a stage either fails soft (skipped, noted in `status`), or, for the power and the panel
+    // (nothing can be shown), halts with a slow retry.
+    watch_main();
+    let boot_rec = boot::start();
+    let mode = boot_rec.mode();
+    let (tx, rx) = mpsc::channel::<Event>();
+    // The console before any stage: it works in a halt and in safe mode (the boot's commands
+    // run on its own thread, `boot::command`).
+    if let Err(e) = console::start(tx.clone()) {
+        log::warn!("console: no serial commands ({e})");
     }
+    if matches!(mode, BootMode::Halt { .. }) {
+        boot::halt();
+    }
+
+    // Power: the PMIC's rails on.
+    boot::enter(Stage::Power);
+    let (p, sysloop) = match (Peripherals::take(), EspSystemEventLoop::take()) {
+        (Ok(p), Ok(s)) => (p, s),
+        (Err(e), _) | (_, Err(e)) => boot::failed(Stage::Power, &e),
+    };
+    let i2c_cfg = i2c::I2cConfig::new().baudrate(Hertz(100_000));
+    let i2c = i2c::I2cDriver::new(p.i2c0, p.pins.gpio8, p.pins.gpio7, &i2c_cfg)
+        .unwrap_or_else(|e| boot::failed(Stage::Power, &e));
+    let mut pmic = pmic::Pmic::new(i2c);
+    if let Err(e) = pmic.init() {
+        boot::failed(Stage::Power, &e);
+    }
+    let boot_battery = match pmic.battery() {
+        Ok(b) => {
+            log::info!("NUM|battery|boot|{}", b.fields());
+            Some(b)
+        }
+        Err(e) => {
+            log::warn!("pmic: battery not readable ({e})");
+            None
+        }
+    };
     // T: how long the PMIC's power key (the middle button) is held before the chip cuts the
     // power itself. The hold's steps are timed from it.
     let power_key_ms = match pmic.power_key() {
@@ -517,36 +698,55 @@ fn main() -> anyhow::Result<()> {
             6000
         }
     };
-    let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)?;
-    pmic.panel_power_cycle()?;
-    panel.init()?;
-    let mut screen = screen::Screen::new(panel)?;
+    // The panel: power-cycled (it has no reset line), initialised.
+    boot::enter(Stage::Panel);
+    let mut panel = panel::Panel::new(PCLK_HZ, (screen::STRIP_MAX * panel::H * 2) as usize)
+        .unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
+    if let Err(e) = pmic.panel_power_cycle() {
+        boot::failed(Stage::Panel, &e);
+    }
+    if let Err(e) = panel.init() {
+        boot::failed(Stage::Panel, &e);
+    }
+    let mut screen =
+        screen::Screen::new(panel).unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
     log_heap("screen");
+    boot::enter(Stage::Splash);
 
     let mut locals = Locals {
-        boot: screens::boot(VERSION, BUILD),
         no_hub: (Why::Wifi, screens::no_hub(&Why::Wifi)),
-        link: (Why::Hub, screens::link(&Why::Hub)),
+        link: (Why::Hub, None, screens::link(&Why::Hub, None)),
         confirm: control::confirm_widget(),
+        forget: (String::new(), control::forget_widget("")),
+    };
+    // The title card (#147): the orange shrimp and the word, before anything is connected. In
+    // safe mode its safe state (#105), for the whole boot.
+    let safe_card = match mode {
+        BootMode::Safe { suspect } => Some(suspect.is_none()),
+        _ => None,
     };
     let t = now_us();
-    let w = &locals.boot.widget;
-    let list = compose_answered(
-        &locals.boot.frame,
-        &|id: &str| (id == w.id).then_some(w),
-        &|_| None,
-        0,
+    let list = splash::card(
+        &safe_card.map_or(Card::Boot, |asked| Card::Safe { asked }),
         &FontMeasure,
     );
     let compose_us = now_us() - t;
-    let d = screen.show(list, Filter::Bilinear, false, false)?;
+    let d = screen
+        .show(list, Filter::Bilinear, false, false)
+        .unwrap_or_else(|e| boot::failed(Stage::Splash, &e));
     log::info!(
         "NUM|boot_screen|compose_us={compose_us}|render_us={}|draw_us={}|strips={}",
         d.render_us,
         d.total_us,
         d.strips
     );
-    let mut showing = Showing::Boot;
+    let mut showing = safe_card.map_or(Showing::Boot, Showing::Safe);
+    if let Err(e) = buttons::start(tx.clone()) {
+        log::warn!("buttons: not read ({e})");
+        boot::soft("buttons");
+    }
+    // Safe mode's way out: left and right held together (`shrimp_core::boot::Leave`).
+    let mut leave = safe_card.map(|_| Leave::default());
     let mut tune = Tune {
         nearest: true,
         paced: true,
@@ -554,10 +754,54 @@ fn main() -> anyhow::Result<()> {
         slow_fps: 20,
         floor: true,
     };
-    let forget_at_boot = key_held_at_boot();
-    let mut store = store::Store::open(nvs.clone())?;
+    // Storage: KEY held at boot, NVS, the settings. A partition that does not open, or a
+    // namespace that does not, leaves the defaults (and no network: the key is there).
+    let (forget_at_boot, nvs) = if mode.on(Stage::Storage) {
+        boot::enter(Stage::Storage);
+        let forget = key_held_at_boot();
+        match EspDefaultNvsPartition::take() {
+            Ok(n) => (forget, Some(n)),
+            Err(e) => {
+                log::warn!("storage: NVS did not open ({e}); the defaults, no network");
+                boot::soft("storage");
+                (false, None)
+            }
+        }
+    } else {
+        (false, None)
+    };
+    let mut store = match nvs.clone().map(store::Store::open) {
+        Some(Ok(s)) => s,
+        Some(Err(e)) => {
+            log::warn!("settings: not readable ({e}); the defaults, not kept");
+            boot::soft("settings");
+            store::Store::none()
+        }
+        None => store::Store::none(),
+    };
     let mut settings = store.load();
     log::info!("settings: {}", settings.line());
+    // Too low to start (#147): "Plug me in" for 3 s, then off. Only on the battery (no USB), and
+    // only when the gauge says almost empty; a dry power-off (`tune poweroff=dry`) boots on.
+    if let Some(b) = boot_battery
+        .as_ref()
+        .filter(|b| !b.usb && b.present && b.percent.is_some_and(|p| p <= LOW_BATTERY_PERCENT))
+    {
+        log::warn!("NUM|battery|too_low_to_start|{}", b.fields());
+        if let Err(e) = screen.show(
+            splash::card(&Card::LowBattery, &FontMeasure),
+            Filter::Bilinear,
+            false,
+            false,
+        ) {
+            log::warn!("power: the low battery card was not drawn ({e})");
+        }
+        std::thread::sleep(Duration::from_millis(splash::LOW_BATTERY_MS as u64));
+        match pmic.power_off(settings.power_off_dry) {
+            Ok(r) => log::info!("power: too low to start; off ({r:?})"),
+            Err(e) => log::warn!("power: off failed: {e}"),
+        }
+    }
     let ms_now = || now_us() / 1000;
     let mut idle = Idle::new(settings.idle, ms_now());
     // The panel is awake, and the brightness last sent to it (the init sequence sets 0xFF).
@@ -586,8 +830,24 @@ fn main() -> anyhow::Result<()> {
     let mut last_view: Option<View> = None;
     let mut acts: Vec<Act> = Vec::new();
     let mut swallow: Option<Button> = None;
+    // Touch (#145): the contact under way began at (µs) and only woke the screen; the option it
+    // shows pressed (the choice and which of the two); the gesture waiting for its first frame
+    // (contact µs, gesture µs, what), for the latency line; the touch panel asleep (Sleep tile);
+    // when the scene last moved or changed (ms: options are live only after LIVE_MS at rest).
+    let mut touch_t0: Option<i64> = None;
+    let mut touch_woke = false;
+    let mut touch_fill: Option<(ButtonChoice, usize)> = None;
+    let mut touch_lat: Option<(i64, i64, &'static str)> = None;
+    let mut touch_asleep = false;
+    let mut t_still: i64 = 0;
+    // When each widget last changed in place (ms; the device review): an option of a widget
+    // that changed under the finger, or under a held button, answers nothing.
+    let mut changed_at: BTreeMap<String, i64> = BTreeMap::new();
+    // When the press that decided `side` went down (ms).
+    let mut side_at: i64 = 0;
     // Simulated presses (`press … hold=`): their up edges, due at (µs).
-    let mut sim_up: Vec<(Button, i64)> = Vec::new();
+    // … and the edges of `press … double` (button, down, due at µs).
+    let mut sim_up: Vec<(Button, bool, i64)> = Vec::new();
     // The control centre, the confirm's frame, and the OS's "Off" after the power tile (until
     // the power-off) or after a dry power-off (until it returns to the scene), in ms.
     let mut cc = Control::default();
@@ -600,30 +860,87 @@ fn main() -> anyhow::Result<()> {
     let mut battery: Option<(pmic::Battery, i64)> = None;
     let mut os_frames = 0u32;
 
-    let (tx, rx) = mpsc::channel::<Event>();
-    if let Err(e) = console::start(tx.clone()) {
-        log::warn!("console: no serial commands ({e})");
+    // Voice capture (#123): the audio task, started at the first listen; and the main loop's own
+    // way into its channel (the bench's scenes).
+    let mut capture = audio::Capture::new(tx.clone());
+    let tx_local = tx.clone();
+    // The link thread's way back (#132).
+    let tx_link = tx.clone();
+    // The network: Wi-Fi, the key, the link's plan. Off in safe mode when storage or the
+    // network is the suspect; a Wi-Fi driver that does not start leaves the device offline.
+    let net_on = mode.on(Stage::Network) && nvs.is_some();
+    if net_on {
+        boot::enter(Stage::Network);
+    } else if mode.on(Stage::Network) {
+        log::warn!("net: no storage, so no key and no network this boot");
     }
-    if let Err(e) = buttons::start(tx.clone()) {
-        log::warn!("buttons: not read ({e})");
-    }
-    let mut net = if net::configured() {
-        Some(net::Net::start(p.modem, sysloop, nvs.clone(), tx)?)
-    } else {
-        log::warn!("net: no Wi-Fi credentials or hub URL baked in; nothing to connect to");
-        None
+    // Setup over USB (ADR 0010 section 4): the Wi-Fi and the hub's address from NVS, or this
+    // build's values written there first (the migration); none: "Set me up over USB". Read
+    // whenever storage is up (also in safe mode, for `setup-status`). No record, a record that
+    // does not open, or a password that does not join is never a boot failure: the device shows
+    // "Set me up over USB" or "Joining Wi-Fi", and setup over USB stays possible.
+    let mut record = match nvs.clone().map(setup::Record::open) {
+        Some(Ok(r)) => Some(r),
+        Some(Err(e)) => {
+            log::warn!("setup: the record did not open ({e}); this build's values, this boot");
+            boot::soft("setup");
+            None
+        }
+        None => None,
     };
+    let (boot_values, baked) = match record.as_mut() {
+        Some(r) => r.boot(),
+        None => setup::Record::boot_without(),
+    };
+    let mut set_up = shrimp_core::setup::Setup::new(&boot_values, baked);
+    // The station starts whenever the network is on, set up or not (`wifi-scan` needs it, and
+    // the key's RNG the radio).
+    let mut net = match nvs.clone().filter(|_| net_on) {
+        Some(n) => match net::Net::start(p.modem, sysloop, n, tx, boot_values.net.as_ref()) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                log::warn!("net: Wi-Fi did not start ({e}); offline this boot");
+                boot::soft("wifi");
+                None
+            }
+        },
+        None => None,
+    };
+    drop(boot_values);
+    if set_up.not_set_up() {
+        log::warn!("setup: no Wi-Fi set up: \"Set me up over USB\" (openshrimp device setup)");
+    }
+    // Setup's actions, carried out after each batch of events; a `wifi-scan` asked for; the
+    // next connection that opens is reported to the host (`SETUP|hub|reached`).
+    let mut setup_acts: Vec<shrimp_core::setup::Action> = Vec::new();
+    let mut scan_wanted = false;
+    let mut watch_hub = false;
     log_heap("wifi_started");
 
     // The key: drawn after Wi-Fi started, so the RNG has the radio's entropy (without Wi-Fi,
-    // `Keys::load` switches the ADC entropy source on for the draw).
-    let mut keys = keys::Keys::load(nvs, net.is_some())?;
+    // `Keys::load` switches the ADC entropy source on for the draw). Without storage, a key for
+    // this boot only (it connects to nothing).
+    let mut keys = match nvs.filter(|_| net_on).map(|n| keys::Keys::load(n, net.is_some())) {
+        Some(Ok(k)) => k,
+        other => {
+            if let Some(Err(e)) = other {
+                log::warn!("keys: not readable ({e}); offline this boot");
+                boot::soft("keys");
+                net = None;
+            }
+            keys::Keys::none().expect("keys: no seed from the RNG")
+        }
+    };
     let fingerprint = keys.identity.fingerprint();
     let public_key = keys.identity.public_base64url();
     log_key(&keys);
     if forget_at_boot {
-        keys.forget_hub()?;
-        log::info!("keys: hub forgotten (KEY held at boot); the next hub that lets us in is ours");
+        match keys.forget_hub() {
+            Ok(_) => log::info!(
+                "keys: hub forgotten (KEY held at boot); the next hub that lets us in is ours"
+            ),
+            Err(e) => log::warn!("keys: the hub was not forgotten ({e})"),
+        }
     }
     log::info!(
         "keys: fingerprint {fingerprint}, hub {}",
@@ -632,6 +949,55 @@ fn main() -> anyhow::Result<()> {
             .map_or("none yet".to_string(), keys::hub_name)
     );
     log_heap("keys");
+    // The encrypted link (#132): what each connection asks for, from the pin (ADR 0010).
+    let mut plan = Plan::new(keys.pin.is_some());
+    match &keys.pin {
+        Some(p) => log::info!(
+            "link: paired with hub {} ({:?}): version 3 (NK) only",
+            keys::hub_name(&p.hub_id),
+            p.name
+        ),
+        None => log::info!("link: no pinned hub: version 2 until a hub opens a pairing window"),
+    }
+    if let Some(n) = net.as_mut() {
+        n.set_next(plan.next(), None);
+    }
+    // Touch (#145): the panel's controller on the interrupt; None if it could not start (a
+    // controller that does not answer is noted by the touch task).
+    let touch_cmd = if mode.on(Stage::Touch) {
+        boot::enter(Stage::Touch);
+        match touch::start(p.pins.gpio5, p.pins.gpio11, tx_local.clone()) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                log::warn!("touch: not read ({e})");
+                boot::soft("touch");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // Audio: the microphone's codec must answer on I2C (the capture starts at the first
+    // listen). Without it no listen opens: the double press does nothing.
+    let audio_on = mode.on(Stage::Audio) && {
+        boot::enter(Stage::Audio);
+        audio::probe()
+    };
+    capture.off = !audio_on;
+    boot::enter(Stage::Up);
+    log::info!(
+        "boot: up in {} ms ({} mode; off: {})",
+        (now_us() - t_boot) / 1000,
+        mode.name(),
+        mode.off()
+    );
+    // Healthy once: the loop drew a frame and a minute has passed (`shrimp_core::boot`).
+    let mut healthy = false;
+    // The link thread of the current version 3 connection, what the connection's end means
+    // (set before the close when the device knows), and whether a code was shown on it.
+    let mut link_thread: Option<link::Thread> = None;
+    let mut ending: Option<Ending> = None;
+    let mut pair_shown = false;
     // The hub id of the challenge we last signed: bound to on `welcome` if we have none yet.
     let mut signed_for: Option<HubId> = None;
     let mut challenge_warned = false;
@@ -645,10 +1011,12 @@ fn main() -> anyhow::Result<()> {
     // Event numbers start at a random point per boot, so a restart cannot repeat them.
     let mut outbox = Outbox::new(unsafe { sys::esp_random() } >> 1);
     let mut link = Link::Down;
-    let mut why = if net.is_some() {
-        Why::Wifi
-    } else {
+    // Nothing set up: "Set me up over USB". Values that are set but off this boot (safe mode, a
+    // driver that did not start) stay "Joining Wi-Fi".
+    let mut why = if set_up.not_set_up() {
         Why::NotSetUp
+    } else {
+        Why::Wifi
     };
     let mut t_wifi_up: Option<i64> = None;
     let mut t_down: Option<i64> = Some(t_boot);
@@ -666,8 +1034,62 @@ fn main() -> anyhow::Result<()> {
     let mut dots_at: Option<i64> = None;
     let mut was_active = true;
     let mut os_was = false;
+    // The shrimp overlay (`shrimp_core::overlay`, #118): the hub's talk state drawn over the
+    // dimmed scene, the double press of the middle button that opens it, and when its picture
+    // changes next by itself (the shrimp rising, the dots, a page; monotonic ms).
+    let mut talk = Overlay::default();
+    let mut double = DoublePress::default();
+    let mut talk_at: Option<i64> = None;
+    // Voice (#123): the `listen-start` the hub has not acknowledged yet (the audio waits for
+    // its `ack`), the hub's `stop` holding the capture until the next listen, and a level the
+    // overlay draws next.
+    let mut listen_n: Option<u32> = None;
+    // While the overlay shows, the hub's scene underneath changes as a cut (see `under_overlay`
+    // in the loop): whether it does now (for the log), when the coalesced cut is due (ms), and
+    // that the next draw is that cut (for its log line).
+    let mut cuts_under = false;
+    let mut cut_at: Option<i64> = None;
+    let mut cut_due_log = false;
+    let mut capture_held = false;
+    let mut level_due = false;
+    // When this device last sent `listen-start` (µs; the close log says how long before it).
+    let mut t_listen: Option<i64> = None;
+    // Whether this device's listen hears speech: the room measured, speech above it
+    // (`shrimp_core::audio::SpeechGate`); a new one for every listen.
+    let mut gate: Option<shrimp_core::audio::SpeechGate> = None;
+    // Overlay events made while the hub's messages are handled (the hub turned this device's
+    // exchange to listening): sent after them, like a press's.
+    let mut talk_out: Vec<HubEvent> = Vec::new();
+    // Wi-Fi power save is off while the microphone streams to the hub.
+    let mut ps_off = false;
+    // The splash and the pairing moment (#147): when the current run of title cards went up
+    // (µs; "Connected" is held until it has been up `MIN_MS`), the hand-over after a pairing and
+    // its own overlay (the shrimp that says "Here I am."), the pairing session's QR code (and
+    // whether it shows alone, larger), the device's name from `welcome`, what the splash drew
+    // last (its commands under the screen clip: the first pane grows over them), what a move
+    // that left the splash or the empty state draws under its panes, and when the empty state
+    // steps next (ms).
+    let mut splash_since = t_boot;
+    let mut handover: Option<Handover> = None;
+    let mut hello = Overlay::default();
+    let mut hello_at: Option<i64> = None;
+    let mut pair_qr: Option<Qr> = None;
+    let mut qr_large = false;
+    let mut device_name: Option<String> = None;
+    // The hub reads revisions on answers (its `welcome` carried `talk`, #100): a `choose` names
+    // the widget's `rev` then. An older hub's strict schema would refuse the field.
+    let mut answers_named = false;
+    let mut moment_now: Option<Moment> = None;
+    let mut splash_drawn: Option<DisplayList> = None;
+    let mut under: Option<Vec<Cmd>> = None;
+    let mut under_now: Option<Vec<Cmd>> = None;
+    let mut empty_at: Option<i64> = None;
+    // "Connected" has been on the panel (the first pane may grow over it now).
+    let mut connected_drawn = false;
+    // "Forget" or "Pair" answered in "This shrimp": done once the presses are handled.
+    let mut deferred: Option<CcEffect> = None;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
-    let mut target = locals.boot.frame.clone();
+    let mut target = empty_frame();
     let mut on_screen = target.clone();
     let mut moving: Option<Move> = None;
     // Pane layouts from frame to frame (cleared whenever something may have changed a widget).
@@ -687,6 +1109,112 @@ fn main() -> anyhow::Result<()> {
     let (mut morphs, mut in_place, mut crisp_fallbacks) = (0u32, 0u32, 0u32);
     // Moves that stepped down to `draw_moving` (frames over budget).
     let mut moving_fallbacks = 0u32;
+
+    // A connection ended (closed, abandoned, Wi-Fi gone): the plan says what comes next, when,
+    // and what the screen says meanwhile (#132). `$n`: the `Net`.
+    macro_rules! link_ended {
+        ($n:expr, $t:expr, $e:expr) => {{
+            let t: i64 = $t;
+            let e: Ending = $e;
+            let attempt = $n.asks;
+            link_thread = None;
+            pair_shown = false;
+            ending = None;
+            if link != Link::Down {
+                t_down.get_or_insert(t);
+            }
+            link = Link::Down;
+            hub.reset();
+            // Nobody to talk to. Listening or thinking, the overlay says so calmly and closes by
+            // itself (the playtest: a listen that just stopped); anything else closes (the hub
+            // sends it again after the next `welcome` if it is still open there).
+            let was = talk.talk().state;
+            talk.lost(t / 1000, &FontMeasure);
+            if talk.open() {
+                log::info!("NUM|talk|link_lost|was={}", was.name());
+            }
+            double.cancel();
+            let next = plan.ended(attempt, e, t / 1000);
+            log::info!(
+                "NUM|link|ended|attempt={attempt:?}|ending={e:?}|next={:?}|after_ms={:?}|shows={:?}",
+                next.attempt,
+                next.after_ms,
+                next.shows
+            );
+            $n.set_next(next.attempt, next.after_ms);
+            let hub_name = || keys.pin.as_ref().map_or_else(|| "hub".to_string(), |p| p.name.clone());
+            why = match next.shows {
+                // A refusal stays on screen while the board keeps trying and the hub keeps
+                // answering; a connect that fails (the hub is gone) says so instead.
+                Shows::Nothing
+                    if (e == Ending::Refused || why == Why::OtherHub)
+                        && matches!(
+                            why,
+                            Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
+                        ) =>
+                {
+                    why.clone()
+                }
+                Shows::Nothing => {
+                    if set_up.not_set_up() {
+                        Why::NotSetUp
+                    } else if $n.wifi_up() {
+                        Why::Hub
+                    } else {
+                        Why::Wifi
+                    }
+                }
+                Shows::Looking if plan.asked() => Why::Asking,
+                Shows::Looking => Why::Looking(fingerprint.clone()),
+                Shows::CantVerify => Why::CantVerify(hub_name()),
+                Shows::TooOld => Why::TooOld,
+                Shows::Failed { failures, .. } => Why::PairFailed(failures),
+                Shows::Stopped => Why::PairStopped,
+                Shows::Paired => {
+                    // The celebration, then the hand-over to the overlay's shrimp (#147).
+                    handover = Some(Handover { at: t / 1000 });
+                    hello = Overlay::default();
+                    hello_at = Some(t / 1000);
+                    Why::Paired(hub_name())
+                }
+            };
+            if !matches!(why, Why::PairCode(..)) {
+                qr_large = false;
+            }
+            dirty = true;
+        }};
+    }
+
+    // Forget the hub (the serial `forget-hub`, "Forget" in "This shrimp"): the pinned hub's
+    // keys and the version 2 binding go, the device key stays; back to version 2 (ADR 0010).
+    // The hub's side stays as it is (`device remove` there).
+    macro_rules! forget_hub {
+        ($how:expr) => {{
+            match keys.forget_hub() {
+                Ok(true) => log::info!(
+                    "keys: hub forgotten ({}); version 2, and the next hub that lets us in is ours",
+                    $how
+                ),
+                Ok(false) => log::info!("keys: no hub to forget"),
+                Err(e) => log::warn!("keys: forgetting the hub failed: {e}"),
+            }
+            let pinned = plan.pinned();
+            plan.forget();
+            if why.refused() {
+                why = Why::Hub;
+            }
+            dirty = true;
+            if let Some(n) = net.as_mut() {
+                if n.asks != Attempt::Plain || pinned {
+                    n.abandon(now_us(), "forget-hub");
+                    link_ended!(n, now_us(), Ending::Lost);
+                    n.set_next(plan.next(), Some(0));
+                } else {
+                    n.set_next(plan.next(), None);
+                }
+            }
+        }};
+    }
 
     // A button event to the hub (numbered, waits for the link).
     macro_rules! to_hub {
@@ -711,6 +1239,93 @@ fn main() -> anyhow::Result<()> {
             );
         }};
     }
+    // Touch's own events to the hub (`tap`, `dismiss`; numbered, waiting for the link).
+    macro_rules! to_hub_event {
+        ($e:expr, $ms:expr) => {{
+            let e: HubEvent = $e;
+            let live = link == Link::Live;
+            let what = format!("{e:?}");
+            let json = outbox.push(e, $ms, live);
+            if live && net.as_mut().is_some_and(|n| n.send(&json)) {
+                sent_events += 1;
+            }
+            log::info!(
+                "input: {what} to the hub{}",
+                if live { "" } else { " (waits for the link)" }
+            );
+        }};
+    }
+    // Talking: the overlay's events to the hub (numbered, waiting for the link like a press).
+    macro_rules! to_talk {
+        ($e:expr, $ms:expr) => {{
+            let mut e: HubEvent = $e;
+            let live = link == Link::Live;
+            let mut go_now = false;
+            // The capture for this listen started (its audio goes out once the `listen-start`
+            // is on the wire).
+            let mut opens = false;
+            if let (HubEvent::ListenStart { .. }, true) = (&e, live) {
+                // Voice (#123): the capture starts now; its frames wait for the hub's `ack`.
+                if let Some(old) = listen_n.take() {
+                    outbox.ack(old);
+                }
+                capture_held = false;
+                t_listen = Some(now_us());
+                gate = Some(shrimp_core::audio::SpeechGate::new(now_us() / 1000));
+                let g = net.as_ref().map(|n| n.generation());
+                if let Some(g) = g {
+                    if capture.start(audio::Sink::Link(g), None) {
+                        e = HubEvent::ListenStart {
+                            audio: Some(AudioFormat::PCM16),
+                        };
+                        listen_n = Some(outbox.next_number());
+                        // On the encrypted link the audio streams at once (#102): every
+                        // version 3 hub knows voice, a refusal answers `stop` (or `error`)
+                        // before any `ack` and closes the gate, and the hub drops audio from
+                        // a device that may not talk. On version 2 an older hub may not know
+                        // voice at all: the frames wait for the `ack` (500 ms kept).
+                        // (`go` once the `listen-start` is out, below.)
+                        go_now = net.as_ref().is_some_and(|n| n.encrypted());
+                        opens = true;
+                    }
+                }
+            }
+            // The audio of a listen goes out after what starts it and before what ends it, or
+            // not at all: the gate closes before an ending is sent and opens only once the
+            // `listen-start` is out (a frame the task had ready meanwhile is dropped, not sent
+            // ahead of it: the hub drops audio with no listen open). It opens only for a capture
+            // this `listen-start` started and only once that `listen-start` is on the wire (the
+            // device review: never for a `listen-start` that waits for the link, or one that
+            // did not go out).
+            if matches!(e, HubEvent::ListenEnd { .. } | HubEvent::Talk { .. }) {
+                net::audio_gate(false);
+            }
+            let what = format!("{e:?}");
+            let json = outbox.push(e, $ms, live);
+            let sent = live && net.as_mut().is_some_and(|n| n.send(&json));
+            if sent {
+                sent_events += 1;
+            }
+            if opens && sent {
+                net::audio_gate(true);
+                if go_now {
+                    capture.go();
+                    log::info!("NUM|talk|stream_at_once");
+                }
+            } else if opens {
+                // Not on the wire: nothing may stream for it (the link closes next).
+                log::warn!("NUM|talk|listen_start_not_sent; the capture stops");
+                capture.stop("listen-start-not-sent");
+                if let Some(k) = listen_n.take() {
+                    outbox.ack(k);
+                }
+            }
+            log::info!(
+                "talk: {what} to the hub{}",
+                if live { "" } else { " (waits for the link)" }
+            );
+        }};
+    }
     // An ask answered on the device: "got it" at once, `choose` to the hub.
     macro_rules! answer {
         ($c:expr, $i:expr, $ms:expr) => {{
@@ -731,6 +1346,9 @@ fn main() -> anyhow::Result<()> {
                     widget: c.widget,
                     element: c.key,
                     value,
+                    // The widget's revision when the finger landed or the button went down
+                    // (#100), to a hub that reads it (its `welcome` carried `talk`).
+                    rev: answers_named.then_some(c.rev),
                 },
                 $ms,
                 live,
@@ -792,6 +1410,13 @@ fn main() -> anyhow::Result<()> {
                     Why::SignInFailed(_) => control::Link::Refused("sign-in failed".into()),
                     Why::OtherHub => control::Link::Refused("other hub".into()),
                     Why::Refused(c) => control::Link::Refused(c.clone()),
+                    Why::Looking(_) | Why::PairStopped => control::Link::NotPaired,
+                    Why::Asking | Why::PairCode(..) | Why::Checking(_) | Why::Paired(_) => {
+                        control::Link::Refused("pairing".into())
+                    }
+                    Why::PairFailed(_) => control::Link::Refused("pairing failed".into()),
+                    Why::CantVerify(_) => control::Link::Refused("can't verify".into()),
+                    Why::TooOld => control::Link::Refused("hub too old".into()),
                 }
             };
             control::Status {
@@ -803,11 +1428,15 @@ fn main() -> anyhow::Result<()> {
                 bars: bars(net.as_ref().and_then(|n| n.rssi())),
                 key: fingerprint.clone(),
                 version: format!("{VERSION}+{BUILD}"),
-                time: utc_offset.and_then(|z| {
-                    clock
-                        .now()
-                        .map(|t| shrimp_core::time::clock_text(t, z))
-                }),
+                time: utc_offset
+                    .and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z))),
+                name: device_name.clone(),
+                // Paired: the pinned hub's name; bound the old way (version 2): "your hub".
+                hub: keys
+                    .pin
+                    .as_ref()
+                    .map(|p| screens::name_of(&p.name))
+                    .or_else(|| keys.hub.map(|_| "your hub".to_string())),
             }
         }};
     }
@@ -846,13 +1475,29 @@ fn main() -> anyhow::Result<()> {
                     log::info!("control: Turn off: Off for 2 s, then the power goes");
                     power_at = Some($ms + 2000);
                 }
+                // Both change the link: done after this batch of presses and touches.
+                CcEffect::Forget => {
+                    log::info!("control: Forget answered: the pinned hub goes");
+                    deferred = Some(CcEffect::Forget);
+                }
+                CcEffect::Pair => {
+                    log::info!("control: Pair: looking for a pairing window");
+                    deferred = Some(CcEffect::Pair);
+                }
                 CcEffect::None | CcEffect::Close => {}
             }
         }};
     }
 
     loop {
+        unsafe { sys::esp_task_wdt_reset() };
         let now = now_us();
+        if !healthy
+            && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000)
+        {
+            healthy = true;
+            boot::mark_healthy(redraws + os_frames);
+        }
         // Sleep until something is due: a frame of a move, the next tick, a reconnect, …
         let mut wake = now + 1_000_000;
         if let Some(m) = &moving {
@@ -866,6 +1511,14 @@ fn main() -> anyhow::Result<()> {
             }
         }
         if let Some(t) = idle.next_at(now / 1000, FADE_STEP_MS) {
+            wake = wake.min(t * 1000);
+        }
+        // The overlay's next picture or timer, and the end of the double press's window.
+        for t in [talk_at, double.next_at()].into_iter().flatten() {
+            wake = wake.min(t * 1000);
+        }
+        // A scene change under the overlay is cut in once the coalescing window has passed.
+        if let Some(t) = cut_at {
             wake = wake.min(t * 1000);
         }
         // The press clock's next step or frame, the OS's "Off", the tiles closing by themselves.
@@ -892,10 +1545,39 @@ fn main() -> anyhow::Result<()> {
                 wake = wake.min(t);
             }
         }
+        // The splash's timers (#147): the hand-over's steps and frames, the empty state's step,
+        // "Connected" held until `MIN_MS`, the strip after the grace, the sleeping card.
+        // Only what can be drawn: a dark panel, a preview or the tiles draw nothing, and a past
+        // due time would spin the loop (the next draw sets them again).
+        if panel_awake && preview.is_none() && !os_shown {
+            for t in [hello_at, empty_at].into_iter().flatten() {
+                wake = wake.min(t * 1000);
+            }
+        }
+        if let Some(h) = handover {
+            if let Some(t) = h.next_at(now / 1000) {
+                wake = wake.min(t * 1000);
+            }
+        }
+        if showing == Showing::Connected {
+            wake = wake.min(splash_since + splash::MIN_MS * 1000);
+        }
+        if let (Some(d), true) = (t_down, link != Link::Live) {
+            for after in [GRACE_US, splash::ASLEEP_MS * 1000] {
+                if now < d + after {
+                    wake = wake.min(d + after);
+                    break;
+                }
+            }
+        }
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
         }
-        for (_, t) in &sim_up {
+        // A setup trial gives up at its deadline.
+        if let Some(d) = set_up.deadline() {
+            wake = wake.min(d * 1000);
+        }
+        for (_, _, t) in &sim_up {
             wake = wake.min(*t);
         }
         let wait = (wake - now).clamp(0, 1_000_000) as u64;
@@ -909,13 +1591,83 @@ fn main() -> anyhow::Result<()> {
 
         // Simulated releases that are due: the same up edge a button sends.
         let due = now_us();
-        sim_up.retain(|&(b, t)| {
+        sim_up.retain(|&(b, down, t)| {
             if t <= due {
-                events.push(Event::Edge(b, false, t));
+                events.push(Event::Edge(b, down, t));
                 false
             } else {
                 true
             }
+        });
+        let mut touches: Vec<(Touch, i64)> = Vec::new();
+        // The audio task's readings (10 a second while capturing) are not news: they must not
+        // clear the layouts a move's frames reuse, nor count as a change of the scene.
+        events.retain(|e| match e {
+            Event::Level(rms, _peak) => {
+                if talk.talk().state == TalkState::Listening {
+                    let ms = now_us() / 1000;
+                    // The first speech turns the microphone into the waves; speech holds the
+                    // 8 s silence close, which runs from the last reading that counted. The gate
+                    // measures the room (playtest 1: a fixed −52 dBFS took the desk's −50 for
+                    // speech at 515 ms, and the listen never closed by itself); the codec's
+                    // first 500 ms never count.
+                    let g = gate.get_or_insert_with(|| shrimp_core::audio::SpeechGate::new(ms));
+                    let was = g.speaking();
+                    let speech = g.reading(*rms, ms);
+                    let at = if speech { ms } else { g.last_speech().unwrap_or(ms) };
+                    if talk.hear(speech, at) {
+                        level_due = true;
+                        log::info!(
+                            "NUM|talk|first_speech|rms_dbfs={rms:.0}|floor_dbfs={:.0}|since_listen_start_ms={}",
+                            g.floor(ms).unwrap_or(f32::NAN),
+                            t_listen.map_or(-1, |l| (now_us() - l) / 1000)
+                        );
+                    } else if was && !speech {
+                        log::info!(
+                            "NUM|talk|speech_ends|rms_dbfs={rms:.0}|floor_dbfs={:.0}|since_listen_start_ms={}",
+                            g.floor(ms).unwrap_or(f32::NAN),
+                            t_listen.map_or(-1, |l| (now_us() - l) / 1000)
+                        );
+                    }
+                    if talk.level(shrimp_core::audio::level(*rms)) {
+                        level_due = true;
+                    }
+                }
+                false
+            }
+            Event::CaptureEnded(id) => {
+                capture.ended(*id);
+                // What this listen read (1 dB bins) and the room it measured: the numbers the
+                // speech gate's constants are set from (firmware.md, "Speech: what a board run
+                // should measure").
+                if let Some(g) = gate.take() {
+                    let ms = now_us() / 1000;
+                    let bins: Vec<String> =
+                        g.levels().map(|(db, n)| format!("{db}:{n}")).collect();
+                    log::info!(
+                        "NUM|talk|levels|floor_dbfs={:.0}|speech_heard={}|hist={}",
+                        g.floor(ms).unwrap_or(f32::NAN),
+                        g.last_speech().is_some(),
+                        bins.join(",")
+                    );
+                }
+                false
+            }
+            // Safe mode: touch does nothing (#105).
+            Event::Touch(..) | Event::TouchSim(_) if leave.is_some() => false,
+            // Touch is handled below, after the hub's messages; it is not news for the layouts.
+            Event::Touch(t, at) => {
+                touches.push((*t, *at));
+                false
+            }
+            Event::TouchSim(g) => {
+                let (x, y) = g.at();
+                let at = now_us();
+                touches.push((Touch::Down { x, y }, at));
+                touches.push((Touch::Gesture(*g), at));
+                false
+            }
+            _ => true,
         });
         let had_events = !events.is_empty();
         if had_events {
@@ -924,16 +1676,20 @@ fn main() -> anyhow::Result<()> {
         for e in events {
             match e {
                 Event::ForgetHub => {
-                    match keys.forget_hub() {
-                        Ok(true) => log::info!(
-                            "keys: hub forgotten (serial); the next hub that lets us in is ours"
+                    // Back to version 2 (ADR 0010: forgetting is the way back from "Can't
+                    // verify the hub"); a version 3 connection under way ends now.
+                    forget_hub!("serial");
+                    continue;
+                }
+                Event::PairCode => {
+                    // Only while the pairing screen shows the code anyway (the owner at the
+                    // cable; ADR 0010).
+                    match &showing {
+                        Showing::NoHub(Why::PairCode(code, _)) => log::info!(
+                            "PAIR|code={}|type it on the hub (openshrimp device pair)",
+                            core::str::from_utf8(&code.0).unwrap_or("?")
                         ),
-                        Ok(false) => log::info!("keys: no hub to forget"),
-                        Err(e) => log::warn!("keys: forgetting the hub failed: {e}"),
-                    }
-                    if why == Why::OtherHub {
-                        why = Why::Hub;
-                        dirty = true;
+                        _ => log::info!("PAIR|no code on screen"),
                     }
                     continue;
                 }
@@ -1018,6 +1774,37 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 Event::Tune(args) => {
+                    // The touch panel's switches go to its task (not kept).
+                    let mut rest = Vec::new();
+                    for kv in args.split_whitespace() {
+                        let cmd = match kv.split_once('=') {
+                            Some(("touch_map", v)) => v.parse::<u8>().ok().map(|b| {
+                                touch::Cmd::Map(shrimp_core::touch::cst92xx::Map::from_bits(b & 7))
+                            }),
+                            Some(("touch_ack", v)) => {
+                                Some(touch::Cmd::Ack(matches!(v, "on" | "1")))
+                            }
+                            Some(("touch_log", v)) => {
+                                Some(touch::Cmd::Log(matches!(v, "on" | "1")))
+                            }
+                            _ => {
+                                rest.push(kv);
+                                continue;
+                            }
+                        };
+                        match (cmd, touch_cmd.as_ref()) {
+                            (Some(c), Some(t)) => {
+                                log::info!("tune: {kv} to the touch panel");
+                                let _ = t.send(c);
+                            }
+                            _ => log::warn!("tune: {kv}: not understood or no touch panel"),
+                        }
+                    }
+                    // Only touch switches: nothing for the rest (`tune` alone still logs).
+                    if rest.is_empty() && !args.trim().is_empty() {
+                        continue;
+                    }
+                    let args = rest.join(" ");
                     if tune.set(&mut screen, &mut settings, &args) {
                         idle.set(settings.idle, ms_now());
                         presses.set_tiles_ms(settings.hold_tiles);
@@ -1041,8 +1828,11 @@ fn main() -> anyhow::Result<()> {
                         .map_or_else(|e| format!("battery=? ({e})"), |b| b.fields());
                     let t = ms_now();
                     log::info!(
-                        "NUM|status|uptime_s={}|link={link:?}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|budget={}|floor={}|{battery}",
+                        "NUM|status|uptime_s={}|link={link:?}|attempt={:?}|encrypted={}|pinned={}|showing={showing:?}|clock={:?}|pending_events={}|answers={}|widgets={}|moving={}|ticks={ticks}|free={free}|min_free={min}|idle={:?}|quiet_s={}|bright={panel_level}|preview={}|budget={}|floor={}|{battery}",
                         (now_us() - t_boot) / 1_000_000,
+                        net.as_ref().map(|n| n.asks),
+                        net.as_ref().is_some_and(|n| n.encrypted()),
+                        plan.pinned(),
                         clock.source,
                         outbox.pending().len(),
                         hub.answers.len(),
@@ -1058,6 +1848,30 @@ fn main() -> anyhow::Result<()> {
                         settings.budget,
                         if tune.floor { "on" } else { "off" },
                     );
+                    log::info!(
+                        "NUM|status_touch|{}|asleep={touch_asleep}",
+                        touch::counters()
+                    );
+                    log::info!("NUM|status_boot|{}|audio={audio_on}", boot::fields());
+                    continue;
+                }
+                // Safe mode (#105): a press wakes the screen and does nothing else; left and
+                // right held together 3 s, then let go, restart for one normal try.
+                Event::Edge(b, down, t) if leave.is_some() => {
+                    let ms = t / 1000;
+                    if down && idle.press(ms) {
+                        dirty = true;
+                    }
+                    if let Some(l) = leave.as_mut() {
+                        log::info!(
+                            "button: {} {} (safe mode)",
+                            b.name(),
+                            if down { "down" } else { "up" }
+                        );
+                        if l.edge(b, down, ms) {
+                            boot::leave();
+                        }
+                    }
                     continue;
                 }
                 Event::Edge(b, down, t) => {
@@ -1081,14 +1895,38 @@ fn main() -> anyhow::Result<()> {
                             );
                         }
                         side = None;
-                        if b != Button::Middle && !woke && power_at.is_none() {
-                            side = if cc.open {
-                                let w = &locals.confirm;
-                                (cc.page == Page::Confirm)
+                        side_at = ms;
+                        // The second press of a double press opens the overlay, listening, as
+                        // it goes down; the rest of this press does nothing.
+                        if b == Button::Middle && !woke && audio_on && double.second(ms) {
+                            let e = talk.begin(ms);
+                            log::info!(
+                                "NUM|talk|open|double_press|uptime_ms={}",
+                                ms - t_boot / 1000
+                            );
+                            to_talk!(e, ms);
+                            swallow = Some(b);
+                            dirty = true;
+                            continue;
+                        }
+                        // While the overlay is open a hold on left or right answers nothing.
+                        if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
+                            side = if cc.open && cc.page == Page::Shrimp {
+                                Some(Side::Shrimp)
+                            } else if cc.open {
+                                let st = cc_status!();
+                                let w = if cc.page == Page::Forget {
+                                    locals
+                                        .forget(st.hub.as_deref().unwrap_or("your hub"))
+                                        .clone()
+                                } else {
+                                    locals.confirm.clone()
+                                };
+                                matches!(cc.page, Page::Confirm | Page::Forget)
                                     .then(|| {
                                         button_choice(
-                                            &confirm_frame,
-                                            &|id| (id == w.id).then_some(w),
+                                            &control::confirm_frame_of(&w),
+                                            &|id| (id == w.id).then_some(&w),
                                             &|_| false,
                                             0,
                                             &FontMeasure,
@@ -1134,6 +1972,7 @@ fn main() -> anyhow::Result<()> {
                                     Some(Side::Notice(w)) => format!(" (a hold marks {w} seen)"),
                                     Some(Side::Confirm(_)) =>
                                         " (a hold answers the confirm)".into(),
+                                    Some(Side::Shrimp) => " (a hold answers This shrimp)".into(),
                                     None => String::new(),
                                 }
                             );
@@ -1153,19 +1992,218 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 Event::Press(b, hold) => {
-                    sim_up.push((b, now_us() + hold as i64 * 1000));
+                    sim_up.push((b, false, now_us() + hold as i64 * 1000));
                     continue;
                 }
+                Event::Double(b) => {
+                    // The console sent the first down edge: up at 60 ms, down again at 150 ms
+                    // (90 ms after the release, inside `overlay::DOUBLE_MS`), up at 210 ms.
+                    let t = now_us();
+                    sim_up.push((b, false, t + 60_000));
+                    sim_up.push((b, true, t + 150_000));
+                    sim_up.push((b, false, t + 210_000));
+                    continue;
+                }
+                Event::Scene(name) => {
+                    match bench::scene(&name) {
+                        Some(msgs) => {
+                            log::info!("bench: scene {name}");
+                            for m in msgs {
+                                let _ = tx_local.send(Event::Local(m));
+                            }
+                        }
+                        None => log::warn!("bench: scene focus-a|focus-b|peek|split|defs"),
+                    }
+                    continue;
+                }
+                Event::Mic(Some((secs, sink))) => {
+                    log::info!("bench: capture into {} for {secs} s", sink.name());
+                    capture.start(sink, Some(secs));
+                    continue;
+                }
+                Event::Mic(None) => {
+                    capture.stop("serial");
+                    continue;
+                }
+                // Taken out above.
+                Event::Level(..) | Event::CaptureEnded(_) => continue,
                 Event::WifiDrop(s) => {
                     match net.as_mut() {
-                        Some(n) => n.drop_wifi(s),
-                        None => log::info!("wifi: not configured; nothing to drop"),
+                        Some(n) if n.configured() => n.drop_wifi(s),
+                        _ => log::info!("wifi: not configured; nothing to drop"),
+                    }
+                    continue;
+                }
+                // Setup over USB: the line is never logged (it may carry the password).
+                Event::Setup(Err(e)) => {
+                    log::info!("NUM|setup|refused|{}", e.code());
+                    println!("{}", shrimp_core::setup::reply(&["error", e.code()]));
+                    continue;
+                }
+                Event::Setup(Ok(cmd)) => {
+                    log::info!("NUM|setup|command|{cmd:?}");
+                    setup_acts.extend(set_up.command(cmd, now_us() / 1000));
+                    continue;
+                }
+                Event::WifiReason(code) => {
+                    setup_acts.extend(set_up.disconnected(code));
+                    continue;
+                }
+                Event::ScanDone => {
+                    if std::mem::take(&mut scan_wanted) {
+                        let seen = net.as_mut().map(|n| n.scanned()).unwrap_or_default();
+                        for s in &seen {
+                            println!("{}", shrimp_core::setup::ap_line(&s.ssid, s.rssi, s.open));
+                        }
+                        println!(
+                            "{}",
+                            shrimp_core::setup::reply(&[
+                                "scan",
+                                "done",
+                                &format!("n={}", seen.len())
+                            ])
+                        );
+                        log::info!("NUM|setup|scan|networks={}", seen.len());
                     }
                     continue;
                 }
                 _ => {}
             }
             let Some(n) = net.as_mut() else { break };
+            // A message made on the board passes as one from the current connection.
+            let e = match e {
+                Event::Local(text) => Event::Text(LOCAL, now_us(), text),
+                // A text frame on `?v=3` is never obeyed (no fallback to clear text). Before
+                // `NK` it is a hub from before version 3 (its `challenge`); after it (the device
+                // review) a frame the link did not seal: the hub sends only sealed binary frames
+                // there, so it is someone else's, and the link closes. The frames the link
+                // opened become text below, after this check.
+                Event::Text(g, t, _) if g != LOCAL && n.current(g) && n.asks != Attempt::Plain => {
+                    if n.encrypted() {
+                        log::warn!("hub: clear text on the encrypted link; closing it");
+                        n.abandon(now_us(), "clear-text-on-encrypted-link");
+                        link_ended!(n, t, Ending::Lost);
+                    } else {
+                        log::warn!("hub: clear text on a version 3 link: the hub is too old");
+                        n.abandon(now_us(), "clear-text-on-v3");
+                        link_ended!(n, t, Ending::TooOld);
+                    }
+                    continue;
+                }
+                // Version 3 (#132): a frame of the established link is opened here (into the
+                // frame's own buffer) and handled as the text message it carries; a handshake
+                // or pairing frame goes to the link thread.
+                Event::Binary(g, t, mut frame) => {
+                    if !n.current(g) {
+                        continue;
+                    }
+                    if n.encrypted() {
+                        match n.open_frame(&mut frame) {
+                            Some(Kind::Text) => match String::from_utf8(frame) {
+                                Ok(text) => Event::Text(g, t, text),
+                                Err(_) => continue,
+                            },
+                            // The hub sends no binary kind (yet); a newer kind is ignored.
+                            Some(_) => continue,
+                            None => {
+                                // A frame that does not verify closes the link for good.
+                                n.abandon(now_us(), "open-failed");
+                                link_ended!(n, t, Ending::Lost);
+                                continue;
+                            }
+                        }
+                    } else {
+                        match &link_thread {
+                            Some(th) => {
+                                th.frame(frame);
+                            }
+                            None => log::warn!("ws: a binary frame on a version 2 link; ignored"),
+                        }
+                        continue;
+                    }
+                }
+                Event::TooLarge(g, t) => {
+                    if n.current(g) {
+                        n.abandon(now_us(), "frame-too-large");
+                        link_ended!(n, t, Ending::Lost);
+                    }
+                    continue;
+                }
+                Event::LinkUp(g, done) => {
+                    if !n.current(g) || link != Link::Handshake {
+                        continue;
+                    }
+                    // The `hello` first (sealed with the link's first nonce), then the link is
+                    // the socket's: everything after it is sealed and opened by the main loop.
+                    let done = *done;
+                    let sent = net::send_raw(g, &done.hello, 1000);
+                    n.install(done.link);
+                    link_thread = None;
+                    link = Link::Hello;
+                    log::info!(
+                        "NUM|link|nk_up|hub={:?}|hello_sent={sent}|since_open_ms={}",
+                        done.hub_name,
+                        t_open.map_or(-1, |o| (now_us() - o) / 1000)
+                    );
+                    log_heap("link_up");
+                    continue;
+                }
+                Event::PairShow(g, show) => {
+                    if !n.current(g) {
+                        continue;
+                    }
+                    why = match show {
+                        PairShow::Code { code, hub, secret } => {
+                            pair_shown = true;
+                            // The QR code of the pairing address (ADR 0010, #147): the device's
+                            // key and this session's secret, for the phone app's flow.
+                            let t0 = now_us();
+                            let address = shrimp_core::link::shrimp_link::address::address(
+                                &keys.identity.public(),
+                                &secret,
+                            );
+                            pair_qr = Qr::encode(&address);
+                            qr_large = false;
+                            log::info!(
+                                "NUM|pair|qr_us={}|modules={}",
+                                now_us() - t0,
+                                pair_qr.as_ref().map_or(0, |q| q.n)
+                            );
+                            log::info!("pair: the code is on screen (hub {hub:?}); `pair-code` prints it at the cable");
+                            // The person has to read it: a dimmed or dark screen wakes.
+                            idle.news(News::Attention, now_us() / 1000);
+                            Why::PairCode(screens::Code(code), hub)
+                        }
+                        PairShow::Checking { hub } => Why::Checking(hub),
+                    };
+                    dirty = true;
+                    continue;
+                }
+                Event::LinkEnd(g, e, pin) => {
+                    if !n.current(g) {
+                        continue;
+                    }
+                    let mut e = e;
+                    if let Some(pin) = pin {
+                        let name = pin.name.clone();
+                        match keys.pin(pin) {
+                            Ok(()) => log::info!(
+                                "keys: paired; hub {name:?} pinned (version 3 from now on)"
+                            ),
+                            Err(err) => {
+                                log::warn!(
+                                    "keys: storing the pinned hub failed ({err}); not paired"
+                                );
+                                e = Ending::Dropped;
+                            }
+                        }
+                    }
+                    n.abandon(now_us(), &format!("link-thread-ended-{e:?}"));
+                    link_ended!(n, now_us(), e);
+                    continue;
+                }
+                e => e,
+            };
             match e {
                 Event::Wifi(up, t) => {
                     if up {
@@ -1177,13 +2215,18 @@ fn main() -> anyhow::Result<()> {
                         t_wifi_up = Some(t);
                         log_heap("wifi_up");
                         why = Why::Hub;
+                        // New values being tried have joined: they are kept now.
+                        setup_acts.extend(set_up.wifi_up());
                         clock.start_sntp();
                     } else {
                         log::warn!("wifi: link down");
-                        why = Why::Wifi;
-                        if link != Link::Down {
-                            link = Link::Down;
-                            hub.reset();
+                        if link != Link::Down || link_thread.is_some() {
+                            // Wi-Fi is down already: the screen says so (or the plan's own).
+                            link_ended!(n, t, Ending::Lost);
+                        } else if set_up.not_set_up() {
+                            why = Why::NotSetUp;
+                        } else {
+                            why = Why::Wifi;
                         }
                         t_down.get_or_insert(t);
                     }
@@ -1193,6 +2236,11 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     t_open = Some(t);
+                    if std::mem::take(&mut watch_hub) {
+                        // The device reached the hub with the values just set (a socket open:
+                        // the hub answered, paired or not).
+                        println!("{}", shrimp_core::setup::reply(&["hub", "reached"]));
+                    }
                     log::info!(
                         "NUM|ws_open|since_wifi_up_ms={}|down_ms={}",
                         t_wifi_up.map_or(-1, |u| (t - u) / 1000),
@@ -1200,35 +2248,66 @@ fn main() -> anyhow::Result<()> {
                     );
                     log_heap("ws_open");
                     hub.reset();
-                    link = Link::Challenge(t);
                     challenge_warned = false;
                     signed_for = None;
-                    // Frees the challenge if it came with the upgrade answer (see `Net::ping`).
+                    // Frees the challenge if it came with the upgrade answer (see `Net::ping`);
+                    // on version 3 the device speaks first, and the pong is harmless.
                     n.ping();
+                    let job = match n.asks {
+                        Attempt::Plain => {
+                            link = Link::Challenge(t);
+                            continue;
+                        }
+                        Attempt::Connect => keys.pin.clone().map(link::Job::Connect),
+                        Attempt::Pair => Some(link::Job::Pair),
+                    };
+                    let setup = link::Setup {
+                        seed: *keys.identity.seed(),
+                        device: DEVICE,
+                        firmware: format!("{VERSION}+{BUILD}"),
+                        hello: hello_v3,
+                    };
+                    link = Link::Handshake;
+                    link_thread = job.and_then(|j| link::start(g, j, setup, tx_link.clone()));
+                    if link_thread.is_none() {
+                        n.abandon(now_us(), "no-link-thread");
+                        link_ended!(n, t, Ending::Lost);
+                    }
                 }
                 Event::Closed(g, t) => {
                     if !n.closed(g, t) {
                         continue;
                     }
+                    // Not the board's own close (those say `by=board`): the hub closed it, or
+                    // the WebSocket client gave up on the socket (its `websocket_client` /
+                    // `transport_base` error line just before says which: a write that timed
+                    // out, a read that failed).
+                    log::info!(
+                        "NUM|link|close|by=socket|g={g}|link={link:?}|talk={}|capture={}|since_listen_start_ms={}",
+                        talk.talk().state.name(),
+                        capture.sink().map_or("off", |k| k.name()),
+                        t_listen.map_or(-1, |l| (t - l) / 1000)
+                    );
                     if link == Link::Live {
                         log::info!("ws: closed, reconnecting");
                     }
-                    let was_open = link != Link::Down;
-                    if was_open {
-                        t_down.get_or_insert(t);
-                    }
-                    link = Link::Down;
-                    hub.reset();
-                    // A refusal stays on screen while the board keeps trying and the hub keeps
-                    // answering; a connect that fails (the hub is gone) says so instead.
-                    if !was_open || !why.refused() {
-                        why = if n.wifi_up() { Why::Hub } else { Why::Wifi };
-                    }
+                    // What the close means, when nothing said so before it (ADR 0010): a
+                    // pinned hub that closes before its frame 2 could not prove its key; a pair
+                    // request without frame 2 found no window; after the code, the attempt
+                    // ended without an outcome.
+                    let e = ending.take().unwrap_or(match (n.asks, link) {
+                        (Attempt::Connect, Link::Handshake) => Ending::CantVerify,
+                        (Attempt::Pair, Link::Handshake) if pair_shown => Ending::Dropped,
+                        (Attempt::Pair, Link::Handshake) => Ending::NoWindow,
+                        _ => Ending::Lost,
+                    });
+                    link_ended!(n, t, e);
                 }
                 Event::Text(g, t, text) => {
-                    if !n.current(g) {
+                    if g != LOCAL && !n.current(g) {
                         continue;
                     }
+                    // (Clear text on `?v=3` never gets here: see above.)
                     msgs += 1;
                     let msg = match HubMessage::parse(&text) {
                         Ok(m) => m,
@@ -1247,6 +2326,80 @@ fn main() -> anyhow::Result<()> {
                             if outbox.ack(k).is_some() {
                                 acks += 1;
                             }
+                            // The hub took the listen: the audio goes out.
+                            if listen_n == Some(k) {
+                                listen_n = None;
+                                log::info!("NUM|talk|listen_taken|n={k}");
+                                capture.go();
+                            }
+                        }
+                        Effect::Pairing(open) => {
+                            log::info!(
+                                "hub: a pairing window is {}",
+                                if open { "open" } else { "closed" }
+                            );
+                            // A board paired the old way (no pin, version 2) asks to pair now.
+                            if g != LOCAL && n.asks == Attempt::Plain && plan.notice(open, t / 1000)
+                            {
+                                log::info!("link: leaving version 2 to ask the hub to pair");
+                                n.abandon(now_us(), "leave-v2-to-pair");
+                                link_ended!(n, t, Ending::Lost);
+                            }
+                        }
+                        Effect::Error(code) => {
+                            // A listen the hub has not taken ends on an error: a hub that does
+                            // not know voice answers `listen-start` so. On version 2 nothing was
+                            // sent; on the encrypted link the gate closes on it.
+                            if let Some(k) = listen_n.take() {
+                                outbox.ack(k);
+                                capture_held = true;
+                                net::audio_gate(false);
+                                log::info!("NUM|talk|listen_refused|error={code}");
+                                talk.stop(StopReason::Refused, t / 1000, &FontMeasure);
+                                dirty = true;
+                                pending_rx.get_or_insert(t);
+                            }
+                        }
+                        // Safe mode shows its card only: no overlay (#105).
+                        Effect::Talk(_) if leave.is_some() => {}
+                        Effect::Talk(said) => {
+                            let ms = t / 1000;
+                            let (was, state) = (talk.open(), said.state);
+                            // The hub turned this device's exchange to listening (a reply that
+                            // awaits, after its time): the device listens again by itself.
+                            if let Some(e) = talk.hub(said, ms, &FontMeasure) {
+                                log::info!("NUM|talk|listen_again|by=hub");
+                                talk_out.push(e);
+                            }
+                            log::info!(
+                                "NUM|talk|hub|state={}|pages={}|size={}",
+                                state.name(),
+                                talk.fit().map_or(0, |f| f.pages.len()),
+                                talk.fit().map_or(0.0, |f| f.size)
+                            );
+                            // The shrimp addresses you: a dimmed or dark screen wakes.
+                            if !was && talk.open() {
+                                idle.news(News::Attention, ms);
+                                double.cancel();
+                            }
+                            dirty = true;
+                            pending_rx.get_or_insert(t);
+                        }
+                        Effect::Stop(reason) => {
+                            // Capturing stops (until the next listen); a refused or unavailable
+                            // listen shows the overlay's calm bubble.
+                            let ms = t / 1000;
+                            log::info!(
+                                "NUM|talk|stop|reason={reason:?}|talk={}|since_listen_start_ms={}",
+                                talk.talk().state.name(),
+                                t_listen.map_or(-1, |l| (t - l) / 1000)
+                            );
+                            capture_held = true;
+                            net::audio_gate(false);
+                            // `cap`: the dots at once, as after the press (the hub transcribes).
+                            talk.stop(reason, ms, &FontMeasure);
+                            dirty = true;
+                            pending_rx.get_or_insert(t);
                         }
                         Effect::Challenge { v, hub_id, nonce } => {
                             let since_open = t_open.map_or(-1, |o| (t - o) / 1000);
@@ -1257,8 +2410,8 @@ fn main() -> anyhow::Result<()> {
                             log::info!("NUM|challenge_ms|{since_open}");
                             let Some((hub_id, nonce)) = decode_challenge(&hub_id, &nonce) else {
                                 log::warn!("hub: challenge not understood (v {v}); not signing");
-                                n.abandon(now_us());
-                                link = Link::Down;
+                                n.abandon(now_us(), "challenge-not-understood");
+                                link_ended!(n, t, Ending::Lost);
                                 continue;
                             };
                             if let Some(ours) = keys.hub.filter(|h| *h != hub_id) {
@@ -1267,19 +2420,19 @@ fn main() -> anyhow::Result<()> {
                                     keys::hub_name(&hub_id),
                                     keys::hub_name(&ours)
                                 );
-                                n.abandon(now_us());
-                                link = Link::Down;
-                                t_down.get_or_insert(t);
-                                if why != Why::OtherHub {
-                                    why = Why::OtherHub;
-                                    dirty = true;
-                                }
+                                n.abandon(now_us(), "other-hub");
+                                why = Why::OtherHub;
+                                link_ended!(n, t, Ending::Lost);
                                 continue;
                             }
                             let t0 = now_us();
                             let sig = keys.identity.sign(PROTOCOL_VERSION, &hub_id, &nonce);
                             let sign_us = now_us() - t0;
-                            let sent = n.send(&hello_json(&public_key, &to_base64url(&sig)));
+                            let sent = n.send(&hello_json(
+                                PROTOCOL_VERSION,
+                                &public_key,
+                                &to_base64url(&sig),
+                            ));
                             log::info!(
                                 "NUM|signed_hello|sign_us={sign_us}|total_us={}|sent={sent}",
                                 now_us() - t0
@@ -1288,6 +2441,18 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Hello;
                         }
                         Effect::Refused(code) => {
+                            // The hub closes the link next: what that close means (#132).
+                            ending = Some(match (n.asks, code.as_str()) {
+                                // The hub removed this device: forget the pinned hub, pair again.
+                                (Attempt::Connect, "not-paired") => {
+                                    match keys.unpin() {
+                                        Ok(_) => log::warn!("hub: this device was removed on the hub; the pinned hub is forgotten"),
+                                        Err(e) => log::warn!("keys: forgetting the pinned hub failed: {e}"),
+                                    }
+                                    Ending::Removed
+                                }
+                                _ => Ending::Refused,
+                            });
                             why = match code.as_str() {
                                 "not-paired" => {
                                     log::warn!("hub: NOT PAIRED: key fingerprint {fingerprint}; pair it with `openshrimp device add <name> <key>` (the key is on the KEY| line, `flash.sh` prints the command)");
@@ -1303,9 +2468,13 @@ fn main() -> anyhow::Result<()> {
                             };
                             dirty = true;
                         }
-                        Effect::Welcome(hub_now, zone) => {
+                        Effect::Welcome(hub_now, zone, name, said) => {
+                            plan.welcomed();
                             clock.hub_says(hub_now, t / 1000);
                             utc_offset = zone;
+                            if name.is_some() {
+                                device_name = name;
+                            }
                             if keys.hub.is_none() {
                                 if let Some(h) = signed_for {
                                     match keys.bind(&h) {
@@ -1320,6 +2489,13 @@ fn main() -> anyhow::Result<()> {
                             link = Link::Live;
                             n.welcomed();
                             why = Why::Hub;
+                            // The talk state as it is now (#100): the truth at once, also over a
+                            // bubble from before a hub restart; an error bubble (the link lost)
+                            // stays its 5 s when the hub says idle. An older hub sends none (it
+                            // sends its state after `welcome` when it is not idle) and reads no
+                            // revisions on answers.
+                            answers_named = said.is_some();
+                            talk.welcome(said, t / 1000, &FontMeasure);
                             // What the hub never acknowledged, if it is still fresh: once more.
                             let again = outbox.resend(t / 1000);
                             if !again.is_empty() {
@@ -1350,8 +2526,82 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // Setup over USB: a trial that has not joined in time gives up; then what the setup
+        // asked for (`shrimp_core::setup::Action`).
+        setup_acts.extend(set_up.tick(now_us() / 1000));
+        for a in std::mem::take(&mut setup_acts) {
+            use shrimp_core::setup::Action as SetupAction;
+            match a {
+                SetupAction::Reply(r) => println!("{r}"),
+                SetupAction::Status => {
+                    let live = shrimp_core::setup::Live {
+                        wifi_up: net.as_ref().is_some_and(|n| n.wifi_up()),
+                        link_open: net.as_ref().is_some_and(|n| n.open),
+                        paired: keys.pin.is_some(),
+                    };
+                    println!("{}", set_up.status(live));
+                }
+                SetupAction::Save(v) => match record
+                    .as_mut()
+                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.save(&v))
+                {
+                    Ok(()) => log::info!("NUM|setup|saved"),
+                    Err(e) => {
+                        log::warn!("setup: not saved ({e})");
+                        println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
+                    }
+                },
+                SetupAction::Clear => match record
+                    .as_mut()
+                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.clear())
+                {
+                    Ok(()) => log::info!("NUM|setup|cleared"),
+                    Err(e) => log::warn!("setup: not cleared ({e})"),
+                },
+                SetupAction::WatchHub => watch_hub = true,
+                SetupAction::Scan => {
+                    let started = net.as_mut().is_some_and(|n| n.scan());
+                    scan_wanted = started;
+                    if !started {
+                        println!("{}", shrimp_core::setup::reply(&["scan", "failed"]));
+                    }
+                }
+                SetupAction::Join(v) => {
+                    let Some(n) = net.as_mut() else { continue };
+                    dirty = true;
+                    // The connection on the old values ends here; the plan picks it up again
+                    // once the new ones have joined.
+                    if link != Link::Down || link_thread.is_some() {
+                        n.abandon(now_us(), "setup");
+                        link_ended!(n, now_us(), Ending::Lost);
+                    }
+                    if let Err(e) = n.join(&v) {
+                        log::warn!("setup: join failed to start ({e})");
+                    }
+                    n.set_next(plan.next(), Some(0));
+                    if !why.refused() {
+                        why = Why::Wifi;
+                    }
+                }
+                SetupAction::Leave => {
+                    let Some(n) = net.as_mut() else { continue };
+                    dirty = true;
+                    if link != Link::Down || link_thread.is_some() {
+                        n.abandon(now_us(), "setup-cleared");
+                        link_ended!(n, now_us(), Ending::Lost);
+                    }
+                    n.leave();
+                    why = Why::NotSetUp;
+                }
+            }
+        }
+
         let now = now_us();
         let now_ms = now / 1000;
+        for id in hub.take_changed() {
+            changed_at.insert(id, now_ms);
+        }
+        changed_at.retain(|_, t| now_ms - *t < 10_000);
         // News for the idle count: a widget new on screen, or wanting attention more than before
         // (starting to ask, also after done; a new ask; a peek).
         if let Some(scene) = hub.scene.as_ref().filter(|_| had_events) {
@@ -1432,6 +2682,239 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // Touch (#145): the recogniser's word on each contact, then the rule set
+        // (`shrimp_core::touch::rules`): the tiles, the overlay, the hub's scene.
+        for (t, at) in std::mem::take(&mut touches) {
+            let ms = at / 1000;
+            match t {
+                Touch::Down { x, y } => {
+                    touch_t0 = Some(at);
+                    touch_woke = false;
+                    if touch_fill.take().is_some() {
+                        dirty = true;
+                    }
+                    // A preview shows: a touch ends it and does nothing else, as a press does.
+                    if end_preview("touch", &mut preview, &mut screen, &mut idle, ms) {
+                        touch_woke = true;
+                        dirty = true;
+                        continue;
+                    }
+                    match idle.touch(ms) {
+                        None => {
+                            touch_woke = true;
+                            log::info!("input: touch ignored (asleep by the Sleep tile: only a button wakes it)");
+                        }
+                        Some(true) => {
+                            touch_woke = true;
+                            log::info!("input: touch wakes the screen (and does nothing else)");
+                        }
+                        Some(false) => {
+                            // On a live option: it shows pressed at once (the hold's picture).
+                            // Live: the scene stood still before the finger landed (`ms`).
+                            let live = touch_live(ms, moving.is_some(), t_still, None);
+                            if live
+                                && !cc.open
+                                && !talk.open()
+                                && !presses.busy()
+                                && matches!(showing, Showing::Hub(_))
+                            {
+                                let hub_now = clock.now().unwrap_or(0);
+                                if let TouchTarget::Option { choice, index } = touch_target::at(
+                                    &on_screen,
+                                    &|id| hub.widget(id),
+                                    &|id| hub.answers.contains_key(id),
+                                    hub_now,
+                                    &FontMeasure,
+                                    x,
+                                    y,
+                                ) {
+                                    let changed = changed_at.get(&choice.widget).copied();
+                                    if touch_live(ms, false, t_still, changed) {
+                                        touch_fill = Some((choice, index));
+                                        dirty = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Touch::Cancel => {
+                    if touch_fill.take().is_some() {
+                        dirty = true;
+                    }
+                }
+                Touch::Gesture(g) => {
+                    let pressed = touch_fill.take();
+                    if pressed.is_some() {
+                        dirty = true;
+                    }
+                    let t0 = touch_t0.take().unwrap_or(at);
+                    log::info!(
+                        "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
+                        (at - t0) / 1000,
+                        (at - t_boot) / 1000
+                    );
+                    if touch_woke {
+                        continue;
+                    }
+                    if power_at.is_some()
+                        || off_until.is_some()
+                        || presses.busy()
+                        || preview.is_some()
+                    {
+                        log::info!("input: touch ignored (a press or the power-off under way)");
+                        continue;
+                    }
+                    let what: &'static str;
+                    if cc.open {
+                        let st = cc_status!();
+                        let eff = touch_rules::control(&mut cc, &g, ms, &st, &FontMeasure);
+                        log::info!("control: touch on {:?} -> {eff:?}", cc.page);
+                        match eff {
+                            CcEffect::Close => leave!(ms),
+                            e => {
+                                effect!(e, ms);
+                                dirty = true;
+                            }
+                        }
+                        what = "tiles";
+                    } else if talk.open() {
+                        let before = talk.talk().state;
+                        let e = talk.touch(&g, ms);
+                        log::info!(
+                            "talk: touch on {} -> {}",
+                            before.name(),
+                            talk.talk().state.name()
+                        );
+                        if let Some(e) = e {
+                            to_talk!(e, ms);
+                        }
+                        dirty = true;
+                        what = "overlay";
+                    } else if talk.shows(ms) {
+                        // The shrimp is sinking: nothing to touch.
+                        continue;
+                    } else if g.from_top_edge() {
+                        log::info!("control: opens (a flick down from the top edge)");
+                        cc.open(ms);
+                        battery = None;
+                        dirty = true;
+                        what = "open_tiles";
+                    } else if matches!(showing, Showing::Hub(_)) {
+                        let hub_now = clock.now().unwrap_or(0);
+                        // Options are live only if the scene stood still before the finger
+                        // landed (`t0`), not before it lifted (the device review).
+                        let down_ms = t0 / 1000;
+                        let live = touch_live(down_ms, moving.is_some(), t_still, None);
+                        let action = touch_rules::scene(
+                            &g,
+                            &touch_rules::Scene {
+                                frame: &on_screen,
+                                widget: &|id| hub.widget(id),
+                                answered: &|id| hub.answers.contains_key(id),
+                                live,
+                                now: hub_now,
+                                measure: &FontMeasure,
+                            },
+                        );
+                        // An option whose widget changed under the finger answers nothing.
+                        let action = match action {
+                            TouchAction::Answer(c, _)
+                                if !touch_live(
+                                    down_ms,
+                                    false,
+                                    t_still,
+                                    changed_at.get(&c.widget).copied(),
+                                ) =>
+                            {
+                                log::info!(
+                                    "input: {} changed under the finger; not answered",
+                                    c.widget
+                                );
+                                TouchAction::None
+                            }
+                            a => a,
+                        };
+                        log::info!("input: touch {g:?} -> {action:?}");
+                        what = match action {
+                            TouchAction::None => continue,
+                            TouchAction::Tap(widget) => {
+                                to_hub_event!(HubEvent::Tap { widget }, ms);
+                                "tap"
+                            }
+                            TouchAction::Answer(c, i) => {
+                                answer!(c, i, ms);
+                                pending_rx.get_or_insert(now);
+                                "answer"
+                            }
+                            TouchAction::Step(b) => {
+                                to_hub!(b, false, ms);
+                                "step"
+                            }
+                            TouchAction::Dismiss(widget) => {
+                                to_hub_event!(HubEvent::Dismiss { widget }, ms);
+                                "dismiss"
+                            }
+                            TouchAction::Tiles => continue,
+                        };
+                    } else if let Showing::NoHub(w) = &showing {
+                        // The device's own moments (#147): a tap on the code shows it larger
+                        // (and back), on "Can't verify" opens "This shrimp", on "Pairing
+                        // paused" asks again. The splash takes no tap.
+                        let on = match w {
+                            Why::PairCode(..) => On::Code { large: qr_large },
+                            Why::CantVerify(_) => On::CantVerify,
+                            Why::PairStopped => On::Paused,
+                            _ => On::Other,
+                        };
+                        let m = touch_rules::moment(&g, on);
+                        log::info!("input: touch {g:?} on {on:?} -> {m:?}");
+                        match m {
+                            TouchMoment::None => continue,
+                            TouchMoment::Larger => {
+                                qr_large = !qr_large;
+                                what = "qr";
+                            }
+                            TouchMoment::ThisShrimp => {
+                                cc.open(ms);
+                                cc.page = Page::Shrimp;
+                                battery = None;
+                                what = "this_shrimp";
+                            }
+                            TouchMoment::Retry => {
+                                if !plan.press() {
+                                    continue;
+                                }
+                                // "Pairing paused · Press or tap to retry" (ADR 0010).
+                                log::info!("input: a tap asks to pair again");
+                                why = Why::Looking(fingerprint.clone());
+                                if let Some(n) = net.as_mut() {
+                                    n.set_next(plan.next(), Some(0));
+                                }
+                                what = "pair_again";
+                            }
+                        }
+                        dirty = true;
+                    } else {
+                        log::info!("input: touch ignored (no hub on screen)");
+                        continue;
+                    }
+                    touch_lat = Some((t0, at, what));
+                }
+            }
+        }
+        // The Sleep tile puts the touch panel to sleep; any wake brings it back.
+        if idle.slept() != touch_asleep {
+            touch_asleep = idle.slept();
+            if let Some(c) = touch_cmd.as_ref() {
+                let _ = c.send(if touch_asleep {
+                    touch::Cmd::Sleep
+                } else {
+                    touch::Cmd::Wake
+                });
+            }
+        }
+
         // The press clock, the power tile's "Off", the dry run's end, the tiles' own close.
         while let Some(a) = presses.poll(now_ms) {
             acts.push(a);
@@ -1467,13 +2950,79 @@ fn main() -> anyhow::Result<()> {
                         );
                         effect!(eff, ms);
                         dirty = true;
+                    } else if talk.open() {
+                        // The overlay takes every press while it is open.
+                        let before = talk.talk().state;
+                        let e = talk.press(b, ms);
+                        log::info!(
+                            "talk: {} on {} -> {}",
+                            b.name(),
+                            before.name(),
+                            talk.talk().state.name()
+                        );
+                        if let Some(e) = e {
+                            to_talk!(e, ms);
+                        }
+                        dirty = true;
+                    } else if b == Button::Middle
+                        && link == Link::Live
+                        && showing == Showing::Hub(None)
+                    {
+                        // A double press means something here: the single press waits for the
+                        // window (`overlay::DOUBLE_MS`), then goes to the hub.
+                        double.first(ms);
+                        // The codec starts now, into nothing (#102): if a second press comes,
+                        // the listen finds it settled instead of losing ~190 ms to the codec's
+                        // start; if not, it stops (and lingers as after any capture).
+                        if capture.sink().is_none() && capture.start(audio::Sink::Null, Some(2)) {
+                            log::info!("NUM|capture|warm|first_press");
+                        }
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
+                    } else if matches!(showing, Showing::NoHub(Why::PairCode(..)))
+                        && (qr_large || b == Button::Middle)
+                    {
+                        // The QR code alone, larger, on the middle; any button goes back.
+                        qr_large = !qr_large;
+                        log::info!(
+                            "pair: the QR code {}",
+                            if qr_large {
+                                "larger"
+                            } else {
+                                "with the digits"
+                            }
+                        );
+                        dirty = true;
+                    } else if matches!(showing, Showing::NoHub(Why::CantVerify(_)))
+                        && b == Button::Middle
+                    {
+                        // "Can't verify the hub": the way out is "This shrimp", two steps away.
+                        log::info!("control: opens on This shrimp (can't verify the hub)");
+                        cc.open(ms);
+                        cc.page = Page::Shrimp;
+                        battery = None;
+                        dirty = true;
+                    } else if showing == Showing::NoHub(Why::PairStopped) && plan.press() {
+                        // Three wrong codes stopped pairing: a press asks again (ADR 0010).
+                        log::info!("input: {} asks to pair again", b.name());
+                        why = Why::Looking(fingerprint.clone());
+                        if let Some(n) = net.as_mut() {
+                            n.set_next(plan.next(), Some(0));
+                        }
+                        dirty = true;
                     } else {
                         log::info!("input: {} ignored (no hub on screen)", b.name());
                     }
                 }
                 Act::Long(b) => match side.take() {
+                    // The ask changed (a new question in the same widget) while the button was
+                    // held: the hold answers nothing (the device review).
+                    Some(Side::Ask(c))
+                        if changed_at.get(&c.widget).is_some_and(|&t| t >= side_at) =>
+                    {
+                        log::info!("input: {} changed under the hold; not answered", c.widget);
+                        dirty = true;
+                    }
                     Some(Side::Ask(c)) => {
                         if let Some(i) = b.option() {
                             answer!(c, i, ms);
@@ -1486,8 +3035,17 @@ fn main() -> anyhow::Result<()> {
                     }
                     Some(Side::Confirm(c)) => {
                         let o = c.options[b.option().unwrap_or(0)].0;
-                        let eff = cc.answer(o, ms);
+                        let st = cc_status!();
+                        let eff = cc.answer(o, ms, &st);
                         log::info!("control: confirm answered with option {o} -> {eff:?}");
+                        effect!(eff, ms);
+                        dirty = true;
+                    }
+                    Some(Side::Shrimp) => {
+                        let o = b.option().unwrap_or(0) as u8;
+                        let st = cc_status!();
+                        let eff = cc.answer(o, ms, &st);
+                        log::info!("control: This shrimp answered with {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
                     }
@@ -1531,6 +3089,107 @@ fn main() -> anyhow::Result<()> {
                     }
                     dirty = true;
                 }
+            }
+        }
+
+        // The double press's window has passed: the single middle press acts now.
+        if double.poll(now_ms) {
+            if capture.sink() == Some(audio::Sink::Null) {
+                capture.stop("single press");
+            }
+            if talk.open() || cc.open || !matches!(showing, Showing::Hub(_)) {
+                log::info!("input: middle dropped (the screen changed under it)");
+            } else {
+                to_hub!(Button::Middle, false, now_ms);
+            }
+        }
+        // What the overlay said while the hub's messages were handled (listening again).
+        for e in std::mem::take(&mut talk_out) {
+            // Only while it still listens on a live link (a listen-start must never wait in
+            // the outbox for a reconnect: nothing would capture it).
+            if link == Link::Live && talk.talk().state == TalkState::Listening && talk.mine() {
+                to_talk!(e, now_ms);
+                dirty = true;
+            } else {
+                log::info!("NUM|talk|listen_again|dropped|link={link:?}");
+            }
+        }
+        // The overlay's own timers: listening without speech closes, an error bubble closes.
+        let was_open = talk.open();
+        if let Some(e) = talk.poll(now_ms) {
+            if matches!(e, HubEvent::ListenEnd { .. }) {
+                log::info!(
+                    "NUM|talk|listen_cap|ms={}; the listen ends as a press ends it",
+                    ov::LISTEN_CAP_MS
+                );
+            } else {
+                log::info!("talk: closes (no speech for {} s)", ov::SILENCE_MS / 1000);
+            }
+            to_talk!(e, now_ms);
+        }
+        if was_open != talk.open() {
+            dirty = true;
+        }
+        // While it is open the screen stays lit.
+        if talk.open() {
+            idle.hold(now_ms);
+        }
+        // The microphone streams only while its overlay can be seen (the device review): the
+        // tiles (the middle hold opens them over the overlay; the Sleep tile darkens the panel
+        // from there), the hold's "Keep holding" and "Off", a preview or a dark panel hide it,
+        // so a listen of this device ends there (`dismiss`: what was said is thrown away).
+        {
+            let v = presses.view(now_ms);
+            let hidden = cc.open
+                || power_at.is_some()
+                || off_until.is_some()
+                || v.is_some_and(|v| v.off || v.keep.is_some())
+                || preview.is_some()
+                || !idle.lit(now_ms);
+            if hidden {
+                if let Some(e) = talk.hidden(now_ms) {
+                    log::info!("NUM|talk|hidden|listen_ends|tiles={}", cc.open);
+                    to_talk!(e, now_ms);
+                    dirty = true;
+                }
+            }
+        }
+        // Voice: the capture for the hub runs while this device's overlay listens on a live link
+        // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
+        // took is forgotten (not sent again after a reconnect).
+        if let Some(audio::Sink::Link(_)) = capture.sink() {
+            let why = if link != Link::Live {
+                Some("link")
+            } else if capture_held {
+                Some("stop")
+            } else if talk.talk().state != TalkState::Listening || !talk.mine() {
+                Some(talk.talk().state.name())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                capture.stop(why);
+                // The gate closes with the capture, whatever ended it (a `talk` from the hub
+                // that changed the state sends nothing that would close it).
+                net::audio_gate(false);
+                if let Some(k) = listen_n.take() {
+                    outbox.ack(k);
+                }
+            }
+        }
+        // While the microphone streams, Wi-Fi power save is off: the hub's ACKs come at once and
+        // the socket's buffer drains (a stalled send ended the link in the playtest).
+        let streaming = matches!(capture.sink(), Some(audio::Sink::Link(_)));
+        if streaming != ps_off {
+            ps_off = streaming;
+            net::power_save(!streaming);
+        }
+        // A sender found the socket broken (a sealed frame that did not go out): close it.
+        if let Some(n) = net.as_mut() {
+            let g = n.generation();
+            if let Some(who) = net::broken(g).filter(|_| n.current(g)) {
+                n.abandon(now_us(), &format!("send-failed-{who}"));
+                link_ended!(n, now_us(), Ending::Lost);
             }
         }
 
@@ -1580,6 +3239,23 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        match deferred.take() {
+            Some(CcEffect::Forget) => forget_hub!("This shrimp"),
+            Some(CcEffect::Pair) => {
+                plan.look();
+                why = Why::Looking(fingerprint.clone());
+                dirty = true;
+                if let Some(n) = net.as_mut() {
+                    if n.asks == Attempt::Plain && link != Link::Down {
+                        n.abandon(now_us(), "pair-asked");
+                        link_ended!(n, now_us(), Ending::Lost);
+                    }
+                    n.set_next(plan.next(), Some(0));
+                }
+            }
+            _ => {}
+        }
+
         // A wake (from dimmed or dark) shows all the dots again.
         let active = idle.power() == Power::Active;
         if active && !was_active {
@@ -1609,21 +3285,54 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
-        // What should be on screen.
-        let want = if link == Link::Live && hub.welcomed && hub.scene.is_some() {
-            Showing::Hub(None)
-        } else if showing == Showing::Boot && now - t_boot < BOOT_MIN_US {
-            Showing::Boot
-        } else if showing == Showing::Boot
-            && matches!(why, Why::Wifi | Why::Hub)
-            && t_wifi_up.is_none()
-        {
-            // Still joining the network after boot: the boot screen says "starting".
-            Showing::Boot
-        } else if hub.scene.is_some() && !why.refused() {
+        // The hand-over after a pairing: the overlay's shrimp rises over the celebration at
+        // 3 s, says "Here I am." and sinks; then the scene (#147).
+        if let Some(h) = handover {
+            let t = h.talk(now_ms);
+            if t != *hello.talk() {
+                log::info!(
+                    "pair: the hand-over: the shrimp {}",
+                    if t.state == TalkState::Idle {
+                        "sinks"
+                    } else {
+                        "rises: Here I am."
+                    }
+                );
+                hello.hub(t, now_ms, &FontMeasure);
+                hello_at = Some(now_ms);
+                dirty = true;
+            }
+            if h.done(now_ms) {
+                handover = None;
+                dirty = true;
+            }
+        }
+
+        // What should be on screen (#147): the splash until the hub's scene is there and the
+        // splash has been up `MIN_MS`; the celebration and the hand-over after a pairing; the
+        // hub's last scene while it is away (the strip after 3 s), the sleeping card after two
+        // minutes.
+        let live = link == Link::Live && hub.welcomed && hub.scene.is_some();
+        let down_us = t_down.map_or(0, |d| now - d);
+        let want = if let Some(asked) = safe_card {
+            Showing::Safe(asked)
+        } else if handover.is_some() {
+            Showing::Handover
+        } else if live {
+            let from_card = matches!(showing, Showing::Boot | Showing::Connected)
+                || (matches!(showing, Showing::NoHub(_)) && showing.splash());
+            // "Connected" fills the splash up to `MIN_MS`, and is drawn at least once (the
+            // first pane grows over it), unless the panel is dark.
+            let drawn = showing == Showing::Connected && (connected_drawn || !panel_awake);
+            if from_card && (now - splash_since < splash::MIN_MS * 1000 || !drawn) {
+                Showing::Connected
+            } else {
+                Showing::Hub(None)
+            }
+        } else if hub.scene.is_some() && !why.refused() && down_us < splash::ASLEEP_MS * 1000 {
             // The hub was there: its last scene stays (time values keep ticking); after the
-            // grace, a strip says it is away. A refusal (unpaired) takes the screen at once.
-            if t_down.is_some_and(|d| now - d < GRACE_US) {
+            // grace, the strip says "Reconnecting". A refusal (unpaired) takes the screen at once.
+            if down_us < GRACE_US {
                 Showing::Hub(None)
             } else {
                 Showing::Hub(Some(why.clone()))
@@ -1634,19 +3343,97 @@ fn main() -> anyhow::Result<()> {
         if want != showing {
             layouts.clear();
             log::info!("screen: {:?} -> {:?}", showing, want);
+            if want == Showing::Connected {
+                connected_drawn = false;
+            }
             showing = want;
             dirty = true;
         }
+        // The splash's moment for what shows: the title card, a pairing screen.
+        let pinned_name = keys.pin.as_ref().map(|p| screens::name_of(&p.name));
+        let moment = match &showing {
+            Showing::Boot => Some(Moment::Card(Card::Boot)),
+            Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
+            Showing::Connected => Some(Moment::Card(Card::Connected)),
+            Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
+                pinned_name.clone().unwrap_or_else(|| "your hub".into()),
+            ))),
+            Showing::NoHub(w) => {
+                // Two minutes without the hub: the sleeping card, "No hub since HH:MM" when the
+                // device knows its zone; while a connection is under way, the splash connects.
+                let asleep =
+                    (down_us >= splash::ASLEEP_MS * 1000 && link == Link::Down).then(|| {
+                        utc_offset.and_then(|z| {
+                            clock
+                                .now()
+                                .map(|t| shrimp_core::time::clock_text(t - down_us / 1000, z))
+                        })
+                    });
+                let ctx = Ctx {
+                    hub: pinned_name.as_deref(),
+                    failures: plan.failures(),
+                    qr: pair_qr.as_ref(),
+                    large: qr_large,
+                    asleep,
+                };
+                Some(screens::moment(w, &ctx)).filter(|m| !matches!(m, Moment::Plain(_)))
+            }
+            Showing::Hub(_) => None,
+        };
+        if moment != moment_now {
+            // A new run of title cards (from the scene, the sleeping card, a pairing screen):
+            // "Connected" is held until it has been up `MIN_MS`.
+            let carded = |m: &Option<Moment>| {
+                matches!(
+                    m,
+                    Some(Moment::Card(
+                        Card::Boot | Card::Wifi | Card::Connecting(_) | Card::Connected
+                    ))
+                )
+            };
+            if carded(&moment) && !carded(&moment_now) {
+                splash_since = now;
+            }
+            log::info!(
+                "screen: splash {}",
+                moment.as_ref().map_or("off", screens::moment_name)
+            );
+            moment_now = moment;
+            splash_drawn = None;
+            dirty = true;
+        }
 
+        let hub_shown = !target.panes.iter().any(|p| p.widget.starts_with('~'));
+        // While the shrimp overlay shows, the hub's scene underneath changes as a cut (the
+        // playtest: the brain replies, then puts a widget up: it must appear behind the bubble).
+        // A move under the overlay ran about 10 ms a frame slower on the board and fell back to
+        // crisp (#123), so no move: the new scene is drawn at rest under the dim, one redraw,
+        // changes within `CUT_COALESCE_MS` of each other in one; a widget that changes in place
+        // is redrawn as it is. Moves start again once the shrimp has sunk.
+        let under_overlay = talk.shows(now_ms) && showing == Showing::Hub(None) && hub_shown;
         // The frame at rest for what should be on screen.
         let next = match &showing {
-            Showing::Boot => locals.boot.frame.clone(),
+            Showing::Hub(None) if under_overlay => {
+                let newest = hub.frame.clone().unwrap_or_else(empty_frame);
+                if newest == target {
+                    cut_at = None;
+                    target.clone()
+                } else if now_ms >= *cut_at.get_or_insert(now_ms + CUT_COALESCE_MS) {
+                    cut_at = None;
+                    newest
+                } else {
+                    target.clone()
+                }
+            }
+            // The splash's moments: no panes; the card is drawn under them.
+            _ if moment_now.is_some() => empty_frame(),
             Showing::NoHub(w) => locals.no_hub(w).frame.clone(),
             Showing::Hub(None) => hub.frame.clone().unwrap_or_else(empty_frame),
             Showing::Hub(Some(w)) => {
-                locals.link(w);
+                locals.link(w, pinned_name.as_deref());
                 with_strip(&hub).unwrap_or_else(empty_frame)
             }
+            _ => empty_frame(),
         };
         // Asleep, waking or a preview: nothing moves, the next draw is the rest frame.
         let can_move = panel_awake && !waking && preview.is_none();
@@ -1661,6 +3448,20 @@ fn main() -> anyhow::Result<()> {
             budget_us: settings.budget as i64 * 1000,
             clock: clock.now().unwrap_or(0),
         };
+        if !under_overlay {
+            cut_at = None;
+        }
+        if under_overlay != cuts_under {
+            cuts_under = under_overlay;
+            log::info!(
+                "talk: the scene {} under the overlay",
+                if under_overlay {
+                    "changes as a cut"
+                } else {
+                    "moves again"
+                }
+            );
+        }
         if next != target {
             // Between two pictures of the hub (the strip included) the panes move; to and from
             // the device's own screens it cuts.
@@ -1676,7 +3477,17 @@ fn main() -> anyhow::Result<()> {
                 m.log("interrupted");
             }
             drop(old);
-            if hub_to_hub && can_move && !os_now && !os_shown {
+            // From the splash or the empty state to nothing: a cut (no move of no panes).
+            let to_nothing = on_screen.panes.is_empty() && next.panes.is_empty();
+            if under_overlay {
+                log::info!(
+                    "NUM|talk|scene_cut|panes={}|talk={}",
+                    next.panes.len(),
+                    talk.talk().state.name()
+                );
+                cut_due_log = true;
+            }
+            if hub_to_hub && can_move && !os_now && !os_shown && !to_nothing && !under_overlay {
                 let kept = hub.take_kept();
                 let shown = Shown {
                     hub: &hub,
@@ -1693,6 +3504,9 @@ fn main() -> anyhow::Result<()> {
                 if let Some(m) = &moving {
                     moves += 1;
                     morphs += m.morph.is_some() as u32;
+                    // The first pane grows over the splash, or over the empty state's shrimp,
+                    // which stand still under it (#147).
+                    under = under_now.clone().filter(|_| on_screen.panes.is_empty());
                 }
             }
             if !panel_awake || preview.is_some() {
@@ -1702,9 +3516,11 @@ fn main() -> anyhow::Result<()> {
                 hub.settled(&on_screen);
             }
             target = next;
+            t_still = now_ms;
             dirty = true;
         } else if hub.changed()
             && can_move
+            && !under_overlay
             && !os_now
             && !os_shown
             && settings.morph.scope().is_some()
@@ -1763,11 +3579,8 @@ fn main() -> anyhow::Result<()> {
             }
         }
         if os_now && cc.open {
-            let time = utc_offset.and_then(|z| {
-                clock
-                    .now()
-                    .map(|t| shrimp_core::time::clock_text(t, z))
-            });
+            let time =
+                utc_offset.and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z)));
             if time != tiles_clock {
                 tiles_clock = time;
                 dirty = true;
@@ -1784,7 +3597,13 @@ fn main() -> anyhow::Result<()> {
                     "keep",
                     control::finish(control::keep_holding(p, &FontMeasure)),
                 )
-            } else if cc.page == Page::Confirm {
+            } else if matches!(cc.page, Page::Confirm | Page::Forget) {
+                let confirm_frame = if cc.page == Page::Forget {
+                    let w = locals.forget(st.hub.as_deref().unwrap_or("your hub"));
+                    control::confirm_frame_of(w)
+                } else {
+                    confirm_frame.clone()
+                };
                 let shown = Shown {
                     hub: &hub,
                     locals: &locals,
@@ -1799,10 +3618,15 @@ fn main() -> anyhow::Result<()> {
                 );
                 if let (Some(Side::Confirm(c)), Some(v)) = (&side, view) {
                     if let (Some(p), Some(i)) = (v.fill, v.button.option()) {
+                        let w = if cc.page == Page::Forget {
+                            &locals.forget.1
+                        } else {
+                            &locals.confirm
+                        };
                         control::push_option_fill(
                             &mut l,
                             &confirm_frame,
-                            &locals.confirm,
+                            w,
                             c.element,
                             i as u8,
                             p,
@@ -1863,13 +3687,16 @@ fn main() -> anyhow::Result<()> {
 
         let ticked = tick_at.is_some_and(|t| now >= t);
         let dots_due = dots_at.is_some_and(|t| now_ms >= t);
+        let talk_due = talk_at.is_some_and(|t| now_ms >= t);
         let frame_due = moving.as_ref().is_some_and(|m| now >= m.next_at());
+        let hello_due = hello_at.is_some_and(|t| now_ms >= t);
+        let empty_due = empty_at.is_some_and(|t| now_ms >= t);
         let draw = if os_now || !panel_awake || preview.is_some() {
             false
         } else if moving.is_some() {
             frame_due
         } else {
-            dirty || ticked || dots_due
+            dirty || ticked || dots_due || talk_due || level_due || hello_due || empty_due
         };
         // The dots draw over the hub's own picture in focus (not over the "No hub" strip).
         let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
@@ -1917,6 +3744,11 @@ fn main() -> anyhow::Result<()> {
                         let s = dots::surface_under(&frame);
                         dots.push(&mut list, d, s, settings.dots, t0 / 1000);
                     }
+                    // The scene keeps playing under the overlay, dimmed.
+                    if talk.shows(t0 / 1000) {
+                        ov::dim(&mut list);
+                        talk.push(&mut list, t0 / 1000);
+                    }
                     list
                 }
                 _ => {
@@ -1931,6 +3763,10 @@ fn main() -> anyhow::Result<()> {
                     if let Some(d) = &dots_on {
                         let s = dots::surface_under(&frame);
                         dots.push(&mut l, d, s, settings.dots, t0 / 1000);
+                    }
+                    if talk.shows(t0 / 1000) {
+                        ov::dim(&mut l);
+                        talk.push(&mut l, t0 / 1000);
                     }
                     // A hold under way: the mark, and the option filling on the ask.
                     if let Some(v) = view {
@@ -1951,13 +3787,77 @@ fn main() -> anyhow::Result<()> {
                                 );
                             }
                         }
+                        // A hold on a notice: its byline's time says the hold's word.
+                        if let (Some(Side::Notice(id)), true) = (&side, v.mark.is_some()) {
+                            if let Some(w) = hub.widget(id) {
+                                control::push_hold_word(
+                                    &mut l,
+                                    &frame,
+                                    w,
+                                    hub_now,
+                                    &FontMeasure,
+                                    &mut layouts,
+                                );
+                            }
+                        }
                         if let Some(m) = v.mark {
                             control::push_mark(&mut l, v.button, m, false);
+                        }
+                    }
+                    // A finger on a live option (#145): it shows pressed (filled, the other
+                    // dimmed: the hold's picture at once) until the finger lifts or slides.
+                    if let Some((c, i)) = &touch_fill {
+                        if let Some(w) = hub.widget(&c.widget) {
+                            control::push_option_fill(
+                                &mut l,
+                                &frame,
+                                w,
+                                c.element,
+                                c.options[*i].0,
+                                1.0,
+                                hub_now,
+                                &FontMeasure,
+                                &mut layouts,
+                            );
                         }
                     }
                     l
                 }
             };
+            // The device's own moments (#147): a move that left the splash or the empty state
+            // draws it under its panes; at rest the splash is its own list (the frame has no
+            // panes), and a scene with no pane at all is the empty state's shrimp.
+            let mut list = list;
+            if in_motion {
+                if let Some(u) = &under {
+                    splash::insert_under(&mut list, u);
+                }
+            } else if let Some(mo) = &moment_now {
+                connected_drawn = *mo == Moment::Card(Card::Connected);
+                let body = splash_drawn
+                    .get_or_insert_with(|| screens::moment_list(mo))
+                    .clone();
+                under_now = Some(body.cmds[2..body.cmds.len() - 1].to_vec());
+                empty_at = None;
+                list = body;
+                if showing == Showing::Handover && hello.shows(t0 / 1000) {
+                    ov::dim(&mut list);
+                    hello.push(&mut list, t0 / 1000);
+                }
+                if let Some(m) = view.and_then(|v| v.mark.map(|m| (v.button, m))) {
+                    control::push_mark(&mut list, m.0, m.1, false);
+                }
+            } else if matches!(showing, Showing::Hub(None)) && frame.panes.is_empty() {
+                let since = t0 / 1000 - t_boot / 1000;
+                let mut u = DisplayList::default();
+                splash::push_empty(&mut u, splash::empty_step(since));
+                splash::insert_under(&mut list, &u.cmds);
+                under_now = Some(u.cmds);
+                empty_at = Some(t_boot / 1000 + splash::empty_next_at(since));
+            } else {
+                under_now = None;
+                empty_at = None;
+            }
             let t1 = now_us();
             let filter = if in_motion && tune.nearest {
                 Filter::Nearest
@@ -1990,11 +3890,32 @@ fn main() -> anyhow::Result<()> {
                 );
             }
             on_screen = frame;
+            if in_motion {
+                t_still = t0 / 1000;
+            }
+            // Touch latency (#145): from the contact and from the gesture to this frame.
+            if let Some((c, g, what)) = touch_lat.take() {
+                log::info!(
+                    "NUM|touch|frame|{what}|contact_to_frame_ms={}|gesture_to_frame_ms={}|in_motion={in_motion}",
+                    (t2 - c) / 1000,
+                    (t2 - g) / 1000
+                );
+            }
             os_shown = false;
             redraws += 1;
+            talk_at = talk.next_at(t0 / 1000);
+            hello_at = [
+                hello.next_at(t0 / 1000),
+                handover.and_then(|h| h.next_at(t0 / 1000)),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let level_drawn = std::mem::take(&mut level_due);
             if let Some(m) = moving.as_mut() {
                 m.drawn(t0, t2 - t0, t1 - t0, d.render_us);
                 if last {
+                    under = None;
                     m.log("done");
                     crisp_fallbacks += m.crisp_at.is_some() as u32;
                     moving_fallbacks += m.moving_at.is_some() as u32;
@@ -2013,6 +3934,18 @@ fn main() -> anyhow::Result<()> {
                     .as_ref()
                     .and_then(|_| dots.next_change(settings.dots, t0 / 1000));
             }
+            if std::mem::take(&mut cut_due_log) {
+                // A scene change under the overlay (compare #138's overlay frames and the
+                // full-scene redraw of the dim, 42 ms).
+                log::info!(
+                    "NUM|talk_frame|scene_cut|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
+            }
             if let Some(rx_t) = pending_rx.take() {
                 log::info!(
                     "NUM|msg_to_flush_us|{}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}|moving={}",
@@ -2029,6 +3962,33 @@ fn main() -> anyhow::Result<()> {
                 if d.total_us > tick_max.0 {
                     tick_max = (d.total_us, d.strips, d.rows);
                 }
+            } else if rest
+                && (talk_due || level_drawn)
+                && !ticked
+                && !dirty_before
+                && view.is_none()
+            {
+                log::info!(
+                    "NUM|talk_frame|{}|up={}|level={}|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    talk.talk().state.name(),
+                    (talk.up(t0 / 1000) * 100.0) as i32,
+                    level_drawn,
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
+            } else if rest && empty_due && !ticked && !dirty_before && view.is_none() {
+                // The empty state's step: two boxes of 40 redrawn, nothing else (#147).
+                log::info!(
+                    "NUM|empty_frame|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
+                    t1 - t0,
+                    d.render_us,
+                    d.total_us,
+                    d.strips,
+                    d.rows
+                );
             } else if rest && dots_due && !ticked && !dirty_before && view.is_none() {
                 log::info!(
                     "NUM|dots_frame|compose_us={}|render_us={}|draw_us={}|strips={}|rows={}",
@@ -2066,7 +4026,7 @@ fn main() -> anyhow::Result<()> {
             t_steady = now;
             let (free, min) = heap();
             log::info!(
-                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|events_sent={sent_events}|acks={acks}|pending={}",
+                "NUM|steady|uptime_s={}|free={free}|min_free={min}|link={link:?}|wifi={}|clock={:?}|widgets={}|msgs={msgs}|redraws={redraws}|ticks={ticks}|tick_max_us={}|tick_max_strips={}|tick_max_rows={}|moves={moves}|morphs={morphs}|in_place={in_place}|crisp_fallbacks={crisp_fallbacks}|moving_fallbacks={moving_fallbacks}|presses={presses_n}|os_frames={os_frames}|cc={}|talk={}|capture={}|events_sent={sent_events}|acks={acks}|pending={}",
                 (now - t_boot) / 1_000_000,
                 net.as_ref().is_some_and(|n| n.wifi_up()),
                 clock.source,
@@ -2075,6 +4035,8 @@ fn main() -> anyhow::Result<()> {
                 tick_max.1,
                 tick_max.2,
                 cc.open,
+                talk.talk().state.name(),
+                capture.sink().map_or("off", |k| k.name()),
                 outbox.pending().len()
             );
             tick_max = (0, 0, 0);

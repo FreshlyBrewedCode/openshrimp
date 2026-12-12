@@ -23,8 +23,17 @@ export {
   TEMPLATE_NAME,
   Trigger,
   usedTools,
+  usedMcp,
+  mcpGrant,
+  McpSample,
+  MCP_CONNECTION,
+  MCP_GRANT,
+  MCP_TOOL,
+  MCP_TOOL_NAME,
   type AppEvent,
   type AppGrant,
+  type Grant,
+  type McpGrant,
   type AppManifest,
   type ManifestCheck,
 } from "./app.ts";
@@ -112,3 +121,11 @@ export {
   type WidgetElement,
   type WidgetSpec,
 } from "./widget.ts";
+export {
+  PHONE_ROLES,
+  PHONE_THEMES,
+  phoneTheme,
+  type PhoneRole,
+  type PhoneTheme,
+  type PhoneThemeName,
+} from "./phone.ts";

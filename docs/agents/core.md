@@ -5,26 +5,47 @@
 becomes pane rectangles, and two scenes a frame in between; the rasterizer draws any rectangle
 of it into an RGB565 buffer. `no_std + alloc`: it runs on the ESP32-C6 and, later, as
 WebAssembly in the lab. `crates/shrimp-render` (std) renders the shared scenarios on the host.
+The device link (Noise, the sign-in over the handshake hash, the pairing PAKE) is a crate of its
+own, `crates/shrimp-link`: [link.md](link.md); the device's side of it (the plan, the sessions,
+the pin in NVS) is `shrimp_core::link` behind the feature `link`, which the firmware turns on.
 
 ## How it is organised
 
-| Module                                         | What it does                                                                                                                                                  | Lab reference                         |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `tokens`                                       | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files                                                                | `render/tokens.ts`                    |
-| `font`                                         | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`                                                               | `render/measure.ts`                   |
-| `time`                                         | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)                                                                    | `packages/schema/src/time.ts`         |
-| `protocol`, `widget`                           | Hub messages parsed from JSON (`define` with `kind`, `mark`, `since`; `patch`, `scene`, …), `hello` (catalog 2) and events written                            | `packages/protocol`                   |
-| `layout` (`column`, `ask`, `row`, `byline`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part); the byline the OS draws                                     | `render/layout.ts`                    |
-| `frame`                                        | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                                                                                    | `sim/frame.ts`                        |
-| `display`                                      | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels                                                                         | `render/WidgetPane.tsx`, `SceneView`  |
-| `morph`                                        | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame                                                                | `render/interpolate.ts`, `content.ts` |
-| `input`                                        | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`)                                                              | `device/state.ts`                     |
-| `buttons`                                      | The one table: physical button → protocol name → navigates / answers                                                                                          | `sim/Device.tsx` (the button row)     |
-| `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                                              | (device only)                         |
-| `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                    | (device only)                         |
-| `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode` | `sim/dots.ts`                         |
-| `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                                                     | (device only)                         |
-| `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                                              | the browser's canvas                  |
+| Module                                         | What it does                                                                                                                                                                                                                                                                                                                                                  | Lab reference                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `tokens`                                       | Colours, surfaces, statuses, motion, the `square-240` profile, generated from the schema files                                                                                                                                                                                                                                                                | `render/tokens.ts`                    |
+| `font`                                         | Space Grotesk advances and pair kerning per weight; `Measure`, `FontMeasure`, `EstimateMeasure`                                                                                                                                                                                                                                                               | `render/measure.ts`                   |
+| `time`                                         | `$countdown`, `$elapsed`, `$progress`; ISO timestamps; `time_shape` (a time's widest form)                                                                                                                                                                                                                                                                    | `packages/schema/src/time.ts`         |
+| `protocol`, `widget`                           | Hub messages parsed from JSON (`define` with `kind`, `mark`, `since`; `patch`, `scene`, …), `hello` (catalog 2) and events written                                                                                                                                                                                                                            | `packages/protocol`                   |
+| `layout` (`column`, `ask`, `row`, `byline`, …) | Widget + pane → which elements show, in which form, where (design units, keyed per element part); the byline the OS draws                                                                                                                                                                                                                                     | `render/layout.ts`                    |
+| `frame`                                        | `frame_of(scene)`, `interpolate(a, b, t, ms)`, easing, corners, separators                                                                                                                                                                                                                                                                                    | `sim/frame.ts`                        |
+| `display`                                      | `compose(frame, widgets, now, measure)`: the screen as commands in 1/16 device pixels                                                                                                                                                                                                                                                                         | `render/WidgetPane.tsx`, `SceneView`  |
+| `morph`                                        | `Morph`: a move with its content morphing between two layouts, prepared once, a list per frame                                                                                                                                                                                                                                                                | `render/interpolate.ts`, `content.ts` |
+| `input`                                        | Which Choice a device's buttons answer (`button_choice`); numbered events until `ack` (`Outbox`)                                                                                                                                                                                                                                                              | `device/state.ts`                     |
+| `buttons`                                      | The one table: physical button → protocol name → navigates / answers                                                                                                                                                                                                                                                                                          | `sim/Device.tsx` (the button row)     |
+| `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                                                                                                                                                                                                                                              | (device only)                         |
+| `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                                                                                                                                                                                                                    | (device only)                         |
+| `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode`                                                                                                                                                                                                 | `sim/dots.ts`                         |
+| `splash`                                       | The device's own moments (#147, design round 7, `R7Build`): the title card (`Card`, `card`), the pairing screens (`Pair`: P2 with the QR code, larger, checking, wrong, paused, the celebration, can't verify), `Qr` (version 6 at M, `qrcodegen-no-heap`), `Handover` (3 s, then "Here I am."), the empty state (`empty_step`, `push_empty`), `insert_under` | `sim/splash.ts`, `Splash.tsx`         |
+| `overlay`                                      | The shrimp overlay (#118): the hub's `talk` state as a state machine (`Overlay`: buttons, the device's timers), `DoublePress`, `fit` (17, the floor of 15, pages), `push` over the scene, `dim`                                                                                                                                                               | `sim/overlay.ts`, `Overlay.tsx`       |
+| `touch`                                        | Touch (#145): `Recogniser` (a tap, a flick in four directions, the top edge; no hold, the grip and palm rules), `target` (hit areas: options grown to 44, panes, the roster), `rules` (the scene, the tiles), `cst92xx` (the C6's touch controller's report and axes)                                                                                         | `sim/touch.ts`                        |
+| `audio`                                        | Voice on the link (#123): the binary audio frame (`encode_frame`), the level of the voice in dBFS (`Meter`), whether a listen hears speech (`SpeechGate`) and the overlay's `level` steps                                                                                                                                                                     | `packages/protocol` `audio.ts`        |
+| `boot`                                         | Safe mode (#105): the boot record kept over a reset (`Record`, 24 bytes with a CRC), the boot's stages (`Stage`), `decide` (reset reason + record → normal, safe mode or a halt), `healthy` and an update's `proven`, `Mode::on`, the serial commands, `Leave` (left + right)                                                                                 | (device only)                         |
+| `settings`                                     | The `tune` settings a device keeps: parsed, clamped, written back as one `key=value` line                                                                                                                                                                                                                                                                     | (device only)                         |
+| `link` (feature `link`)                        | The encrypted link's device side (#132): the pinned hub in NVS behind a trait (`store`), which connection next and the migration from version 2 (`plan`), the `NK` and pairing sessions (`session`)                                                                                                                                                           | `device/client.ts`                    |
+| `raster` (feature `raster`)                    | `draw(list, area, buf, opts)`: any rectangle of a display list into RGB565; `raster::baked` data                                                                                                                                                                                                                                                              | the browser's canvas                  |
+
+**Two commands for round 7** (#147): `Cmd::Bits` (an `n` × `n` bit square of modules `module`
+wide, crisp: the QR code is one command, not 600 fills; a pixel is set when its centre lies in a
+set module) and `Cmd::Quad` (a convex quadrilateral, clockwise, 4 × 4 samples a pixel: the
+celebration's turned confetti, the sleeping shrimp's "z"). Both are clipped like the others and
+dimmed by the overlay's `dim`. `shrimp-render --bin splash <out-dir>` draws every state of round
+7 (the title card, the arrival over it, the pairing screens, the hand-over, "This shrimp", the
+forget question, the tiles with the device's name, the empty state); `--bin pairing <out-dir>`
+draws what the firmware shows for each of its `Why`s through its own `screens::moment`. The QR
+codes decode (`nix shell nixpkgs#zbar -c zbarimg -q <png>`). Baked for it: the shrimp, its eyes
+and the battery at 176 px, the warning badge at 98, the heavy cut at 72 (`build/bake.rs`
+`SPLASH_SIZES`).
 
 The way through: `HubMessage::parse` → `Widget` / `Scene` → `frame_of` (or `interpolate`) →
 `compose` → `DisplayList` → `raster::draw` per strip; in motion `Morph::new` once, then
@@ -329,6 +350,7 @@ nix develop -c cargo run --release -p shrimp-render -- split-in-motion --motion 
 nix develop -c cargo run --release -p shrimp-render -- split-in-motion --move 7 0,480,960  # one move at those ms
 nix develop -c cargo run --release -p shrimp-render --bin bench                           # time, stack, heap, flash
 nix develop -c cargo run --release -p shrimp-render --bin dots -- /tmp/dots                 # the position dots, against Cc2eDots
+nix develop -c cargo run --release -p shrimp-render --bin overlay -- /tmp/overlay           # the shrimp overlay in every state, against R5dStage / R5dTalkFlow
 nix develop -c bun run lab &                                                              # then:
 nix develop -c crates/shrimp-render/scripts/core-vs-lab.sh /tmp/core-vs-lab [scenario…]  # side by side
 nix develop -c crates/shrimp-render/scripts/morph-vs-lab.sh /tmp/morph-vs-lab            # moves, frame by frame
@@ -366,6 +388,123 @@ accordion of six 0.40 (0.23). The extra is content: every pane draws a name, a t
 headline (three text runs, longer than "Working") and an icon with its badge, and an ask keeps
 its two stroked buttons down to a third (0.09 ms of the six's). Glyphs at a baked size take the
 crisp path; a stroke walks only its ring.
+
+### The shrimp overlay (`overlay`, #118)
+
+Talking with the shrimp: the hub's `talk` message (`protocol::Talk`) drawn over the scene. The
+firmware keeps one `Overlay` and one `DoublePress`:
+
+```rust
+if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` from the hub; `listen-start` when it listens again
+if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
+if let Some(e) = overlay.press(button, now) { send(e) }  // a short press while overlay.open()
+if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s
+overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
+overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection."
+overlay.welcome(talk, now, &FontMeasure);                // `welcome`'s talk state (#100): the truth; None from an older hub
+if overlay.shows(now) { overlay::dim(&mut list); overlay.push(&mut list, now); }  // after compose (and the dots)
+overlay.next_at(now)                                     // the next frame: rise / sink at 30 fps, a dot step, a page
+```
+
+- **The dim** is `dim`: every colour of the composed scene's commands at `Overlay.dim` (half),
+  so no pixel blends; a scene that does not change keeps the same commands, and the firmware's
+  partial redraw draws only what the overlay changes. Opening and closing redraw the scene once
+  (its colours change), as a cut.
+- **What changes after the entrance:** the shrimp's eye (listening is wider), the thinking dots
+  (one dot's 10-unit box every 300 ms; two commands change), the level, a page of text.
+- **Listening again** (the first spoken playtest): `hub` returns `ListenStart` when the hub turns
+  a reply that awaits to listening in the exchange this device owns (`mine`: it opened it or
+  sent the last sentence); the firmware then captures and streams as after its own double
+  press. A device that only shows the exchange starts nothing. `last` remembers who sent the
+  last sentence past the overlay closing: a reply that opens a closed overlay (the hub's "reply
+  first, then the work", after the person closed the first bubble) is `mine` again on that
+  device. A `listening` or `thinking` the device did not cause (another device's listen, a
+  typed sentence) clears both. `stop(Cap)` turns listening into thinking (no event: the hub
+  transcribes what it has); `lost` shows `LINK_LOST` while it listens or thinks, else closes.
+- **Whose exchange** (#100): a `talk` with `mine` (a hub that says so) is believed: `mine` and
+  `last` follow it, no guessing, and a listen of this device the hub gives to another device is
+  not `mine` any more (the firmware's capture stops). `stop(Busy)` ends a listen of this device
+  as the cap does (the dots; never the silence's `dismiss`). The middle press on a `listening`
+  that is not this device's (`mine: Some(false)`) asks to listen (`begin`, `listen-start`), never
+  `listen-end`. Answers carry the hub's revision (`hub_rev`, from the last `talk` with `rev`) in
+  `Event::Talk { rev }`; `ButtonChoice::rev` is the widget's rev when the choice was picked, for
+  `Event::Choose { rev }` (the firmware names it only to a hub whose `welcome` carried `talk`).
+  `welcome(talk)` shows the hub's state at once (over a bubble left from before a hub restart),
+  leaves the link-lost bubble its 5 s when the hub says idle, and closes everything else for an
+  older hub (None). The lab's `sim/overlay.ts` mirrors all of it (`welcome`, `stop`), and its
+  `overlay.test.ts` has the same cases.
+- **The microphone, then the waves:** listening draws the glyph `mic` (`Overlay.mic`, 30 units,
+  baked at its one size, centred in the level's bubble at whole pixels) until the first
+  speech; `hear(true)` then returns true once (the picture changes) and the level shows from
+  there on (`level` keeps its reading meanwhile and says nothing changed). A new listen starts
+  with the microphone again.
+- **The level** (#123): `Overlay::level(q)` takes the microphone's step (`audio::level`, 0 to
+  `audio::LEVEL_STEPS` = 8, from −60 to −30 dBFS RMS) and says whether the picture changed (only
+  while listening, only on a new step); each bar stands at `levelBar` plus its share of the
+  design's height. Without a reading (the simulator) the bars are flat in silence and full while
+  speech is heard, as before. `push` draws the same commands in the same order while nothing
+  changes (tested).
+- **Speech** (`audio::SpeechGate`, one per listen; playtest 1 on the desk: room sound at −50 dBFS
+  counted as speech at 515 ms against the old fixed −52, so the 8 s silence close never ran).
+  No model: the gate measures the room. Its readings (the firmware's, every 100 ms) during the
+  codec's first `SETTLE_MS` (500) are ignored. The **floor** is the 10th percentile of the last
+  `FLOOR_READINGS` (40: 4 s) readings: a quiet moment lowers it at once; a noise that goes on
+  fills the window and becomes the floor, so steady noise stops counting. For the first
+  `EARLY_MS` (1.5 s) after the settling the floor is at most −45 dBFS (a person who speaks from
+  the first moment is not taken for the room). **Speech starts** after `SPEECH_ON_READINGS` (2)
+  readings in a row above floor + `SPEECH_ON_DB` (6 dB), never below `SPEECH_MIN_DBFS` (−55: a
+  silent room does not make a breath speech), and **ends** after `SPEECH_OFF_READINGS` (3) in a
+  row at or below floor + `SPEECH_OFF_DB` (3 dB, the hysteresis). A loud reading is judged
+  against the floor before it. `hear(speech, at)` gets the gate's answer, and when it ends `at`
+  is `last_speech()`: the 8 s close runs from the last reading that counted as speech. The
+  constants are first guesses from spike #88 (night room −62, speech −42 RMS, peaks −28) and
+  the desk's −50: the board run in firmware.md ("Speech: what a board run should measure") sets
+  them. Host tests (`audio.rs`) play synthetic traces through the gate and the overlay's
+  silence rule:
+
+  | Trace (a reading every 100 ms)                                                              | First speech | Last speech                  | The listen closes |
+  | ------------------------------------------------------------------------------------------- | ------------ | ---------------------------- | ----------------- |
+  | a quiet room, −62 ± 1                                                                       | never        | —                            | 8.0 s             |
+  | the desk: a steady hum at −50 (also after a loud settling)                                  | never        | —                            | 8.0 s             |
+  | a fan, −45 ± 2                                                                              | never        | —                            | 8.0 s             |
+  | a click (one reading at −20) in −60                                                         | never        | —                            | 8.0 s             |
+  | a keyboard burst, 2–3 s, −38/−48                                                            | 2.1 s        | 2.9 s                        | 10.9 s            |
+  | a voice 1.5–5.5 s (syllables, dips, pauses) at −45, −38, −28 in −62; −40 in −50; −36 in −45 | 1.6 s        | 5.4 s                        | 13.4 s            |
+  | a voice 4 dB over a fan                                                                     | never        | —                            | 8.0 s             |
+  | a voice from the first moment (−36 in −60)                                                  | 0.7 s        | 4.9 s                        | 12.9 s            |
+  | a noise from 3 s on that never ends (−42)                                                   | 3.1 s        | 6.6 s (then it is the floor) | 14.6 s            |
+  | a noise as loud as a voice from the start (−38)                                             | 0.7 s        | 1.9 s                        | 9.9 s             |
+  | a television (loud and quiet in turns, all along)                                           | 0.7 s        | 34.9 s                       | the 35 s cap      |
+
+  The simulator needs no gate: it hears the typed sentence (`hear(sentence !== "")`, the same
+  `hear` contract).
+
+- **The shrimp** is the glyph `assistant` baked at its one size (112 units, 224 px, 25 KB at
+  4 bits), placed at whole pixels while it rises, so it is blitted crisp; its eye is a filled
+  circle. The tail is the glyph `talkTail` (30 units) between the bubble's black ring and its
+  fill.
+- **Events** (`protocol::Event`): `ListenStart { audio }` (the firmware names
+  `AudioFormat::PCM16`: `pcm16` at 16000 Hz, then streams `audio::encode_frame`s), `ListenEnd {
+text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `yes`, `no`). The outbox keeps the
+  listen events and a dismiss like a press (10 s), an answer like a choice.
+- **Tests:** `overlay/tests.rs` (the state machine, the button map, the double press's window,
+  the timers, the rise, the text fit and paging, what is drawn, the dim, listening again, the
+  cap, the link lost, the microphone before the first speech); the lab's
+  `sim/overlay.test.ts` checks the same numbers.
+
+### Touch (`touch`, #145)
+
+Design round 7's B · direct, as flicks ([the design README](../design/README.md#touch)). The
+firmware's task feeds `Recogniser::feed(sample, ms)` with each report (contacts and the first
+point, in design units: `cst92xx::Map::sample`) and `poll(ms)` when no report comes; it says
+`Touch::Down`, then exactly one `Touch::Gesture` or `Touch::Cancel` per contact. The main loop
+then asks `rules::scene` (the hub's scene: `Action::Tap`, `Answer`, `Step`, `Dismiss`, `Tiles`),
+`rules::control` (the tiles) or `Overlay::touch` (the overlay), and `Idle::touch` for the wake
+(None: asleep by the Sleep tile, only a button wakes). `target::at` is what a point hits;
+`target::option_areas` grows an ask's buttons to the 44 of a target that acts. Every number is
+`metrics.Touch`. Tests: `touch/tests.rs` plays `packages/schema/touch-gestures.json` (the lab's
+`sim/touch.test.ts` plays the same file), the report and the axes, the hit areas per pane size,
+the rules per screen, the wake. `control::push_hold_word` draws the hold's "Dismiss" on a notice.
 
 ## Add an element
 

@@ -1,0 +1,94 @@
+name: firmware
+
+# The firmware crate is outside the root workspace (it needs the ESP toolchain: its own nightly
+# and ESP-IDF, from crates/shrimp-firmware/flake.nix), so the gate in ci.yml never builds it.
+# This job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf.
+# Separate from `check`, so the main gate's time stays the same, and only when something the
+# firmware is built from changes: the firmware, its path dependency shrimp-core, or this file.
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - ".github/workflows/firmware.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: crates/shrimp-firmware
+    # No build-time Wi-Fi or hub values: since setup over USB (#168) the default build is the
+    # secret-free one a board is set up for over the cable, and that is the one checked here.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: nixbuild/nix-quick-install-action@v34
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+
+      # The Nix store (ESP-IDF, the riscv gcc, the pinned nightly), keyed by the flake's inputs.
+      - name: Restore and save the Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
+          gc-max-store-size-linux: 6G
+
+      - name: Enter the firmware's dev shell (fetches the toolchain)
+        run: nix develop -c bash -c 'rustc --version && echo "IDF_PATH=$IDF_PATH"'
+
+      # cargo's registry and the target directory (std built from source, ESP-IDF built by
+      # esp-idf-sys, the downloaded components). Saved even when a step below fails, so a
+      # failing run does not throw the slow part away.
+      - name: Restore cargo and the build
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/shrimp-firmware/target
+            crates/shrimp-firmware/.embuild
+          key: firmware-build-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}
+          restore-keys: |
+            firmware-build-${{ runner.os }}-
+
+      - name: Clippy (-D warnings)
+        run: nix develop -c cargo clippy --release -- -D warnings
+
+      - name: Build (release)
+        run: |
+          nix develop -c cargo build --release
+          ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
+          df -h /
+
+      # Not uploaded (yet): a proof that the firmware compiles and links. It holds no secrets,
+      # so it could become an artifact once releases are decided (ADR 0015).
+
+      - name: Save cargo and the build
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/shrimp-firmware/target
+            crates/shrimp-firmware/.embuild
+          key: firmware-build-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}

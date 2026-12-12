@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serve, TokenStore } from "@openshrimp/hub";
+import { FakeBrain, serve, TokenStore, type FakeTurn } from "@openshrimp/hub";
+import { linkSync } from "@openshrimp/link/bun";
 import { validateWidget } from "@openshrimp/schema";
-import { DeviceClient, type Socket } from "./client.ts";
+import { DeviceClient, type SecureOptions, type Socket } from "./client.ts";
+import { fetchDevKey, pinStore, simulatorSeed } from "./secure.ts";
 import type { DeviceState } from "./state.ts";
 
 /**
@@ -20,11 +22,30 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
-function start() {
+function start(opts: { secure?: boolean; brain?: FakeTurn[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "openshrimp-lab-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const tokens = new TokenStore(dir);
-  const serving = serve({ port: 0, tokens, log: () => {}, version: "test" });
+  const lines: string[] = [];
+  if (opts.brain)
+    writeFileSync(
+      join(dir, "brain.json"),
+      JSON.stringify({ assistant: { acp: { agent: "claude-code" } } }),
+    );
+  const serving = serve({
+    dev: true,
+    port: 0,
+    tokens,
+    log: (l) => lines.push(l),
+    version: "test",
+    ...(opts.brain
+      ? {
+          dataDir: join(dir, "data"),
+          builtins: false,
+          makeBrain: () => new FakeBrain(opts.brain!),
+        }
+      : {}),
+  });
   cleanups.push(() => serving.stop());
   const { token } = tokens.create("live-test", { grants: ["compose"] });
 
@@ -37,6 +58,7 @@ function start() {
       return s;
     },
     backoff: [20],
+    ...(opts.secure ? { secure: secureOptions() } : {}),
   });
   client.start();
   cleanups.push(() => client.stop());
@@ -88,8 +110,16 @@ function start() {
       headers: { Authorization: `Bearer ${token}` },
       body: body ? JSON.stringify(body) : undefined,
     });
-  return { client, serving, sockets, until, rpc, agent };
+  return { client, serving, sockets, until, rpc, agent, lines };
 }
+
+/** What the lab's page passes (useDevice), with the module read from disk instead of fetched. */
+const secureOptions = (): SecureOptions => ({
+  link: linkSync,
+  seed: simulatorSeed(null),
+  pins: pinStore(null),
+  devKey: (url) => fetchDevKey(url),
+});
 
 const noticeSpec = {
   schemaVersion: 2,
@@ -224,7 +254,7 @@ describe("the simulator's device client against a real hub", () => {
     const dir = mkdtempSync(join(tmpdir(), "openshrimp-lab-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     // Find a free port, leave it unused for now.
-    const probe = serve({ port: 0, tokens: new TokenStore(dir), log: () => {} });
+    const probe = serve({ dev: true, port: 0, tokens: new TokenStore(dir), log: () => {} });
     const port = probe.port;
     await probe.stop();
     const client = new DeviceClient({ url: `ws://127.0.0.1:${port}/device`, backoff: [20] });
@@ -243,8 +273,71 @@ describe("the simulator's device client against a real hub", () => {
         check();
       });
     await waitFor((s) => s.link === "unreachable");
-    const hub = serve({ port, tokens: new TokenStore(dir), log: () => {} });
+    const hub = serve({ dev: true, port, tokens: new TokenStore(dir), log: () => {} });
     cleanups.push(() => hub.stop());
     await waitFor((s) => s.link === "connected");
+  });
+});
+
+describe("protocol version 3: the simulator's client and the hub over the encrypted link", () => {
+  test("a scene and a talk exchange, every frame binary and sealed", async () => {
+    const { client, until, rpc, sockets, serving, lines } = start({
+      secure: true,
+      brain: [[{ text: "Pasta timer set." }]],
+    });
+    // Every frame on the wire, both ways.
+    const wire: { dir: "in" | "out"; data: unknown }[] = [];
+    const s0 = await until("welcome", (x) => x.link === "connected");
+    expect(s0.encrypted).toBe(true);
+    const ws = sockets.at(-1)! as unknown as WebSocket;
+    expect(ws.url).toEndWith("/device?v=3");
+    const send = ws.send.bind(ws);
+    ws.send = (d: Parameters<WebSocket["send"]>[0]) => {
+      wire.push({ dir: "out", data: d });
+      send(d);
+    };
+    ws.addEventListener("message", (e) => wire.push({ dir: "in", data: e.data }));
+
+    // A scene: the widget arrives through the channel and renders.
+    const r = await rpc("show", { widget: noticeSpec });
+    const id = /Shown as "([^"]+)"/.exec(r.content[0]!.text)![1]!;
+    const s = await until("the widget on screen", (x) => x.scene.panes[0]?.widget === id);
+    expect(validateWidget(s.widgets[id]!.spec).ok).toBe(true);
+
+    // A talk exchange: a sentence goes out sealed, the brain's bubble comes back.
+    client.say("set a pasta timer");
+    const t = await until("the reply", (x) => x.talk.state === "reply");
+    expect(t.talk.text).toBe("Pasta timer set.");
+    expect(
+      lines.some((l) =>
+        /device lab-sim-\w+ \(unpaired [0-9a-f-]+\) connected .*encrypted\)/.test(l),
+      ),
+    ).toBe(true);
+
+    // Nothing on the wire is clear text: no string frames, and no message text in any frame.
+    expect(wire.length).toBeGreaterThan(3);
+    for (const f of wire) {
+      expect(typeof f.data).not.toBe("string");
+      const bytes = Buffer.from(f.data as ArrayBuffer);
+      for (const plain of ["pasta", "Backup complete", '"t":'])
+        expect(bytes.includes(plain)).toBe(false);
+    }
+    const health = (await (await fetch(`${serving.url}/health`)).json()) as { link: unknown };
+    expect(health.link).toEqual({ encrypted: 1, plain: 0 });
+  });
+
+  test("the simulator's key is kept between page loads; under --dev the hub's key is fetched next to the device URL", async () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const a = simulatorSeed(storage);
+    expect(simulatorSeed(storage)).toEqual(a);
+    expect(simulatorSeed(null)).not.toEqual(a);
+    const { serving } = start();
+    const key = await fetchDevKey(`ws://127.0.0.1:${serving.port}/device`);
+    expect(key).toEqual(serving.linkKey.public);
+    expect(await fetchDevKey("ws://127.0.0.1:1/device")).toBeNull();
   });
 });

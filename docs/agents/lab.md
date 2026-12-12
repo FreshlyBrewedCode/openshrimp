@@ -15,6 +15,9 @@ Pages (hash routes): `#/simulator` (the landing page, below; with the hub: [Hub 
 round 5's refined boards drawn by the lab's layout (`#/r5-sizes`, `#/r5-lengths?status=working`
 (or `ask`, `done`, `failed`, `warning`, `info`), `#/r5-compare`, `#/r5-outcomes`, `#/r5-mixed`,
 `#/r5-moments`, `#/r5-icons`; under each specimen what gave way, as the boards note it),
+`#/talk` (the shrimp overlay in every state over the boards' Pasta timer, as the simulator draws
+it; `?bare#/talk?state=<name>` one screen at 480 × 480, the names of `shrimp-render --bin
+overlay`),
 `#/r3-elements`, `#/r4-elements`, `#/r3-ladder`,
 `#/r4-handoff` (the older boards' screens, in the version-2 design), `#/sizes` (every element at the five sizes) and `#/scenarios` (the
 scenario viewer; `#/scenarios?id=<scenario>` opens one). Query flags: `?bare` hides the
@@ -31,10 +34,20 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   draws them there, in a row, left to right: up (`top`), select (`middle`), down (`bottom`)
   (click or tap; hold for a long press), or the keyboard: ↑ top, Enter (or →) middle, ↓ bottom;
   hold 800 ms for a long press (the device's long left / right). The order is the real board's (confirmed on the device
-  2026-12-07): left is up, right is down; from an even split, left opens the first pane and
-  right the last. The table is in `docs/design/README.md#buttons`.
-  Space plays and pauses, `r` restarts. Touching a Choice button or a Toggle in a pane sends the
-  `input`. An answered choice shows confirmed (the chosen button filled with a check, the other
+  2026-12-07): left is up, right is down; from an even split, right opens the first pane and
+  every further right press the next, left the last pane and then the previous (the user's rule,
+  2026-12-11). The table is in `docs/design/README.md#buttons`.
+  Space plays and pauses, `r` restarts.
+- **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
+  events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser
+  (`sim/touch.ts`, the twin of `shrimp_core::touch`) and its gesture to the same rule set: a tap
+  on a pane opens it (again: full screen, again: back to the stack; the hub gets a `tap` event),
+  a tap on an option answers at once once the scene has been still 0.4 s, flick up / down are the
+  right / left buttons, a flick to the side dismisses a notice, a flick down from the top band
+  says it would open the tiles (the simulator has no control centre), and while the shrimp
+  overlay is up every touch is its (`overlay.ts` `touch`). The panel says what the last gesture
+  did. Hold a press on the glass 0.5 s: nothing (a grip); two fingers: nothing.
+  An answered choice shows confirmed (the chosen button filled with a check, the other
   dimmed) while the OS holds the widget 1 s before it goes (the "got it"). A pane you opened or
   focused with the buttons stays when an ask that came along leaves (the OS folds back only what
   it opened); nothing on screen marks it yet.
@@ -88,6 +101,11 @@ How it is built (`src/sim/`):
   eased progress); `SceneView` draws `content.ts`'s items in Cross-fade and Morph, and
   `WidgetPane` at rest. Panes sit at whole units plus a sub-unit `translate`, so at the slow ends
   of a move they creep smoothly instead of stepping a unit at a time.
+- `touch.ts`: touch as the device does it (#145): the recogniser (`Recogniser`: a tap, a flick
+  in four directions, the top edge, the grip and palm rules), the hit areas (`optionAreas`,
+  `targetAt`) and the rule set on the scene (`sceneAction`), on `metrics.Touch`. Tests
+  (`touch.test.ts`) play the shared gesture traces (`packages/schema/touch-gestures.json`) that
+  the core's tests play too.
 - `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same
   numbers): `followDots` keeps their clock in the view's memory (`Motion.dots`: a move or
   arriving in focus starts the 2 s), `dotsAt` says what to draw at a time (all of them, the
@@ -97,8 +115,8 @@ How it is built (`src/sim/`):
   counterpart here; `dotsAt` takes the mode. Tests: `dots.test.ts`.
 - `playback.ts`: the local scene source: a scenario played through the reducer as the clock
   runs (`advance`, `seek`), plus inputs and hand-made widgets (`send`, `put`, `remove`,
-  `setStatus`). Tests: `playback.test.ts`. The hub will be another source: it sends `scene`
-  and the widget specs; button presses and touches go to it as `event`s instead of `send`.
+  `setStatus`). Tests: `playback.test.ts`. The hub is the other source ([Hub mode](#hub-mode-the-simulator-as-a-device)): it
+  sends `scene` and the widget specs; button presses and touches go to it as `event`s instead of `send`.
 - `Device.tsx`: the case and the three top-edge buttons (touch targets of at least 44 px); `sandbox.ts`: hand-made agent widgets;
   `parts.tsx`: what both sources share (the source switch, the two screens); `useButtonKeys.ts`.
 
@@ -141,25 +159,66 @@ overrides it. `?bare` shows just the screen.
 - **What you can do:** the three buttons and Choice / Toggle touches go to the hub as `event`s,
   numbered and re-sent after a reconnect until acknowledged; the hub decides what follows. There
   are no playback controls: nothing is played locally.
-- **Status line** (right side): _Connected to the hub · n widgets_, _Connecting …_, _Lost the hub,
+- **Talking (the shrimp overlay, #118):** press the middle button twice (Enter twice, within
+  250 ms) and the shrimp rises, listening (`listen-start`); type in the text field (it stands in
+  for your voice: the level moves while there is text), then the middle button (or Enter in the
+  field) sends it (`listen-end` with the text); left dismisses; on a question left is No and
+  right is Yes. A single middle press goes to the hub 250 ms later, as on the board. Listening
+  with an empty field closes after 8 s. As on the board (the first spoken playtest): listening
+  shows the microphone until something is typed, then the level; when the hub turns this
+  page's exchange to listening (a reply that awaits) it sends `listen-start` by itself; a
+  `stop` `cap` shows the dots; the link dropping while it listens or thinks shows "I lost the
+  connection. Try again."; and while the shrimp is up, scene changes underneath cut instead of
+  moving. Typing and **Say** without opening the overlay sends a
+  `say` as before. The overlay is `sim/overlay.ts` (pure: the state machine, the double press,
+  the timers, the text fit, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
+  layer at half), the same numbers as the core's `overlay`.
+- **The encrypted link (protocol version 3, #121):** the simulator speaks version 3 like a board
+  will: `?v=3`, a Noise `NK` handshake through `@openshrimp/link` (the board's Rust as
+  WebAssembly, [link.md](link.md)), a `hello` signed over the handshake hash with its own Ed25519
+  key, every message sealed. **Its key** is a seed in this browser's `localStorage`
+  (`openshrimp.simulator.seed`: one identity per browser profile; a private window gets a new one
+  per load). **The hub's key** is pinned at pairing (#125): the simulator **pairs like a
+  board**. Not paired, it shows "Ready to pair · openshrimp device pair" (full orange); once
+  someone runs that on the hub's machine, it shows the QR code and six digits, the hub's name in
+  the byline, and after the code is typed "Checking the code", then the celebration and "Here I
+  am.", and it connects over `NK` to the key it pinned (`openshrimp.simulator.hubs` in
+  `localStorage`, per hub URL). A wrong code: "Wrong code" for 2 s, then the new code ("2 of
+  3"); three in a row: "Pairing paused · Press or tap to retry" (any button or a tap). A hub that
+  cannot prove the pinned key: "Can't verify the hub"; the panel's **Forget hub** unpins it and
+  pairs again. The screens are design round 7's as the board draws them (#147, `sim/splash.ts`
+  and `sim/Splash.tsx`, the core's numbers): the title card while it connects ("Connected" held
+  1.2 s, then the first pane grows over it), P2 with the QR code of the pairing address
+  (`pairingAddress` from the link's WebAssembly, encoded by `uqr` at version 6, level M: the
+  same modules as the core, tested against `crates/shrimp-core/tests/pairing-qr.json`; a tap on
+  it or the middle button shows it larger), the "Reconnecting" strip and the sleeping card after
+  two minutes. `#/splash` draws every state (`?bare#/splash?state=<name>`: one at 480 × 480, the
+  names of `shrimp-render --bin splash`). **Under
+  `serve --dev`** (the lab's dev flow, `bun run demo`) the hub gives its key at `GET /link-key`
+  and lets the unpaired key in: no pairing. The page closes its link on `pagehide`.
+- **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
+  encrypted_ on version 2), _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub
   not running at … Start it with: openshrimp serve_. A hub that refuses the device (version,
   catalog) ends the retries and says why.
-- **Empty screen:** black. The shrimp fills empty states in the design language, but principle 9
-  says black when calm and the OS's empty scene is exactly that; a drawn "All clear" can come with
-  the device's own idle state.
+- **Empty screen:** the empty state (#147, E1): black but for a shrimp of 36 in the orange at
+  half strength, stepping 2 units round a square every 15 s (the scenario simulator draws it
+  too, on the scenario's clock). Never beside a widget, never while the hub is away.
 - **Clock:** time values (`$elapsed`, `$countdown`, `$progress`) tick on the browser's clock,
   corrected by the hub's clock from `welcome`.
 
 How it is built (`src/device/`): `state.ts` is the whole device in pure functions (apply
 `welcome` / `define` / `patch` / `scene` / `forget` / `ack` / `error`; number, keep and re-send
-events), `client.ts` is the thin WebSocket shell (hello, backoff, subscriptions; the socket is
-injected), `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
+events), `client.ts` is the thin WebSocket shell (version 3: connect to the pinned hub, or pair
+and show the code, or the `--dev` key; version 2's hello without `secure`; backoff,
+subscriptions; the socket is injected), `secure.ts` the simulator's key, its pins and the `--dev`
+key, `renderable.ts` turns a compiled widget (what `define` carries: flat, bindings
 resolved, time bindings left) into the spec the renderer draws (a `Widget` root over the
 elements in keep-order; no re-validation), `hub-url.ts` the URL and the status text. Tests:
 `state.test.ts`, `client.test.ts` (fake socket and timers), `renderable.test.ts`,
 `hub-url.test.ts`, and `live.test.ts`: the real client over a real WebSocket against a real hub
-on a free port (MCP `show`, `ask` answered from the device, the agents API, a button, reconnect).
+on a free port (MCP `show`, `ask` answered from the device, the agents API, a button, reconnect;
+and over version 3: a scene and a talk exchange with no clear text on the wire).
 The client is the reference for the Rust firmware.
 
 ## Screenshots

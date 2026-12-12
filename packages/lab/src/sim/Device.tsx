@@ -69,12 +69,15 @@ export function Device({
   children,
   pressed,
   onButton,
+  onButtonDown,
 }: {
   unit: number;
   children: ReactNode;
   /** Buttons shown pressed (held on the keyboard). */
   pressed?: ReadonlySet<DeviceButton>;
   onButton?: (button: DeviceButton, press: Press) => void;
+  /** A button went down (before its press is short or long). */
+  onButtonDown?: (button: DeviceButton) => void;
 }) {
   const extra = extraTop(unit);
   const [held, setHeld] = useState<ReadonlySet<DeviceButton>>(new Set());
@@ -142,6 +145,7 @@ export function Device({
           height={extra + (LIP + REACH) * unit}
           onHeld={mark}
           onButton={onButton}
+          onDown={onButtonDown}
         />
       ))}
     </div>
@@ -160,6 +164,7 @@ function HitArea({
   height,
   onHeld,
   onButton,
+  onDown,
 }: {
   button: DeviceButton;
   label: string;
@@ -168,6 +173,7 @@ function HitArea({
   height: number;
   onHeld: (button: DeviceButton, on: boolean) => void;
   onButton?: (button: DeviceButton, press: Press) => void;
+  onDown?: (button: DeviceButton) => void;
 }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fired = useRef(false);
@@ -189,6 +195,7 @@ function HitArea({
         e.currentTarget.setPointerCapture(e.pointerId);
         fired.current = false;
         onHeld(button, true);
+        onDown?.(button);
         timer.current = setTimeout(() => {
           fired.current = true;
           onButton?.(button, "long");

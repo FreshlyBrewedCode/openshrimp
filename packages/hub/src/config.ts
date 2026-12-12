@@ -63,6 +63,22 @@ export function agentsDoneAfter(
 }
 
 /**
+ * `--voice-idle <minutes>` (or `OPENSHRIMP_VOICE_IDLE`): the speech worker stops this long after
+ * its last use (default 10; ~1 GB comes back). In ms; undefined: the default.
+ */
+export function voiceIdle(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): number | undefined {
+  const raw = (flag ?? env.OPENSHRIMP_VOICE_IDLE ?? "").trim();
+  if (raw === "") return undefined;
+  const n = Number(raw);
+  if (!/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(n) || n <= 0)
+    throw new Error(`--voice-idle: "${raw}" is not a number of minutes above 0`);
+  return Math.round(n * 60_000);
+}
+
+/**
  * `--agents-order attention|fixed` (or `OPENSHRIMP_AGENTS_ORDER`): how the agents are ordered on
  * the screen (order.ts; #86, ADR 0011). Default `attention`: what needs the user first; `fixed`
  * keeps them by arrival, as every other widget. A bad flag refuses to start, as every flag does.
@@ -120,6 +136,17 @@ export function dataDir(
   return join(base, "openshrimp");
 }
 
+/**
+ * What belongs to this machine and must not travel with the config dir: by default the secret
+ * store's key file (secrets/file.ts). `OPENSHRIMP_STATE_DIR`, else `$XDG_STATE_HOME/openshrimp`,
+ * else `~/.local/state/openshrimp`.
+ */
+export function stateDir(env: Record<string, string | undefined> = process.env): string {
+  if (env.OPENSHRIMP_STATE_DIR) return env.OPENSHRIMP_STATE_DIR;
+  const base = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  return join(base, "openshrimp");
+}
+
 export function resolvePort(
   flag?: string,
   env: Record<string, string | undefined> = process.env,
@@ -161,6 +188,9 @@ export function allowedHosts(
 
 /** Where the built design lab lives (`bun run lab:build`); `OPENSHRIMP_LAB_DIR` overrides. */
 export const DEFAULT_LAB_DIR = join(import.meta.dir, "..", "..", "lab", "dist");
+
+/** Where the built phone app lives (`bun run app:build`); `OPENSHRIMP_APP_DIR` overrides. */
+export const DEFAULT_APP_DIR = join(import.meta.dir, "..", "..", "app", "dist");
 
 /**
  * Whether `show` carries the whole widget JSON Schema and design prompt in the tool list

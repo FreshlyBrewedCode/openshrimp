@@ -1,0 +1,1027 @@
+//! The shrimp overlay (#118, epic #101; design round 5's "Stage", boards `R5dStage` and
+//! `R5dTalkFlow`): talking with the shrimp. Not a widget: a layer the device draws itself over
+//! the scene, from the hub's `talk` state ([`Talk`]), above everything in the widget UI (asks
+//! included). The lab's simulator draws the same from the same numbers
+//! (`packages/lab/src/sim/overlay.ts`).
+//!
+//! - **The stage:** the scene underneath keeps playing, dimmed: every colour of its display list
+//!   at `Overlay.dim` (half), a second palette rather than a translucent layer ([`dim`]: the
+//!   commands change colour, no pixel blends). The assistant's shrimp (112 units, orange) rises
+//!   from the bottom edge in `riseMs` and sits `shrimpBelow` under it; the bubble sits above it,
+//!   centred, its bottom edge fixed, so a conversation is one bubble whose content changes.
+//! - **States** ([`TalkState`]): `listening` (a microphone until the first speech, then the
+//!   level of the voice; no tail, the shrimp's wide eye), `thinking` (three dots, one lifting at a time, no tail), `reply`, `approval` (the
+//!   question, No / Yes pills at the top edge under the side buttons) and `error` (a short calm
+//!   bubble), the last three with a tail: the shrimp speaks.
+//! - **Buttons** while it is open ([`Overlay::press`]): listening, left dismisses and middle
+//!   sends (`listen-end`); thinking, left dismisses; a reply that ends goes on any press; a reply
+//!   that awaits goes on left, and middle listens at once; an approval takes left for No and
+//!   right for Yes (middle does nothing); an error goes on any press. Everything else does
+//!   nothing: the presses never reach the scene underneath.
+//! - **Opening:** a double press of the middle button ([`DoublePress`]: the second press within
+//!   `doubleMs` of the first's release); the overlay opens listening at once and says
+//!   `listen-start`. The first press of a double press does nothing; a single middle press acts
+//!   when the window has passed.
+//! - **Listening again:** when the hub turns the exchange this device owns to `listening` (a
+//!   reply that awaits, after its time), [`Overlay::hub`] says `listen-start`: the device
+//!   captures and streams as after its own double press. A `stop` ends a listen at once (`cap`
+//!   and `busy` show the dots until the hub's state follows); the link dropping while it listens
+//!   or thinks shows [`LINK_LOST`] ([`Overlay::lost`]).
+//! - **Whose exchange** (talk ownership, #100): a hub that says so (`mine` on every `talk`) is
+//!   the truth; only an older hub's state is guessed from what this device sent last. Answers
+//!   name the hub's revision of what showed (`rev`) when the hub sends one.
+//! - **Who owns which timer:** the device owns the short ones: the double press window, closing
+//!   a listening overlay after `silenceMs` without speech (only on the device that opened it or
+//!   sent last: it says `dismiss`), closing an error bubble after `errorMs` (it says nothing:
+//!   the hub closes its own errors too, and one it sent only to this device, a refusal, must not
+//!   be answered) and paging a long text. The hub owns the exchange: how long a reply stays,
+//!   when a reply that awaits turns to listening, the approval's time-out.
+//! - **Long text** ([`fit`]): three lines of 17 in 176 units; else four lines of 15 (the floor);
+//!   else pages of four lines of 15 that turn by themselves at reading pace (a message's time
+//!   per page: `messageMs` + `lineMs` per further line) and start again, a page that goes on
+//!   ending in " …". The bubble keeps the width of its widest page.
+//!
+//! Cheap on purpose (the C6): after the entrance only the shrimp's eye, the dots (a 46 × 14 box
+//! three times a second), the level or a page of text change; the firmware redraws only the
+//! rows of the commands that changed ([`push`] draws the same commands in the same order while
+//! nothing changes). The dim is a colour change of the scene's commands: the first frame of the
+//! overlay and the first after it redraw the scene once, as a cut.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::buttons::Button;
+use crate::display::{Cmd, DisplayList, PxRect, SCALE};
+use crate::font::{Measure, TextStyle};
+use crate::frame::{ease, Rect};
+use crate::layout::TextLine;
+use crate::num::{round, to_fx};
+use crate::protocol::{Event, StopReason, Talk, TalkState};
+use crate::time::Ms;
+use crate::tokens::{color, metrics::OVERLAY as O, profile, Color, GlyphId};
+use crate::touch::{Dir, Gesture};
+
+/// The window for the second press of a double press (from the first one's release).
+pub const DOUBLE_MS: Ms = O.double_ms as Ms;
+/// Listening without speech closes after this long.
+pub const SILENCE_MS: Ms = O.silence_ms as Ms;
+/// An error bubble closes after this long.
+pub const ERROR_MS: Ms = O.error_ms as Ms;
+/// A listen this device holds ends here by itself, speech or not (the device review): the hub
+/// caps a listen at 30 s of audio (`stop` `cap`, protocol README, "The cap"); should that
+/// `stop` never come (a hub that hangs, a hub without the cap), the device ends the listen
+/// 5 s later as the middle press does (`listen-end`, the dots). The microphone never streams
+/// longer than this, whatever the room sounds like.
+pub const LISTEN_CAP_MS: Ms = 35_000;
+/// The bubble for a `stop` `refused` (the hub's `TALK_REFUSED`, `packages/hub/src/hub.ts`).
+pub const STOP_REFUSED: &str = "I can't talk over this link yet.";
+/// The bubble for a `stop` `unavailable` (the hub's `voiceOff`, `packages/hub/src/talk.ts`).
+pub const STOP_UNAVAILABLE: &str = "Voice isn't set up on my hub yet.";
+/// The bubble when the link drops while the shrimp listens or thinks (the device's own: the
+/// hub is not there to say anything).
+pub const LINK_LOST: &str = "I lost the connection. Try again.";
+/// The shrimp rises (and sinks) in this long.
+pub const RISE_MS: Ms = O.rise_ms as Ms;
+/// The thinking dots step this often (four steps: each dot, then a beat with none).
+pub const DOT_STEP_MS: Ms = O.dot_step_ms as Ms;
+/// A message's time: this for its first line, [`LINE_MS`] for every further one.
+pub const MESSAGE_MS: Ms = O.message_ms as Ms;
+pub const LINE_MS: Ms = O.line_ms as Ms;
+/// While the shrimp moves, a frame this often (30 fps).
+pub const FRAME_MS: Ms = 33;
+
+const W: Color = color::WARM_WHITE;
+const K: Color = color::BLACK;
+const PALE: Color = color::PALE;
+const ORANGE: Color = color::ORANGE;
+/// What a page that goes on ends with.
+pub const MORE: &str = " …";
+
+/// How long a text of `lines` lines stays on screen (a page of a long one, too).
+pub fn message_ms(lines: usize) -> Ms {
+    MESSAGE_MS + LINE_MS * (lines.max(1) as Ms - 1)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The double press
+
+/// The double press of the middle button. Where a double press means something (the overlay is
+/// closed and the hub's scene shows), a single middle press waits [`DOUBLE_MS`] after its
+/// release ([`DoublePress::first`]); a middle press going down within that window is the second
+/// one ([`DoublePress::second`]: the overlay opens), else the single press acts when
+/// [`DoublePress::poll`] says the window has passed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DoublePress {
+    /// When the first press was released.
+    first: Option<Ms>,
+}
+
+impl DoublePress {
+    /// A single middle press was released at `at`: hold it for the window.
+    pub fn first(&mut self, at: Ms) {
+        self.first = Some(at);
+    }
+
+    /// The middle button went down at `at`: true if this is the second press of a double press
+    /// (the held single press is used up).
+    pub fn second(&mut self, at: Ms) -> bool {
+        match self.first {
+            Some(t) if at - t < DOUBLE_MS => {
+                self.first = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// True once the window has passed at `now`: the held single press acts now.
+    pub fn poll(&mut self, now: Ms) -> bool {
+        if self.first.is_some_and(|t| now - t >= DOUBLE_MS) {
+            self.first = None;
+            return true;
+        }
+        false
+    }
+
+    /// When the window closes.
+    pub fn next_at(&self) -> Option<Ms> {
+        self.first.map(|t| t + DOUBLE_MS)
+    }
+
+    /// A single press is waiting.
+    pub fn pending(&self) -> bool {
+        self.first.is_some()
+    }
+
+    /// Forget a waiting single press.
+    pub fn cancel(&mut self) {
+        self.first = None;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text that fits the bubble
+
+/// A text laid out for the bubble: its size, and its lines page by page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fit {
+    pub size: f32,
+    pub line_height: f32,
+    /// Pages of lines (one page when it fits); a page that goes on ends in [`MORE`].
+    pub pages: Vec<Vec<String>>,
+    /// Each line's width, as `pages`.
+    pub widths: Vec<Vec<f32>>,
+    /// The widest line of all pages (the bubble keeps it while it pages).
+    pub w: f32,
+}
+
+impl Fit {
+    /// The lines of the most lines a page has.
+    pub fn lines(&self) -> usize {
+        self.pages.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    /// Which page shows `t` ms after the text appeared: each stays a message's time of its
+    /// lines, then the next, round again.
+    pub fn page_at(&self, t: Ms) -> usize {
+        let total: Ms = self.pages.iter().map(|p| message_ms(p.len())).sum();
+        if self.pages.len() < 2 || total <= 0 {
+            return 0;
+        }
+        let mut t = t.max(0) % total;
+        for (i, p) in self.pages.iter().enumerate() {
+            let d = message_ms(p.len());
+            if t < d {
+                return i;
+            }
+            t -= d;
+        }
+        0
+    }
+
+    /// When the page after the one at `t` (ms after the text appeared) turns, in the same ms.
+    pub fn next_turn(&self, t: Ms) -> Option<Ms> {
+        if self.pages.len() < 2 {
+            return None;
+        }
+        let total: Ms = self.pages.iter().map(|p| message_ms(p.len())).sum();
+        let round_start = t.max(0) - t.max(0) % total;
+        let mut at = round_start;
+        for p in &self.pages {
+            at += message_ms(p.len());
+            if at > t {
+                return Some(at);
+            }
+        }
+        Some(round_start + total)
+    }
+}
+
+fn style(size: f32) -> TextStyle {
+    TextStyle {
+        size,
+        weight: O.weight as u16,
+        letter_spacing: 0.0,
+    }
+}
+
+/// Greedy word wrap; line `i` may be `max(i)` wide; a word wider than its line breaks between
+/// characters.
+fn wrap(text: &str, s: &TextStyle, m: &dyn Measure, max: impl Fn(usize) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let mut cand = cur.clone();
+        if !cand.is_empty() {
+            cand.push(' ');
+        }
+        cand.push_str(word);
+        if m.width(&cand, s) <= max(lines.len()) {
+            cur = cand;
+            continue;
+        }
+        if !cur.is_empty() {
+            lines.push(core::mem::take(&mut cur));
+        }
+        let mut rest: &str = word;
+        while m.width(rest, s) > max(lines.len()) {
+            // The longest start of the word that fits (at least one character).
+            let mut cut = rest.char_indices().nth(1).map_or(rest.len(), |(i, _)| i);
+            for (i, _) in rest.char_indices().skip(2) {
+                if m.width(&rest[..i], s) > max(lines.len()) {
+                    break;
+                }
+                cut = i;
+            }
+            lines.push(rest[..cut].into());
+            rest = &rest[cut..];
+        }
+        cur = rest.into();
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// Lays a text out for the bubble: three lines of 17 within 176 units; else four of 15 (the
+/// floor); else pages of four lines of 15, each that goes on ending in [`MORE`].
+pub fn fit(text: &str, m: &dyn Measure) -> Fit {
+    let width = O.text_width;
+    let sizes = O.text_sizes;
+    let n = sizes.len();
+    let at = |i: usize| (sizes[i], O.line_heights[i], O.lines[i] as usize);
+    let done = |size: f32, lh: f32, pages: Vec<Vec<String>>| {
+        let s = style(size);
+        let widths: Vec<Vec<f32>> = pages
+            .iter()
+            .map(|p| p.iter().map(|l| m.width(l, &s)).collect())
+            .collect();
+        let w = widths.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
+        Fit {
+            size,
+            line_height: lh,
+            pages,
+            widths,
+            w,
+        }
+    };
+    for i in 0..n {
+        let (size, lh, lines) = at(i);
+        let l = wrap(text, &style(size), m, |_| width);
+        if l.len() <= lines {
+            return done(size, lh, alloc::vec![l]);
+        }
+    }
+    let (size, lh, per) = at(n - 1);
+    let s = style(size);
+    let more = m.width(MORE, &s);
+    let l = wrap(text, &s, m, |i| {
+        if i % per == per - 1 {
+            width - more
+        } else {
+            width
+        }
+    });
+    let count = l.len().div_ceil(per);
+    let pages: Vec<Vec<String>> = l
+        .chunks(per)
+        .enumerate()
+        .map(|(i, c)| {
+            let mut p: Vec<String> = c.to_vec();
+            if i + 1 < count {
+                if let Some(last) = p.last_mut() {
+                    last.push_str(MORE);
+                }
+            }
+            p
+        })
+        .collect();
+    done(size, lh, pages)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The state
+
+/// Where the shrimp is going: from `from` (0 down, 1 up) to `to`, starting at `at`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Rise {
+    from: f32,
+    to: f32,
+    at: Ms,
+}
+
+impl Rise {
+    /// How far up, unshaped (0…1), at `now`.
+    fn linear(&self, now: Ms) -> f32 {
+        let span = (self.to - self.from).abs();
+        if span <= 0.0 {
+            return self.to;
+        }
+        let k = ((now - self.at) as f32 / (RISE_MS as f32 * span)).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * k
+    }
+
+    fn moving(&self, now: Ms) -> bool {
+        self.linear(now) != self.to
+    }
+}
+
+/// The overlay as the device shows it: the hub's talk state, or the device's own step ahead of
+/// it (a press shows its effect at once; the hub's next `talk` is the truth again).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    talk: Talk,
+    /// When the content on show began (the dots, the pages and the device's timers count
+    /// from here).
+    since: Ms,
+    /// The text on show, laid out.
+    fit: Option<Fit>,
+    /// The approval's two pills: label and width.
+    pills: Option<[(String, f32); 2]>,
+    rise: Rise,
+    /// This device opened the conversation or sent last: its silence closes the listening.
+    mine: bool,
+    /// This device sent the last sentence (or answer) the hub has, even after its overlay
+    /// closed: a reply that opens the overlay later (the turn worked on after its bubble was
+    /// closed, or the brain speaks by itself) belongs to it. Another device's listen or
+    /// sentence (the hub's `listening` or `thinking` this device did not cause) clears it.
+    last: bool,
+    /// Speech is heard now (the microphone's reading, `audio::speech`; in the simulator the
+    /// typed sentence stands in).
+    speech: bool,
+    /// The level of the voice while listening (`audio::level`, 0 to `audio::LEVEL_STEPS`);
+    /// None: no microphone reading yet (the bars are flat in silence and full while speech is
+    /// heard, as the simulator draws them).
+    level: Option<u8>,
+    /// Speech has been heard since this listen began: the bubble shows the level (the waves)
+    /// from then on; until then the microphone.
+    heard: bool,
+    /// When this device's listen began (its `listen-start`): [`LISTEN_CAP_MS`] counts from
+    /// here, not from the last speech.
+    listen_at: Ms,
+    /// The revision of the hub's last `talk` (#100): answers name it. None from an older hub.
+    hub_rev: Option<u32>,
+}
+
+impl Overlay {
+    /// What the overlay shows.
+    pub fn talk(&self) -> &Talk {
+        &self.talk
+    }
+
+    /// Open: presses go to it, and nothing in the widget UI answers them.
+    pub fn open(&self) -> bool {
+        self.talk.state != TalkState::Idle
+    }
+
+    /// Anything to draw (open, or the shrimp still sinking).
+    pub fn shows(&self, now: Ms) -> bool {
+        self.open() || self.rise.linear(now) > 0.0
+    }
+
+    /// How far the shrimp is up at `now`, eased (0…1).
+    pub fn up(&self, now: Ms) -> f32 {
+        ease(self.rise.linear(now))
+    }
+
+    /// The text on show, laid out.
+    pub fn fit(&self) -> Option<&Fit> {
+        self.fit.as_ref()
+    }
+
+    /// This device's timers run (it opened the conversation or sent last; a hub that says
+    /// whose the exchange is, #100, decides).
+    pub fn mine(&self) -> bool {
+        self.mine
+    }
+
+    /// The revision of the hub's talk state this device shows (#100), None from an older hub.
+    pub fn hub_rev(&self) -> Option<u32> {
+        self.hub_rev
+    }
+
+    fn set(&mut self, t: Talk, now: Ms, m: Option<&dyn Measure>) {
+        if t == self.talk {
+            return;
+        }
+        let was = self.open();
+        let listened = self.talk.state == TalkState::Listening;
+        self.since = now;
+        self.level = None;
+        if !(listened && t.state == TalkState::Listening) {
+            self.heard = false;
+        }
+        self.fit = match (&t.text, m) {
+            (Some(s), Some(m))
+                if t.state != TalkState::Listening && t.state != TalkState::Thinking =>
+            {
+                Some(fit(s, m))
+            }
+            _ => None,
+        };
+        self.pills = match (t.state, m) {
+            (TalkState::Approval, Some(m)) => {
+                let s = style(O.text_sizes[0]);
+                let label = |l: &Option<String>, d: &str| {
+                    let l: String = l.clone().unwrap_or_else(|| d.into());
+                    let w = m.width(&l, &s);
+                    (l, w)
+                };
+                Some([label(&t.no, "No"), label(&t.yes, "Yes")])
+            }
+            _ => None,
+        };
+        self.talk = t;
+        let open = self.open();
+        if open != was {
+            let from = self.rise.linear(now);
+            self.rise = Rise {
+                from,
+                to: if open { 1.0 } else { 0.0 },
+                at: now,
+            };
+        }
+        if !open {
+            self.mine = false;
+        }
+    }
+
+    /// The hub's `talk`. `m` measures the text. Some(`listen-start`) when the hub turned the
+    /// exchange this device owns to listening (a reply that awaits, after its time) and the
+    /// device did not start that listen itself: it then captures and streams as after its own
+    /// double press (the playtest's "it never got my reply"). Only the device the exchange
+    /// belongs to ([`Overlay::mine`]: it opened it or sent the last sentence) listens; the
+    /// others show it.
+    ///
+    /// Only the hub's own turn from a reply that awaits to listening starts a listen: a
+    /// `listening` or `thinking` this device did not cause (another device's listen or
+    /// sentence, also while this one shows its own reply) makes the exchange someone else's. A
+    /// reply or question that opens a closed overlay belongs to the device that sent last.
+    ///
+    /// A hub that says whose the exchange is (`mine`, talk ownership, #100) is the truth: no
+    /// guessing, and a listen of this device that the hub gives to another device ends here (the
+    /// firmware's capture runs only while [`Overlay::mine`]).
+    pub fn hub(&mut self, t: Talk, now: Ms, m: &dyn Measure) -> Option<Event> {
+        let was_open = self.open();
+        let from = self.talk.state;
+        let awaited = from == TalkState::Reply && self.talk.awaits;
+        let said = t.mine;
+        if t.rev.is_some() {
+            self.hub_rev = t.rev;
+        }
+        self.set(t, now, Some(m));
+        let to = self.talk.state;
+        let follows = awaited && to == TalkState::Listening;
+        let ours = matches!(from, TalkState::Listening | TalkState::Thinking);
+        if let Some(mine) = said {
+            self.mine = mine && self.open();
+            self.last = mine;
+        } else if matches!(to, TalkState::Listening | TalkState::Thinking) && !ours && !follows {
+            self.mine = false;
+            self.last = false;
+        } else if !was_open && self.open() {
+            self.mine = self.last;
+        }
+        let starts = self.mine && follows;
+        if starts {
+            self.listen_at = now;
+        }
+        starts.then_some(Event::ListenStart { audio: None })
+    }
+
+    /// The hub's `welcome` (a new connection), with the talk state it carries (#100): the
+    /// overlay shows the truth at once, also over a bubble left from before (the hub restarted
+    /// mid-exchange); only the link-lost bubble stays its 5 s when the hub says idle. From an
+    /// older hub (None) the overlay closes, but for that error bubble: the hub sends its state
+    /// after `welcome` when it is not idle. A listen never starts here (none after a reconnect).
+    pub fn welcome(&mut self, t: Option<Talk>, now: Ms, m: &dyn Measure) {
+        let lost = self.talk.state == TalkState::Error;
+        self.hub_rev = t.as_ref().and_then(|t| t.rev);
+        match t {
+            Some(t) if !(lost && t.state == TalkState::Idle) => {
+                // From the link lost (idle) to a reply that awaits: nothing to follow.
+                let _ = self.hub(t, now, m);
+            }
+            Some(_) => {}
+            None if lost => {}
+            None => {
+                let _ = self.hub(Talk::idle(), now, m);
+            }
+        }
+    }
+
+    /// The double press: the overlay opens listening (or, open, starts listening again).
+    pub fn begin(&mut self, now: Ms) -> Event {
+        self.set(Talk::of(TalkState::Listening), now, None);
+        self.mine = true;
+        self.last = true;
+        self.listen_at = now;
+        Event::ListenStart { audio: None }
+    }
+
+    /// The overlay cannot be seen (the control centre, the hold's screens, a dark panel, a
+    /// preview): a listen of this device ends at once and says `dismiss` (the device review:
+    /// the microphone never streams while nobody can see that it listens; what was said is
+    /// thrown away, not sent). Anything else stays as it is.
+    pub fn hidden(&mut self, now: Ms) -> Option<Event> {
+        if self.talk.state == TalkState::Listening && self.mine {
+            self.dismiss(now)
+        } else {
+            None
+        }
+    }
+
+    /// Whether speech is heard now (the simulator: a sentence is typed; the board:
+    /// [`crate::audio::SpeechGate`]). Speech holds the silence's close; when it stops, the count
+    /// starts again from `now` (the board passes the last reading that counted as speech). The
+    /// first speech of a listen turns the microphone into the level: true if the picture changes
+    /// so.
+    pub fn hear(&mut self, speech: bool, now: Ms) -> bool {
+        let listening = self.talk.state == TalkState::Listening;
+        if self.speech && !speech && listening {
+            self.since = now;
+        }
+        self.speech = speech;
+        let first = listening && speech && !self.heard;
+        if first {
+            self.heard = true;
+        }
+        first
+    }
+
+    /// The bubble shows the microphone (listening, no speech heard yet in this listen).
+    pub fn mic(&self) -> bool {
+        self.talk.state == TalkState::Listening && !self.heard
+    }
+
+    /// The level of the voice now (`audio::level`): the listening bars follow it. True if the
+    /// picture changes (only while listening with the bars up, and only when the step changes;
+    /// the microphone before the first speech keeps the reading for the bars).
+    pub fn level(&mut self, q: u8) -> bool {
+        let q = q.min(crate::audio::LEVEL_STEPS);
+        if self.talk.state != TalkState::Listening || self.level == Some(q) {
+            return false;
+        }
+        let was = self.level;
+        self.level = Some(q);
+        if !self.heard {
+            return false;
+        }
+        // No reading yet drew flat bars in silence: a first reading of 0 changes nothing.
+        !(was.is_none() && q == 0 && !self.speech)
+    }
+
+    /// The hub's `stop` (voice, epic #102): capturing stops (no speech is heard any more). A
+    /// listen the hub refuses (`refused`: this link may not talk; `unavailable`: voice is not
+    /// set up) shows the calm error bubble, which closes after [`ERROR_MS`] and says nothing.
+    /// `cap` (30 s heard: the hub transcribes what it has) ends the listening on screen at
+    /// once, as the middle press does: the dots, so nobody talks on into a closed microphone;
+    /// nothing goes to the hub.
+    ///
+    /// Every reason ends a listen of this device at once (the firmware stops the capture and
+    /// closes the gate on any `stop`): `busy` (the hub refused it: the shrimp is on the last
+    /// sentence, or another device holds the exchange, #100) shows the dots, the state of the
+    /// exchange that runs, until the hub's own state follows; never a listening whose silence
+    /// timer would send `dismiss` and cancel someone's running turn.
+    pub fn stop(&mut self, reason: StopReason, now: Ms, m: &dyn Measure) {
+        self.speech = false;
+        let text = match reason {
+            StopReason::Refused => STOP_REFUSED,
+            StopReason::Unavailable => STOP_UNAVAILABLE,
+            StopReason::Cap | StopReason::Busy => {
+                if self.talk.state == TalkState::Listening && self.mine {
+                    self.set(Talk::of(TalkState::Thinking), now, None);
+                }
+                return;
+            }
+        };
+        if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
+            self.set(Talk::with_text(TalkState::Error, text), now, Some(m));
+        }
+    }
+
+    /// The link to the hub dropped. Listening or thinking (the person waits for the shrimp),
+    /// the calm error bubble says so ([`LINK_LOST`]) and closes after [`ERROR_MS`] by itself;
+    /// anything else closes (the hub sends its state again after the next `welcome`).
+    pub fn lost(&mut self, now: Ms, m: &dyn Measure) {
+        self.speech = false;
+        if matches!(self.talk.state, TalkState::Listening | TalkState::Thinking) {
+            self.set(Talk::with_text(TalkState::Error, LINK_LOST), now, Some(m));
+            self.mine = false;
+        } else {
+            self.close(now);
+        }
+    }
+
+    fn close(&mut self, now: Ms) {
+        self.set(Talk::idle(), now, None);
+    }
+
+    fn dismiss(&mut self, now: Ms) -> Option<Event> {
+        self.close(now);
+        Some(Event::Talk {
+            answer: "dismiss",
+            approval: None,
+            rev: self.hub_rev,
+        })
+    }
+
+    /// A short press while the overlay is open: what it does on screen at once, and what goes
+    /// to the hub. Presses never pass to the scene while it is open.
+    pub fn press(&mut self, b: Button, now: Ms) -> Option<Event> {
+        use Button::{Bottom, Middle, Top};
+        match (self.talk.state, b) {
+            (TalkState::Idle, _) => None,
+            (TalkState::Listening, Top) | (TalkState::Thinking, Top) => self.dismiss(now),
+            // The hub's listening that is not this device's (#100): middle asks to listen here,
+            // as the double press does. Nobody's exchange becomes this device's; another
+            // device's is refused calmly (`stop busy`, the hub's bubble). Never `listen-end`,
+            // which would close it as "nothing heard".
+            (TalkState::Listening, Middle) if self.talk.mine == Some(false) => {
+                Some(self.begin(now))
+            }
+            (TalkState::Listening, Middle) => {
+                self.set(Talk::of(TalkState::Thinking), now, None);
+                self.mine = true;
+                self.last = true;
+                Some(Event::ListenEnd { text: None })
+            }
+            (TalkState::Listening, Bottom) | (TalkState::Thinking, _) => None,
+            (TalkState::Reply, Top) => self.dismiss(now),
+            (TalkState::Reply, Middle) if self.talk.awaits => Some(self.begin(now)),
+            (TalkState::Reply, _) if self.talk.awaits => None,
+            (TalkState::Reply, _) => self.dismiss(now),
+            (TalkState::Approval, Middle) => None,
+            (TalkState::Approval, b) => {
+                let approval = self.talk.approval.clone();
+                self.set(Talk::of(TalkState::Thinking), now, None);
+                self.mine = true;
+                self.last = true;
+                Some(Event::Talk {
+                    answer: if b == Bottom { "yes" } else { "no" },
+                    approval,
+                    rev: self.hub_rev,
+                })
+            }
+            (TalkState::Error, _) => {
+                self.close(now);
+                None
+            }
+        }
+    }
+
+    /// The device's own timers at `now`: listening without speech closes (and says `dismiss`),
+    /// a listen at [`LISTEN_CAP_MS`] ends as the middle press ends it (`listen-end`), an error
+    /// bubble closes (and says nothing).
+    pub fn poll(&mut self, now: Ms) -> Option<Event> {
+        match self.talk.state {
+            TalkState::Listening if self.mine && now - self.listen_at >= LISTEN_CAP_MS => {
+                self.press(Button::Middle, now)
+            }
+            TalkState::Listening if self.mine && !self.speech && now - self.since >= SILENCE_MS => {
+                self.dismiss(now)
+            }
+            TalkState::Error if now - self.since >= ERROR_MS => {
+                self.close(now);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// When the picture or the state changes next (a frame while the shrimp moves).
+    pub fn next_at(&self, now: Ms) -> Option<Ms> {
+        if self.rise.moving(now) {
+            return Some(now + FRAME_MS);
+        }
+        let t = now - self.since;
+        match self.talk.state {
+            TalkState::Idle => None,
+            TalkState::Thinking => Some(self.since + (t / DOT_STEP_MS + 1) * DOT_STEP_MS),
+            TalkState::Listening if self.mine && !self.speech => {
+                Some((self.since + SILENCE_MS).min(self.listen_at + LISTEN_CAP_MS))
+            }
+            TalkState::Listening if self.mine => Some(self.listen_at + LISTEN_CAP_MS),
+            TalkState::Listening => None,
+            TalkState::Error => Some(self.since + ERROR_MS),
+            TalkState::Reply | TalkState::Approval => self
+                .fit
+                .as_ref()
+                .and_then(|f| f.next_turn(t))
+                .map(|d| self.since + d),
+        }
+    }
+
+    /// Draws the overlay over `l` (the scene, already dimmed with [`dim`]) at `now`.
+    pub fn push(&self, l: &mut DisplayList, now: Ms) {
+        if !self.shows(now) {
+            return;
+        }
+        let closed = crate::control::reopen(l);
+        let up = self.up(now);
+        let k = O.shrimp / O.view_box;
+        // Whole pixels, so the eye moves with the glyph (drawn crisp at whole pixels).
+        let snap = |v: f32| round(v * SCALE) / SCALE;
+        let top = snap(profile::CANVAS_HEIGHT + O.shrimp_below - O.shrimp + O.rise * (1.0 - up));
+        if top < profile::CANVAS_HEIGHT {
+            l.cmds.push(Cmd::Glyph {
+                glyph: GlyphId::Assistant,
+                rect: PxRect::from_units(O.shrimp_x, top, O.shrimp, O.shrimp),
+                colors: [ORANGE; 3],
+                alpha: 255,
+            });
+            let r = k * if self.talk.state == TalkState::Listening {
+                O.eye_listen
+            } else {
+                O.eye_talk
+            };
+            let (cx, cy) = (O.shrimp_x + O.eye_x * k, top + O.eye_y * k);
+            fill(l, cx - r, cy - r, 2.0 * r, 2.0 * r, r, K);
+        }
+        if self.open() && up >= 1.0 {
+            self.push_bubble(l, now);
+        }
+        if closed {
+            l.cmds.push(Cmd::Unclip);
+        }
+    }
+
+    /// The bubble's content size and its rectangle (without the ring).
+    fn bubble(&self) -> ((f32, f32), Rect) {
+        let (cw, ch) = match self.talk.state {
+            TalkState::Listening => (level_w(), O.level_h),
+            TalkState::Thinking => (O.dots_w, O.dots_h),
+            _ => match &self.fit {
+                Some(f) => (f.w, f.lines() as f32 * f.line_height),
+                None => (O.dots_w, O.dots_h),
+            },
+        };
+        let w = round(cw) + 2.0 * O.pad_x;
+        let h = ch + 2.0 * O.pad_y;
+        let x = round(profile::CANVAS_WIDTH / 2.0 - w / 2.0);
+        let y = profile::CANVAS_HEIGHT - O.bubble_bottom - h;
+        ((cw, ch), Rect { x, y, w, h })
+    }
+
+    /// A gesture while the overlay is open (round 7: while the shrimp is up, touch is the
+    /// overlay's, as every press is): what it does on screen at once and what goes to the hub,
+    /// through the same steps as [`Overlay::press`].
+    ///
+    /// | The overlay               | Touch                                                        |
+    /// | ------------------------- | ------------------------------------------------------------ |
+    /// | listens                   | a tap on the bubble sends (middle); a flick down dismisses   |
+    /// | thinks                    | a flick down dismisses                                       |
+    /// | shows a reply that ends   | a tap anywhere or a flick down sends it away                 |
+    /// | shows a reply that awaits | a flick down dismisses (listening again stays on the button) |
+    /// | asks for approval         | a tap on a pill answers (each pill answers from its half of the top band, 120 × 46) |
+    /// | shows an error            | a tap anywhere or a flick down closes it                     |
+    ///
+    /// Decided where the boards are silent (#145): a flick down on an approval does nothing
+    /// (it would be "No" on the buttons; a flick never answers), and a tap on a reply that
+    /// awaits does nothing (the microphone opens from a button you can feel, never from a brush
+    /// of the glass). Other gestures do nothing; opening the overlay stays on the button.
+    pub fn touch(&mut self, g: &Gesture, now: Ms) -> Option<Event> {
+        use Button::{Bottom, Middle, Top};
+        let down = matches!(g, Gesture::Flick { dir: Dir::Down, .. });
+        let tap = match *g {
+            Gesture::Tap { x, y } => Some((x, y)),
+            _ => None,
+        };
+        let b = match self.talk.state {
+            TalkState::Idle => None,
+            TalkState::Approval => tap.and_then(|(x, y)| {
+                let [no, yes] = crate::touch::rules::pill_areas();
+                if no.contains(x, y) {
+                    Some(Top)
+                } else if yes.contains(x, y) {
+                    Some(Bottom)
+                } else {
+                    None
+                }
+            }),
+            TalkState::Listening => match tap {
+                Some((x, y)) if self.bubble().1.contains(x, y) => Some(Middle),
+                _ => down.then_some(Top),
+            },
+            TalkState::Reply if self.talk.awaits => down.then_some(Top),
+            TalkState::Thinking => down.then_some(Top),
+            TalkState::Reply | TalkState::Error => (down || tap.is_some()).then_some(Top),
+        }?;
+        self.press(b, now)
+    }
+
+    fn push_bubble(&self, l: &mut DisplayList, now: Ms) {
+        let t = now - self.since;
+        let ((_, ch), Rect { x, y, w, h }) = self.bubble();
+        let bottom = profile::CANVAS_HEIGHT - O.bubble_bottom;
+        let r = O.radius.min(h / 2.0);
+        let ring = O.ring;
+        let speaks = matches!(
+            self.talk.state,
+            TalkState::Reply | TalkState::Approval | TalkState::Error
+        );
+        fill(
+            l,
+            x - ring,
+            y - ring,
+            w + 2.0 * ring,
+            h + 2.0 * ring,
+            r + ring,
+            K,
+        );
+        if speaks {
+            l.cmds.push(Cmd::Glyph {
+                glyph: GlyphId::TalkTail,
+                rect: PxRect::from_units(O.tail_x, bottom + O.tail_top, O.tail, O.tail),
+                colors: [K, W, W],
+                alpha: 255,
+            });
+        }
+        fill(l, x, y, w, h, r, W);
+        let (ix, iy) = (x + O.pad_x, y + O.pad_y);
+        match self.talk.state {
+            TalkState::Listening if !self.heard => {
+                // No speech yet in this listen: the microphone, in the middle of the bubble
+                // (the same bubble as the level's, so the first word changes only its inside).
+                let mx = ix + (level_w() - O.mic) / 2.0;
+                let my = iy + (O.level_h - O.mic) / 2.0;
+                l.cmds.push(Cmd::Glyph {
+                    glyph: GlyphId::Mic,
+                    rect: PxRect::from_units(mx, my, O.mic, O.mic),
+                    colors: [K; 3],
+                    alpha: 255,
+                });
+            }
+            TalkState::Listening => {
+                // How far the bars stand up: the microphone's level, else flat in silence and
+                // full while speech is heard.
+                let up = match self.level {
+                    Some(q) => q as f32 / crate::audio::LEVEL_STEPS as f32,
+                    None if self.speech => 1.0,
+                    None => 0.0,
+                };
+                for (i, bar) in O.level.iter().enumerate() {
+                    let bh = round(O.level_bar + (bar - O.level_bar) * up);
+                    let bx = ix + i as f32 * O.level_step;
+                    let by = iy + (O.level_h - bh) / 2.0;
+                    fill(l, bx, by, O.level_bar, bh, O.level_bar / 2.0, K);
+                }
+            }
+            TalkState::Thinking => push_dots(l, ix, iy, ((t / DOT_STEP_MS) % 4) as usize),
+            _ => {
+                if let Some(f) = &self.fit {
+                    let p = f.page_at(t);
+                    let lines = &f.pages[p];
+                    // A shorter page (the last) sits in the middle of the bubble.
+                    let iy = iy + (ch - lines.len() as f32 * f.line_height) / 2.0;
+                    for (i, s) in lines.iter().enumerate() {
+                        push_line(
+                            l,
+                            s,
+                            f.widths[p][i],
+                            ix,
+                            iy + i as f32 * f.line_height,
+                            f.size,
+                            f.line_height,
+                            K,
+                        );
+                    }
+                }
+            }
+        }
+        if let (TalkState::Approval, Some(pills)) = (self.talk.state, &self.pills) {
+            for (i, (label, tw)) in pills.iter().enumerate() {
+                let pw = O.pill_w.max(round(*tw) + 2.0 * O.pill_pad);
+                let px = O.pill_x[i] - pw / 2.0;
+                let (bg, fg) = if i == 0 { (K, W) } else { (W, K) };
+                fill(l, px, O.pill_top, pw, O.pill_h, O.pill_h / 2.0, bg);
+                l.cmds.push(Cmd::Stroke {
+                    rect: PxRect::from_units(px, O.pill_top, pw, O.pill_h),
+                    radius: to_fx(O.pill_h / 2.0, SCALE),
+                    width: to_fx(O.pill_border, SCALE),
+                    color: W,
+                    alpha: 255,
+                });
+                let size = O.text_sizes[0];
+                let lh = O.line_heights[0];
+                push_line(
+                    l,
+                    label,
+                    *tw,
+                    O.pill_x[i] - tw / 2.0,
+                    O.pill_top + (O.pill_h - lh) / 2.0,
+                    size,
+                    lh,
+                    fg,
+                );
+            }
+        }
+    }
+}
+
+/// The level's width: its bars and the steps between them.
+fn level_w() -> f32 {
+    O.level.len() as f32 * O.level_step - (O.level_step - O.level_bar)
+}
+
+/// The thinking dots in their box at (`x`, `y`): `step` 0…2 lifts that dot (black), 3 none.
+fn push_dots(l: &mut DisplayList, x: f32, y: f32, step: usize) {
+    let r = O.dot;
+    for i in 0..3 {
+        let on = i == step;
+        let cx = x + r + 1.0 + i as f32 * O.dot_gap;
+        let cy = y + O.dots_h / 2.0 - if on { O.dot_lift } else { 0.0 };
+        fill(
+            l,
+            cx - r,
+            cy - r,
+            2.0 * r,
+            2.0 * r,
+            r,
+            if on { K } else { PALE },
+        );
+    }
+}
+
+fn fill(l: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, r: f32, color: Color) {
+    l.cmds.push(Cmd::Fill {
+        rect: PxRect::from_units(x, y, w, h),
+        radii: [to_fx(r, SCALE); 4],
+        color,
+        alpha: 255,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_line(l: &mut DisplayList, s: &str, w: f32, x: f32, y: f32, size: f32, lh: f32, c: Color) {
+    let t = TextLine {
+        x,
+        y,
+        w,
+        line_height: lh,
+        size,
+        weight: O.weight as u16,
+        letter_spacing: 0.0,
+        color: c,
+        text: s.into(),
+        align: 0.0,
+    };
+    l.push_text(&t, x, y, 1.0, c, 255);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The dim
+
+/// A colour kept at `keep` (each channel, rounded).
+pub fn dim_color(c: Color, keep: f32) -> Color {
+    let k = (keep.clamp(0.0, 1.0) * 256.0) as u32;
+    let ch = |s: u32| ((((c.0 >> s) & 0xFF) * k + 128) >> 8).min(255) << s;
+    Color(ch(16) | ch(8) | ch(0))
+}
+
+/// The scene under the overlay: every colour of its commands at `Overlay.dim`. A second
+/// palette, not a translucent layer: no pixel blends, and a scene that does not change keeps
+/// the same commands frame after frame.
+pub fn dim(l: &mut DisplayList) {
+    let keep = O.dim;
+    for c in &mut l.cmds {
+        match c {
+            Cmd::Fill { color, .. }
+            | Cmd::Stroke { color, .. }
+            | Cmd::Arc { color, .. }
+            | Cmd::Bits { color, .. }
+            | Cmd::Quad { color, .. } => *color = dim_color(*color, keep),
+            Cmd::Text(t) => t.color = dim_color(t.color, keep),
+            Cmd::Glyph { colors, .. } => {
+                for c in colors.iter_mut() {
+                    *c = dim_color(*c, keep);
+                }
+            }
+            Cmd::Clip { .. } | Cmd::Unclip => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

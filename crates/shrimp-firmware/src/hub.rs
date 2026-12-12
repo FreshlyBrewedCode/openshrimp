@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use shrimp_core::frame::{frame_of, Frame};
 use shrimp_core::layout::Answer;
-use shrimp_core::protocol::{HubMessage, Scene};
+use shrimp_core::protocol::{HubMessage, Scene, StopReason, Talk};
 use shrimp_core::time::Ms;
 use shrimp_core::widget::Widget;
 
@@ -38,11 +38,23 @@ pub enum Effect {
     },
     /// The hub let us in; its clock (epoch ms).
     /// The hub's clock and its time zone (minutes east of UTC; None from an older hub).
-    Welcome(Ms, Option<i32>),
+    /// The hub's clock, its time zone, the name it knows this device by.
+    /// The hub's clock, its zone, this device's name and the talk state now (#100; None from an
+    /// older hub, which reads no revisions on answers either).
+    Welcome(Ms, Option<i32>, Option<String>, Option<Talk>),
     /// The hub handled event `n`.
     Ack(u32),
     /// The hub refused us and closes the link (`error` with `fatal`): show the code.
     Refused(String),
+    /// What the shrimp overlay shows now (`talk`): the main loop hands it to the overlay.
+    Talk(Talk),
+    /// Stop capturing audio (`stop`, voice): the main loop hands it to the overlay.
+    Stop(StopReason),
+    /// A pairing window opened (true) or closed on the hub (#132; sent on version 2 only).
+    Pairing(bool),
+    /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
+    /// on it (a hub that does not know voice answers `listen-start` this way).
+    Error(String),
 }
 
 /// A Choice answered on this device.
@@ -72,6 +84,9 @@ pub struct Hub {
     /// What changed widgets were before the messages since the last [`Hub::take_kept`]: the
     /// version drawn last and its answer (the content morph's "before").
     kept: BTreeMap<String, (Widget, Option<Answer>)>,
+    /// The widgets a `define` or `patch` changed since the last [`Hub::take_changed`] (the
+    /// main loop stamps them: an option of a widget that just changed answers nothing yet).
+    changed: Vec<String>,
 }
 
 impl Hub {
@@ -108,6 +123,11 @@ impl Hub {
         std::mem::take(&mut self.kept)
     }
 
+    /// The widgets changed since the last call (see `changed`).
+    pub fn take_changed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.changed)
+    }
+
     /// Whether a widget changed since the last [`Hub::take_kept`].
     pub fn changed(&self) -> bool {
         !self.kept.is_empty()
@@ -116,6 +136,9 @@ impl Hub {
     /// Keeps `old` as widget `id`'s version before the change (the first one since the last
     /// take: that is the one on screen).
     fn keep(&mut self, id: &str, old: Widget, answer: Option<Answer>) {
+        if !self.changed.iter().any(|c| c == id) {
+            self.changed.push(id.to_string());
+        }
         self.kept.entry(id.to_string()).or_insert((old, answer));
     }
 
@@ -135,12 +158,17 @@ impl Hub {
                 hub,
                 now,
                 utc_offset,
+                name,
+                talk,
             } => {
-                log::info!("hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min)");
+                log::info!(
+                    "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?})",
+                    talk.as_ref().map(|t| t.state.name())
+                );
                 self.stale = std::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;
-                Effect::Welcome(now, utc_offset)
+                Effect::Welcome(now, utc_offset, name, talk)
             }
             HubMessage::Define(w) => {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {
@@ -213,6 +241,9 @@ impl Hub {
                 }
             }
             HubMessage::Ack { n } => Effect::Ack(n),
+            HubMessage::Talk(t) => Effect::Talk(t),
+            HubMessage::Stop(r) => Effect::Stop(r),
+            HubMessage::Pairing { open } => Effect::Pairing(open),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,
@@ -227,7 +258,7 @@ impl Hub {
                 if fatal {
                     Effect::Refused(code)
                 } else {
-                    Effect::None
+                    Effect::Error(code)
                 }
             }
         }

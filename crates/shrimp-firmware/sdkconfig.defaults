@@ -9,3 +9,7 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 # Never anything that burns eFuses: secure boot and flash encryption stay off (flash.sh checks).
 # CONFIG_SECURE_BOOT is not set
 # CONFIG_SECURE_FLASH_ENC_ENABLED is not set
+# The link (the playtest's dropped listens, #102): a send no longer waits for the client's lock
+# while it reads a large frame from the hub. (A larger TCP send buffer, 11520, hung lwIP's task
+# at boot on the board: kept at the default.)
+CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y

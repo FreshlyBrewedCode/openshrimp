@@ -47,11 +47,34 @@ export function isHubHealth(body: unknown): boolean {
 /** One line about the link, for the status line under the simulator. */
 export function describeLink(s: DeviceState, url: string): { ok: boolean; text: string } {
   const widgets = Object.keys(s.widgets).length;
+  if (s.link !== "connected" && s.pairing) {
+    switch (s.pairing.step) {
+      case "looking":
+        return {
+          ok: false,
+          text: "Not paired: run openshrimp device pair on the hub's machine, then type the six digits shown",
+        };
+      case "code":
+      case "checking":
+        return { ok: false, text: `Pairing with ${s.pairing.hub} …` };
+      case "paired":
+        return { ok: true, text: `Paired with ${s.pairing.hub} as ${s.pairing.name}` };
+      case "failed":
+        return { ok: false, text: "Wrong code: a new code follows" };
+      case "stopped":
+        return { ok: false, text: "Pairing paused after three wrong codes: press or tap to retry" };
+      case "cant-verify":
+        return {
+          ok: false,
+          text: `Can't verify the hub at ${url}: its key is not the one this browser paired with. Forget hub to pair again`,
+        };
+    }
+  }
   switch (s.link) {
     case "connected":
       return {
         ok: true,
-        text: `Connected to the hub${s.hub ? ` ${s.hub}` : ""} · ${widgets} widget${widgets === 1 ? "" : "s"}`,
+        text: `Connected to the hub${s.hub ? ` ${s.hub}` : ""} · ${s.encrypted ? "encrypted" : "not encrypted"} · ${widgets} widget${widgets === 1 ? "" : "s"}`,
       };
     case "connecting":
       return { ok: false, text: `Connecting to ${url} …` };

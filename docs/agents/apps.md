@@ -8,13 +8,15 @@ runs its functions on a schedule, on device events and when an agent calls one o
   (`AppManifestSchema`, `checkManifest`, `checkParams`, `paramsJsonSchema`; Apache-2.0). JSON
   Schema: `packages/schema/generated/app.schema.json`.
 - The runtime: `packages/hub/src/apps/` (`runtime.ts` the `AppRuntime`, `run.ts` one run and its
-  tools, `validate.ts` validation and test runs, `sandbox.ts` + `quickjs.ts` the sandbox).
+  tools, `validate.ts` validation and test runs, `sandbox.ts` + `quickjs.ts` the sandbox,
+  `mcp.ts` the connections' tools for apps: caps, asks, calls, [below](#connections-toolsmcp)).
 - The MCP tools for apps: `packages/hub/src/mcp-apps.ts` ([below](#the-mcp-tools)).
 - **Reminders**, the first built-in app: `packages/hub/src/apps/builtin/reminders.json`, a
   manifest like any other ([below](#reminders)).
 - The CLI: `openshrimp app list / show / pause / resume / remove / approve` ([below](#the-cli)).
 - The test apps (`packages/hub/src/apps/test-apps.ts`): a Reminders app close to the built-in one,
-  a small one with a toggle, a trigger and a load, and a countdown with two actions.
+  a small one with a toggle, a trigger and a load, a countdown with two actions, and **Mail
+  count**, the example app on a connection ([below](#the-example-mail-count)).
 
 ## A manifest
 
@@ -78,20 +80,21 @@ this example valid: `validate.test.ts`.)
 
 "Remind me at 7 to take out the trash" is then one call: `add({ text: "Take out the trash", at: "19:00" })`.
 
-| Field                  | What                                                                                                                                              |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `manifestVersion`      | `1`                                                                                                                                               |
-| `id`                   | lower case, digits, dashes; ≤ 32. Stays the same across versions                                                                                  |
-| `title`, `description` | ≤ 40 and ≤ 200 characters; shown in the apps list                                                                                                 |
-| `state`                | the store's initial document: one JSON object, ≤ 64 KiB                                                                                           |
-| `widgets`              | **templates**: widget specs ([design README](../design/README.md), the `show` tool's rules) whose `$state` reads the state each show passes. ≤ 12 |
-| `functions`            | `{ code, description?, sample? }`: `code` is a function body (below); `sample` is the params for its test run at save                             |
-| `actions`              | functions agents call as tools: `{ description, params, code, sample }`. `sample` is required when there are required params                      |
-| `triggers`             | `[{ run, at \| every, repeat?, params? }]`: declarative schedules, same forms as below                                                            |
-| `loads`                | `[{ run, every, into? }]`: runs when the app starts and every N; the result goes into the store at `into`                                         |
-| `on`                   | `{ "<template>.<choose\|toggle\|dismiss>": "<function>" }`: device events on the app's widgets                                                    |
-| `arrangement`          | kept, not applied yet (a warning says so)                                                                                                         |
-| `grants`               | **derived** from the code when it is saved (`screen`, `store`, `schedule`); written by hand it is replaced, with a warning                        |
+| Field                  | What                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manifestVersion`      | `1`                                                                                                                                                   |
+| `id`                   | lower case, digits, dashes; ≤ 32. Stays the same across versions                                                                                      |
+| `title`, `description` | ≤ 40 and ≤ 200 characters; shown in the apps list                                                                                                     |
+| `state`                | the store's initial document: one JSON object, ≤ 64 KiB                                                                                               |
+| `widgets`              | **templates**: widget specs ([design README](../design/README.md), the `show` tool's rules) whose `$state` reads the state each show passes. ≤ 12     |
+| `functions`            | `{ code, description?, sample? }`: `code` is a function body (below); `sample` is the params for its test run at save                                 |
+| `actions`              | functions agents call as tools: `{ description, params, code, sample }`. `sample` is required when there are required params                          |
+| `triggers`             | `[{ run, at \| every, repeat?, params? }]`: declarative schedules, same forms as below                                                                |
+| `loads`                | `[{ run, every, into? }]`: runs when the app starts and every N; the result goes into the store at `into`                                             |
+| `on`                   | `{ "<template>.<choose\|toggle\|dismiss>": "<function>" }`: device events on the app's widgets                                                        |
+| `arrangement`          | kept, not applied yet (a warning says so)                                                                                                             |
+| `mcpSamples`           | `{ "<connection>/<tool>": { data?, text? } }`: what `tools.mcp.call` returns in a test run when the tool is not called for real                       |
+| `grants`               | **derived** from the code when it is saved (`screen`, `store`, `schedule`, `mcp:<connection>/<tool>`); written by hand it is replaced, with a warning |
 
 Functions and actions share one set of names. **Action params** are a small subset of JSON
 Schema per param: `type` (`string`, `number`, `integer`, `boolean`, `array`, `object`),
@@ -141,6 +144,7 @@ it.
 | `tools.schedule.cancel(id)`                              | remove one; true when it existed                                                                                                                                                                                    |
 | `tools.schedule.get(id)` / `tools.schedule.list()`       | one of the app's schedules / all of them, soonest first: `{ id, fn, next, at?, repeat?, every?, params? }` (`next` in epoch ms; this run's own calls count)                                                         |
 | `tools.call(fn, params?)`                                | run another function of the app in the same run (same store copy, same all-or-nothing); returns its result. At most 3 deep, 20 per run, one at a time, 50 ms CPU for all of them; await it before writing the store |
+| `tools.mcp.call(connection, tool, args?)`                | a tool of one of the hub's connections, both names as string literals; returns `{ data, text }` ([below](#connections-toolsmcp)). **Not** all or nothing: the call happens when it is made                          |
 
 The schedule forms and rules (time zone, DST, firing after a restart) are the hub's scheduler's:
 [hub.md, Schedules](hub.md#schedules). Give a schedule an `id` (an item's id) to cancel or
@@ -216,16 +220,16 @@ keeps its 10 s floor. Device events and action calls are not counted.
 
 Per run (`sandbox.ts`, `DEFAULT_LIMITS`), each enforced and tested:
 
-| Limit           | Default | Error                                                                     |
-| --------------- | ------- | ------------------------------------------------------------------------- |
-| wall time       | 5 s     | ran longer than 5000 ms (including awaited tool calls)                    |
-| CPU             | 50 ms   | computed for more than 50 ms; is there a loop that never ends?            |
-| memory          | 16 MB   | used more than 16 MB of memory (cannot be caught)                         |
-| stack           | 256 KB  | the call stack got too deep (unbounded recursion?)                        |
-| tool calls      | 50      | made more than 50 tool calls (even if the function catches the rejection) |
-| params / result | 64 KB   | params / the result are larger than 65536 bytes as JSON                   |
-| tool I/O        | 256 KB  | a tool call's arguments or result are larger than …                       |
-| stuck           | —       | awaited something that can never finish                                   |
+| Limit           | Default | Error                                                                                                                                                               |
+| --------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| wall time       | 5 s     | ran longer than 5000 ms (including awaited tool calls); 60 s for a run that may call `tools.mcp`, not counting the wait for an ask ([below](#connections-toolsmcp)) |
+| CPU             | 50 ms   | computed for more than 50 ms; is there a loop that never ends?                                                                                                      |
+| memory          | 16 MB   | used more than 16 MB of memory (cannot be caught)                                                                                                                   |
+| stack           | 256 KB  | the call stack got too deep (unbounded recursion?)                                                                                                                  |
+| tool calls      | 50      | made more than 50 tool calls (even if the function catches the rejection)                                                                                           |
+| params / result | 64 KB   | params / the result are larger than 65536 bytes as JSON                                                                                                             |
+| tool I/O        | 256 KB  | a tool call's arguments or result are larger than …                                                                                                                 |
+| stuck           | —       | awaited something that can never finish                                                                                                                             |
 
 Elsewhere: the store 64 KiB, a manifest version 256 KiB, 8 widgets, 500 schedules per app and
 256 KiB of them (its own file: one app that fills its schedules gets "could not save: the
@@ -235,6 +239,137 @@ characters of code per function, 12 templates, 20 triggers, 10 loads.
 
 A tool call the function did not `await` still finishes before the run ends; if it fails, the run
 fails ("… (in a promise the function did not await)").
+
+## Connections: `tools.mcp`
+
+Apps reach the hub's **connections** (the outside services the owner added,
+[hub.md](hub.md#connections-openshrimp-connection)) through one tool (#139, ADR 0007 and 0008).
+Code: `apps/mcp.ts` (caps, asks, calls), `run.ts` (the bridge in the sandbox), `validate.ts`
+(test runs), `connections/for-apps.ts` (the connections as apps see them).
+
+```js
+const r = await tools.mcp.call("mail", "list_unread", { max: 50 });
+const mails = Array.isArray(r.data) ? r.data : [];
+```
+
+- **The bridge:** the call crosses the sandbox as JSON like any tool; the hub's MCP client makes
+  it and adds the credential (from the secret store), so nothing secret enters the sandbox. It
+  returns `{ data, text }`: `data` is the tool's `structuredContent`, or its text parsed as JSON
+  when it is JSON, else `null`; `text` its text parts. A tool's own error throws
+  `"<connection>/<tool>: …"` (the function may catch it).
+- **Grants per tool,** read from the code: each `tools.mcp.call("<connection>", "<tool>", …)`
+  with both names as string literals is the grant `mcp:<connection>/<tool>`. Any other use of
+  `tools.mcp` (a variable for a name, `const m = tools.mcp`) is refused at save, and the bridge
+  checks the grant again on every call (`this app may not call mail/send_mail: its code names …`).
+  Saving also checks that the connection and the tool exist (an error naming what there is); a
+  connection that cannot be reached at save is a warning. Never approved automatically
+  ([Grants](#grants)).
+- **Approvals at run time follow the tool's setting** (`openshrimp connection allow | ask`): a
+  tool set to **runs** runs; one set to **asks** shows the app's **own ask**: an orange needs-you
+  card owned by the app (`<app>._ask.<connection>.<tool>`, an id no template can make), the app's
+  kind icon, "May I mark read?", No / Yes, the app's title as the name, the arguments in the
+  Detail line. It is answered like any outside action
+  ([hub.md](hub.md#connections-openshrimp-connection), `mayApproveOutside`): a Yes counts from
+  **`openshrimp app answer <id> yes`** on the hub's machine and from a **paired shrimp on an
+  encrypted link**; a No from anyone who may answer. **No answer in 60 s is a No.** An agent that
+  changes the card (the compose grant can) does not change its meaning: the hub compares the
+  card with what it showed before it takes an answer, and shows it again.
+- **An unencrypted shrimp's Yes** (today's version 2 board, the simulator under `--dev`): the
+  button fills for a moment, that shrimp gets the calm bubble "I can't take a Yes over this
+  link.", and the card comes back unanswered with "Yes from a paired shrimp or the hub" in its
+  Detail line; the question stays open for an answer that counts (or the time-out).
+- **A press is the consent for one call:** a run started by the user pressing a button of the
+  app's **own** widget on a shrimp whose Yes counts (encrypted and paired) may make **one** call
+  of a tool that asks without asking again (the audit line says "pressed on its widget").
+  Pressed on any other shrimp, the app's ask follows. **Only on the widget as the app drew it**
+  (#140's review): an agent with the compose grant (the brain) may change any widget, so a press
+  on one changed since the app drew it is no consent (logged: "changed since the app drew it"),
+  and the app's ask follows.
+- **An approved app's results count as a connection's content for the brain:** while any app may
+  call a connection's tool (an approved `mcp:` grant), the brain's `WebFetch` asks in every
+  session, since the app's widgets (`list`), `app_call`, `app_test` and `app_list` can carry a
+  mail's text to it.
+- **Scheduled runs do not nag:** at most one open ask per app and tool (another run that hits
+  it while it is open is "not allowed this time" at once); a No or a time-out from a run nobody
+  started (a schedule, a load) keeps that tool quiet for such runs for 30 minutes. A held call
+  (not allowed, a cap, a problem below) fails the run when the function does not catch it, but
+  **the firing is settled, not tried again** (the run log's note says so): no retry storm, no
+  missed firing. So scheduled functions and loads should use read tools only; writes belong
+  behind a Choice on the app's own card. The guide tells the model so.
+- **Not all or nothing:** a call happens when it is made. A function that calls a tool and then
+  fails has still called it, and a retried firing calls it again: keep scheduled functions
+  idempotent, and make the call before the store and screen changes that depend on it.
+- **An audit line per call** in the hub log, as for the brain's:
+  `audit: connection mail/list_unread: app mail-count (load), runs → done in 12 ms`; never the
+  arguments or the result.
+
+### Caps
+
+One place: `MCP_LIMITS` in `apps/mcp.ts`.
+
+| Cap                                      | Value  | When it hits                                                                                       |
+| ---------------------------------------- | ------ | -------------------------------------------------------------------------------------------------- |
+| calls per run (with its `tools.call`)    | 10     | the call throws "a run may call connections' tools at most 10 times" (a bug in the app: not held)  |
+| calls per hour, per app and connection   | 60     | held: "not allowed this time: the app called mail 60 times in the last hour … (next in N minutes)" |
+| calls per hour, per connection, all apps | 120    | held: the same, "for all apps together"                                                            |
+| one call                                 | 30 s   | the connection "did not answer in 30 s": a problem (below)                                         |
+| one result into the sandbox              | 512 k  | characters of text plus structured content; the call throws "its result is too large for an app"   |
+| a run that may call `tools.mcp`          | 60 s   | wall time, not counting the wait for an ask (at most 60 s more)                                    |
+| an ask                                   | 60 s   | no answer is a No                                                                                  |
+| quiet after a No from a scheduled run    | 30 min | that tool does not ask again from scheduled runs                                                   |
+
+A load every five minutes is 12 calls an hour; ten apps polling one mail server that often stay
+at the connection's 120.
+
+### Test runs never touch the world
+
+At save (and `app_test`), `tools.mcp.call` is `AppMcp.testCall`:
+
+- a **read** tool (the server's `readOnlyHint`) set to **runs** is called **for real** only when
+  the kept app with this id has that grant **approved** (so `app_test` on a kept, approved app is
+  the way to look at a real result: `console.log(JSON.stringify(r.data))`);
+- everything else returns the manifest's **`mcpSamples["<connection>/<tool>"]`**; a tool that
+  changes things is **never** called (without a sample it returns `{ data: null, text: "" }`);
+- a read tool with no sample, not approved, fails the test run with the fix: give `mcpSamples`
+  (the brain looks at a real result with `connection_call` and copies its shape);
+- each call is an effect of the test run: `{ mcp: "mail/mark_read", args, ran: "no: …" }`.
+
+### Failures a person can fix
+
+A connection removed, a tool the server no longer has, a missing secret, a refused credential, a
+server that is down or does not answer in time, access taken back (`app revoke`): the hub owns
+that state, not the app.
+
+- The app's **calm** widgets are drawn **stale**: a quiet notice (the calm surface) with the
+  **warning** badge, the last value as it was, and "mail: fix at the hub" in the Detail
+  line (full screen; the problem itself is in `app_list` and `app list`). Needs-you and notice
+  widgets stay as they are.
+- `app_list` has one line, `problem: "mail: … (the fix). Its widgets show it; the user fixes this
+at the hub, not you"`; `openshrimp app list` and `app show` print it (the runtime record keeps
+  it across a restart, as `problems`; a hub before #139 ignores the field).
+- The run that hit it is held: a scheduled firing is settled, not retried; the next firing tries
+  again. The first call to that connection that works clears it (`app mail-count: mail works
+again`), and the widgets are drawn as before.
+
+### The example: Mail count
+
+`mailCountApp()` in `test-apps.ts`: the unread mail of the connection `mail` as a Value (calm,
+kind `mail`, "Unread mail"), refreshed by a load every five minutes (`list_unread`, a read tool:
+it never asks), and an orange card (the subject as the Headline, the sender's name as the
+Label, Seen / Mark read) when a mail from the chosen sender (`watch` action) arrives. "Mark read"
+calls `mark_read`, which changes things: it asks, unless the press came from a paired shrimp on
+an encrypted link. `apps/mail-count.test.ts` builds it through the MCP tools against the fake
+server of #129 (a real stdio process), approves it with the CLI, lets the schedule refresh it
+with no model configured, answers the ask with `app answer`, and removes the connection to see
+it stale; `apps/mcp.test.ts` covers the bridge, the grants, the approvals, the caps, the
+test-run rule and the failure states.
+
+**Existing apps are untouched:** an app that does not call `tools.mcp` derives the same grants,
+validates, runs and writes the same files as before (`mcp.test.ts` checks the built-in Reminders
+and the guide's pomodoro, shaped like a user-made app: the runtime record has only the fields a
+hub before #139 reads). An app that does call `tools.mcp`, read by a hub before #139, is listed
+as broken (its grants and `tools.mcp` do not check there) with its store and schedules kept;
+this hub runs it again.
 
 ## Validation at save
 
@@ -246,7 +381,9 @@ fails ("… (in a promise the function did not await)").
    `on` keys name a template and an event it has (`choose` needs a Choice or PhoneOption, `toggle`
    a Toggle, `dismiss` a notice), `loads[].into` has a parent in `state`; action samples fit their
    params; tools used exist (`tools.http` does not; `tools[name]` is refused so grants can be
-   read). Warnings: a Choice no `on` answers, hand-written grants, `arrangement`.
+   read; `tools.mcp` only as `tools.mcp.call("<connection>", "<tool>", …)`). Warnings: a Choice no
+   `on` answers, hand-written grants, `arrangement`, an `mcpSamples` key no call uses. Then the
+   connections and tools the grants name exist on this hub (#139).
 2. Sizes, and every trigger's and load's time form (the scheduler's own check). A trigger whose
    one-off `at` has passed is a warning (it would fire once, right after the keep).
 3. Every function parsed: `/functions/fire/code: SyntaxError: … (line 2, column 11).`
@@ -358,7 +495,8 @@ Claude tokenizer, so they are relative, not exact for today's models):
 The manifest format is `guide {"topic": "app"}`'s answer (the screen tool `guide`,
 [hub.md](hub.md#mcp-tools); `app_guide`, its old name, is still answered): the manifest, the
 tools, an example ([guide.ts](../../packages/hub/src/apps/guide.ts)), about 1,800 tokens
-(estimated; #55 added the part on schedules), only when called.
+(estimated; #55 added the part on schedules; #139 the part on `tools.mcp`, about 700 more),
+only when called.
 
 The eight app tools come to about 780 tokens, Reminders' three action tools to about 320, the
 instructions to about 200: some 1,300 tokens in every assistant session. The whole session,
@@ -442,11 +580,14 @@ Grants are derived from the code (`tools.screen` → `screen`, …) and approved
   `app_keep` answer says in words what the app may do ("show its own widgets on the screen, keep
   its own small store of data and run its functions at times it sets"), and the assistant tells
   the user.
-- **Anything else** (nothing else exists yet; `mcp` comes with ADR 0008) leaves the app kept but
-  **waiting**: it does not run (no schedules, events or loads, actions refused) until
-  `openshrimp app approve <id>`. `app_keep` says so, for the assistant to tell the user. A new
-  version that uses a new grant waits again; approved grants stay approved. The PWA takes this
-  over later.
+- **Anything else** (a connection's tool, `mcp:<connection>/<tool>`, #139) leaves the app kept
+  but **waiting**: it does not run (no schedules, events or loads, actions refused) until
+  `openshrimp app approve <id>`. `app_keep` says so in words ("read from mail (list unread mail)
+  and act in mail: mark read"), for the assistant to tell the user. A new version that uses a
+  new grant waits again; approved grants stay approved. The PWA takes this over later.
+- **Taken back:** `openshrimp app revoke <id>` removes every approved grant beyond the automatic
+  ones: the app waits again, its widgets stay on the screen drawn stale, and `app_list` says
+  "its access to mail was taken back (openshrimp app approve <id>)".
 - Approvals live in `runtime/<id>.json` (`approved`).
 
 ## The CLI
@@ -458,6 +599,8 @@ nix develop -c bun run hub app pause <id>                   # widgets leave, sch
 nix develop -c bun run hub app resume <id>
 nix develop -c bun run hub app remove <id>                  # built-in apps: refused (pause them)
 nix develop -c bun run hub app approve <id>                 # approve every grant its latest version uses
+nix develop -c bun run hub app revoke <id>                  # take back its connections' tools: it waits, its widgets show it
+nix develop -c bun run hub app answer <id> yes|no [mail/send_mail]   # answer its open ask (a tool that asks first)
 ```
 
 - **Reading** (`list`, `show`) looks at the data dir's files; no hub needed. `list` shows a
@@ -507,11 +650,16 @@ the trash", "always show me a countdown to Friday 17:00". Stop the hub and delet
 
 ## Known limits
 
-- **The approval channel is not the user's alone yet:** `openshrimp app approve` works through
-  request files in `<data dir>/requests/`, which any process of the user's account can write,
-  the agent's own shell included; moot while every grant is approved automatically (wave 1), it
-  needs the PWA's approval ([ADR 0008](../adr/0008-integrations-plugins-and-secrets.md)) before a
-  grant that matters exists.
+- **The approval channel is not the user's alone yet:** `openshrimp app approve` and `app answer`
+  work through request files in `<data dir>/requests/`, which any process of the user's account
+  can write, the agent's own shell included. With the connections' tools (#139) this matters now:
+  it is the same fence as `openshrimp say --yes` (the local key in the data dir), so the brain's
+  fence (its shell asks) is what keeps the brain from approving its own app. The PWA's approval
+  ([ADR 0008](../adr/0008-integrations-plugins-and-secrets.md)) replaces it.
+- **The caps on connections' calls live in memory:** a hub restart starts each hour's count
+  afresh.
+- **An ask holds its app's queue** while it waits (at most 60 s): the app's other runs (a press,
+  a firing) wait behind it.
 - **Runtime records are trusted at start:** a hand-edited `runtime/<id>.json` can put widgets
   under any id with the app as their owner. The data dir is the user's own.
 - A run's wall time includes waiting for its turn on the event loop, so under sustained load a
@@ -520,13 +668,15 @@ the trash", "always show me a countdown to Friday 17:00". Stop the hub and delet
 ## The API (`AppRuntime`, for the MCP tools)
 
 ```ts
-const apps = new AppRuntime({ hub, data, clock, log }); // serve() does this with a data dir
+const apps = new AppRuntime({ hub, data, clock, log, connections }); // serve() does this with a data dir
 apps.start(); // before data.schedules.start()
 await apps.validate(manifest); // { ok, errors, warnings, manifest, testRuns }
 await apps.testRun(manifest | id, fn, params); // { ok, run, store } on a draft
 await apps.keep(manifest); // { ok, id, version, validation, grants, pending } | { ok: false, error, validation }
 await apps.edit(id, mergePatch); // the same
 await apps.approve(id); // approve every grant it uses; it starts unless paused
+await apps.revoke(id); // take back its connections' tools: it waits, its widgets are stale
+apps.answer(id, yes, "mail/send_mail"?); // the CLI's answer to its open ask
 await apps.call(id, action, params); // { ok, result, logs } | { ok: false, error }
 await apps.pause(id);
 await apps.resume(id);

@@ -190,6 +190,25 @@ pub enum Cmd {
         colors: [Color; 3],
         alpha: u8,
     },
+    /// A square of `n` × `n` modules, each `module` wide, from (`x`, `y`): the set bits
+    /// (row-major, most significant first) in `color`, the others left as they are. Crisp: a
+    /// QR code (#147) whose modules are whole pixels.
+    Bits {
+        x: Fx,
+        y: Fx,
+        module: Fx,
+        n: u16,
+        bits: Vec<u8>,
+        color: Color,
+        alpha: u8,
+    },
+    /// A convex quadrilateral (clockwise on screen, y down), anti-aliased: the celebration's
+    /// confetti, each square turned a little (#147).
+    Quad {
+        pts: [(Fx, Fx); 4],
+        color: Color,
+        alpha: u8,
+    },
 }
 
 impl Cmd {
@@ -200,6 +219,26 @@ impl Cmd {
             Cmd::Unclip => None,
             Cmd::Fill { rect, .. } | Cmd::Stroke { rect, .. } | Cmd::Glyph { rect, .. } => {
                 Some(*rect)
+            }
+            Cmd::Bits {
+                x, y, module, n, ..
+            } => Some(PxRect {
+                x: *x,
+                y: *y,
+                w: module * *n as Fx,
+                h: module * *n as Fx,
+            }),
+            Cmd::Quad { pts, .. } => {
+                let (mut x0, mut y0, mut x1, mut y1) = (Fx::MAX, Fx::MAX, Fx::MIN, Fx::MIN);
+                for (x, y) in pts {
+                    (x0, y0, x1, y1) = (x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y));
+                }
+                Some(PxRect {
+                    x: x0,
+                    y: y0,
+                    w: x1 - x0,
+                    h: y1 - y0,
+                })
             }
             Cmd::Text(t) => Some(PxRect {
                 x: t.x,
@@ -752,6 +791,30 @@ impl fmt::Display for Cmd {
                     cs.join("/"),
                     op(*alpha)
                 )
+            }
+            Cmd::Bits {
+                x,
+                y,
+                module,
+                n,
+                color,
+                alpha,
+                ..
+            } => write!(
+                f,
+                "bits {},{} {n}x{n} of {} {}{}",
+                Px(*x),
+                Px(*y),
+                Px(*module),
+                hex(*color),
+                op(*alpha)
+            ),
+            Cmd::Quad { pts, color, alpha } => {
+                write!(f, "quad")?;
+                for (x, y) in pts {
+                    write!(f, " {},{}", Px(*x), Px(*y))?;
+                }
+                write!(f, " {}{}", hex(*color), op(*alpha))
             }
         }
     }

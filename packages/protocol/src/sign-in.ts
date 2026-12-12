@@ -17,6 +17,13 @@ import { z } from "zod";
 
 /** The domain separator: ASCII, followed by one zero byte in the payload. */
 export const SIGN_IN_CONTEXT = "openshrimp/device-sign-in";
+/** Version 3, pair mode: the separator of the `pair` message's signature (25 bytes too). */
+export const PAIRING_CONTEXT = "openshrimp/device-pairing";
+/**
+ * Version 3: the Noise handshake hash `h` (SHA-256), which takes the nonce's place in the
+ * payload (README, "The signed payload, version 3").
+ */
+export const HANDSHAKE_HASH_BYTES = 32;
 export const KEY_BYTES = 32;
 export const SIGNATURE_BYTES = 64;
 export const NONCE_BYTES = 32;
@@ -55,17 +62,20 @@ export const Base64url = (bytes: number) =>
 export function signInPayload(input: {
   v: number;
   hubId: Uint8Array;
+  /** Version 2: the challenge's nonce. Version 3: the handshake hash `h` (32 bytes too). */
   nonce: Uint8Array;
   key: Uint8Array;
+  /** The separator: the sign-in (default) or, in version 3's pair mode, the pairing's. */
+  context?: typeof SIGN_IN_CONTEXT | typeof PAIRING_CONTEXT;
 }): Uint8Array {
-  const { v, hubId, nonce, key } = input;
+  const { v, hubId, nonce, key, context = SIGN_IN_CONTEXT } = input;
   if (!Number.isInteger(v) || v < 0 || v > 0xffff_ffff) throw new Error("bad protocol version");
   if (hubId.length !== HUB_ID_BYTES) throw new Error(`the hub id is ${HUB_ID_BYTES} bytes`);
   if (nonce.length !== NONCE_BYTES) throw new Error(`the nonce is ${NONCE_BYTES} bytes`);
   if (key.length !== KEY_BYTES) throw new Error(`the key is ${KEY_BYTES} bytes`);
   const out = new Uint8Array(SIGN_IN_PAYLOAD_BYTES);
   let at = 0;
-  for (const c of SIGN_IN_CONTEXT) out[at++] = c.charCodeAt(0);
+  for (const c of context) out[at++] = c.charCodeAt(0);
   out[at++] = 0;
   new DataView(out.buffer).setUint32(at, v, false);
   at += 4;

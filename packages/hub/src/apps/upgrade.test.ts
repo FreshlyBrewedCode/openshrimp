@@ -30,7 +30,7 @@ async function restartOnMainsData() {
   const clock = new ManualClock(RESTART);
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
-  const hub = new Hub({ clock, log });
+  const hub = new Hub({ dev: true, clock, log });
   const data = openData(dir, { clock, log, timeZone: "Europe/Berlin" });
   const apps = new AppRuntime({ hub, data, clock, log, builtins: ["reminders"] });
   apps.start();

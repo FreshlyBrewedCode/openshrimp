@@ -1,0 +1,516 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { linkSync } from "@openshrimp/link/bun";
+import { parseJoin } from "@openshrimp/protocol";
+import { startKit, until, type Kit } from "../../scripts/hub-kit.ts";
+import { clientFor, enrolPhone, enrolWords, type PhoneDeps } from "../phone/enrol.ts";
+import { memoryStore } from "../phone/store.ts";
+import { parsePairingAddress } from "../qr/address.ts";
+import { RealHubClient, refusal, toAsk, type OwnerPort, type Visibility } from "./real.ts";
+import { HubError, type HubEvent } from "./types.ts";
+
+/**
+ * The phone app's real client against a real hub (#162): `serve` in this process (temp dirs,
+ * port 0, a scripted brain), `openshrimp phone`'s own code for the enrolment, the simulator's own
+ * client as the shrimp, the owner link over real sockets and the real link (WebAssembly in Bun).
+ */
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+async function kit(o: Parameters<typeof startKit>[0] = {}): Promise<Kit> {
+  const k = await startKit({ appDir: "/nonexistent", ...o });
+  cleanups.push(() => k.stop());
+  return k;
+}
+
+const deps = (k: Kit, store = memoryStore()): PhoneDeps & { store: typeof store } => ({
+  store,
+  origin: k.origin,
+  link: linkSync,
+  backoff: [100],
+  visibility: { visible: () => true, subscribe: () => () => {} },
+});
+
+/** An enrolled phone with a started client, connected. */
+async function phone(k: Kit, via: "link" | "code" = "link") {
+  const w = await k.phone();
+  const d = deps(k);
+  const stored = await enrolPhone(parseJoin(via === "link" ? w.link : w.code)!, d);
+  expect(await w.done).toBe(0);
+  const client = await clientFor(stored, d);
+  client.start();
+  cleanups.push(() => client.stop());
+  await until(() => client.hub.get().link.kind === "connected");
+  return { client, stored, store: d.store };
+}
+
+describe("adding this phone", () => {
+  test("by the link and by the typed code: the key and the pinned hub are kept, the marker too", async () => {
+    const k = await kit({ shrimp: "none" });
+    const a = await phone(k, "link");
+    expect(a.stored.name).toBe("pixel");
+    expect(a.stored.pin.name).toBe("Home hub");
+    expect(a.stored.pin.key).toEqual(k.serving.linkKey.public);
+    expect(await a.store.load()).toBe(a.stored);
+    expect(a.store.marker()).toEqual({ phone: "pixel", hub: "Home hub" });
+    // The private half can't be read by a script.
+    expect(a.stored.pair.privateKey.extractable).toBe(false);
+    expect(a.client.hub.get()).toMatchObject({ name: "Home hub", phone: "pixel" });
+
+    const w = await k.phone({ name: "tab" });
+    const b = await enrolPhone(parseJoin(w.code)!, deps(k));
+    expect(b.name).toBe("tab");
+    expect(await w.done).toBe(0);
+    expect(
+      k.store
+        .list()
+        .filter((d) => d.kind === "phone")
+        .map((d) => d.name),
+    ).toEqual(["pixel", "tab"]);
+  });
+
+  test("a used code, a wrong one: the screen's sentences", async () => {
+    const k = await kit({ shrimp: "none" });
+    const w = await k.phone();
+    const j = parseJoin(w.link)!;
+    await enrolPhone(j, deps(k));
+    const used = await enrolPhone(j, deps(k)).catch((e) => e);
+    expect(enrolWords(used)).toContain("run out or was used already");
+    const w2 = await k.phone({ name: "two" });
+    void w2;
+    const wrong = await enrolPhone({ secret: new Uint8Array(16).fill(9) }, deps(k)).catch((e) => e);
+    expect(enrolWords(wrong)).toContain("did not take this code");
+    const store = memoryStore();
+    expect(await store.load()).toBeNull();
+  });
+});
+
+describe("the state, from the hub's topics", () => {
+  test("the hub, the paired simulator and its live screen, apps, connections, settings", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    await until(() => client.shrimps.get()[0]?.online === true);
+    expect(client.shrimps.get()).toEqual([
+      expect.objectContaining({ id: "desk", name: "desk", where: "A simulator in a browser" }),
+    ]);
+    expect(client.hub.get()).toMatchObject({ name: "Home hub", version: "try" });
+    const screen = client.screen("desk");
+    const stop = screen.subscribe(() => {});
+    cleanups.push(stop);
+    await until(() => screen.get() !== null);
+    expect(screen.get()!.scene.profile).toBeTruthy();
+    expect(client.screen("desk")).toBe(screen);
+    await until(() => client.apps.get().length > 0);
+    expect(client.apps.get().find((a) => a.id === "reminders")).toMatchObject({ on: true });
+    await until(() => client.connections.get().length === 2);
+    const cal = client.connections.get().find((c) => c.id === "calendar")!;
+    expect(cal).toMatchObject({ state: "connected", auth: "none" });
+    expect(cal.tools.map((t) => [t.id, t.mode, t.changes])).toEqual([
+      ["list_events", "runs", false],
+      ["find_free_time", "runs", false],
+      ["create_event", "asks", true],
+      ["delete_event", "asks", true],
+    ]);
+    expect(client.connections.get().find((c) => c.id === "mail")).toMatchObject({
+      state: "available",
+      auth: "oauth",
+    });
+    await until(() => client.settings.get().roles.length > 0);
+    expect(client.settings.get().roles[0]).toMatchObject({ id: "assistant", model: "sonnet" });
+  });
+
+  test("an ask from the brain: it arrives, the phone's Yes counts, a second answer is told who won", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    const events: HubEvent[] = [];
+    client.on((e) => events.push(e));
+    k.ask();
+    await until(() => client.asks.get().some((a) => !a.answered));
+    const a = client.asks.get()[0]!;
+    expect(a).toMatchObject({ from: "Your assistant", on: ["desk"] });
+    expect(a.options.map((o) => o.value)).toEqual(["no", "yes"]);
+    await until(() => events.some((e) => e.kind === "ask-arrived"));
+    expect(await client.answer(a.id, "yes")).toEqual({ counted: true });
+    await until(() => k.brain.approvals.length === 1);
+    expect(k.brain.approvals[0]).toMatchObject({ tool: "calendar_create_event", allowed: true });
+    await until(() => client.asks.get()[0]?.answered?.by === "phone");
+    await until(() => events.some((e) => e.kind === "ask-settled"));
+    expect(await client.answer(a.id, "no")).toMatchObject({ counted: false, value: "yes" });
+  });
+
+  test("the shrimp answers first: the phone is told so", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    k.ask();
+    await until(() => client.asks.get().some((a) => !a.answered));
+    const a = client.asks.get()[0]!;
+    // The simulator says No on its own screen first.
+    k.sim!.answerTalk("no");
+    await until(() => client.asks.get()[0]?.answered !== undefined);
+    expect(client.asks.get()[0]!.answered).toMatchObject({ by: "shrimp", value: "no" });
+    const r = await client.answer(a.id, "yes");
+    expect(r).toMatchObject({ counted: false, value: "no" });
+    await until(() => k.brain.approvals.length === 1);
+    expect(k.brain.approvals[0]!.allowed).toBe(false);
+  });
+});
+
+describe("requests", () => {
+  test("apps on and off, approvals with their undo, a role's model", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    await client.setAppOn("reminders", false);
+    await until(() => client.apps.get().find((a) => a.id === "reminders")?.on === false);
+    await client.setAppOn("reminders", true);
+    await client.setApproval("calendar", "create_event", "runs");
+    await until(
+      () =>
+        client.connections
+          .get()
+          .find((c) => c.id === "calendar")
+          ?.tools.find((t) => t.id === "create_event")?.mode === "runs",
+    );
+    const file = () =>
+      JSON.parse(readFileSync(join(k.dirs.config, "connections.json"), "utf8")).connections;
+    expect(file().calendar.tools.create_event).toBe("runs");
+    await client.setApproval("calendar", "create_event", "asks");
+    expect(file().calendar.tools.create_event).toBe("asks");
+    await client.setRole("assistant", "claude-code", "opus");
+    await until(() => client.settings.get().roles[0]?.model === "opus");
+    const bad = await client.setRole("assistant", "api", "gpt").catch((e) => e);
+    expect(bad).toBeInstanceOf(HubError);
+    expect((bad as HubError).code).toBe("invalid");
+    expect((bad as HubError).fix.length).toBeGreaterThan(10);
+  });
+
+  test("pairing a shrimp from the phone: a wrong code, then its QR code; the hand-over", async () => {
+    const k = await kit({ shrimp: "none" });
+    const { client } = await phone(k);
+    await until(() => client.hub.get().link.kind === "connected");
+    expect(client.shrimps.get()).toEqual([]);
+    const session = await client.pair();
+    const sim = k.waitingShrimp();
+    await until(() => sim.getState().pairing?.step === "code");
+    const shown = sim.getState().pairing;
+    if (shown?.step !== "code") throw new Error("no code");
+    const wrong = String((Number(shown.code) + 1) % 1_000_000).padStart(6, "0");
+    expect(await session.submit({ kind: "code", code: wrong })).toEqual({
+      ok: false,
+      reason: "wrong-code",
+      triesLeft: 2,
+    });
+    await until(() => {
+      const p = sim.getState().pairing;
+      return p?.step === "code" && p.code !== shown.code;
+    });
+    const again = sim.getState().pairing;
+    if (again?.step !== "code") throw new Error("no code");
+    const r = await session.submit({ kind: "qr", address: parsePairingAddress(again.address)! });
+    expect(r).toMatchObject({ ok: true, shrimp: { id: "simulator" } });
+    session.close();
+    await until(() => client.shrimps.get().some((s) => s.id === "simulator" && s.online));
+    await client.handOver("simulator");
+    await client.forgetShrimp("simulator");
+    await until(() => client.shrimps.get().length === 0);
+  });
+
+  test("signing in from the phone: the provider's page, then the pasted address", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    const s = await client.signIn("mail");
+    expect(s.url).toStartWith(k.oauth.asUrl);
+    expect(s.redirect).toBe(`${k.serving.url}/oauth/callback`);
+    // A wrong address is refused and says why; the attempt stays.
+    const bad = await s.finish!("http://127.0.0.1:1/elsewhere?code=x&state=y");
+    expect(bad.ok).toBe(false);
+    // The browser at the provider: consent, then the address it ends on (the hub's callback).
+    const back = await k.oauth.authorize(s.url);
+    expect(back).toStartWith(s.redirect!);
+    expect(await s.finish!(back)).toEqual({ ok: true });
+    expect(await s.finished).toEqual({ ok: true });
+    await until(() => client.connections.get().find((c) => c.id === "mail")?.state === "connected");
+  });
+
+  test("a sign-in given up on the phone ends at the hub", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    const s = await client.signIn("mail");
+    s.cancel!();
+    // The attempt is gone at the hub: its address no longer finishes anything.
+    await Bun.sleep(100);
+    const back = await k.oauth.authorize(s.url);
+    const late = await client.signIn("mail");
+    expect((await late.finish!(back)).ok).toBe(false);
+  });
+});
+
+describe("the link's states", () => {
+  test("a request while the link is down is refused here, not queued; it comes back with fresh state", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    k.serving.owner.disconnectAll();
+    await until(() => client.hub.get().link.kind !== "connected");
+    expect(client.hub.get().link.kind).toBe("lost");
+    const r = await client.setAppOn("reminders", false).catch((e) => e);
+    expect(r).toBeInstanceOf(HubError);
+    expect((r as HubError).code).toBe("not-connected");
+    expect((r as HubError).fix).toContain("Not connected to Home hub");
+    // The last values stay readable meanwhile.
+    expect(client.shrimps.get().length).toBe(1);
+    await until(() => client.hub.get().link.kind === "connected", 8000);
+    // Nothing was sent: the app is still on.
+    expect(client.apps.get().find((a) => a.id === "reminders")?.on).toBe(true);
+  });
+
+  test("a phone removed at the hub: the link is refused as removed, with the sentence", async () => {
+    const k = await kit({ shrimp: "none" });
+    const { client } = await phone(k);
+    k.store.remove("pixel");
+    await until(() => client.hub.get().link.kind === "refused", 5000);
+    expect(client.hub.get().link).toMatchObject({ kind: "refused", reason: "removed" });
+    const r = await client.setAppOn("reminders", false).catch((e) => e);
+    expect((r as HubError).code).toBe("not-connected");
+  });
+});
+
+// ---------- without a hub: the mapping, the screen's subscription, the version ----------
+
+/** An owner link in memory: what was subscribed, and a state to set. */
+function fakePort() {
+  const topics = new Map<string, { value: unknown; listeners: Set<() => void> }>();
+  const subscribed: string[] = [];
+  let state: Parameters<OwnerPort["state"]["subscribe"]>[0] extends never
+    ? never
+    : { kind: string; [k: string]: unknown } = { kind: "connecting" };
+  const stateListeners = new Set<() => void>();
+  const port: OwnerPort & {
+    subscribed: string[];
+    set(topic: string, v: unknown): void;
+    setState(s: typeof state): void;
+  } = {
+    subscribed,
+    state: {
+      get: () => state as never,
+      subscribe: (fn) => {
+        stateListeners.add(fn);
+        return () => stateListeners.delete(fn);
+      },
+    },
+    get welcome() {
+      return state.kind === "connected" ? (state.welcome as never) : null;
+    },
+    start() {},
+    stop() {},
+    topic: (name) => {
+      let t = topics.get(name);
+      if (!t) topics.set(name, (t = { value: null, listeners: new Set() }));
+      const tt = t;
+      return {
+        get: () => tt.value as never,
+        subscribe: (fn) => {
+          if (tt.listeners.size === 0) subscribed.push(`+${name}`);
+          tt.listeners.add(fn);
+          return () => {
+            tt.listeners.delete(fn);
+            if (tt.listeners.size === 0) subscribed.push(`-${name}`);
+          };
+        },
+      };
+    },
+    on: () => () => {},
+    request: async () => ({}) as never,
+    set(topic, v) {
+      const t = topics.get(topic);
+      if (!t) return;
+      t.value = v;
+      t.listeners.forEach((f) => f());
+    },
+    setState(s) {
+      state = s;
+      stateListeners.forEach((f) => f());
+    },
+  };
+  return port;
+}
+
+describe("the client without a hub", () => {
+  test("a shrimp's screen is asked for only while shown and the app is in front", () => {
+    const port = fakePort();
+    let visible = true;
+    const hooks = new Set<() => void>();
+    const visibility: Visibility = {
+      visible: () => visible,
+      subscribe: (fn) => {
+        hooks.add(fn);
+        return () => hooks.delete(fn);
+      },
+    };
+    const c = new RealHubClient({
+      link: port,
+      hubName: "Home hub",
+      visibility,
+      signInChannel: null,
+    });
+    expect(port.subscribed).not.toContain("+screen:desk");
+    const off = c.screen("desk").subscribe(() => {});
+    expect(port.subscribed).toContain("+screen:desk");
+    visible = false;
+    hooks.forEach((f) => f());
+    expect(port.subscribed.at(-1)).toBe("-screen:desk");
+    visible = true;
+    hooks.forEach((f) => f());
+    expect(port.subscribed.at(-1)).toBe("+screen:desk");
+    off();
+    expect(port.subscribed.at(-1)).toBe("-screen:desk");
+    c.stop();
+  });
+
+  test("connected only once the shrimps arrived; then the first run can trust an empty list", () => {
+    const port = fakePort();
+    const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: null });
+    expect(c.hub.get()).toMatchObject({ name: "Home hub", link: { kind: "connecting" } });
+    const welcome = {
+      t: "owner-welcome",
+      owner: 1,
+      hub: { id: "x", name: "Home hub", version: "1" },
+      phone: { name: "pixel", fingerprint: "f" },
+      now: 0,
+      ops: ["answer"],
+    };
+    port.setState({ kind: "connected", welcome });
+    expect(c.hub.get().link.kind).toBe("connecting");
+    port.set("shrimps", []);
+    expect(c.hub.get().link.kind).toBe("connected");
+    expect(c.can("answer")).toBe(true);
+    expect(c.can("set-role")).toBe(false);
+    // The same object until something changed (React's external store needs it).
+    expect(c.hub.get()).toBe(c.hub.get());
+    // Down, then connecting again: it says reconnecting, not connecting.
+    port.setState({ kind: "lost", retryInMs: 500 });
+    port.setState({ kind: "connecting" });
+    expect(c.hub.get().link.kind).toBe("lost");
+    c.stop();
+  });
+
+  test("an answer names the ask's revision, and only when the hub sent one (an older hub refuses the field)", async () => {
+    const port = fakePort();
+    const sent: unknown[] = [];
+    port.request = (async (op: string, args: unknown) => {
+      sent.push({ op, ...(args as object) });
+      return { counted: true };
+    }) as never;
+    const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: null });
+    port.setState({
+      kind: "connected",
+      welcome: {
+        t: "owner-welcome",
+        owner: 1,
+        hub: { id: "x", name: "Home hub", version: "1" },
+        phone: { name: "pixel", fingerprint: "f" },
+        now: 0,
+        ops: ["answer"],
+      },
+    });
+    port.set("shrimps", []);
+    const ask = (rev?: number) => ({
+      id: "talk:a1",
+      source: "talk" as const,
+      from: "Mail",
+      kind: "plug",
+      question: "Send the mail?",
+      on: ["desk"],
+      at: 0,
+      options: [
+        { label: "No", value: "no" },
+        { label: "Yes", value: "yes" },
+      ],
+      ...(rev !== undefined ? { rev } : {}),
+    });
+    // This hub names its asks' revisions: the app keeps it and sends it back.
+    expect(toAsk(ask(41)).rev).toBe(41);
+    await c.answer("talk:a1", "yes", toAsk(ask(41)).rev);
+    // An older hub sends none: the app sends none either (its strict schema refuses the field).
+    expect("rev" in toAsk(ask())).toBe(false);
+    await c.answer("talk:a1", "yes", toAsk(ask()).rev);
+    expect(sent).toEqual([
+      { op: "answer", ask: "talk:a1", value: "yes", rev: 41 },
+      { op: "answer", ask: "talk:a1", value: "yes" },
+    ]);
+    c.stop();
+  });
+
+  test("a hub of another owner vocabulary is refused as too old or too new", () => {
+    const port = fakePort();
+    const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: null });
+    port.setState({
+      kind: "connected",
+      welcome: { owner: 2, hub: { id: "x", name: "Home hub", version: "9" }, ops: [] },
+    });
+    expect(c.hub.get().link).toMatchObject({ kind: "refused", reason: "version" });
+    c.stop();
+  });
+
+  test("the hub's refusals become sentences; an ask keeps its first and last answers", () => {
+    expect(refusal("not-paired", "Home hub")).toMatchObject({ reason: "removed" });
+    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp phone");
+    expect(refusal("version", "Home hub").fix).toContain("too old");
+    const a = toAsk({
+      id: "widget:x",
+      source: "agent",
+      from: "api",
+      kind: "weird",
+      question: "Which?",
+      on: [],
+      at: 0,
+      options: [
+        { label: "No", value: "no" },
+        { label: "Later", value: "later" },
+        { label: "Yes", value: "yes" },
+      ],
+      answered: { value: "yes", label: "Yes", by: "shrimp", name: "desk" },
+    });
+    expect(a.kind).toBe("agent");
+    expect(a.options.map((o) => o.value)).toEqual(["no", "yes"]);
+    expect(a.answered).toEqual({ value: "yes", by: "shrimp", shrimp: "desk" });
+  });
+
+  test("a sign-in that lands on an address of the app's is handed to the attempt it belongs to", async () => {
+    const port = fakePort();
+    const finished: string[] = [];
+    port.request = (async (op: string, args: Record<string, unknown>) => {
+      if (op === "sign-in-start")
+        return {
+          attempt: "a1",
+          url: "https://provider.example/authorize",
+          site: "provider.example",
+          scopes: [],
+          expiresAt: 0,
+          redirect: "https://hub.example/app/signed-in",
+        };
+      if (op === "sign-in-finish") {
+        finished.push(String(args.address));
+        return { ok: true, text: "Signed in" };
+      }
+      return {};
+    }) as never;
+    const channel = { onmessage: null as ((e: { data: unknown }) => void) | null, close() {} };
+    const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: channel });
+    port.setState({
+      kind: "connected",
+      welcome: { owner: 1, hub: { id: "x", name: "Home hub", version: "1" }, ops: [] },
+    });
+    port.set("shrimps", []);
+    // `can` with an empty op list says no: give it the ops.
+    (port.welcome as unknown as { ops: string[] }).ops.push("sign-in-start", "sign-in-finish");
+    const s = await c.signIn("mail");
+    channel.onmessage!({ data: { address: "https://elsewhere.example/?code=1&state=2" } });
+    channel.onmessage!({ data: { address: "https://hub.example/app/signed-in?code=1&state=2" } });
+    expect(await s.finished).toEqual({ ok: true });
+    expect(finished).toEqual(["https://hub.example/app/signed-in?code=1&state=2"]);
+    c.stop();
+  });
+});

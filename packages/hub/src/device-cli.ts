@@ -1,13 +1,27 @@
-import type { DeviceStore } from "./devices.ts";
+import { isPhone, isSimulator, kindOf, trustOf, type DeviceStore } from "./devices.ts";
 
-/** `openshrimp device …`: pairing by hand (ADR 0009, step 1). */
+/**
+ * `openshrimp device …`: pairing by hand (ADR 0009, step 1), the list and removal. `device pair`
+ * (the typed code, ADR 0010) is in cli-pair.ts: it needs the running hub.
+ */
 
-export const DEVICE_HELP = `  device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
-  device list                    List paired devices (name, fingerprint, added, last seen)
-  device remove <name>           Unpair a device; a running hub closes its connection
+export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>] [--wifi-password-file <file>]
+               [--hub <address>:<port>] [--keep-wifi] [--no-pair] [--status]
+                                 Set up a shrimp on the USB cable: its Wi-Fi (from the networks
+                                 it sees; the password is asked hidden) and the hub's address
+                                 (the running hub's --lan by default), then pair it
+  device pair [--name <name>] [--keep-open]
+                                 Pair a shrimp (or the simulator) by the six digits it shows:
+                                 opens the running hub's pairing window for 5 minutes
+  device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
+  device list                    List paired devices and phones (name, fingerprint, kind, how,
+                                 link, last seen, trust)
+  device trust <name> on|off     Whether its Yes counts as "a Yes on a shrimp" (loosening a
+                                 tool from asks to runs); on by default for every paired device
+  device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device add <name> <public key> | list | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(
@@ -25,11 +39,37 @@ export function deviceCommand(
   if (action === "list" && !arg) {
     const all = store.list();
     if (all.length === 0)
-      say("No paired devices. Pair one with: openshrimp device add <name> <key>");
-    for (const d of all)
+      say("No paired devices. Pair one with: openshrimp device pair (a phone: openshrimp phone)");
+    for (const d of all) {
+      // Paired by code: the encrypted link only (the old clear-text one is refused for its key).
+      // A phone: enrolled by openshrimp phone, the owner role on the encrypted link only.
+      const how = isPhone(d)
+        ? `enrolled ${d.pairedAt ?? d.added}  owner role, encrypted link only`
+        : d.via
+          ? `paired by ${d.via} ${d.pairedAt ?? d.added}  encrypted link only`
+          : `added by hand ${d.added}  old link allowed`;
+      const trust = trustOf(d) ? "trusted" : "not trusted";
       say(
-        `${d.name}  ${d.fingerprint}  added ${d.added}  last seen ${d.lastSeen ?? "never"}  key ${d.key}`,
+        `${d.name}  ${d.fingerprint}  ${kindOf(d)}  ${how}  last seen ${d.lastSeen ?? "never"}  ${trust}  key ${d.key}`,
       );
+    }
+    // A simulator whose browser storage was cleared paired again under a new key; its old entry
+    // stays until it is removed.
+    const sims = all.filter(isSimulator);
+    if (sims.length > 1)
+      say(
+        `${sims.length} simulators: a browser that lost its storage pairs again with a new key. Remove the ones not seen lately: openshrimp device remove <name>`,
+      );
+    return 0;
+  }
+  if (action === "trust" && arg && rest.length === 1 && (rest[0] === "on" || rest[0] === "off")) {
+    const d = store.trust(arg, rest[0] === "on");
+    if (!d) throw new Error(`no paired device named "${arg}"`);
+    say(
+      d.trusted
+        ? `"${d.name}" is trusted: its Yes counts as a Yes on a shrimp (loosening a tool from asks to runs).`
+        : `"${d.name}" is not trusted: its Yes does not loosen a tool from asks to runs (one outside action's Yes still counts).`,
+    );
     return 0;
   }
   if (action === "remove" && arg && rest.length === 0) {

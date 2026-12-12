@@ -567,6 +567,46 @@
           "join": "round"
         }
       ]
+    },
+    "assistant": {
+      "viewBox": [0, 0, 118, 118],
+      "parts": [
+        { "arc": [50, 68, 26, 174, 58], "stroke": "body", "width": 22 },
+        { "arc": [50, 68, 26, 236, 35], "stroke": "body", "width": 20 },
+        { "arc": [50, 68, 26, 274, 35], "stroke": "body", "width": 19 },
+        { "arc": [50, 68, 26, 312, 35], "stroke": "body", "width": 17 },
+        { "arc": [50, 68, 26, 350, 33], "stroke": "body", "width": 15 },
+        { "arc": [50, 68, 26, 26, 30], "stroke": "body", "width": 13 },
+        { "arc": [50, 68, 26, 60, 26], "stroke": "body", "width": 11 },
+        { "path": "M50 89L33 82L37 94L32 106L50 99Z", "fill": "body" },
+        {
+          "path": "M15 68C4 74 2 88 8 100M18 70C10 80 10 92 16 102",
+          "stroke": "body",
+          "width": 4,
+          "cap": "round"
+        }
+      ]
+    },
+    "mic": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        { "rect": [8.3, 1.6, 7.4, 12.8, 3.7], "fill": "mic" },
+        {
+          "path": "M5.2 10.8C5.2 14.7 8.2 17.6 12 17.6C15.8 17.6 18.8 14.7 18.8 10.8",
+          "stroke": "mic",
+          "width": 2.6,
+          "cap": "round",
+          "join": "round"
+        },
+        { "path": "M12 17.6V21.6", "stroke": "mic", "width": 2.6, "cap": "round" }
+      ]
+    },
+    "talkTail": {
+      "viewBox": [0, 0, 30, 30],
+      "parts": [
+        { "path": "M5 4H25L15 20Z", "stroke": "ring", "width": 6, "join": "round" },
+        { "path": "M5 4H25L15 20Z", "fill": "fill" }
+      ]
     }
   },
   "shrimpStates": {

@@ -7,15 +7,18 @@ and current (a wrong guide is worse than none).
 Before anything else: `LOCAL.md` in the main checkout (git-ignored) says how to reach the device
 on this machine, which ports are free and what must not be touched.
 
-| Guide                                                              | Status                                     |
-| ------------------------------------------------------------------ | ------------------------------------------ |
-| [Dev shell and the gate](dev-shell.md)                             | written                                    |
-| [Design lab: run, screenshots, add an element](lab.md)             | written (the simulator part comes with it) |
-| [Run the hub](hub.md)                                              | written                                    |
-| [Apps: manifest, tools, limits, validation, debugging](apps.md)    | written (#39)                              |
-| [Claude Code on the desk (plugin, connect)](claude-code.md)        | written (#8)                               |
-| [Build and flash firmware, back up and restore stock](firmware.md) | written (C6 spike, #9)                     |
-| [The Rust core: layout, scenes, display list, tests](core.md)      | written (#31)                              |
+| Guide                                                                              | Status                                     |
+| ---------------------------------------------------------------------------------- | ------------------------------------------ |
+| [Dev shell and the gate](dev-shell.md)                                             | written                                    |
+| [Design lab: run, screenshots, add an element](lab.md)                             | written (the simulator part comes with it) |
+| [The phone app: run it on the mock, the HubClient, screenshots](app.md)            | written (#153)                             |
+| [Run the hub](hub.md)                                                              | written                                    |
+| [Apps: manifest, tools, limits, validation, debugging](apps.md)                    | written (#39)                              |
+| [Claude Code on the desk (plugin, connect)](claude-code.md)                        | written (#8)                               |
+| [Build and flash firmware, back up and restore stock](firmware.md)                 | written (C6 spike, #9)                     |
+| [The Rust core: layout, scenes, display list, tests](core.md)                      | written (#31)                              |
+| [The link crate: Noise, the PAKE, the WebAssembly build](link.md)                  | written (#121)                             |
+| [Connect Gmail and Google Calendar (with the user)](connect-gmail-and-calendar.md) | written (#137), not yet followed           |
 
 ## Rules that apply everywhere
 

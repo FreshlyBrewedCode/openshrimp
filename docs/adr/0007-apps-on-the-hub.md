@@ -128,6 +128,34 @@ at: "19:00" })`. `add` stores the item and calls `schedule.at(at, "fire", { id }
 > start is listed as broken and repaired through the model (`app_edit`), as this ADR says of
 > repair; its data is kept. Details: [agents/apps.md](../agents/apps.md).
 
+> **Amended 2026-12-10 (#139, apps reach connections, as built).** The `mcp` tool of the
+> decision above is `tools.mcp.call(connection, tool, args)`, bridged out to the hub's MCP
+> client ([ADR 0008](0008-integrations-plugins-and-secrets.md)); the credential is added outside
+> the sandbox. Details: [agents/apps.md](../agents/apps.md#connections-toolsmcp).
+>
+> - **A grant per tool,** `mcp:<connection>/<tool>`, derived from the code (both names string
+>   literals; anything else is refused at save, and the bridge checks the grant on every call),
+>   shown in words at keep ("read from mail (list unread mail)"), never approved automatically
+>   (`openshrimp app approve`; `app revoke` takes it back).
+> - **At run time the tool's own setting decides:** a tool that asks shows the app's own orange
+>   card (No / Yes), answered by the sources that may approve an outside action (the hub's CLI:
+>   `openshrimp app answer`; a paired shrimp on an encrypted link); no answer in 60 s is a No. A
+>   press on the app's own widget on such a shrimp is the consent for one call. Scheduled runs do
+>   not nag: one open ask per app and tool, quiet for 30 minutes after a No, and a held firing is
+>   settled rather than retried.
+> - **A call is not all or nothing:** it happens when it is made (the run's store, screen and
+>   schedules still are).
+> - **Caps** (`MCP_LIMITS`): 10 calls a run, 60 an hour per app and connection, 120 an hour per
+>   connection for all apps, 30 s a call, 60 s wall time for a run that may call one (the wait
+>   for an ask not counted).
+> - **Test runs never touch the world:** read tools run for real only when the grant is
+>   approved; otherwise the manifest's new `mcpSamples` stands in; tools that change things are
+>   never called (recorded as effects).
+> - **Failures a person fixes** (a sign-in, a removed connection, access taken back) are the
+>   hub's state: the app's calm widgets are drawn stale (the warning badge, "mail: fix at
+>   the hub" in the Detail line) and `app_list` has one line, until a call works again.
+> - Apps that do not call `tools.mcp` are unchanged: the same grants, files and behaviour.
+
 ## Consequences
 
 - Principles 3 and 4 hold: generated code runs only on the hub, and the model writes apps but

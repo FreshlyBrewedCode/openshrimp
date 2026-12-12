@@ -11,13 +11,18 @@ import {
 } from "@openshrimp/os";
 import {
   encode,
+  isPairingType,
   MAX_DEVICE_MESSAGE,
+  parseBinaryFrame,
   parseDeviceMessage,
+  PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   type ERROR_CODES,
   type Event,
   type Hello,
   type HubMessage,
+  type StopMessage,
+  type Talk,
 } from "@openshrimp/protocol";
 import {
   formatIssues,
@@ -50,6 +55,8 @@ import {
 import { catalog1Support, COMPAT_CATALOG, toCatalog1 } from "./catalog1.ts";
 import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
 import { RefusalLog } from "./refusal-log.ts";
+import { isSimulator } from "./devices.ts";
+import type { VoiceInput } from "./voice/voice.ts";
 
 /** At most one patch per widget per this many ms (≤ 2/s); the last value wins. */
 export const PATCH_INTERVAL_MS = 500;
@@ -74,6 +81,71 @@ export const systemClock: Clock = {
 
 export type Log = (line: string) => void;
 
+/**
+ * Who a device is to the talk flow (talk ownership, #100): `who` names the device across its
+ * connections (its key, or its id when it is unsigned), `connection` is this connection
+ * (`Hub.talkNoteTo`), `device` describes it for the log.
+ */
+export interface TalkParty {
+  device: string;
+  who: string;
+  connection: number;
+}
+
+/** What a device says to the talk flow: a sentence, or an answer to the overlay (talk.ts). */
+export type TalkInput =
+  | ({ kind: "say"; text: string } & TalkParty)
+  | ({
+      kind: "answer";
+      answer: "yes" | "no" | "dismiss";
+      approval?: string;
+      /** The talk state's `rev` the device showed (absent: firmware before talk ownership). */
+      rev?: number;
+      /**
+       * How it is linked: who may approve an outside action (connections/approver.ts).
+       * `encryptedAndPaired`: a version 3 (Noise) link and a key in the paired devices; never
+       * from `--remote-talk`, `--dev`, an unsigned or an unpaired device.
+       */
+      link: { lan: boolean; proxied: boolean; encryptedAndPaired: boolean; shrimp: boolean };
+    } & TalkParty)
+  /** The overlay opened listening on the device (#118). */
+  | ({ kind: "listen-start" } & TalkParty)
+  /** The device sent what was said: `text` is the typed stand-in; none: nothing was said. */
+  | ({ kind: "listen-end"; text?: string } & TalkParty);
+
+/** The calm bubble a device gets when it may not talk (`mayTalk`): the overlay closes after it. */
+export const TALK_REFUSED = "I can't talk over this link yet.";
+
+/**
+ * The calm bubble a device gets when its Yes to an outside action (a connection's tool,
+ * loosening its setting) does not count (`mayApproveOutside`): the question stays open on the
+ * hub for an answer that counts (`openshrimp say --yes`, a paired shrimp on an encrypted link).
+ */
+export const OUTSIDE_YES_REFUSED = "I can't take a Yes over this link.";
+
+/**
+ * The calm bubble a paired device gets when its Yes to loosening a setting does not count: the
+ * owner set it to `device trust <name> off` (every paired device is trusted by default). The
+ * question stays open.
+ */
+export const SHRIMP_YES_REFUSED = "Say Yes on your shrimp.";
+
+/**
+ * The calm bubble for an answer to something that changed since the device showed it (its `rev`
+ * is stale: talk ownership, #100): the ask stays open, and the device shows it again a moment
+ * later (`NOTE_MS`).
+ */
+export const STALE_REFUSED = "That changed. Look again.";
+
+/**
+ * The calm bubble for a Yes without the ask's id and revision (firmware before talk ownership)
+ * to an outside action or an app's connection call: such a Yes never counts. The ask stays open.
+ */
+export const UNNAMED_YES_REFUSED = "Update this shrimp to say Yes here.";
+
+/** A note to one device (`talkNoteTo`) shows this long before that device sees the truth again. */
+export const NOTE_MS = 2500;
+
 /** One connection to a device (a WebSocket now, a GATT link later). */
 export interface DeviceLink {
   send(text: string): void;
@@ -82,19 +154,57 @@ export interface DeviceLink {
   remote?: string;
   /** It came in on the LAN listener (`--lan`): only signed, paired devices get in. */
   lan?: boolean;
+  /**
+   * It came in on the loopback listener under an `--allow-host` name (through a reverse proxy
+   * such as `tailscale serve`), not a loopback name: someone on that network, not this machine.
+   */
+  proxied?: boolean;
+  /**
+   * Protocol version 3: the link is encrypted (`secure-link.ts` did the Noise handshake), and
+   * `hash` is its handshake hash, which the `hello` signs instead of a challenge's nonce. Absent:
+   * the clear-text version 2 link (today's released firmware), which starts with a challenge.
+   */
+  secure?: { hash: Uint8Array };
+  /**
+   * A tool on this machine that showed the hub's local key on the loopback listener (the say
+   * key, `openshrimp voice say`): an unsigned device that gets in without `--dev`.
+   */
+  localTool?: boolean;
 }
 
 /** What the transport calls on the hub for a connection. */
 export interface DeviceHandle {
-  receive(text: string): void;
-  closed(): void;
+  /** A text frame (JSON), or a binary frame (audio, epic #102). */
+  receive(data: string | Uint8Array): void;
+  /**
+   * The socket closed. `how`: what the transport knows of it (the WebSocket's close code; 1006:
+   * no close frame, the TCP connection just ended), for the log.
+   */
+  closed(how?: string): void;
 }
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 /** How a wait for an answer ended. */
 export type Outcome =
-  | { kind: "chosen"; value: string; label: string; by: DeviceIdentity }
+  | {
+      kind: "chosen";
+      value: string;
+      label: string;
+      by: DeviceIdentity;
+      /** The device's connection (`talkErrorTo`), and whether its link is encrypted and paired
+       *  (connections/approver.ts: may it approve an outside action). */
+      connection?: number;
+      encryptedAndPaired?: boolean;
+      /** The owner's phone answered (ADR 0014, `chooseAsOwner`); `by.name` is its name. */
+      phone?: true;
+      /**
+       * The widget's `rev` the device answered (it matched: a stale one is refused before it
+       * gets here). Absent: firmware before talk ownership; such a Yes never approves an app's
+       * connection call (apps/mcp.ts).
+       */
+      rev?: number;
+    }
   | { kind: "timeout" }
   | { kind: "dismissed" }
   | { kind: "aborted" };
@@ -105,6 +215,7 @@ export type Outcome =
  *   token:<name>  an MCP client, by its token's name (`token:claude-code`)
  *   agents        the agents API (every agent widget, whichever token reported it)
  *   app:<id>      an app on the hub (ADR 0007; the apps runtime, apps/runtime.ts)
+ *   brain         the hub's own brain over MCP (ADR 0012, brain/index.ts)
  *   hub           the hub itself (the default for code that names no owner)
  *
  * Owners are hub state: they are never sent to devices.
@@ -121,6 +232,27 @@ export interface Actor {
 export const tokenOwner = (name: string): Owner => `token:${name}`;
 
 /** `update` and `dismiss` work for the widget's owner and for any actor with the compose grant. */
+/**
+ * Whether a device may say sentences to the brain and answer its approvals (a Yes can run a
+ * command as the hub's user):
+ *
+ * - devices **on this machine** may: the loopback listener under a loopback name (the simulator
+ *   in a local browser, a board on USB later);
+ * - a device on an **encrypted link that is paired** may, wherever it is (protocol version 3: the
+ *   hub's key authenticated the channel, the device's signature over its handshake hash names a
+ *   key in `devices.json`, and nobody in between can read or inject a "yes");
+ * - everyone else only with `remoteTalk` (`serve --remote-talk`): a device on the clear-text LAN
+ *   link (version 2: whoever gets between the board and the hub could inject a "yes"), and an
+ *   unpaired device behind an `--allow-host` proxy (anyone who can reach that name).
+ */
+export function mayTalk(
+  link: Pick<DeviceLink, "lan" | "proxied" | "secure">,
+  remoteTalk: boolean,
+  paired: boolean,
+): boolean {
+  return remoteTalk || (!link.lan && !link.proxied) || (link.secure !== undefined && paired);
+}
+
 export function mayChange(owner: Owner, by: Actor): boolean {
   return by.compose || by.owner === owner;
 }
@@ -131,7 +263,21 @@ export function mayChange(owner: Owner, by: Actor): boolean {
  * `dismiss` is followed by `gone`.
  */
 export type WidgetEvent = { id: string; owner: Owner } & (
-  | { kind: "choose"; element: string; value: string; label: string }
+  | {
+      kind: "choose";
+      element: string;
+      value: string;
+      label: string;
+      /** The device's link is encrypted and paired (an app's tool that asks, #139). */
+      encryptedAndPaired?: boolean;
+      device?: string;
+      /** Who answered, by name (a paired shrimp's or the phone's); absent: an unpaired device. */
+      name?: string;
+      /** The owner's phone answered, not a device (ADR 0014). */
+      phone?: true;
+      /** The widget's `rev` the device answered (absent: firmware before talk ownership). */
+      rev?: number;
+    }
   | { kind: "toggle"; element: string; value: boolean }
   | { kind: "dismiss" }
   | { kind: "gone" }
@@ -184,15 +330,57 @@ interface Session {
   sent: Map<string, { rev: number; compiled: CompiledWidget }>;
   lastScene: string;
   cancelHello: (() => void) | null;
-  /** This connection's challenge nonce (the sign-in). */
+  /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
   nonce: Uint8Array;
+  /** The protocol version this link speaks: 2 (clear text) or 3 (encrypted). */
+  version: number;
   /** Who signed in (set with `hello`). */
   who: DeviceIdentity | null;
   /** A failed sign-in is being answered: ignore everything until the link closes. */
   refusing: boolean;
+  /** The last `listen-start` streams audio (it had a `format`) and its `listen-end` is due. */
+  audio: boolean;
+  /** A `listen-start` came and its `listen-end` (or a dismiss) has not yet. */
+  listening: boolean;
+  /**
+   * Audio from this connection was dropped (it may not talk) and that was logged: once per
+   * connection, not per frame (a refused board streams ~50 frames a second until it hears
+   * `stop`, which would fill the shared refusal log and hide a real refusal behind its summary).
+   */
+  audioDropNoted: boolean;
+  /** The kinds of talk events refused on this connection and logged (once per kind). */
+  talkRefusalsNoted: Set<string>;
+  /**
+   * This connection's last `listen-start` was refused (`stop busy`, another device's exchange):
+   * a `dismiss` or `listen-end` that follows closes only this device's view, never someone's
+   * running turn (firmware before talk ownership closes such a listen after 8 s of silence).
+   */
+  refusedListen: boolean;
+  /** A note to this device (`talkNoteTo`) waits to show the truth again. */
+  cancelNote: (() => void) | null;
 }
 
+/** Who a device is to the talk flow, across its connections (`TalkParty.who`). */
+const talkKey = (who: DeviceIdentity): string =>
+  who.key ? `key:${who.key}` : `device:${who.device}`;
+
+/** Ask widgets that left whose last `rev` is kept (`Hub.goneRevs`); the oldest go first. */
+const GONE_REVS_KEPT = 1024;
+
+/** Whether an element answers an ask (its widget's `rev` changes with every change: `replace`). */
+const asks = (spec: WidgetSpec): boolean =>
+  Object.values(spec.elements).some((e) => e.type === "Choice" || e.type === "PhoneOption");
+
 type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** Whether talk revision `a` came before `b` (both from this run's counter, which wraps at 2³²). */
+const revBefore = (a: number, b: number): boolean => {
+  const ahead = (b - a) >>> 0;
+  return ahead !== 0 && ahead < 0x8000_0000;
+};
+
+/** Who hears about pairing windows: signed devices on the clear-text version 2 link. */
+const wantsPairingNotice = (d: Session): boolean => d.version === 2 && d.who?.key != null;
 
 /**
  * The hub's core, transport-free: the widget store, compile, the scene policy (the
@@ -208,11 +396,31 @@ export class Hub {
   private readonly log: Log;
   private readonly refusals: RefusalLog;
   private readonly widgets = new Map<string, Live>();
+  /**
+   * The last `rev` of each ask widget that left (at most `GONE_REVS_KEPT`): one shown again
+   * under the same id goes on from there instead of starting at 0, so an answer naming the old
+   * card's revision never matches the new card (an app's connection-call card reuses its id).
+   */
+  private readonly goneRevs = new Map<string, number>();
   private readonly devices = new Set<Session>();
   private nextConnection = 1;
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
   private readonly listeners = new Set<(e: WidgetEvent) => void>();
+  /** A pairing window is open (#132): version 2 devices hear it after `welcome` too. */
+  private pairingOpen = false;
+  private talk: Talk = { t: "talk", state: "idle" };
+  /** Who owns the exchange on show (`TalkParty.who`), or null: nobody (any device may answer). */
+  private talkOwner: string | null = null;
+  /**
+   * The talk state's revision: +1 for every state sent. It starts at a random point per run, so
+   * an answer to a state from before a restart is stale here too.
+   */
+  private talkRevision = Math.floor(Math.random() * 0x4000_0000);
+  /** The revision the exchange on show opened at (from idle): earlier ones were other exchanges. */
+  private exchangeRevision = 0;
+  private talkListener: ((input: TalkInput) => void) | null = null;
+  private voiceListener: ((input: VoiceInput) => void) | null = null;
   private os: OsState = createState({ profile: "square-240" });
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
@@ -223,7 +431,10 @@ export class Hub {
     directory: DeviceDirectory;
     lanAllowUnsigned: boolean;
     failDelayMs: number;
+    dev: boolean;
   };
+  /** Devices on the LAN listener or behind an `--allow-host` proxy may talk too (`--remote-talk`). */
+  private readonly remoteTalk: boolean;
 
   constructor(
     opts: {
@@ -236,6 +447,16 @@ export class Hub {
       lanAllowUnsigned?: boolean;
       /** How long a failed sign-in waits before it is answered (default 1 s). */
       signInFailDelayMs?: number;
+      /**
+       * `serve --dev`, the development flag (ADR 0010): an unsigned device (version 2) or an
+       * unpaired key (version 3) gets in on loopback. Default false: paired devices only.
+       */
+      dev?: boolean;
+      /**
+       * Every device may say sentences to the brain and answer its approvals (default false:
+       * devices on this machine and paired devices on an encrypted link may; see `mayTalk`).
+       */
+      remoteTalk?: boolean;
       /** How each owner's widgets are ordered (order.ts); merged over `DEFAULT_ORDER` (the agents by attention, the rest by arrival). */
       order?: OrderSettings;
       /**
@@ -255,7 +476,9 @@ export class Hub {
       directory: opts.devices ?? memoryDirectory(),
       lanAllowUnsigned: opts.lanAllowUnsigned ?? false,
       failDelayMs: opts.signInFailDelayMs ?? SIGN_IN_FAIL_DELAY_MS,
+      dev: opts.dev ?? false,
     };
+    this.remoteTalk = opts.remoteTalk ?? false;
     // Load (or create) the hub id now: a broken `hub.json` fails at start, not at a sign-in.
     void this.signIn.directory.hubId;
   }
@@ -365,7 +588,7 @@ export class Hub {
       id,
       spec,
       state,
-      rev: 0,
+      rev: this.reviveRev(id),
       shape: shapeOf(spec),
       owner,
       lastFlush: -Infinity,
@@ -497,11 +720,16 @@ export class Hub {
     const structural = shape !== w.shape;
     // A different widget (not just new state values) is news: a notice starts its five minutes again.
     const news = JSON.stringify(spec) !== JSON.stringify(w.spec);
-    if (structural) w.rev++;
+    // An ask's widget gets a new `rev` with every change (a define, not a patch), so a `choose`
+    // that names the rev it answered tells a late answer from one to what shows now (#100).
+    const renewed =
+      structural ||
+      (asks(spec) && JSON.stringify([spec, state]) !== JSON.stringify([w.spec, w.state]));
+    if (renewed) w.rev++;
     w.spec = spec;
     w.state = state;
     w.shape = shape;
-    if (structural) this.flush(w);
+    if (renewed) this.flush(w);
     else this.schedule(w);
     const root = rootProps(spec);
     w.settled = quiet && root.status === "notice";
@@ -567,6 +795,133 @@ export class Hub {
 
   private send(d: Session, message: HubMessage) {
     d.link.send(encode(message));
+  }
+
+  // ---------- the talk overlay ----------
+
+  /**
+   * The talk state (talk.ts) to every device, as its own message (the overlay ranks above the
+   * widget UI, so it is no widget). Sent on every change and after the full state of a `hello`
+   * when it is not idle. A device that does not know `talk` ignores it (packages/protocol).
+   */
+  setTalk(talk: Talk, owner: string | null = null) {
+    if (talk.state === "idle") owner = null;
+    if (encode(talk) === encode(this.talk) && owner === this.talkOwner) return;
+    this.talkRevision = (this.talkRevision + 1) % 0x1_0000_0000;
+    if (this.talk.state === "idle" && talk.state !== "idle")
+      this.exchangeRevision = this.talkRevision;
+    this.talk = talk;
+    this.talkOwner = owner;
+    for (const d of this.devices)
+      if (d.hello) {
+        d.cancelNote?.();
+        d.cancelNote = null;
+        this.send(d, this.talkFor(d));
+      }
+  }
+
+  /**
+   * The talk state for one device: whether it owns the exchange (`mine`) and the revision (`rev`).
+   * Both additive: firmware before talk ownership ignores them.
+   */
+  private talkFor(d: Session): Talk {
+    const mine = this.talkOwner !== null && d.who !== null && talkKey(d.who) === this.talkOwner;
+    return { ...this.talk, mine, rev: this.talkRevision };
+  }
+
+  /** The talk state devices have now (without the per-device `mine` and `rev`). */
+  talkState(): Talk {
+    return this.talk;
+  }
+
+  /** The talk state's revision now, and the one the exchange on show opened at. */
+  talkRev(): { now: number; exchange: number } {
+    return { now: this.talkRevision, exchange: this.exchangeRevision };
+  }
+
+  /** Who owns the exchange on show (`TalkParty.who`), or null. */
+  talkOwnerNow(): string | null {
+    return this.talkOwner;
+  }
+
+  /** Whether a device (`TalkParty.who`) is connected now. */
+  talkPartyConnected(who: string): boolean {
+    for (const d of this.devices) if (d.hello && d.who && talkKey(d.who) === who) return true;
+    return false;
+  }
+
+  /**
+   * The first trusted board connected (by connection order): paired, on the encrypted link,
+   * trusted (`device trust`) and not a simulator (its firmware does not start with `lab`,
+   * devices.ts `isSimulator`). The owner of an exchange the brain opens by itself when no device
+   * spoke lately (talk.ts `pickOwner`).
+   */
+  firstTrustedBoard(): string | null {
+    for (const d of this.devices)
+      if (
+        d.hello &&
+        !isSimulator(d.hello) &&
+        d.who?.key &&
+        d.who.name !== null &&
+        d.link.secure !== undefined &&
+        this.signIn.directory.lookup(d.who.key)?.trusted === true
+      )
+        return talkKey(d.who);
+    return null;
+  }
+
+  /** Send one device the talk state as it is now (after a refusal: it shows the truth). */
+  talkTruthTo(connection: number) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) {
+        d.cancelNote?.();
+        d.cancelNote = null;
+        return this.send(d, this.talkFor(d));
+      }
+  }
+
+  /**
+   * A calm bubble to one device (a refused answer or listen), then, `NOTE_MS` later, the talk
+   * state as it is then: the ask it could not answer stays open, and it shows again.
+   */
+  talkNoteTo(connection: number, text: string) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) {
+        d.cancelNote?.();
+        this.send(d, { t: "talk", state: "error", text, mine: false, rev: this.talkRevision });
+        d.cancelNote = this.clock.later(NOTE_MS, () => {
+          d.cancelNote = null;
+          if (this.devices.has(d)) this.send(d, this.talkFor(d));
+        });
+        return;
+      }
+  }
+
+  /** A device's `listen-start` was refused: its `dismiss` or `listen-end` that follows is its own. */
+  listenRefused(connection: number) {
+    for (const d of this.devices) if (d.id === connection) d.refusedListen = true;
+  }
+
+  /** Hear what devices say to the talk flow (one listener: the talk flow). */
+  onTalkInput(fn: ((input: TalkInput) => void) | null) {
+    this.talkListener = fn;
+  }
+
+  /** Hear devices' voice: listen-start, audio chunks, listen-end (one listener: voice.ts). */
+  onVoiceInput(fn: ((input: VoiceInput) => void) | null) {
+    this.voiceListener = fn;
+  }
+
+  /** Tell one device connection to stop streaming audio (`stop`). */
+  /** A calm error bubble to one device only (its overlay closes by itself after it). */
+  talkErrorTo(connection: number, text: string) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) return this.send(d, { t: "talk", state: "error", text });
+  }
+
+  stopAudio(connection: number, reason: StopMessage["reason"]) {
+    for (const d of this.devices)
+      if (d.id === connection && d.hello) return this.send(d, { t: "stop", reason });
   }
 
   // ---------- the scene policy ----------
@@ -636,12 +991,28 @@ export class Hub {
     });
   }
 
+  /** The first `rev` of a widget shown under `id`: 0, or after the last one of an ask that left. */
+  private reviveRev(id: string): number {
+    const last = this.goneRevs.get(id);
+    if (last === undefined) return 0;
+    this.goneRevs.delete(id);
+    return (last + 1) % 0x1_0000_0000;
+  }
+
   /** Forget a widget the scene no longer has. */
   private drop(id: string) {
     const w = this.widgets.get(id);
     if (!w) return;
     w.timer?.();
     this.widgets.delete(id);
+    if (asks(w.spec)) {
+      this.goneRevs.delete(id);
+      this.goneRevs.set(id, w.rev);
+      for (const old of this.goneRevs.keys()) {
+        if (this.goneRevs.size <= GONE_REVS_KEPT) break;
+        this.goneRevs.delete(old);
+      }
+    }
     this.attention.forget(id);
     for (const finish of [...(this.waiters.get(id) ?? [])]) finish({ kind: "dismissed" });
     this.waiters.delete(id);
@@ -651,9 +1022,12 @@ export class Hub {
 
   // ---------- devices ----------
 
-  /** A new device connection: the hub sends the challenge; the device must say `hello` first. */
+  /**
+   * A new device connection: on the clear-text link (version 2) the hub sends the challenge; on
+   * the encrypted one (3) the handshake did that job. The device must say `hello` first.
+   */
   connect(link: DeviceLink): DeviceHandle {
-    const c = challenge(this.signIn.directory.hubId);
+    const c = link.secure ? null : challenge(this.signIn.directory.hubId);
     const d: Session = {
       id: this.nextConnection++,
       link,
@@ -663,28 +1037,46 @@ export class Hub {
       sent: new Map(),
       lastScene: "",
       cancelHello: null,
-      nonce: c.nonce,
+      nonce: c ? c.nonce : link.secure!.hash,
+      version: c ? PLAIN_PROTOCOL_VERSION : PROTOCOL_VERSION,
       who: null,
       refusing: false,
+      audio: false,
+      listening: false,
+      audioDropNoted: false,
+      talkRefusalsNoted: new Set(),
+      refusedListen: false,
+      cancelNote: null,
     };
     this.devices.add(d);
-    this.send(d, c.message);
+    if (c) this.send(d, c.message);
     d.cancelHello = this.clock.later(HELLO_TIMEOUT_MS, () => {
       if (!d.hello) this.fatal(d, "hello-first", `no hello within ${HELLO_TIMEOUT_MS / 1000} s`);
     });
     return {
-      receive: (text) => this.receive(d, text),
-      closed: () => {
+      receive: (data) =>
+        typeof data === "string" ? this.receive(d, data) : this.receiveBinary(d, data),
+      closed: (how) => {
         d.cancelHello?.();
+        d.cancelNote?.();
+        if (d.who)
+          this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
         if (this.devices.delete(d) && d.who) {
-          this.log(`device ${describeDevice(d.who)} disconnected (connection #${d.id})`);
+          this.log(
+            `device ${describeDevice(d.who)} disconnected (connection #${d.id}${how ? `, ${how}` : ""})`,
+          );
           if (d.who.key) this.signIn.directory.seen?.(d.who.key, this.clock.now());
         }
       },
     };
   }
 
-  /** Connected devices that said hello, and who they are. */
+  /** This hub's id (16 bytes): what every device signature binds to. */
+  get hubId(): Uint8Array {
+    return this.signIn.directory.hubId;
+  }
+
+  /** Connected devices that said hello, and who they are (`encrypted`: on protocol version 3). */
   connectedDevices(): (DeviceIdentity & { profile: string; firmware: string })[] {
     return [...this.devices]
       .filter((d) => d.hello && d.who)
@@ -742,6 +1134,9 @@ export class Hub {
     if (text.length > MAX_DEVICE_MESSAGE) return this.error(d, "invalid", "message too large");
     const parsed = parseDeviceMessage(text);
     if (!parsed.ok) {
+      // A pairing message belongs inside a pair-mode link only (ADR 0010, section 5): fatal.
+      if (isPairingType(peekType(text)))
+        return this.fatal(d, "invalid", "a pairing message on a link that is not pairing");
       if (!d.hello) return this.fatal(d, "hello-first", `expected a hello: ${parsed.error}`);
       return this.error(d, "invalid", parsed.error);
     }
@@ -751,18 +1146,53 @@ export class Hub {
     this.event(d, m);
   }
 
+  /**
+   * A binary frame: an audio chunk (epic #102, packages/protocol `audio.ts`). Only after `hello`,
+   * only from a device that may talk (`mayTalk`, the one rule for audio and talk: on this machine,
+   * or paired on an encrypted link, or `--remote-talk`); voice drops chunks with no utterance open.
+   * On version 3 the frame arrived as the link's binary kind (`0x02`), on version 2 as a binary
+   * WebSocket frame: the same bytes.
+   */
+  private receiveBinary(d: Session, bytes: Uint8Array) {
+    if (!this.devices.has(d) || d.refusing) return;
+    if (!d.hello) return this.fatal(d, "hello-first", "say hello first (a binary frame came)");
+    const device = describeDevice(d.who!);
+    if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
+      if (d.audioDropNoted) return;
+      d.audioDropNoted = true;
+      this.refusals.line(
+        `voice: dropped audio from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): audio crosses this link only paired and encrypted, or with serve --remote-talk (logged once per connection)`,
+      );
+      return;
+    }
+    const f = parseBinaryFrame(bytes);
+    if (!f.ok) return this.error(d, "invalid", f.error);
+    this.voiceListener?.({
+      kind: "chunk",
+      connection: d.id,
+      device,
+      seq: f.chunk.seq,
+      audio: f.chunk.audio,
+    });
+  }
+
   private hello(d: Session, m: Hello) {
-    if (m.v !== PROTOCOL_VERSION)
+    if (m.v !== d.version)
       return this.fatal(
         d,
         "version",
-        `this hub speaks protocol version ${PROTOCOL_VERSION}, not ${m.v}`,
+        d.link.secure
+          ? `this link speaks protocol version ${d.version}, not ${m.v}`
+          : `this hub speaks protocol version ${d.version}, not ${m.v}`,
       );
     const verdict = checkSignIn(m, {
       directory: this.signIn.directory,
       nonce: d.nonce,
       via: d.link.lan ? "lan" : "loopback",
       lanAllowUnsigned: this.signIn.lanAllowUnsigned,
+      secure: d.link.secure !== undefined,
+      dev: this.signIn.dev,
+      localTool: d.link.localTool === true,
     });
     if (!verdict.ok) return this.refuse(d, verdict.code, verdict.message, verdict.log);
     // A connection keeps the identity it signed in with (a later hello may repeat it).
@@ -811,7 +1241,7 @@ export class Hub {
     d.lastScene = "";
     if (!again) {
       this.log(
-        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""})`,
+        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${m.firmware}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
       );
       if (d.catalog1)
         this.log(
@@ -825,16 +1255,35 @@ export class Hub {
     const now = this.clock.now();
     this.send(d, {
       t: "welcome",
-      v: PROTOCOL_VERSION,
+      v: d.version,
       hub: this.version,
       now,
       utcOffset: this.utcOffset(now),
+      ...(d.who?.name ? { name: d.who.name } : {}),
+      // The talk state as it is now, idle too (#100): a device that reconnects shows the truth.
+      talk: this.talkFor(d),
     });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);
       if (w) this.sendWidget(d, w);
     }
     this.sendScene(d);
+    // Again on its own, for firmware that does not read `welcome`'s `talk`.
+    if (this.talk.state !== "idle") this.send(d, this.talkFor(d));
+    if (this.pairingOpen && wantsPairingNotice(d)) this.send(d, { t: "pairing", open: true });
+  }
+
+  /**
+   * A pairing window opened or closed (#132, the pairing core's `onWindow`): every signed
+   * version 2 device hears it, and again after its `welcome` while the window is open. A board
+   * paired the old way then asks to pair over version 3; one that does not know the message
+   * ignores it. Encrypted devices are paired already and get nothing.
+   */
+  pairingWindow(open: boolean) {
+    if (this.pairingOpen === open) return;
+    this.pairingOpen = open;
+    for (const d of this.devices)
+      if (d.hello && !d.refusing && wantsPairingNotice(d)) this.send(d, { t: "pairing", open });
   }
 
   private event(d: Session, e: Event) {
@@ -851,6 +1300,138 @@ export class Hub {
   private handleEvent(d: Session, e: Event) {
     if (e.kind === "button")
       return this.input({ type: "button", button: e.button, press: e.press });
+    if (
+      e.kind === "say" ||
+      e.kind === "talk" ||
+      e.kind === "listen-start" ||
+      e.kind === "listen-end"
+    ) {
+      const device = describeDevice(d.who!);
+      if (!this.talkListener) return this.error(d, "invalid", "this hub has no talk flow");
+      if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
+        const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
+        // Once per kind and connection: a refused board double-pressing again and again is not
+        // news after the first, and must not fill the shared refusal log.
+        if (!d.talkRefusalsNoted.has(what)) {
+          d.talkRefusalsNoted.add(what);
+          this.refusals.line(
+            `talk: refused a ${what} from device ${device} (${d.link.lan ? "LAN" : "through --allow-host"}, ${d.link.secure ? "encrypted, not paired" : "not encrypted"}): only devices on this machine or paired devices on an encrypted link may talk to the brain (serve --remote-talk opens it; logged once per connection)`,
+          );
+        }
+        // Audio follows the same rule as talk: off this machine only paired on an encrypted
+        // link (version 3), or with --remote-talk.
+        if (e.kind === "listen-start" && e.format) this.send(d, { t: "stop", reason: "refused" });
+        // The overlay on that device must not hang listening or thinking: a calm bubble, to
+        // it alone, which it closes by itself (the device's error time, shrimp_core::overlay).
+        // Not for a dismiss: the overlay is closing already.
+        if (!(e.kind === "talk" && e.answer === "dismiss"))
+          this.send(d, { t: "talk", state: "error", text: TALK_REFUSED });
+        return this.error(
+          d,
+          "invalid",
+          "talking to the shrimp is only open to devices on the hub's machine or paired devices on an encrypted link (serve --remote-talk)",
+        );
+      }
+      const party: TalkParty = { device, who: talkKey(d.who!), connection: d.id };
+      // A listen this hub refused (`stop busy`: another device's exchange, or the shrimp is on
+      // the last sentence) ends on the device; what it says about it next is about its own view
+      // only (firmware before talk ownership closes it after 8 s of silence with `dismiss`, or
+      // sends `listen-end` on the press): never someone's running turn (#100).
+      // A dismiss that names a revision is deliberate (newer firmware ends a refused listen on
+      // `stop` and sends nothing for it): only the rev-less one of older firmware is filtered.
+      if (e.kind === "listen-start" || (e.kind === "talk" && e.rev !== undefined))
+        d.refusedListen = false;
+      else if (
+        d.refusedListen &&
+        ((e.kind === "talk" && e.answer === "dismiss") || e.kind === "listen-end")
+      ) {
+        d.refusedListen = false;
+        this.log(
+          `talk: ${e.kind === "listen-end" ? "listen-end" : "dismiss"} from device ${device} after its refused listen: it closes only its own view`,
+        );
+        return this.talkTruthTo(d.id);
+      }
+      // A dismiss of an exchange that is over (its `rev` from before the one on show opened):
+      // that device's view only; it shows the truth again.
+      if (
+        e.kind === "talk" &&
+        e.answer === "dismiss" &&
+        e.rev !== undefined &&
+        this.talk.state !== "idle" &&
+        revBefore(e.rev, this.exchangeRevision)
+      ) {
+        this.log(`talk: device ${device} dismissed an exchange that is over: its view only`);
+        return this.talkTruthTo(d.id);
+      }
+      if (e.kind === "listen-end" && !d.listening && !e.text && d.hello?.audio)
+        // The hub's own `listening` (after a reply that awaits) on a device that never started
+        // capture for it: nothing was recorded. The device starts capture itself (protocol
+        // README, "Talking"); firmware before that sends this press alone.
+        this.log(
+          `talk: device ${device} sent listen-end without a listen-start: no audio was recorded`,
+        );
+      d.listening = e.kind === "listen-start";
+      if (e.kind === "talk" && e.answer === "dismiss") {
+        d.audio = false;
+        this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
+      }
+      // Voice (epic #102): a listen-start with a `format` streams audio, which voice hears (it
+      // sets the talk state itself, warms speech to text, and tells the device `stop` if it
+      // cannot listen); without one the device types (#118's stand-in) and the talk flow alone
+      // shows `listening`. The listen-end that follows audio goes to voice; one with typed text
+      // goes to the talk flow, and any audio still open counts for nothing.
+      if (e.kind === "listen-start") {
+        if (d.audio) this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
+        d.audio = !!e.format;
+        if (e.format) {
+          if (!this.voiceListener) {
+            d.audio = false;
+            return this.send(d, { t: "stop", reason: "unavailable" });
+          }
+          return this.voiceListener({
+            kind: "start",
+            connection: d.id,
+            device,
+            who: party.who,
+            format: e.format,
+          });
+        }
+      }
+      if (e.kind === "listen-end" && d.audio) {
+        d.audio = false;
+        if (!e.text)
+          return this.voiceListener?.({ kind: "end", connection: d.id, device, who: party.who });
+        this.voiceListener?.({ kind: "dismiss", connection: d.id, device });
+      }
+      return this.talkListener(
+        e.kind === "say"
+          ? { kind: "say", text: e.text, ...party }
+          : e.kind === "listen-start"
+            ? { kind: "listen-start", ...party }
+            : e.kind === "listen-end"
+              ? { kind: "listen-end", ...(e.text ? { text: e.text } : {}), ...party }
+              : {
+                  kind: "answer",
+                  answer: e.answer,
+                  ...(e.approval ? { approval: e.approval } : {}),
+                  ...(e.rev !== undefined ? { rev: e.rev } : {}),
+                  ...party,
+                  link: {
+                    lan: Boolean(d.link.lan),
+                    proxied: Boolean(d.link.proxied),
+                    // The same test as `mayTalk`'s own clause, without `--remote-talk`.
+                    encryptedAndPaired: d.link.secure !== undefined && d.who!.name !== null,
+                    // Its Yes counts as "a Yes on a shrimp" (loosening a setting): looked up
+                    // now, so `device trust` applies without a reconnect.
+                    shrimp:
+                      d.link.secure !== undefined &&
+                      d.who!.key !== null &&
+                      d.who!.name !== null &&
+                      this.signIn.directory.lookup(d.who!.key)?.trusted === true,
+                  },
+                },
+      );
+    }
     const w = this.widgets.get(e.widget);
     if (!w) return this.error(d, "unknown-widget", `no widget "${e.widget}"`);
     if (e.kind === "dismiss") {
@@ -860,11 +1441,21 @@ export class Hub {
       this.emit({ kind: "dismiss", id: w.id, owner: w.owner });
       return this.input({ type: "dismiss", widget: w.id });
     }
+    // A tap on a pane (touch, #145): the middle button on that pane; the OS decides what opens.
+    if (e.kind === "tap") return this.input({ type: "tap", widget: w.id });
     const el = w.spec.elements[e.element];
     if (e.kind === "choose") {
       if (!el || (el.type !== "Choice" && el.type !== "PhoneOption"))
         return this.error(d, "unknown-widget", `no choice "${e.element}" in "${w.id}"`);
       const options = resolved(el.props.options, w.state) as { label: string; value: string }[];
+      // An answer to what this device showed: a `rev` that is not the widget's now answered a
+      // question replaced meanwhile (a held button, a late frame). Refused; the ask stays (#100).
+      if (e.rev !== undefined && e.rev !== w.rev) {
+        this.log(
+          `${w.id}: a choice from device ${describeDevice(d.who!)} answered rev ${e.rev}, not ${w.rev}: it changed meanwhile; refused`,
+        );
+        return this.talkNoteTo(d.id, STALE_REFUSED);
+      }
       const option = options?.find((o) => o.value === e.value);
       if (!option)
         return this.error(d, "invalid", `"${e.value}" is not an option of "${e.element}"`);
@@ -876,8 +1467,18 @@ export class Hub {
         value: e.value,
       });
       this.log(`${w.id}: "${option.value}" chosen on device ${describeDevice(d.who!)}`);
+      // The same test as a talk answer's (`encryptedAndPaired` there), never widened by flags.
+      const encryptedAndPaired = d.link.secure !== undefined && d.who!.name !== null;
       for (const finish of [...(this.waiters.get(w.id) ?? [])])
-        finish({ kind: "chosen", value: option.value, label: option.label, by: d.who! });
+        finish({
+          kind: "chosen",
+          value: option.value,
+          label: option.label,
+          by: d.who!,
+          connection: d.id,
+          encryptedAndPaired,
+          ...(e.rev !== undefined ? { rev: e.rev } : {}),
+        });
       this.emit({
         kind: "choose",
         id: w.id,
@@ -885,6 +1486,10 @@ export class Hub {
         element: e.element,
         value: option.value,
         label: option.label,
+        encryptedAndPaired,
+        device: describeDevice(d.who!),
+        ...(d.who!.name ? { name: d.who!.name } : {}),
+        ...(e.rev !== undefined ? { rev: e.rev } : {}),
       });
       return;
     }
@@ -911,6 +1516,79 @@ export class Hub {
       value: e.value,
     });
     this.emit({ kind: "toggle", id: w.id, owner: w.owner, element: e.element, value: e.value });
+  }
+
+  /**
+   * The owner's phone answers a widget's question (ADR 0014): what a device's `choose` does, by
+   * the phone, on the widget's first Choice (or PhoneOption). Its answer counts as one from an
+   * encrypted, paired link (the owner role exists only there); the app's ask, the `ask` tool and
+   * the agents hear it as they hear a shrimp's, with `phone` set. Refused when the widget is gone
+   * (someone answered first) or the value is not one of its options.
+   *
+   * `rev`: the widget's revision the phone showed (`AskItem.rev`). One that is not the widget's
+   * now answered a question replaced meanwhile: refused (`stale`), the ask stays (#100). Absent
+   * (an app from before talk ownership): its Yes never approves an app's connection call
+   * (apps/mcp.ts), as a shrimp's without one.
+   */
+  chooseAsOwner(
+    id: string,
+    value: string,
+    phone: { name: string; fingerprint: string },
+    rev?: number,
+  ): Result<{ label: string }> {
+    const w = this.widgets.get(id);
+    if (!w || this.os.widgets.some((x) => x.id === id && x.leaving !== undefined))
+      return { ok: false, error: "gone" };
+    if (rev !== undefined && rev !== w.rev) {
+      this.log(
+        `${w.id}: a choice from the phone ${phone.name} answered rev ${rev}, not ${w.rev}: it changed meanwhile; refused`,
+      );
+      return { ok: false, error: "stale" };
+    }
+    const element = Object.entries(w.spec.elements).find(
+      ([, el]) => el.type === "Choice" || el.type === "PhoneOption",
+    );
+    if (!element) return { ok: false, error: "not a question" };
+    const [key, el] = element;
+    const options = resolved((el.props as { options?: unknown }).options, w.state) as
+      | { label: string; value: string }[]
+      | undefined;
+    const option = options?.find((o) => o.value === value);
+    if (!option) return { ok: false, error: `"${value}" is not an option` };
+    this.input({ type: "input", widget: w.id, element: key, event: "choose", value });
+    this.log(`${w.id}: "${option.value}" chosen on the phone ${phone.name} (${phone.fingerprint})`);
+    const by: DeviceIdentity = {
+      device: "phone",
+      name: phone.name,
+      fingerprint: phone.fingerprint,
+      key: null,
+      via: "loopback",
+      encrypted: true,
+    };
+    for (const finish of [...(this.waiters.get(w.id) ?? [])])
+      finish({
+        kind: "chosen",
+        value: option.value,
+        label: option.label,
+        by,
+        encryptedAndPaired: true,
+        phone: true,
+        ...(rev !== undefined ? { rev } : {}),
+      });
+    this.emit({
+      kind: "choose",
+      id: w.id,
+      owner: w.owner,
+      element: key,
+      value: option.value,
+      label: option.label,
+      encryptedAndPaired: true,
+      device: `phone ${phone.name} (${phone.fingerprint})`,
+      name: phone.name,
+      phone: true,
+      ...(rev !== undefined ? { rev } : {}),
+    });
+    return { ok: true, label: option.label };
   }
 
   /** Log a refused connection the throttled way (the LAN listener's refusals go through it). */
@@ -956,4 +1634,13 @@ function resolved(value: unknown, state: unknown): unknown {
   if (typeof value === "object" && value !== null && "$state" in value)
     return getPointer(state, (value as { $state: string }).$state).value;
   return value;
+}
+
+/** The `t` of a JSON message, if it has one. */
+function peekType(text: string): unknown {
+  try {
+    return (JSON.parse(text) as { t?: unknown } | null)?.t;
+  } catch {
+    return undefined;
+  }
 }

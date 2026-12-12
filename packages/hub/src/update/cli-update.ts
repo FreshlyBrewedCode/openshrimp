@@ -57,6 +57,8 @@ export interface UpdateOptions {
   /** The release the image belongs to, when it is signed here. */
   version: string;
   openStore: () => Promise<SecretStore>;
+  /** The lock file under which the firmware key is made on first use (firmware-key.ts). */
+  keyLock?: string;
   call: Caller;
   /** Return once the image is offered (do not follow it). */
   noWait?: boolean;
@@ -99,7 +101,10 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
       err(fields.error);
       return 1;
     }
-    const got = await firmwareKey(await o.openStore(), { create: true });
+    const got = await firmwareKey(await o.openStore(), {
+      create: true,
+      ...(o.keyLock ? { lock: o.keyLock } : {}),
+    });
     if (!got) return 1;
     if (got.created) out(madeKeyLine(got.key));
     manifest = signManifest(fields.fields, got.key.seed);

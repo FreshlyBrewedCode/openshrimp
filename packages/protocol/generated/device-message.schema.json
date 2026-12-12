@@ -431,25 +431,22 @@
         },
         "state": {
           "type": "string",
-          "enum": [
-            "pull",
-            "verifying",
-            "done",
-            "refused",
-            "failed",
-            "proven",
-            "rolled-back"
-          ]
+          "maxLength": 64
         },
         "offset": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 16777216
+          "maximum": 4294967295
         },
         "credit": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 8
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         },
         "image": {
           "type": "string",
@@ -457,38 +454,14 @@
         },
         "reason": {
           "type": "string",
-          "enum": [
-            "busy",
-            "pending",
-            "same",
-            "size",
-            "battery",
-            "slot",
-            "header",
-            "manifest",
-            "signature",
-            "board",
-            "chip",
-            "layout",
-            "floor",
-            "replaces",
-            "downgrade",
-            "sideways",
-            "approval",
-            "write",
-            "hash",
-            "image",
-            "cancelled",
-            "timeout",
-            "reset"
-          ]
+          "maxLength": 64
         }
       },
       "required": [
         "t",
         "state"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   ]
 }

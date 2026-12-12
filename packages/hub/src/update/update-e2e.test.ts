@@ -255,7 +255,8 @@ describe("device update, end to end against the fake receiver", () => {
     writeFileSync(path, signManifest(fields.fields, e.hubKey.seed));
     expect(await e.run({ manifest: path })).toBe(0);
     expect(e.out.at(-1)).toContain("Done: desk runs 0.3.1");
-    expect(e.rx.floor).toBe(2);
+    // Its manifest says floor 2, but a hub-signed build raises no floor: only a release does.
+    expect(e.rx.floor).toBe(0);
     // A manifest for other bytes, or signed by a key nobody knows.
     const other = manifestFor(img.image, { version: "0.3.1" });
     if (!other.ok) throw new Error(other.error);
@@ -286,8 +287,41 @@ describe("device update, end to end against the fake receiver", () => {
     expect(e.out.at(-1)).toBe("Cancelled.");
     await settle();
     expect(e.board.fromHub.some((m) => m.t === "update-cancel")).toBe(true);
-    expect(e.rx.receiving).toBeNull();
+    expect(e.rx.receiving?.phase).toBe("over");
     expect(e.rx.said.at(-1)).toMatchObject({ state: "failed", reason: "cancelled" });
+  });
+
+  test("the hub restarts mid-transfer: the shrimp is not busy for good, the next offer takes over", async () => {
+    const e = await setup();
+    e.board.dropChunksAfter = 9;
+    void e.run({ noWait: true });
+    await settle();
+    expect(e.rx.receiving?.written).toBe(9 * 4096);
+    // The hub process goes (the link with it); a new one knows nothing of offer 7.
+    e.board.drop();
+    const clock = new ManualClock();
+    const hub = new Hub({
+      clock,
+      log: () => {},
+      devices: memoryDirectory([{ name: "desk", key: e.key.key }]),
+    });
+    const updates = new Updates(clock, () => {}, memoryRecords(), 20);
+    hub.onUpdates(updates);
+    const board = new Board(hub, e.key, e.rx);
+    board.connect();
+    await settle(5);
+    const img = checkImage(e.image);
+    if (!img.ok) throw new Error(img.error);
+    const fields = manifestFor(img.image, { version: "0.3.0-dev" });
+    if (!fields.ok) throw new Error(fields.error);
+    expect(updates.start("desk", img.image, signManifest(fields.fields, e.hubKey.seed))).toEqual({
+      ok: true,
+      id: 20,
+    });
+    await settle(200);
+    expect(e.rx.said.some((m) => m.reason === "busy")).toBe(false);
+    expect(updates.session(20)!.phase).toBe("proven");
+    expect(e.rx.running.sha256).toBe(e.sha256);
   });
 
   test("a dropped link mid-transfer: offered again with the same id, it goes on from where it was", async () => {

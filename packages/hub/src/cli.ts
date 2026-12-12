@@ -30,6 +30,7 @@ import { brainCommand, cheapCommand, sayCommand, TALK_HELP } from "./cli-talk.ts
 import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { parseCli } from "./cli-options.ts";
 import { FIRMWARE_HELP, FIRMWARE_USAGE, firmwareCommand } from "./update/cli-firmware.ts";
+import { FIRMWARE_KEY_LOCK } from "./update/firmware-key.ts";
 import { loopbackCaller, updateCommand } from "./update/cli-update.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
@@ -297,6 +298,7 @@ async function main(argv: string[]): Promise<number> {
         noWait: values["no-wait"],
         version: values.release ?? `${pkg.version}-dev`,
         openStore: () => openStoreFor(values),
+        keyLock: join(stateDir(), FIRMWARE_KEY_LOCK),
         call,
         onCancel: (fn) => (cancel = fn),
       });
@@ -396,6 +398,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === "firmware") {
     const code = await firmwareCommand(action, positionals.slice(2), {
       openStore: () => openStoreFor(values),
+      keyLock: join(stateDir(), FIRMWARE_KEY_LOCK),
       create: values.create,
       ...(values.out !== undefined ? { out: values.out } : {}),
       ...(values.release !== undefined ? { release: values.release } : {}),

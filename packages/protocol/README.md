@@ -681,12 +681,12 @@ A shrimp's firmware is updated over the air inside the encrypted link
 ([ADR 0015](../../docs/adr/0015-firmware-updates-over-the-air.md); `update.ts`). The hub never
 offers an update on a version 2 link, and answers an `update-state` there with `invalid`.
 
-| `t` / frame     | Direction    | Says                                                                                                                                                                                    |
-| --------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update`        | hub → device | `id` (1 to 2³²−1), `manifest` (the signed 256-byte manifest, base64url), `origin` (`owner`, `approved` or `auto`: who asked, in the hub's word)                                         |
-| `update-state`  | device → hub | `state`: `pull` (`offset`, `credit` ≤ 8), `verifying`, `done`, `refused` / `failed` (`reason`); after the restart `proven` or `rolled-back` (`image`: the SHA-256 tried, hex; `reason`) |
-| `update-cancel` | hub → device | `id`: the offer is withdrawn; the device gives up what it wrote                                                                                                                         |
-| (binary)        | hub → device | an image chunk: kind `0x02`, the offer's `id` (u32 LE), the `offset` (u32 LE), then up to 4096 bytes of the image                                                                       |
+| `t` / frame     | Direction    | Says                                                                                                                                                                                                                                               |
+| --------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update`        | hub → device | `id` (1 to 2³²−1), `manifest` (the signed 256-byte manifest, base64url), `origin` (`owner`, `approved` or `auto`: who asked, in the hub's word)                                                                                                    |
+| `update-state`  | device → hub | `state`: `pull` (`offset`, `credit`: the hub sends at most 8), `verifying`, `done`, `refused` / `failed` (`reason`); after the restart `proven` or `rolled-back` (`id` when kept, `order` and `image`: the image tried, its SHA-256 hex; `reason`) |
+| `update-cancel` | hub → device | `id`: the offer is withdrawn; the device gives up what it wrote                                                                                                                                                                                    |
+| (binary)        | hub → device | an image chunk: kind `0x02`, the offer's `id` (u32 LE), the `offset` (u32 LE), then up to 4096 bytes of the image                                                                                                                                  |
 
 - **The manifest carries the trust**, not the link: the device checks its Ed25519 signature
   against the keys it trusts (the release keys, its own hub's firmware key) **before it writes a
@@ -694,10 +694,16 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   [`crates/shrimp-manifest`](../../crates/shrimp-manifest/README.md)'s.
 - **The device pulls:** it asks for 8 chunks from the first byte it does not have, and again
   after every 4 written, so at most 32 KB wait in its memory. The hub sends only what a `pull`
-  asked for, each chunk at most once per connection. A chunk with a gap before it makes the
-  device ask again from the gap.
+  asked for, each chunk at most once per connection, every chunk 4096 bytes but the last. The
+  link keeps order, so a chunk past the first byte missing means the device dropped one: the
+  transfer ends `failed` (`gap`), and the hub offers again (the device starts at 0).
 - **A dropped link** (the same boot): the hub offers again with the same `id` and manifest, and
   the device continues where it stopped. **A restart:** the device starts again at 0.
+- **A hub that went away** never leaves a device `busy`: after the link dropped, another offer
+  from its own hub takes the old one's place, and a transfer that hears nothing for 10 minutes
+  ends (`idle`). A cancel the hub could not deliver goes out when the device is back.
+- **A lost `done`:** the device flushes `done` before it restarts; a hub that saw `verifying`
+  and then the device back waits for `proven` or `rolled-back` instead of offering again.
 - **After `done`** the device restarts into the new image, which must prove itself within two
   minutes (a frame drawn, 60 s up, a full `welcome` from its own hub over `NK`); then it says
   `proven`, or the slot before runs and says `rolled-back` (`timeout`, or `reset` when it
@@ -707,11 +713,16 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   below), `slot` (no second slot: a USB flash first), `header`, `manifest`, `signature`, `board`,
   `chip`, `layout`, `floor`, `replaces`, `downgrade` and `sideways` (only by the owner's command),
   `approval` (needs a Yes on the panel, not built yet), `write`, `hash`, `image`, `cancelled`,
-  `timeout`, `reset`.
+  `timeout`, `reset`, `gap` (a chunk went missing), `idle` (nothing came for 10 minutes).
 
 **These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the
 hub refuses for everything else (another protocol version) must still be updatable through
 them, so they change only additively, never in meaning; `fw-v1` stays the manifest's format.
+**The additive rule, for every reader of them:** a field it does not know is ignored; a `state`
+or `reason` it does not know is kept as text (the hub shows the reason as the device said it and
+ignores the state); an `origin` it does not know counts as `auto` (never more), and the offer is
+answered; a number larger than it handles is clamped (`credit`). A writer never removes or
+renames a field or a name, and never changes what one means.
 The rule that the hub speaks protocol N and N−1 fully and keeps the lifeline open for any other
 version is a later task (epic #174); today the hub still refuses another version in `hello`.
 

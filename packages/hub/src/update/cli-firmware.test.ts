@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeManifest } from "@openshrimp/protocol";
@@ -57,6 +57,28 @@ describe("the hub's firmware key", () => {
     for (const line of [...out, ...again.out]) expect(line).not.toContain(seed);
   });
 
+  test("two first uses at once make one key (made under a lock, read again inside it)", async () => {
+    const store = new MemorySecretStore();
+    const lock = join(tempDir(), "state", "firmware-key.lock");
+    const got = await Promise.all([1, 2, 3].map(() => firmwareKey(store, { create: true, lock })));
+    expect(new Set(got.map((g) => g!.key.id)).size).toBe(1);
+    expect(got.filter((g) => g!.created)).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false);
+    // Without the lock the same race makes three keys, each overwriting the last: the reason.
+    const bare = new MemorySecretStore();
+    const raced = await Promise.all([1, 2].map(() => firmwareKey(bare, { create: true })));
+    expect(raced.every((g) => g!.created)).toBe(true);
+  });
+
+  test("a lock left by a process that died is taken over", async () => {
+    const lock = join(tempDir(), "firmware-key.lock");
+    writeFileSync(lock, "");
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(lock, old, old);
+    const got = await firmwareKey(new MemorySecretStore(), { create: true, lock });
+    expect(got!.created).toBe(true);
+  });
+
   test("a secret under its name that is not a key is an error, not replaced", async () => {
     const store = new MemorySecretStore();
     await store.set(FIRMWARE_KEY_SECRET, "not-a-key");
@@ -72,20 +94,20 @@ describe("firmware sign and verify", () => {
     writeFileSync(file, buildTestImage({ body: new Uint8Array(3000).fill(3) }));
     const store = new MemorySecretStore();
     const { out, run } = cli(store);
-    expect(await run("sign", [file], { order: "4", floor: "2", minOrder: "1" })).toBe(0);
+    expect(await run("sign", [file], { order: "4", minOrder: "1" })).toBe(0);
     expect(out[0]).toStartWith("Made this hub's firmware key");
     expect(out).toContain(`Signed: ${file}.manifest`);
     const m = decodeManifest(new Uint8Array(readFileSync(`${file}.manifest`)))!;
     expect(m).toMatchObject({
       version: "0.0.0-dev",
       order: 4,
-      floor: 2,
+      floor: 0,
       minOrder: 1,
       protocol: 3,
       board: "c6-amoled-2.16",
       layout: "ota-7m-v1",
     });
-    expect(out.at(-1)).toContain("order 4, floor 2, replaces order 1 and later");
+    expect(out.at(-1)).toContain("order 4, no floor (a build), replaces order 1 and later");
     expect(await run("verify", [file, `${file}.manifest`])).toBe(0);
     expect(out.at(-1)).toContain("good. 0.0.0-dev · firmware ");
     expect(out.at(-1)).toContain("signed by this hub's firmware key");
@@ -102,15 +124,17 @@ describe("firmware sign and verify", () => {
     expect(m).toMatchObject({ version: "0.3.0", order: 0, floor: 0, minOrder: 0 });
   });
 
-  test("refused in words: a bad number, a floor above the order, not an image", async () => {
+  test("refused in words: a bad number, any floor (only a release has one), not an image", async () => {
     const dir = tempDir();
     const file = join(dir, "shrimp.bin");
     writeFileSync(file, buildTestImage());
     const { out, run } = cli(new MemorySecretStore());
     expect(await run("sign", [file], { order: "-1" })).toBe(1);
     expect(out.at(-1)).toBe("ERR --order is a whole number from 0 to 4294967295");
-    expect(await run("sign", [file], { order: "1", floor: "2" })).toBe(1);
-    expect(out.at(-1)).toContain("the floor (2) is above the image's own order (1)");
+    // A build that could raise a shrimp's floor (a typo, a test) could lock every release out.
+    expect(await run("sign", [file], { order: "4294967295", floor: "4294967295" })).toBe(1);
+    expect(out.at(-1)).toContain("has no floor: only a release raises a shrimp's floor");
+    expect(existsSync(`${file}.manifest`)).toBe(false);
     writeFileSync(join(dir, "app.elf"), new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]));
     expect(await run("sign", [join(dir, "app.elf")])).toBe(1);
     expect(out.at(-1)).toContain("espflash save-image");

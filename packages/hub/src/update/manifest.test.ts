@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeManifest } from "@openshrimp/protocol";
@@ -48,6 +49,32 @@ describe("signing and checking manifests (the crate's vectors)", () => {
         c.why,
         false,
       ]);
+  });
+
+  test("a text field with no NUL is not a manifest, here as on the device", () => {
+    // Board "c6-amoled-2.16xx" fills all 16 bytes; signed as it is, the raw bytes verify, but
+    // the crate refuses to read it, and so does the hub.
+    const seed = key("release").seed;
+    const draft = new Uint8Array(hex(vectors.draft));
+    draft.set(new TextEncoder().encode("c6-amoled-2.16xx"), 96);
+    draft.set(keyIdOf(publicKeyOf(seed)), 184);
+    draft.set(
+      sign(
+        null,
+        draft.subarray(0, 192),
+        createPrivateKey({
+          key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]),
+          format: "der",
+          type: "pkcs8",
+        }),
+      ),
+      192,
+    );
+    expect(verifyManifest(draft, publicKeyOf(seed))).toBe(false);
+    expect(checkManifest(draft, { release: [publicKeyOf(seed)] })).toMatchObject({
+      ok: false,
+      error: "text",
+    });
   });
 
   test("checkManifest says who signed it, or why not, in words", () => {

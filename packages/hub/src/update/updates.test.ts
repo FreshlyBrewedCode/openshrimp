@@ -138,6 +138,95 @@ describe("the hub's update sessions", () => {
     expect(e.updates.records.get("desk-key")).toBeNull();
   });
 
+  test("a device that missed a chunk fails `gap`: offered again, it starts from byte 0", () => {
+    const e = setup();
+    e.start();
+    e.updates.state(1, pull(0));
+    // The chunk at 4096 was dropped on the device; it wrote chunk 0, saw chunk 2 and gave up.
+    e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "gap" });
+    const s = e.updates.session(7)!;
+    expect(s.over).toBe(false);
+    expect(e.sent.filter((m) => m.t === "update")).toHaveLength(2);
+    expect(s.events.at(-2)).toEqual({ kind: "from-start", attempt: 2, n: expect.any(Number) });
+    e.chunks.length = 0;
+    e.updates.state(1, pull(0));
+    expect(e.chunks.map((c) => c.offset)).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((i) => i * 4096));
+    // Not for ever.
+    e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "gap" });
+    e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "gap" });
+    expect(s.events.at(-1)).toMatchObject({ kind: "failed", reason: "gap" });
+  });
+
+  test("a newer shrimp's words still work: a larger credit, another reason, another state", () => {
+    const e = setup();
+    e.start();
+    e.updates.state(1, pull(0, 16));
+    expect(e.chunks).toHaveLength(8); // this hub's window, never more
+    e.updates.state(1, { t: "update-state", id: 7, state: "resting" });
+    expect(e.log.at(-1)).toContain('says "resting"');
+    expect(e.updates.session(7)!.phase).toBe("sending");
+    e.updates.state(1, { t: "update-state", id: 7, state: "refused", reason: "thermal" });
+    expect(e.updates.session(7)!.events.at(-1)).toMatchObject({
+      kind: "refused",
+      reason: "thermal",
+      message: 'it said "thermal"',
+    });
+  });
+
+  test("a cancel while the shrimp is away goes out when it is back", () => {
+    const e = setup();
+    e.start();
+    e.updates.state(1, pull(0));
+    e.updates.disconnected(1);
+    expect(e.updates.cancel(7)).toBe(true);
+    expect(e.sent.filter((m) => m.t === "update-cancel")).toHaveLength(0);
+    e.updates.connected(e.peer(2));
+    expect(e.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+    e.updates.disconnected(2);
+    e.updates.connected(e.peer(3));
+    expect(e.sent.filter((m) => m.t === "update-cancel")).toHaveLength(1);
+  });
+
+  test("back after `verifying` (its `done` lost): no offer again, the report decides", () => {
+    const e = setup();
+    e.start();
+    e.updates.state(1, pull(0));
+    e.updates.state(1, { t: "update-state", id: 7, state: "verifying" });
+    e.updates.disconnected(1);
+    e.updates.connected(e.peer(2));
+    expect(e.sent.filter((m) => m.t === "update")).toHaveLength(1);
+    const s = e.updates.session(7)!;
+    expect(s.phase).toBe("restarting");
+    const image = Buffer.from(s.manifest.sha256).toString("hex");
+    e.updates.state(2, { t: "update-state", id: 7, state: "proven", order: 2, image });
+    expect(s.events.at(-1)).toMatchObject({ kind: "proven", version: "0.3.0" });
+    expect(e.updates.records.get("desk-key")).toMatchObject({ order: 2 });
+
+    // No report within the wait: it says so, not "gone" (the shrimp did come back).
+    const quiet = setup();
+    quiet.start();
+    quiet.updates.state(1, { t: "update-state", id: 7, state: "verifying" });
+    quiet.updates.disconnected(1);
+    quiet.updates.connected(quiet.peer(2));
+    quiet.clock.advance(PROOF_WAIT_MS);
+    expect(quiet.updates.session(7)!.events.at(-1)).toMatchObject({
+      kind: "failed",
+      reason: "unconfirmed",
+    });
+  });
+
+  test("a report names its offer by id when the shrimp kept it", () => {
+    const e = setup();
+    e.start();
+    e.updates.state(1, { t: "update-state", id: 7, state: "done" });
+    const s = e.updates.session(7)!;
+    const image = Buffer.from(s.manifest.sha256).toString("hex");
+    e.updates.state(1, { t: "update-state", id: 6, state: "proven", order: 2, image });
+    expect(s.phase).toBe("restarting");
+    e.updates.state(1, { t: "update-state", id: 7, state: "rolled-back", order: 2, image });
+    expect(s.events.at(-1)).toMatchObject({ kind: "rolled-back" });
+  });
+
   test("the records survive in the data dir", () => {
     const dir = mkdtempSync(join(tmpdir(), "openshrimp-fwrec-"));
     try {

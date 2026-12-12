@@ -339,7 +339,9 @@ nix develop -c bun run hub device update desk shrimp.bin   # sign, send, follow 
 
 - **The hub's firmware key** is its own Ed25519 key, separate from the link key, in the secret
   store (`hub/firmware-key`, ADR 0013). It is made on first use (`firmware key --create`, `firmware
-sign` or `device update`) and never printed: only its key id and public key are shown.
+sign` or `device update`, under a lock file in the state dir so two first uses make one key) and
+  never printed: only its key id and public key are shown. `openshrimp secret` neither sets nor
+  removes the hub's own secrets (`hub/…`).
 - **`device update <name> <image.bin>`** takes the image from `espflash save-image`, checks it,
   signs its manifest with the hub's key (or sends the manifest given with `--manifest`, which must
   be this image's and signed by a release key or this hub's key), and hands both to the running
@@ -352,7 +354,13 @@ sign` or `device update`) and never printed: only its key id and public key are 
 - **A downgrade** (a lower order number than what the hub installed there last; the hub keeps that
   in `<data dir>/firmware.json`) needs `--allow-downgrade`; the shrimp never goes below its floor.
   `--release <version>` names the release a build belongs to (default: the hub's version with
-  `-dev`); `firmware sign` also takes `--order`, `--floor` and `--min-order`.
+  `-dev`); `firmware sign` also takes `--order` (the order of the release the build is based on, 0
+  until there are releases) and `--min-order`. A build has no floor: only a release raises a
+  shrimp's floor, so `--floor` is refused (and a hub-signed manifest's floor counts for nothing).
+- **When things go wrong:** a chunk the shrimp missed makes it fail `gap`, and the hub offers again
+  from byte 0 (three times at most); a cancel while the shrimp is away goes out when it is back;
+  back after `verifying`, the hub waits for its report rather than offering again (a lost `done`);
+  a hub restarted mid-transfer simply offers again (the shrimp lets the new offer take over).
 - A shrimp takes a hub-signed image only once it trusts the hub's key (a Yes on its screen, a later
   task of epic #174), and needs the two-slot layout and firmware with the receiver (the next task).
   Until then the update ends with a refusal in words.

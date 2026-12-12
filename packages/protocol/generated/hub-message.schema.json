@@ -1565,11 +1565,7 @@
         },
         "origin": {
           "type": "string",
-          "enum": [
-            "owner",
-            "approved",
-            "auto"
-          ]
+          "maxLength": 64
         }
       },
       "required": [
@@ -1578,7 +1574,7 @@
         "manifest",
         "origin"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     },
     {
       "type": "object",
@@ -1597,7 +1593,7 @@
         "t",
         "id"
       ],
-      "additionalProperties": false
+      "additionalProperties": {}
     }
   ],
   "$defs": {

@@ -4,6 +4,7 @@ import {
   encodeImageChunk,
   IMAGE_CHUNK_BYTES,
   IMAGE_PULL_CREDIT,
+  knownReason,
   readManifest,
   toBase64url,
   type FirmwareManifest,
@@ -105,7 +106,10 @@ export type UpdatePhase =
   | "cancelled";
 
 /** The hub's own reasons, next to the device's. */
-export type HubReason = "no-answer" | "gone" | "stalled" | "restarts";
+export type HubReason = "no-answer" | "gone" | "stalled" | "restarts" | "unconfirmed";
+
+/** A reason as the device said it: one of this hub's names, or a newer device's (kept as text). */
+export type DeviceReason = UpdateReason | (string & {});
 
 export type UpdateEvent =
   | { kind: "offered"; version: string; size: number; again: boolean }
@@ -118,9 +122,9 @@ export type UpdateEvent =
   | { kind: "restarting"; seconds: number }
   | { kind: "back" }
   | { kind: "proven"; version: string; image: string; seconds: number }
-  | { kind: "rolled-back"; version: string; reason?: UpdateReason }
-  | { kind: "refused"; reason: UpdateReason; message: string }
-  | { kind: "failed"; reason: UpdateReason | HubReason; message: string }
+  | { kind: "rolled-back"; version: string; reason?: DeviceReason }
+  | { kind: "refused"; reason: DeviceReason; message: string }
+  | { kind: "failed"; reason: DeviceReason | HubReason; message: string }
   | { kind: "cancelled" };
 
 export type NumberedUpdateEvent = UpdateEvent & { n: number };
@@ -166,13 +170,21 @@ const REASONS: Record<UpdateReason | HubReason, string> = {
   cancelled: "the update was cancelled",
   timeout: "the new firmware did not reach this hub within two minutes",
   reset: "the new firmware restarted before it proved itself",
+  gap: "a piece of the image went missing on its way",
+  idle: "it heard nothing from this hub for 10 minutes and gave the update up",
   "no-answer":
     "it did not answer the offer: its firmware is older than updates over the air (flash it once by USB)",
   gone: "it did not come back",
   stalled: "it stopped asking for the image",
   restarts: `the transfer started over ${MAX_ATTEMPTS} times`,
+  unconfirmed:
+    "it came back after checking the image but never said whether the new firmware runs (look at the shrimp: it shows its firmware)",
 };
-export const reasonText = (r: UpdateReason | HubReason): string => REASONS[r] ?? r;
+/** The reason in words; one a newer device said and this hub does not know, as it said it. */
+export const reasonText = (r: DeviceReason | HubReason): string => {
+  const known = knownReason(r) ?? (r in REASONS ? (r as HubReason) : null);
+  return known ? REASONS[known] : `it said "${r}"`;
+};
 
 /** The short image hash people see ("firmware 5c25cc2", ADR 0015, 5.5). */
 export const shortHash = (sha256: string) => sha256.slice(0, 7);
@@ -192,6 +204,9 @@ class Session {
   lastPercent = -PROGRESS_STEP;
   startedAt: number;
   doneAt = 0;
+  /** Why the wait for the report fails: the device did not come back, or it came back after
+   * `verifying` and never said how it ended. */
+  proofWhy: HubReason = "gone";
   cancelTimer: () => void = () => {};
 
   constructor(
@@ -242,6 +257,8 @@ export type StartResult = { ok: true; id: number } | { ok: false; error: string;
 export class Updates {
   private peers = new Map<number, UpdatePeer>();
   private byKey = new Map<string, Session>();
+  /** Cancels the device was away for (by key): said when it is back. */
+  private undelivered = new Map<string, number>();
   private byId = new Map<number, Session>();
   private nextId: number;
 
@@ -322,7 +339,10 @@ export class Updates {
     const s = this.byId.get(id);
     if (!s || s.over) return false;
     if (s.phase === "restarting") return false; // too late: the slot is chosen
-    s.peer?.send({ t: "update-cancel", id });
+    // Away: the cancel goes out when the device is back (its receiver also gives way to the
+    // next offer, and gives up by itself after 10 minutes of quiet).
+    if (s.peer) s.peer.send({ t: "update-cancel", id });
+    else this.undelivered.set(s.key, id);
     this.end(s, "cancelled", { kind: "cancelled" });
     return true;
   }
@@ -332,11 +352,28 @@ export class Updates {
   /** A device signed in on the encrypted link. */
   connected(peer: UpdatePeer) {
     this.peers.set(peer.connection, peer);
+    const cancelled = this.undelivered.get(peer.key);
+    if (cancelled !== undefined) {
+      this.undelivered.delete(peer.key);
+      peer.send({ t: "update-cancel", id: cancelled });
+    }
     const s = this.byKey.get(peer.key);
     if (!s || s.over) return;
     s.peer = peer;
     s.sentTo = 0;
     s.cancelTimer();
+    if (s.phase === "verifying") {
+      // It had every byte and was checking them when the link dropped: its `done` may be lost
+      // and it may have restarted into the image. Offering again would turn a success into a
+      // refusal (`pending`, `same`): wait for `proven` or `rolled-back` instead.
+      s.phase = "restarting";
+      s.doneAt = this.clock.now();
+      s.report({ kind: "back" });
+      this.log(`update #${s.id}: ${s.name} is back after verifying: waiting for its report`);
+      s.proofWhy = "unconfirmed";
+      this.waitProof(s);
+      return;
+    }
     if (s.phase === "restarting") {
       // It reports `proven` or `rolled-back` itself; the proof's wait runs on.
       s.report({ kind: "back" });
@@ -369,15 +406,17 @@ export class Updates {
     const s = this.byKey.get(peer.key);
     if (m.state === "proven" || m.state === "rolled-back") return this.report(peer, s, m);
     if (!s || s.over || m.id !== s.id || s.peer !== peer) return;
-    s.cancelTimer();
     switch (m.state) {
       case "pull":
+        s.cancelTimer();
         return this.pull(s, m.offset ?? 0, m.credit ?? 1);
       case "verifying":
+        s.cancelTimer();
         s.phase = "verifying";
         s.report({ kind: "verifying" });
         return;
       case "done": {
+        s.cancelTimer();
         s.phase = "restarting";
         s.doneAt = this.clock.now();
         const seconds = Math.round((s.doneAt - s.startedAt) / 1000);
@@ -389,11 +428,18 @@ export class Updates {
         return;
       }
       case "refused": {
+        s.cancelTimer();
         const reason = m.reason ?? "busy";
         return this.end(s, "refused", { kind: "refused", reason, message: reasonText(reason) });
       }
       case "failed":
+        s.cancelTimer();
+        if (m.reason === "gap") return this.again(s);
         return this.fail(s, m.reason ?? "write");
+      default:
+        // A state a newer shrimp says and this hub does not know (the lifeline grows only
+        // additively): noted, and nothing changes.
+        this.log(`update #${s.id}: ${s.name} says "${m.state}"; this hub does not know it`);
     }
   }
 
@@ -401,7 +447,10 @@ export class Updates {
 
   /** After a restart: what became of the last update. */
   private report(peer: UpdatePeer, s: Session | undefined, m: UpdateState) {
-    const ours = s && !s.over && m.image === hex(s.manifest.sha256) ? s : null;
+    // The offer's id names it when the device kept it; the image's hash otherwise.
+    const mine = (s: Session) =>
+      m.id !== undefined ? m.id === s.id : m.image === hex(s.manifest.sha256);
+    const ours = s && !s.over && mine(s) ? s : null;
     if (!ours) {
       this.log(
         `device ${peer.name}: ${m.state} (image ${m.image ? shortHash(m.image) : "?"}); no update of this hub waits for it`,
@@ -427,6 +476,18 @@ export class Updates {
       version: ours.manifest.version,
       ...(m.reason ? { reason: m.reason } : {}),
     });
+  }
+
+  /** A chunk went missing on the device (`gap`): offer again, and it starts at 0. */
+  private again(s: Session) {
+    s.attempt++;
+    if (s.attempt > MAX_ATTEMPTS) return this.fail(s, "gap");
+    s.have = 0;
+    s.sentTo = 0;
+    s.lastPercent = -PROGRESS_STEP;
+    s.report({ kind: "from-start", attempt: s.attempt });
+    this.log(`update #${s.id}: ${s.name} missed a chunk: offering again from byte 0`);
+    this.offer(s);
   }
 
   private offer(s: Session) {
@@ -462,10 +523,12 @@ export class Updates {
       s.phase = "sending";
     }
     s.have = offset;
-    const want = Math.min(credit, IMAGE_PULL_CREDIT);
+    // A newer device may ask for more: this hub sends at most its window.
+    const want = Math.max(0, Math.min(credit, IMAGE_PULL_CREDIT));
     const end = Math.min(size, offset + want * IMAGE_CHUNK_BYTES);
     // The window runs from `offset`; what is already on its way (sent on this connection, the
-    // link keeps order) is not sent again.
+    // link keeps order) is not sent again. A chunk the device drops ends its transfer (`gap`),
+    // and the update is offered again ([`again`]): the hub never guesses what to resend.
     let at = Math.max(offset, s.sentTo);
     while (at < end) {
       const n = Math.min(IMAGE_CHUNK_BYTES, size - at);
@@ -489,10 +552,10 @@ export class Updates {
   private waitProof(s: Session) {
     s.cancelTimer();
     const left = Math.max(0, s.doneAt + PROOF_WAIT_MS - this.clock.now());
-    s.cancelTimer = this.clock.later(left, () => this.fail(s, "gone"));
+    s.cancelTimer = this.clock.later(left, () => this.fail(s, s.proofWhy));
   }
 
-  private fail(s: Session, reason: UpdateReason | HubReason) {
+  private fail(s: Session, reason: DeviceReason | HubReason) {
     this.end(s, "failed", { kind: "failed", reason, message: reasonText(reason) });
   }
 

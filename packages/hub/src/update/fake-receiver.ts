@@ -7,8 +7,10 @@ import {
   IMAGE_PULL_CREDIT,
   LAYOUT_OTA_7M,
   readManifest,
+  updateOrigin,
   type FirmwareManifest,
   type UpdateOffer,
+  type UpdateOrigin,
   type UpdateReason,
   type UpdateState,
 } from "@openshrimp/protocol";
@@ -22,11 +24,19 @@ import { keyIdOf, verifyManifest } from "./manifest.ts";
  * the keys it trusts, the board, the chip, the slot, the layout, the floor, the size, that what
  * runs proved itself, the same image, what it may replace, the power rule, then the policy for
  * its own hub), pulls 8 chunks and again after every 4 written, hashes as it writes, continues
- * after a dropped link (the same boot) and starts again at 0 after a restart.
+ * after a dropped link (the same boot) and starts again at 0 after a restart. Like the core, it
+ * ends a transfer on a gap (`gap`) or after 10 minutes of quiet (`idle`), lets another offer of
+ * its own hub take the place of a transfer whose link dropped, and raises its floor only from a
+ * release.
  *
  * The board's own receiver is the next task (epic #174); its rules are tested in the core
- * (`crates/shrimp-core/src/update/tests.rs`). This one is a test double, not a second authority.
+ * (`crates/shrimp-core/src/update/tests.rs`). This one is a test double, not a second authority:
+ * it plays the core's recorded exchange (`crates/shrimp-core/src/update/exchange.json`) and must
+ * say what the core said (fake-receiver.test.ts).
  */
+
+/** The core's `IDLE_MS`. */
+export const IDLE_MS = 10 * 60_000;
 
 export interface FakeReceiverOptions {
   /** The keys it trusts: the release keys, and its own hub's firmware key (after the Yes). */
@@ -57,6 +67,13 @@ interface Receiving {
   bytes: Uint8Array;
   written: number;
   sincePull: number;
+  signer: "release" | "hub";
+  /** The link dropped since this offer's last traffic. */
+  linkLost: boolean;
+  /** Something of this offer came since the last tick. */
+  heard: boolean;
+  quietSince: number | null;
+  phase: "receiving" | "done" | "over";
 }
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -77,7 +94,7 @@ export class FakeReceiver {
   /** The update under way (in memory: a restart loses it). */
   receiving: Receiving | null = null;
   /** Written, checked, the slot chosen: restart into it. */
-  done: { manifest: FirmwareManifest } | null = null;
+  done: { manifest: FirmwareManifest; id: number; signer: "release" | "hub" } | null = null;
   /** After a restart into a new image: the report to send once connected. */
   report: UpdateState | null = null;
   /** Every refusal or failure it said, for tests. */
@@ -114,6 +131,17 @@ export class FakeReceiver {
   /** The link dropped (the same boot: what was written stays). */
   disconnected() {
     this.send = () => {};
+    if (this.receiving) this.receiving.linkLost = true;
+  }
+
+  /** The loop's clock (ms): a transfer that heard nothing for {@link IDLE_MS} ends `idle`. */
+  tick(now: number) {
+    const r = this.receiving;
+    if (!r || r.phase !== "receiving") return;
+    if (r.heard || r.quietSince === null) {
+      r.heard = false;
+      r.quietSince = now;
+    } else if (now - r.quietSince >= IDLE_MS) this.fail(r, "idle");
   }
 
   /**
@@ -124,54 +152,78 @@ export class FakeReceiver {
     this.send = () => {};
     this.receiving = null;
     if (!this.done) return;
-    const m = this.done.manifest;
+    const { manifest: m, id, signer } = this.done;
     const image = hex(m.sha256);
     this.done = null;
     if (this.next === "proven") {
       this.running = { order: m.order, sha256: image };
-      this.floor = Math.max(this.floor, m.floor);
-      this.report = { t: "update-state", state: "proven", image };
-    } else this.report = { t: "update-state", state: "rolled-back", image, reason: this.next };
+      // Only a release raises the floor.
+      if (signer === "release") this.floor = Math.max(this.floor, m.floor);
+      this.report = { t: "update-state", id, state: "proven", order: m.order, image };
+    } else
+      this.report = {
+        t: "update-state",
+        id,
+        state: "rolled-back",
+        order: m.order,
+        image,
+        reason: this.next,
+      };
   }
 
+  /** The core's `on_offer`. */
   offer(o: UpdateOffer) {
     const r = this.receiving;
-    if (r) {
-      if (r.id !== o.id || r.manifestB64 !== o.manifest)
+    if (r?.phase === "done") return;
+    if (r?.phase === "receiving") {
+      const other = r.id !== o.id || r.manifestB64 !== o.manifest;
+      // Another offer from its own hub after the link dropped takes the place (a test double
+      // of its own shrimp: every hub it talks to is its own).
+      if (!other) {
+        r.heard = true;
+        r.linkLost = false;
+        r.sincePull = 0;
+        return this.pull(r);
+      }
+      if (!r.linkLost)
         return this.send({ t: "update-state", id: o.id, state: "refused", reason: "busy" });
-      r.sincePull = 0;
-      return this.pull(r);
     }
+    this.receiving = null;
     const bytes = fromBase64url(o.manifest);
-    const checked = bytes ? this.check(bytes, o.origin) : "manifest";
+    const checked = bytes ? this.check(bytes, updateOrigin(o.origin)) : "manifest";
     if (typeof checked === "string")
       return this.send({ t: "update-state", id: o.id, state: "refused", reason: checked });
     this.receiving = {
       id: o.id,
-      manifest: checked,
+      manifest: checked.manifest,
       manifestB64: o.manifest,
-      bytes: new Uint8Array(checked.size),
+      bytes: new Uint8Array(checked.manifest.size),
       written: 0,
       sincePull: 0,
+      signer: checked.signer,
+      linkLost: false,
+      heard: true,
+      quietSince: null,
+      phase: "receiving",
     };
     this.pull(this.receiving);
   }
 
   cancel(id: number) {
-    if (this.receiving?.id !== id) return;
-    this.receiving = null;
-    this.send({ t: "update-state", id, state: "failed", reason: "cancelled" });
+    const r = this.receiving;
+    if (r?.id !== id || r.phase !== "receiving") return;
+    this.fail(r, "cancelled");
   }
 
   /** One binary frame from the hub. */
   chunk(frame: Uint8Array) {
     const r = this.receiving;
     const c = decodeImageChunk(frame);
-    if (!r || !c || c.id !== r.id || c.offset < r.written) return;
-    if (c.offset > r.written) {
-      r.sincePull = 0;
-      return this.pull(r);
-    }
+    if (!r || !c || c.id !== r.id || r.phase !== "receiving" || c.offset < r.written) return;
+    r.heard = true;
+    r.linkLost = false;
+    // The link keeps order: a chunk past the first byte missing means one was dropped.
+    if (c.offset > r.written) return this.fail(r, "gap");
     if (c.data.length === 0 || c.data.length > 4096 || r.written + c.data.length > r.bytes.length)
       return this.fail(r, "size");
     r.bytes.set(c.data, r.written);
@@ -180,8 +232,8 @@ export class FakeReceiver {
       this.send({ t: "update-state", id: r.id, state: "verifying" });
       if (createHash("sha256").update(r.bytes).digest("hex") !== hex(r.manifest.sha256))
         return this.fail(r, "hash");
-      this.receiving = null;
-      this.done = { manifest: r.manifest };
+      r.phase = "done";
+      this.done = { manifest: r.manifest, id: r.id, signer: r.signer };
       return this.send({ t: "update-state", id: r.id, state: "done" });
     }
     if (++r.sincePull >= IMAGE_PULL_CREDIT / 2) {
@@ -201,18 +253,26 @@ export class FakeReceiver {
   }
 
   private fail(r: Receiving, reason: UpdateReason) {
-    this.receiving = null;
+    r.phase = "over";
     this.send({ t: "update-state", id: r.id, state: "failed", reason });
   }
 
   /** `check_offer` (the core's order), for an offer from its own hub. */
-  private check(bytes: Uint8Array, origin: UpdateOffer["origin"]): FirmwareManifest | UpdateReason {
+  private check(
+    bytes: Uint8Array,
+    origin: UpdateOrigin,
+  ): { manifest: FirmwareManifest; signer: "release" | "hub" } | UpdateReason {
     const read = readManifest(bytes);
     if (!read.ok) return "manifest";
     const m = read.manifest;
     const signedBy = (k: Uint8Array) =>
       hex(keyIdOf(k)) === hex(m.keyId) && verifyManifest(bytes, k);
-    if (!this.release.some(signedBy) && !(this.hubKey && signedBy(this.hubKey))) return "signature";
+    const signer = this.release.some(signedBy)
+      ? "release"
+      : this.hubKey && signedBy(this.hubKey)
+        ? "hub"
+        : null;
+    if (!signer) return "signature";
     if (m.name !== "shrimp-firmware" || m.floor > m.order) return "manifest";
     if (m.board !== this.board) return "board";
     if (m.chip !== this.chip) return "chip";
@@ -229,6 +289,6 @@ export class FakeReceiver {
     if (m.order < this.running.order && origin !== "owner") return "downgrade";
     if (m.order === this.running.order && origin !== "owner") return "sideways";
     if (origin === "auto") return "approval";
-    return m;
+    return { manifest: m, signer };
   }
 }

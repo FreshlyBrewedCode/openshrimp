@@ -13,17 +13,22 @@ import { z } from "zod";
  *   device → hub   update-state {id, state: "verifying"}            every byte is in; checking
  *   device → hub   update-state {id, state: "done"}                 written and checked; restarting
  *   device → hub   update-state {id, state: "refused"|"failed", reason}
- *   device → hub   update-state {state: "proven", image}            after the restart: kept
- *   device → hub   update-state {state: "rolled-back", image, reason}  or: the slot before runs
+ *   device → hub   update-state {id?, state: "proven", order, image}   after the restart: kept
+ *   device → hub   update-state {id?, state: "rolled-back", order, image, reason}  or: the slot before runs
  *   hub → device   update-cancel {id}                               withdraw the offer
  *
  * **The device pulls:** 8 chunks, and again after every 4 written (32 KB in memory at most). The
- * hub sends only what a `pull` asked for, at most once per connection. After a dropped link the
- * hub offers again with the same `id` and the device continues from the first byte it does not
- * have; after a restart it starts at 0.
+ * hub sends what a `pull` asked for, each chunk at most once per connection, every chunk 4096
+ * bytes but the last. A chunk the device misses ends the transfer (`gap`); the hub then offers
+ * again and the device starts at 0. After a dropped link the hub offers again with the same `id`
+ * and the device continues from the first byte it does not have; after a restart it starts at 0.
  *
  * These messages must stay stable across every version (ADR 0015, section 5): a shrimp the hub
- * refuses for everything else must still be updated through them. Change them only additively.
+ * refuses for everything else must still be updated through them. **They change only
+ * additively, and every reader is lenient:** a field it does not know is ignored; a `state` or a
+ * `reason` it does not know is kept as text (the hub shows it, the device answers an offer with an
+ * `origin` it does not know as `auto`); a number larger than it expects is clamped (`credit`).
+ * Nothing is ever removed or renamed, and no meaning changes.
  */
 
 /** The binary frame kind of an image chunk (hub → device; byte 0). `0x01` is audio (device → hub). */
@@ -51,19 +56,25 @@ const OfferId = z.number().int().min(1).max(0xffffffff);
 
 /**
  * The offer (hub → device). `id` names this offer; offered again with the same id, it
- * continues. Everything about the image is in its signed manifest.
+ * continues. Everything about the image is in its signed manifest. Lenient, as every lifeline
+ * reader: another `origin` (a newer hub's) reads, and a device takes it as `auto`.
  */
-export const UpdateOffer = z.strictObject({
+export const UpdateOffer = z.looseObject({
   t: z.literal("update"),
   id: OfferId,
   /** The 256-byte manifest, base64url (342 characters). */
   manifest: z.string().regex(/^[A-Za-z0-9_-]{342}$/),
-  origin: z.enum(UPDATE_ORIGINS),
+  /** One of {@link UPDATE_ORIGINS}; another reads as `auto`. */
+  origin: z.string().max(64),
 });
 export type UpdateOffer = z.infer<typeof UpdateOffer>;
 
+/** An offer's origin as a device takes it: one it does not know counts as `auto` (the least). */
+export const updateOrigin = (o: string): UpdateOrigin =>
+  (UPDATE_ORIGINS as readonly string[]).includes(o) ? (o as UpdateOrigin) : "auto";
+
 /** Withdraw an offer (hub → device): the device stops writing and gives up what it wrote. */
-export const UpdateCancel = z.strictObject({
+export const UpdateCancel = z.looseObject({
   t: z.literal("update-cancel"),
   id: OfferId,
 });
@@ -82,7 +93,8 @@ export type UpdateStateName = (typeof UPDATE_STATES)[number];
 
 /**
  * Why a device refuses an offer, a transfer fails, or an image went back: the names of
- * `shrimp_core::update::Reason` (a test reads the Rust list).
+ * `shrimp_core::update::Reason` (a test reads the Rust list). A newer device may say another:
+ * {@link UpdateState} keeps it as text.
  */
 export const UPDATE_REASONS = [
   "busy",
@@ -108,27 +120,42 @@ export const UPDATE_REASONS = [
   "cancelled",
   "timeout",
   "reset",
+  "gap",
+  "idle",
 ] as const;
 export type UpdateReason = (typeof UPDATE_REASONS)[number];
 
 /** An image's SHA-256, lowercase hex. */
 export const ImageHash = z.string().regex(/^[0-9a-f]{64}$/);
 
-/** The device's side (device → hub). */
-export const UpdateState = z.strictObject({
+/**
+ * The device's side (device → hub). Lenient (the lifeline grows additively): another field is
+ * ignored, another `state` or `reason` is kept as text, a larger `credit` reads (the hub sends at
+ * most {@link IMAGE_PULL_CREDIT}).
+ */
+export const UpdateState = z.looseObject({
   t: z.literal("update-state"),
-  /** The offer it answers; absent on `proven` and `rolled-back` (a new boot knows no offer). */
+  /** The offer it answers. On `proven` and `rolled-back`, the offer that brought the image, when
+   * the device kept it (a newer firmware may not have). */
   id: OfferId.optional(),
-  state: z.enum(UPDATE_STATES),
+  /** One of {@link UPDATE_STATES}; another is kept, and the hub ignores it. */
+  state: z.string().max(64),
   /** `pull`: the first byte the device does not have. */
-  offset: z.number().int().min(0).max(IMAGE_MAX_BYTES).optional(),
-  /** `pull`: how many chunks to send. */
-  credit: z.number().int().min(1).max(IMAGE_PULL_CREDIT).optional(),
+  offset: z.number().int().min(0).max(0xffffffff).optional(),
+  /** `pull`: how many chunks to send (the hub clamps it to {@link IMAGE_PULL_CREDIT}). */
+  credit: z.number().int().min(0).max(0xffffffff).optional(),
+  /** `proven`, `rolled-back`: the order of the image that was tried. */
+  order: z.number().int().min(0).max(0xffffffff).optional(),
   /** `proven`, `rolled-back`: the SHA-256 of the image that was tried. */
   image: ImageHash.optional(),
-  reason: z.enum(UPDATE_REASONS).optional(),
+  /** One of {@link UPDATE_REASONS}; another is kept as text. */
+  reason: z.string().max(64).optional(),
 });
 export type UpdateState = z.infer<typeof UpdateState>;
+
+/** A reason as this hub knows it, or null for one a newer device said. */
+export const knownReason = (r: string | undefined): UpdateReason | null =>
+  r !== undefined && (UPDATE_REASONS as readonly string[]).includes(r) ? (r as UpdateReason) : null;
 
 /** One image chunk as it goes inside the link's binary kind. */
 export function encodeImageChunk(id: number, offset: number, data: Uint8Array): Uint8Array {

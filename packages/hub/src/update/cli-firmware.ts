@@ -11,26 +11,30 @@ import { shortHash } from "./updates.ts";
  * image's manifest with it.
  *
  *   firmware key [--create]                                   the key id and public key
- *   firmware sign <image.bin> [--out <file>] [--release <v>] [--order <n>] [--floor <n>] [--min-order <n>]
+ *   firmware sign <image.bin> [--out <file>] [--release <v>] [--order <n>] [--min-order <n>]
  *   firmware verify <image.bin> <manifest>
  */
 
 export const FIRMWARE_HELP = `  firmware key [--create]        This hub's firmware key: its key id and public key. Made in the
                                  secret store on first use (--create makes it now); the private
                                  key is never shown
-  firmware sign <image.bin> [--out <file>] [--release <version>] [--order <n>] [--floor <n>]
-               [--min-order <n>] Write the image's manifest (<image.bin>.manifest), signed with
-                                 this hub's firmware key
+  firmware sign <image.bin> [--out <file>] [--release <version>] [--order <n>] [--min-order <n>]
+                                 Write the image's manifest (<image.bin>.manifest), signed with
+                                 this hub's firmware key. --order: the order of the release the
+                                 build is based on (0 until there are releases); a build has no
+                                 floor (only a release raises a shrimp's floor)
   firmware verify <image.bin> <manifest>
                                  Check a manifest against its image, and who signed it
 `;
 export const FIRMWARE_USAGE =
-  "usage: openshrimp firmware key [--create] | sign <image.bin> [--out <file>] [--release <version>] [--order <n>] [--floor <n>] [--min-order <n>] | verify <image.bin> <manifest>";
+  "usage: openshrimp firmware key [--create] | sign <image.bin> [--out <file>] [--release <version>] [--order <n>] [--min-order <n>] | verify <image.bin> <manifest>";
 
 type Out = (line: string) => void;
 
 export interface FirmwareOptions {
   openStore: () => Promise<SecretStore>;
+  /** The lock file that makes the firmware key once, whoever asks first (firmware-key.ts). */
+  keyLock?: string;
   create?: boolean;
   out?: string;
   /** The release the image belongs to (`--release`); else `defaultVersion`. */
@@ -76,7 +80,9 @@ export function describeManifest(m: FirmwareManifest, signer: "release" | "hub")
     signer === "release"
       ? `a release key (${Buffer.from(m.keyId).toString("hex")})`
       : `this hub's firmware key (${Buffer.from(m.keyId).toString("hex")})`;
-  return `${m.version} · firmware ${shortHash(Buffer.from(m.sha256).toString("hex"))} for ${m.board} (${m.layout}; order ${m.order}, floor ${m.floor}, replaces order ${m.minOrder} and later, protocol ${m.protocol}), signed by ${by}`;
+  // A shrimp raises its floor only from a release: a build's floor field counts for nothing.
+  const floor = signer === "release" ? `floor ${m.floor}` : "no floor (a build)";
+  return `${m.version} · firmware ${shortHash(Buffer.from(m.sha256).toString("hex"))} for ${m.board} (${m.layout}; order ${m.order}, ${floor}, replaces order ${m.minOrder} and later, protocol ${m.protocol}), signed by ${by}`;
 }
 
 export async function firmwareCommand(
@@ -85,7 +91,10 @@ export async function firmwareCommand(
   o: FirmwareOptions,
 ): Promise<number | null> {
   if (action === "key" && args.length === 0) {
-    const got = await firmwareKey(await o.openStore(), { create: o.create === true });
+    const got = await firmwareKey(await o.openStore(), {
+      create: o.create === true,
+      ...(o.keyLock ? { lock: o.keyLock } : {}),
+    });
     if (!got) {
       o.say(
         "This hub has no firmware key yet. Make it: openshrimp firmware key --create (firmware sign and device update make it on first use).",
@@ -98,14 +107,20 @@ export async function firmwareCommand(
   }
 
   if (action === "sign" && args.length === 1) {
+    if (o.floor !== undefined) {
+      // The floor is the releases' anti-rollback (ADR 0015): a shrimp raises it only from a
+      // release, and a build that could raise it (a typo, a test) could lock every release out.
+      o.err(
+        "a build signed by this hub has no floor: only a release raises a shrimp's floor (leave out --floor)",
+      );
+      return 1;
+    }
     const image = readImage(args[0]!, o.err);
     if (!image) return 1;
     const order = parseU32("--order", o.order);
-    const floor = parseU32("--floor", o.floor);
     const minOrder = parseU32("--min-order", o.minOrder);
     for (const [flag, v] of [
       ["--order", order],
-      ["--floor", floor],
       ["--min-order", minOrder],
     ] as const)
       if (v === null) {
@@ -115,14 +130,16 @@ export async function firmwareCommand(
     const fields = manifestFor(image, {
       version: o.release ?? o.defaultVersion,
       ...(order != null ? { order } : {}),
-      ...(floor != null ? { floor } : {}),
       ...(minOrder != null ? { minOrder } : {}),
     });
     if (!fields.ok) {
       o.err(fields.error);
       return 1;
     }
-    const got = await firmwareKey(await o.openStore(), { create: true });
+    const got = await firmwareKey(await o.openStore(), {
+      create: true,
+      ...(o.keyLock ? { lock: o.keyLock } : {}),
+    });
     if (!got) return 1;
     if (got.created) o.say(madeKeyLine(got.key));
     const bytes = signManifest(fields.fields, got.key.seed);

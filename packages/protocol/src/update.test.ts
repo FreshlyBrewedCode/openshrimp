@@ -7,8 +7,11 @@ import {
   decodeImageChunk,
   encodeImageChunk,
   IMAGE_CHUNK,
+  knownReason,
   UPDATE_ORIGINS,
   UPDATE_REASONS,
+  updateOrigin,
+  UpdateState,
 } from "./update.ts";
 
 // The lifeline messages (ADR 0015): what the Rust core writes and reads must parse here, and the
@@ -38,18 +41,29 @@ describe("the update messages", () => {
       '{"t":"update-state","id":7,"state":"done"}',
       '{"t":"update-state","id":7,"state":"refused","reason":"signature"}',
       '{"t":"update-state","id":7,"state":"failed","reason":"hash"}',
-      `{"t":"update-state","state":"proven","image":"${image}"}`,
-      `{"t":"update-state","state":"rolled-back","image":"${image}","reason":"timeout"}`,
+      `{"t":"update-state","id":7,"state":"proven","order":31,"image":"${image}"}`,
+      `{"t":"update-state","state":"rolled-back","order":31,"image":"${image}","reason":"timeout"}`,
     ]) {
       const r = parseDeviceMessage(text);
       expect(r.ok ? r.message.t : r.error).toBe("update-state");
     }
-    expect(parseDeviceMessage('{"t":"update-state","id":7,"state":"pull","credit":9}').ok).toBe(
+    expect(parseDeviceMessage('{"t":"update-state","id":7,"state":"pull","credit":-1}').ok).toBe(
       false,
     );
-    expect(
-      parseDeviceMessage('{"t":"update-state","state":"refused","reason":"unsigned"}').ok,
-    ).toBe(false);
+  });
+
+  test("a newer shrimp's update-state still reads: the lifeline grows only additively", () => {
+    for (const newer of [
+      { t: "update-state", id: 7, state: "refused", reason: "busy", detail: "x" },
+      { t: "update-state", id: 7, state: "refused", reason: "thermal" },
+      { t: "update-state", id: 7, state: "pull", offset: 0, credit: 16 },
+      { t: "update-state", id: 7, state: "resting" },
+    ]) {
+      expect(UpdateState.safeParse(newer).success).toBe(true);
+      expect(parseDeviceMessage(JSON.stringify(newer)).ok).toBe(true);
+    }
+    expect(knownReason("thermal")).toBeNull();
+    expect(knownReason("gap")).toBe("gap");
   });
 
   test("the offer and the cancel as the core reads them", () => {
@@ -64,12 +78,15 @@ describe("the update messages", () => {
     expect(
       parseHubMessage(JSON.stringify({ t: "update", id: 1, manifest: "AAAA", origin: "owner" })).ok,
     ).toBe(false);
-    // No fields the ADR does not name (no chunk size, no downgrade flag: origin says who asked).
+    // A newer hub's offer still reads (another field, another origin); a device takes an origin
+    // it does not know as `auto`, never as more.
     expect(
       parseHubMessage(
-        JSON.stringify({ t: "update", id: 1, manifest, origin: "owner", downgrade: true }),
+        JSON.stringify({ t: "update", id: 1, manifest, origin: "later", downgrade: true }),
       ).ok,
-    ).toBe(false);
+    ).toBe(true);
+    expect(updateOrigin("later")).toBe("auto");
+    expect(updateOrigin("owner")).toBe("owner");
     expect(parseHubMessage('{"t":"update-cancel","id":7}').ok).toBe(true);
   });
 

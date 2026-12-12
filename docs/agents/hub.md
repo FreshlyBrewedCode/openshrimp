@@ -758,6 +758,12 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
     that the headline does not show, labelled and quoted: a recipient shown only by name, every
     `cc`/`bcc`, the subject, the time, the body; a command's start and end; a path; a URL.
     Longer than a bubble, the overlay shrinks it, then pages it.
+  - **server** and **tool** (design round 8, S2): who asks, for the device's header "Gmail ·
+    send mail": the connection's or server's name (`sourceName`), "Assistant" for the harness's
+    own tools ("Assistant · bash"), "Hub" for the hub's own tools and questions; the tool in
+    plain words (`toolWords`: its usable title, else its name's words). With a header the device
+    quotes `text` on two lines and opens up to four `detail` lines on the middle button. An
+    approval is always Yes or No for this one call: no "always allow" is offered.
 
   **The frame can't be forged:** server titles, tool names and argument values are data. A value
   goes into the headline only when it is short (≤ 32) and plain: letters, digits and a little

@@ -126,6 +126,8 @@ describe("the connections file and the tool settings", () => {
         { label: "body", value: "Late" },
       ],
       text: "Send mail to robin@example.com? Body: “Late”",
+      server: "Mail",
+      tool: "send mail",
     });
     const q = toolQuestion("work-calendar", send, {
       to: "x".repeat(300),

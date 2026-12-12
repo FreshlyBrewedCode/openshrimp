@@ -1714,3 +1714,188 @@ fn a_stop_at_the_cap_says_stopped_at_30_s_under_the_dots_while_it_thinks() {
     o.press(Button::Middle, 5000);
     assert!(texts(&drawn(&o, 5000)).is_empty());
 }
+
+// ---------- approvals (design round 8, R8Approve) ----------
+
+fn gmail() -> Talk {
+    Talk {
+        server: Some("Gmail".into()),
+        tool: Some("send mail".into()),
+        detail: vec![
+            crate::protocol::DetailLine {
+                label: "To".into(),
+                value: "robin@example.com".into(),
+            },
+            crate::protocol::DetailLine {
+                label: "Subject".into(),
+                value: "\u{201c}Friday\u{201d}".into(),
+            },
+        ],
+        ..approval()
+    }
+}
+
+/// The colour of the bubble's fill (the first fill after the ring).
+fn bubble_fill(l: &DisplayList) -> Color {
+    l.cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Fill { color, .. } => Some(*color),
+            _ => None,
+        })
+        .nth(2)
+        .unwrap()
+}
+
+#[test]
+fn an_approval_is_an_orange_bubble_with_who_asks_above_the_question() {
+    let o = showing(gmail());
+    let l = drawn(&o, RISE_MS + 10);
+    assert_eq!(bubble_fill(&l), ORANGE);
+    let t = texts(&l);
+    assert_eq!(t[0], "Gmail \u{b7} send mail");
+    assert_eq!(t[1], "Send it to the list?");
+    // A reply stays white.
+    let r = drawn(&showing(reply("Done.", false)), RISE_MS + 10);
+    assert_eq!(bubble_fill(&r), W);
+}
+
+#[test]
+fn the_header_cuts_long_server_and_tool_names_to_the_bubble() {
+    let w = O.text_width;
+    let fits = |s: Option<&str>, t: Option<&str>| {
+        let (h, hw) = header(s, t, &M).unwrap();
+        assert!(hw <= w + 0.01, "{h} is {hw} wide");
+        h
+    };
+    // Whole when it fits.
+    assert_eq!(
+        fits(Some("Gmail"), Some("send mail")),
+        "Gmail \u{b7} send mail"
+    );
+    // A short server stays whole, the long tool is cut at its end.
+    let h = fits(
+        Some("Gmail"),
+        Some("send a message with attachments to everyone"),
+    );
+    assert!(
+        h.starts_with("Gmail \u{b7} send") && h.ends_with(CUT),
+        "{h}"
+    );
+    // A long server and a short tool: the tool stays whole.
+    let h = fits(Some("The company's internal wiki server"), Some("read"));
+    assert!(h.ends_with(" \u{b7} read") && h.contains(CUT), "{h}");
+    // Both long: each cut to half.
+    let h = fits(
+        Some("The company's internal wiki server"),
+        Some("search every page and attachment"),
+    );
+    assert_eq!(h.matches(CUT).count(), 2, "{h}");
+    // One alone, or none.
+    assert!(fits(Some("A server whose name is far too long to fit"), None).ends_with(CUT));
+    assert_eq!(fits(None, Some("bash")), "bash");
+    assert_eq!(header(None, Some("  "), &M), None);
+}
+
+#[test]
+fn under_a_header_the_question_is_cut_after_two_lines() {
+    let long = "Allow the assistant to send this email on your behalf to 1 recipient? This action cannot be undone.";
+    let o = showing(Talk {
+        text: Some(long.into()),
+        ..gmail()
+    });
+    let f = o.fit().unwrap();
+    assert_eq!(f.parts.len(), 1);
+    assert_eq!(f.lines(), 2);
+    assert!(f.parts[0][1].ends_with(CUT));
+    // Without a header the question fits as before.
+    let o = showing(Talk::with_text(TalkState::Approval, long));
+    assert!(o.fit().unwrap().lines() > 2);
+}
+
+#[test]
+fn the_middle_button_opens_the_detail_and_goes_back() {
+    let mut o = showing(gmail());
+    assert!(o.has_detail());
+    let pills = |o: &Overlay| {
+        drawn(o, RISE_MS + 10)
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, Cmd::Stroke { .. }))
+            .count()
+    };
+    assert_eq!(pills(&o), 3, "No, more and Yes");
+    assert_eq!(o.press(Button::Middle, 1000), None);
+    assert!(o.detail_open());
+    let t = texts(&drawn(&o, 1000));
+    assert_eq!(
+        t,
+        vec![
+            "To",
+            "robin@example.com",
+            "Subject",
+            "\u{201c}Friday\u{201d}",
+            "No",
+            "Yes"
+        ]
+    );
+    assert!(glyphs(&drawn(&o, 1000)).contains(&GlyphId::HoldBack));
+    // Yes answers from the detail too; middle again goes back.
+    o.press(Button::Middle, 1100);
+    assert!(!o.detail_open());
+    // A tap on the bubble does the same; the pill halves still answer.
+    let b = o.bubble(1200).1;
+    o.touch(
+        &Gesture::Tap {
+            x: b.x + 10.0,
+            y: b.y + 10.0,
+        },
+        1200,
+    );
+    assert!(o.detail_open());
+    // Without detail there is no middle pill and middle does nothing.
+    let mut o = showing(approval());
+    assert_eq!(pills(&o), 2);
+    o.press(Button::Middle, 1000);
+    assert!(!o.detail_open());
+}
+
+#[test]
+fn an_answer_shows_got_it_for_400_ms_over_the_dots() {
+    assert_eq!(GOT_MS, 400);
+    let mut o = showing(gmail());
+    let e = o.press(Button::Bottom, 1000);
+    assert!(matches!(e, Some(Event::Talk { answer: "yes", .. })));
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    let l = drawn(&o, 1100);
+    assert!(
+        glyphs(&l).contains(&GlyphId::MarkCheck),
+        "the Yes pill's check"
+    );
+    assert_eq!(texts(&l), vec!["No"], "the other pill, dim");
+    assert_eq!(o.next_at(1100), Some(1000 + DOT_STEP_MS));
+    assert_eq!(o.next_at(1350), Some(1400));
+    let l = drawn(&o, 1400);
+    assert!(!glyphs(&l).contains(&GlyphId::MarkCheck));
+    assert!(texts(&l).is_empty());
+}
+
+#[test]
+fn a_question_cut_into_the_open_bubble_takes_no_answer_for_400_ms() {
+    // One rhythm (I2): the shrimp stays up between the turn's approvals.
+    let mut o = showing(gmail());
+    o.press(Button::Bottom, 1000);
+    let next = Talk {
+        approval: Some("q2".into()),
+        ..gmail()
+    };
+    o.hub(next, 1300, &M);
+    assert_eq!(o.talk().state, TalkState::Approval);
+    assert!(o.open());
+    assert_eq!(o.press(Button::Bottom, 1300 + GOT_MS - 1), None);
+    assert_eq!(o.talk().state, TalkState::Approval);
+    assert!(matches!(
+        o.press(Button::Bottom, 1300 + GOT_MS),
+        Some(Event::Talk { answer: "yes", .. })
+    ));
+}

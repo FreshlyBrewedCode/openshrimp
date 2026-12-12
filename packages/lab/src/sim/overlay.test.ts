@@ -41,6 +41,10 @@ import {
   SECOND_PRESS_MS,
   secondPress,
   GROW_STEP_MS,
+  GOT_MS,
+  CUT,
+  header,
+  hasDetail,
   grow,
   micPale,
   nod,
@@ -804,5 +808,76 @@ describe("the review of round 8", () => {
     const r = bubbleRect(s, RISE_MS);
     const [t] = touch(s, { kind: "tap", x: r.x + r.w / 2, y: r.y + r.h / 2 }, RISE_MS + 10);
     expect(t.clock.part).toBe(1);
+  });
+});
+
+describe("approvals (design round 8, R8Approve)", () => {
+  const gmail: Talk = {
+    ...approval,
+    server: "Gmail",
+    tool: "send mail",
+    detail: [
+      { label: "To", value: "robin@example.com" },
+      { label: "Subject", value: "“Friday”" },
+    ],
+  };
+  const texts = (o: OverlayState, now: number) =>
+    overlayDraws(o, now).flatMap((d) => (d.kind === "text" ? [d.text] : []));
+
+  test("an orange bubble with who asks above the question", () => {
+    const o = showing(gmail);
+    const d = overlayDraws(o, RISE_MS + 10);
+    const fills = d.flatMap((x) => (x.kind === "rect" ? [x.fill] : []));
+    expect(fills[2]).toBe(OVERLAY_COLORS.ORANGE);
+    expect(texts(o, RISE_MS + 10).slice(0, 2)).toEqual([
+      "Gmail · send mail",
+      "Send it to the list?",
+    ]);
+  });
+
+  test("the header cuts long server and tool names to the bubble", () => {
+    const fits = (s?: string, t?: string) => {
+      const [h, w] = header(s, t, M)!;
+      expect(w).toBeLessThanOrEqual(176.01);
+      return h;
+    };
+    expect(fits("Gmail", "send mail")).toBe("Gmail · send mail");
+    const long = fits("Gmail", "send a message with attachments to everyone");
+    expect(long.startsWith("Gmail · send") && long.endsWith(CUT)).toBe(true);
+    expect(fits("The company's internal wiki server", "read")).toEndWith(" · read");
+    expect(
+      fits("The company's internal wiki server", "search every page and attachment").split(CUT),
+    ).toHaveLength(3);
+    expect(fits(undefined, "bash")).toBe("bash");
+    expect(header(undefined, "  ", M)).toBeNull();
+  });
+
+  test("the middle button opens the detail and goes back; a tap on the bubble too", () => {
+    let o = showing(gmail);
+    expect(hasDetail(o)).toBe(true);
+    o = press(o, "middle", 1000)[0];
+    expect(o.detailOpen).toBe(true);
+    expect(texts(o, 1000)).toEqual(["To", "robin@example.com", "Subject", "“Friday”", "No", "Yes"]);
+    o = press(o, "middle", 1100)[0];
+    expect(o.detailOpen).toBe(false);
+    const b = bubbleRect(o, 1200);
+    o = touch(o, { kind: "tap", x: b.x + 10, y: b.y + 10 }, 1200)[0];
+    expect(o.detailOpen).toBe(true);
+    expect(hasDetail(showing(approval))).toBe(false);
+  });
+
+  test("an answer shows got it for 400 ms; a question cut in takes no answer as long", () => {
+    expect(GOT_MS).toBe(400);
+    let o = showing(gmail);
+    const [t, e] = press(o, "bottom", 1000);
+    expect(e).toMatchObject({ answer: "yes" });
+    const d = overlayDraws(t, 1100);
+    expect(d.some((x) => x.kind === "glyph" && x.glyph === "markCheck")).toBe(true);
+    expect(texts(t, 1100)).toEqual(["No"]);
+    expect(nextAt(t, 1350)).toBe(1400);
+    expect(texts(t, 1400)).toEqual([]);
+    o = fromHub(t, { ...gmail, approval: "q2" }, 1300, M);
+    expect(press(o, "bottom", 1300 + GOT_MS - 1)[1]).toBeNull();
+    expect(press(o, "bottom", 1300 + GOT_MS)[1]).toMatchObject({ answer: "yes" });
   });
 });

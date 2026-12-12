@@ -81,6 +81,20 @@ const reply = (text: string, awaits = false): TalkState => ({
   text,
   ...(awaits ? { awaits: true } : {}),
 });
+/** `R8Approve`'s S2: a server's own question, who asks above it, and its detail. */
+const gmail = (): TalkState => ({
+  ...approval(
+    "“Allow the assistant to send this email on your behalf to 1 recipient? This action cannot be undone.”",
+  ),
+  server: "Gmail",
+  tool: "send mail",
+  detail: [
+    { label: "To", value: "robin@example.com" },
+    { label: "Subject", value: "“Friday”" },
+    { label: "Body", value: "“Hi Robin, are we still on for the trip?”" },
+    { label: "File", value: "trip-plan.pdf" },
+  ],
+});
 const approval = (text: string): TalkState => ({
   t: "talk",
   state: "approval",
@@ -105,6 +119,8 @@ interface Case {
   heardAt?: number;
   /** The hub's cap stops this device's listen at this time (with `own`). */
   capAt?: number;
+  /** A button pressed at this time (an approval's more, or its Yes). */
+  press?: { at: number; button: "middle" | "bottom" };
 }
 
 function cases(): Case[] {
@@ -195,6 +211,21 @@ function cases(): Case[] {
     },
     { name: "reply-part-3", caption: "Part 3", talk: reply(MAILS), at: part3 },
     { name: "approval", caption: "An approval", talk: approval("Send it to the list?"), at: up },
+    { name: "approval-server", caption: "Who asks, then the quote (S2)", talk: gmail(), at: up },
+    {
+      name: "approval-detail",
+      caption: "Middle: the detail",
+      talk: gmail(),
+      at: up + 100,
+      press: { at: up, button: "middle" },
+    },
+    {
+      name: "approval-got-it",
+      caption: "Yes: got it",
+      talk: gmail(),
+      at: up + 200,
+      press: { at: up, button: "bottom" },
+    },
     {
       name: "approval-long",
       caption: "A long approval",
@@ -242,6 +273,7 @@ function Screen({ c, scale }: { c: Case; scale: number }) {
   if (c.speech) o = hear(o, true, 0);
   if (c.heardAt !== undefined) o = hear(o, true, c.heardAt);
   if (c.capAt !== undefined) o = stop(o, "cap", c.capAt, canvasMeasure);
+  if (c.press) o = press(o, c.press.button, c.press.at)[0];
   // A reply's clock runs as the device polls it: each frame up to the drawn time.
   for (let t = 0; c.talk.state === "reply" && t < c.at; t += FRAME_MS) {
     if (c.held !== undefined && c.held >= t && c.held < t + FRAME_MS) o = press(o, "middle", t)[0];

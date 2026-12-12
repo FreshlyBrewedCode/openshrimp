@@ -128,6 +128,16 @@
                 "additionalProperties": false
               }
             },
+            "server": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "tool": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
             "no": {
               "type": "string",
               "minLength": 1,
@@ -1484,6 +1494,16 @@
             ],
             "additionalProperties": false
           }
+        },
+        "server": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
         },
         "no": {
           "type": "string",

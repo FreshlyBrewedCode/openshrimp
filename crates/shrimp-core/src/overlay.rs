@@ -95,11 +95,20 @@ pub const LISTEN_CAP_MS: Ms = 35_000;
 /// The hub's cap on a listen (`stop` `cap` at 30 s of audio, protocol README, "The cap"). The
 /// device counts it from its own listen's start to show the cut coming ([`CAP_CUE_MS`]).
 pub const CAP_MS: Ms = O.cap_ms as Ms;
-/// The last stretch before the hub's cap: the level's bars go pale one by one from the right,
-/// so the person sees the microphone about to close before it cuts the sentence (the spoken
-/// playtest: a 30 s sentence was cut with no cue). Pale is the thinking dots' resting colour:
-/// no new visual language.
+/// The last stretch before the hub's cap (design round 8, C1): a bar fills under the waves, the
+/// same bar every bubble that goes on by itself has, so the person sees the microphone about to
+/// close before it cuts the sentence (the spoken playtest: a 30 s sentence was cut with no cue).
 pub const CAP_CUE_MS: Ms = O.cap_cue_ms as Ms;
+/// The microphone becomes the waves (design round 8, M2): three steps this long, the bars
+/// growing out of the middle, then the live level.
+pub const GROW_STEP_MS: Ms = O.grow_step_ms as Ms;
+/// No speech this long: the microphone goes pale (design round 8, H2), before it closes at
+/// [`SILENCE_MS`].
+pub const PALE_MS: Ms = O.pale_ms as Ms;
+/// A reply with no text is a nod (design round 8, N1): the check, this long.
+pub const NOD_MS: Ms = O.nod_ms as Ms;
+/// Under the thinking dots after the hub's cap cut the listen (design round 8).
+pub const STOPPED: &str = "Stopped at 30 s";
 /// A middle press this soon after this device's listen began is the second press of a double
 /// press (the person's habit to talk), not a send: nothing that short is a sentence (the hub
 /// takes under 300 ms of audio as nothing said). The first press began the listen on a reply
@@ -139,6 +148,7 @@ const W: Color = color::WARM_WHITE;
 const K: Color = color::BLACK;
 const PALE: Color = color::PALE;
 const TRACK: Color = color::TRACK_ON_WHITE;
+const DIM_ON_WHITE: Color = color::DIM_ON_WHITE;
 const ORANGE: Color = color::ORANGE;
 /// What a page that goes on ends with.
 pub const MORE: &str = " …";
@@ -468,6 +478,11 @@ pub struct Overlay {
     hub_rev: Option<u32>,
     /// A reply's clock: its parts, its bar, the hold (design round 8).
     clock: Clock,
+    /// When the first speech of this listen was heard (the waves grow out of the microphone).
+    heard_at: Ms,
+    /// The hub's cap cut this device's listen: "Stopped at 30 s" under the dots while it thinks
+    /// (the line's width).
+    capped: Option<f32>,
 }
 
 impl Overlay {
@@ -507,10 +522,10 @@ impl Overlay {
         self.talk.state == TalkState::Listening && self.own
     }
 
-    /// The cap's cue at `now` ([`CAP_CUE_MS`]): how many of the level's bars are still dark
-    /// (the rest pale). None outside the cue: not this device's listen, no level yet, or more
-    /// than the cue's time before the hub's cap.
-    pub fn cue(&self, now: Ms) -> Option<usize> {
+    /// The cap's bar at `now` (design round 8, C1): how far it has filled (0…1, in steps of
+    /// [`BAR_STEP_MS`]) from [`CAP_CUE_MS`] before the hub's cap; full at the cap. None outside
+    /// it: not this device's listen, no speech yet, or earlier.
+    pub fn cue(&self, now: Ms) -> Option<f32> {
         if !self.own() || !self.heard {
             return None;
         }
@@ -518,26 +533,48 @@ impl Overlay {
         if into < 0 {
             return None;
         }
-        let n = O.level.len() as Ms;
-        let pale = (into / (CAP_CUE_MS / n)).min(n);
-        Some((n - pale) as usize)
+        let e = (into / BAR_STEP_MS * BAR_STEP_MS).min(CAP_CUE_MS);
+        Some(e as f32 / CAP_CUE_MS as f32)
     }
 
-    /// When the cue's next bar goes pale after `now` (a redraw), if one does.
+    /// When the cap's bar steps next after `now` (a redraw), if it does.
     fn cue_step_after(&self, now: Ms) -> Option<Ms> {
         if !self.own() || !self.heard {
             return None;
         }
         let start = self.listen_at + CAP_MS - CAP_CUE_MS;
-        let step = CAP_CUE_MS / O.level.len() as Ms;
         let end = self.listen_at + CAP_MS;
         if now >= end {
             return None;
         }
         if now < start {
-            return Some(start + step);
+            return Some(start);
         }
-        Some(start + ((now - start) / step + 1) * step)
+        Some(start + ((now - start) / BAR_STEP_MS + 1) * BAR_STEP_MS)
+    }
+
+    /// The step of the waves growing out of the microphone at `now` (design round 8, M2): 0 to
+    /// 2, the rings of bars from the middle out; None once the live level shows.
+    pub fn grow(&self, now: Ms) -> Option<usize> {
+        if self.talk.state != TalkState::Listening || !self.heard {
+            return None;
+        }
+        let g = now - self.heard_at;
+        let n = O.grow.len() as Ms;
+        (0..n * GROW_STEP_MS)
+            .contains(&g)
+            .then_some((g / GROW_STEP_MS) as usize)
+    }
+
+    /// The microphone is pale (design round 8, H2): no speech for [`PALE_MS`] on the device
+    /// whose silence closes the listen.
+    pub fn mic_pale(&self, now: Ms) -> bool {
+        self.mic() && self.mine && !self.speech && now - self.since >= PALE_MS
+    }
+
+    /// A reply with no text: the nod (design round 8, N1).
+    pub fn nod(&self) -> bool {
+        self.talk.state == TalkState::Reply && self.talk.text.is_none()
     }
 
     /// The revision of the hub's talk state this device shows (#100), None from an older hub.
@@ -567,6 +604,10 @@ impl Overlay {
         }
         let was = self.open();
         let listened = self.talk.state == TalkState::Listening;
+        let capped = (self.talk.state == TalkState::Thinking && t.state == TalkState::Thinking)
+            .then_some(self.capped)
+            .flatten();
+        self.capped = capped;
         self.since = now;
         self.level = None;
         if !(listened && t.state == TalkState::Listening) {
@@ -620,9 +661,9 @@ impl Overlay {
 
     // ---------- a reply's clock (design round 8) ----------
 
-    /// The bubble goes on by itself, with its bar: a reply with words.
+    /// The bubble goes on by itself: a reply with words (with its bar), or the nod.
     fn timed(&self) -> bool {
-        self.talk.state == TalkState::Reply && self.fit.is_some()
+        self.talk.state == TalkState::Reply && (self.fit.is_some() || self.talk.text.is_none())
     }
 
     /// How many parts the text on show has.
@@ -636,7 +677,9 @@ impl Overlay {
     }
 
     fn part_ms(&self) -> Ms {
-        self.fit.as_ref().map_or(0, |f| f.part_ms(self.clock.part))
+        self.fit
+            .as_ref()
+            .map_or(NOD_MS, |f| f.part_ms(self.clock.part))
     }
 
     fn elapsed(&self, now: Ms) -> Ms {
@@ -657,7 +700,7 @@ impl Overlay {
             let e = ((now - at).max(0) / BAR_STEP_MS * BAR_STEP_MS).min(d);
             return Some(if d > 0 { e as f32 / d as f32 } else { 1.0 });
         }
-        if !self.timed() {
+        if !self.timed() || self.nod() {
             return None;
         }
         let d = self.part_ms();
@@ -700,7 +743,7 @@ impl Overlay {
     /// The firmware passes the contact's start and its lift; a tap holds for a moment, then
     /// acts as its gesture says ([`Overlay::touch`]).
     pub fn finger(&mut self, down: bool, now: Ms) {
-        if down && self.timed() {
+        if down && self.timed() && !self.nod() {
             self.clock.finger = true;
             self.hold_on(now);
         } else if !down {
@@ -875,6 +918,7 @@ impl Overlay {
         let first = listening && speech && !self.heard;
         if first {
             self.heard = true;
+            self.heard_at = now;
         }
         first
     }
@@ -921,6 +965,10 @@ impl Overlay {
             StopReason::Cap | StopReason::Busy => {
                 if self.talk.state == TalkState::Listening && self.mine {
                     self.set(Talk::of(TalkState::Thinking), now, None);
+                    // The cap: what was said goes as it is, and the bubble says so.
+                    if reason == StopReason::Cap {
+                        self.capped = Some(m.width(STOPPED, &style(O.text_sizes[1])));
+                    }
                 }
                 return;
             }
@@ -982,6 +1030,8 @@ impl Overlay {
             (TalkState::Reply, Top) => self.dismiss(now),
             (TalkState::Reply, Middle) if self.talk.awaits => Some(self.begin(now)),
             (TalkState::Reply, _) if self.talk.awaits => None,
+            // The nod: left and right send it away, middle does nothing.
+            (TalkState::Reply, Middle) if self.nod() => None,
             // Design round 8: the middle button holds a reply (again: it goes on)…
             (TalkState::Reply, Middle) if self.timed() => {
                 self.clock.button = !self.clock.button;
@@ -1056,9 +1106,14 @@ impl Overlay {
             TalkState::Thinking => Some(self.since + (t / DOT_STEP_MS + 1) * DOT_STEP_MS),
             TalkState::Listening => {
                 let silence = (self.mine && !self.speech).then_some(self.since + SILENCE_MS);
+                let pale = (self.mic() && self.mine && !self.speech && now < self.since + PALE_MS)
+                    .then_some(self.since + PALE_MS);
                 let cap = self.own.then_some(self.listen_at + LISTEN_CAP_MS);
                 let cue = self.cue_step_after(now);
-                [silence, cap, cue].into_iter().flatten().min()
+                let grow = self
+                    .grow(now)
+                    .map(|s| self.heard_at + (s as Ms + 1) * GROW_STEP_MS);
+                [silence, pale, cap, cue, grow].into_iter().flatten().min()
             }
             TalkState::Error => Some(self.since + ERROR_MS),
             TalkState::Reply if self.timed() => self.tick_at(now),
@@ -1107,15 +1162,26 @@ impl Overlay {
     }
 
     /// The bubble's content size and its rectangle (without the ring).
-    fn bubble(&self) -> ((f32, f32), Rect) {
+    fn bubble(&self, now: Ms) -> ((f32, f32), Rect) {
         let (cw, ch) = match self.talk.state {
+            // The cap's bar under the waves (C1): the bubble grows by it.
+            TalkState::Listening if self.cue(now).is_some() => {
+                (level_w(), O.level_h + O.bar_gap + O.bar_h)
+            }
             TalkState::Listening => (level_w(), O.level_h),
-            TalkState::Thinking => (O.dots_w, O.dots_h),
+            // "Stopped at 30 s" under the dots.
+            TalkState::Thinking => match self.capped {
+                Some(nw) => (O.dots_w.max(nw), O.dots_h + O.note_gap + O.line_heights[1]),
+                None => (O.dots_w, O.dots_h),
+            },
+            TalkState::Reply if self.nod() => (O.nod_w, O.nod_h),
             _ => match &self.fit {
-                // A reply's bar: under the text, as wide as the text (at least `barMinW`).
+                // A reply's bar: under the text, as wide as the text (at least `barMinW`); a
+                // reply that awaits ends its bar in the small microphone (W2), the row its height.
+                // An approval in parts has the bar too (its segments count the parts).
                 Some(f) if self.timed() || self.paged() => (
                     f.w.max(O.bar_min_w),
-                    f.lines() as f32 * f.line_height + O.bar_gap + O.bar_h,
+                    f.lines() as f32 * f.line_height + O.bar_gap + self.bar_row(),
                 ),
                 Some(f) => (f.w, f.lines() as f32 * f.line_height),
                 None => (O.dots_w, O.dots_h),
@@ -1159,7 +1225,7 @@ impl Overlay {
             TalkState::Approval => tap.and_then(|(x, y)| {
                 let [no, yes] = crate::touch::rules::pill_areas();
                 // A tap on the bubble of an approval in parts turns to the next part.
-                if self.paged() && self.bubble().1.contains(x, y) {
+                if self.paged() && self.bubble(now).1.contains(x, y) {
                     Some(Middle)
                 } else if no.contains(x, y) {
                     Some(Top)
@@ -1170,7 +1236,7 @@ impl Overlay {
                 }
             }),
             TalkState::Listening => match tap {
-                Some((x, y)) if self.bubble().1.contains(x, y) => Some(Middle),
+                Some((x, y)) if self.bubble(now).1.contains(x, y) => Some(Middle),
                 _ => down.then_some(Top),
             },
             TalkState::Reply if self.talk.awaits => down.then_some(Top),
@@ -1183,14 +1249,15 @@ impl Overlay {
 
     fn push_bubble(&self, l: &mut DisplayList, now: Ms) {
         let t = now - self.since;
-        let ((_, ch), Rect { x, y, w, h }) = self.bubble();
+        let ((cw, ch), Rect { x, y, w, h }) = self.bubble(now);
         let bottom = profile::CANVAS_HEIGHT - O.bubble_bottom;
         let r = O.radius.min(h / 2.0);
         let ring = O.ring;
+        // The nod says nothing: no tail.
         let speaks = matches!(
             self.talk.state,
             TalkState::Reply | TalkState::Approval | TalkState::Error
-        );
+        ) && !self.nod();
         fill(
             l,
             x - ring,
@@ -1217,12 +1284,30 @@ impl Overlay {
                 let mx = ix + (level_w() - O.mic) / 2.0;
                 // The icon rule: centred between the top edge and the bottom edge (no bar).
                 let my = icon_y(y, y + h, O.mic);
+                // Pale for the last 2 s before it closes for want of speech (H2).
+                let c = if self.mic_pale(now) { PALE } else { K };
                 l.cmds.push(Cmd::Glyph {
                     glyph: GlyphId::Mic,
                     rect: PxRect::from_units(mx, my, O.mic, O.mic),
-                    colors: [K; 3],
+                    colors: [c; 3],
                     alpha: 255,
                 });
+            }
+            TalkState::Listening if self.grow(now).is_some() => {
+                // The waves grow out of the microphone (M2): the middle pair, then the next
+                // rings out, in three steps, then the live level.
+                let step = self.grow(now).unwrap_or(0);
+                let n = O.level.len();
+                for i in 0..n {
+                    let ring = if i < n / 2 { n / 2 - 1 - i } else { i - n / 2 };
+                    if ring > step {
+                        continue;
+                    }
+                    let bh = O.grow[ring];
+                    let bx = ix + i as f32 * O.level_step;
+                    let by = iy + (O.level_h - bh) / 2.0;
+                    fill(l, bx, by, O.level_bar, bh, O.level_bar / 2.0, K);
+                }
             }
             TalkState::Listening => {
                 // How far the bars stand up: the microphone's level, else flat in silence and
@@ -1232,24 +1317,45 @@ impl Overlay {
                     None if self.speech => 1.0,
                     None => 0.0,
                 };
-                // The cap coming: from the right, the bars go pale one by one (`cue`).
-                let dark = self.cue(now).unwrap_or(O.level.len());
                 for (i, bar) in O.level.iter().enumerate() {
                     let bh = round(O.level_bar + (bar - O.level_bar) * up);
                     let bx = ix + i as f32 * O.level_step;
                     let by = iy + (O.level_h - bh) / 2.0;
-                    fill(
+                    fill(l, bx, by, O.level_bar, bh, O.level_bar / 2.0, K);
+                }
+                // The cap coming (C1): a bar fills under the waves.
+                if let Some(k) = self.cue(now) {
+                    push_segments(l, ix, iy + O.level_h + O.bar_gap, cw, 1, 0, k);
+                }
+            }
+            TalkState::Thinking => {
+                let step = ((t / DOT_STEP_MS) % 4) as usize;
+                push_dots(l, ix + (cw - O.dots_w) / 2.0, iy, step);
+                if let Some(nw) = self.capped {
+                    let (size, lh) = (O.text_sizes[1], O.line_heights[1]);
+                    let ny = iy + O.dots_h + O.note_gap;
+                    push_line(
                         l,
-                        bx,
-                        by,
-                        O.level_bar,
-                        bh,
-                        O.level_bar / 2.0,
-                        if i < dark { K } else { PALE },
+                        STOPPED,
+                        nw,
+                        ix + (cw - nw) / 2.0,
+                        ny,
+                        size,
+                        lh,
+                        DIM_ON_WHITE,
                     );
                 }
             }
-            TalkState::Thinking => push_dots(l, ix, iy, ((t / DOT_STEP_MS) % 4) as usize),
+            TalkState::Reply if self.nod() => {
+                // The nod: a check in the dots' box, centred (the icon rule, no bar).
+                let s = O.nod_check;
+                l.cmds.push(Cmd::Glyph {
+                    glyph: GlyphId::MarkCheck,
+                    rect: PxRect::from_units(ix + (cw - s) / 2.0, icon_y(y, y + h, s), s, s),
+                    colors: [K; 3],
+                    alpha: 255,
+                });
+            }
             _ => {
                 if let Some(f) = &self.fit {
                     let p = if self.paged() {
@@ -1282,7 +1388,22 @@ impl Overlay {
                     }
                     if bar {
                         let by = iy + f.lines() as f32 * f.line_height + O.bar_gap;
-                        self.push_bar(l, ix, by, w - 2.0 * O.pad_x, now);
+                        let bw = w - 2.0 * O.pad_x;
+                        if self.talk.awaits {
+                            // W2: the bar runs into the small microphone; when it is full the
+                            // microphone opens. The bar sits in the middle of the row.
+                            let s = O.mic_small;
+                            let bh = (s - O.bar_h) / 2.0;
+                            self.push_bar(l, ix, by + bh, bw - s - O.mic_gap, now);
+                            l.cmds.push(Cmd::Glyph {
+                                glyph: GlyphId::Mic,
+                                rect: PxRect::from_units(ix + bw - s, by, s, s),
+                                colors: [K; 3],
+                                alpha: 255,
+                            });
+                        } else {
+                            self.push_bar(l, ix, by, bw, now);
+                        }
                     }
                 }
             }
@@ -1382,31 +1503,45 @@ impl Overlay {
     /// The reply's bar at (`x`, `y`), `w` wide: one segment per part, the earlier ones full,
     /// the one on show filling, the later ones empty (P2: the bar is the count).
     fn push_bar(&self, l: &mut DisplayList, x: f32, y: f32, w: f32, now: Ms) {
-        let n = self.parts().max(1);
-        let gap = O.part_gap;
-        let sw = (w - gap * (n - 1) as f32) / n as f32;
         let frac = self.bar(now).unwrap_or(0.0);
         let part = if self.paged() {
             self.page(now).0
         } else {
             self.clock.part
         };
-        let r = O.bar_h / 2.0;
-        // Whole pixels, so a step of the bar changes one column strip's rows only.
-        let snap = |v: f32| round(v * SCALE) / SCALE;
-        for i in 0..n {
-            let sx = snap(x + i as f32 * (sw + gap));
-            let sw = snap(x + i as f32 * (sw + gap) + sw) - sx;
-            fill(l, sx, y, sw, O.bar_h, r, TRACK);
-            let k = match i.cmp(&part) {
-                core::cmp::Ordering::Less => 1.0,
-                core::cmp::Ordering::Equal => frac,
-                core::cmp::Ordering::Greater => 0.0,
-            };
-            let fw = snap(sw * k);
-            if fw >= 1.0 {
-                fill(l, sx, y, fw, O.bar_h, r, K);
-            }
+        push_segments(l, x, y, w, self.parts().max(1), part, frac);
+    }
+
+    /// The height of a reply's bar row: the bar's, or the small microphone's at its end (W2).
+    fn bar_row(&self) -> f32 {
+        if self.talk.awaits {
+            O.mic_small
+        } else {
+            O.bar_h
+        }
+    }
+}
+
+/// A bar of `n` segments at (`x`, `y`), `w` wide: the ones before `part` full, `part` filled to
+/// `frac`, the later ones empty (a reply's parts, P2; the cap's bar, C1).
+fn push_segments(l: &mut DisplayList, x: f32, y: f32, w: f32, n: usize, part: usize, frac: f32) {
+    let gap = O.part_gap;
+    let sw = (w - gap * (n - 1) as f32) / n as f32;
+    let r = O.bar_h / 2.0;
+    // Whole pixels, so a step of the bar changes one column strip's rows only.
+    let snap = |v: f32| round(v * SCALE) / SCALE;
+    for i in 0..n {
+        let sx = snap(x + i as f32 * (sw + gap));
+        let sw = snap(x + i as f32 * (sw + gap) + sw) - sx;
+        fill(l, sx, y, sw, O.bar_h, r, TRACK);
+        let k = match i.cmp(&part) {
+            core::cmp::Ordering::Less => 1.0,
+            core::cmp::Ordering::Equal => frac,
+            core::cmp::Ordering::Greater => 0.0,
+        };
+        let fw = snap(sw * k);
+        if fw >= 1.0 {
+            fill(l, sx, y, fw, O.bar_h, r, K);
         }
     }
 }

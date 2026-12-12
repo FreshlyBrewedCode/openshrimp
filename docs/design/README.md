@@ -180,7 +180,7 @@ draw and time them alike.
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
 after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
-decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200.) Its own category: not a widget and not a way for one to arrive, but a
+decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -198,9 +198,19 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   up. Listening: a **microphone** (the glyph `mic`, 30, black, in the middle) until the first
   speech, then the level of the voice (the waves; flat dots in a pause, never the microphone
   again in that listen; the playtest: "a microphone first that transitions to the waves when you
-  start speaking"); thinking: three dots, one lifting
-  2 and turning black every 300 ms, then a beat with none; a reply, an approval's question or an
-  error: the text, with a **tail** down to the shrimp (only when the shrimp speaks).
+  start speaking"). **The waves grow out of the microphone** (`R8Listen`, M2): three steps of
+  80 ms, the middle pair at 16, then the next ring at 10, then the outer ring at 6 (`grow`), then
+  the live level; no easing. **Nothing heard** (H2): with no speech the microphone turns `pale`
+  at 6 s and the bubble sinks at 8 s, without a word; when a sentence was sent and no words were
+  found the hub says "I didn't catch that." as a reply that awaits, once, and listens again.
+  Thinking: three dots, one lifting
+  2 and turning black every 300 ms, then a beat with none; after the hub's cap cut the listen,
+  one dim line under them, **"Stopped at 30 s"** (15 / 600, `dimOnWhite`), for as long as it
+  thinks. A reply, an approval's question or an
+  error: the text, with a **tail** down to the shrimp (only when the shrimp speaks). **A reply
+  with no text is the nod** (`R8Done`, N1): a check (`markCheck`, 34) in the dots' box (46 × 24),
+  no tail, for 1.2 s; left and right send it away, middle does nothing. The scene underneath
+  stays as it is (the widget the reply made is already there).
 - **Text:** 17 / 600 (line 21), up to three lines in 176 units; longer, **15 (the floor, line
   19), up to four lines**; longer still, **parts of three lines at 17** (design round 8's F2),
   at most three: a part ends where a sentence ends when the rest still fits the parts that are
@@ -213,7 +223,10 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   black, filling in steps of 100 ms. A reply in parts has **one segment a part** (4 apart; P2:
   the earlier full, the one on show filling, the later empty; no "2/3": three segments are
   counted at a glance). After the last part a reply that ends closes; one that awaits waits for
-  the hub (which turns it to listening).
+  the hub (which turns it to listening). **A reply that awaits** (W2) ends its bar in the small
+  microphone (`mic`, 14, `micSmall`): the row is 14 high, the bar centred in it and 7 short of
+  the microphone; when the bar is full the microphone opens. It is one bubble: the reply tool
+  refuses an awaiting text over 85 characters.
 - **Hold to pause:** a finger resting on the glass holds the bubble (from the moment it lands;
   a tap still acts on release), and so does the middle button (press again: it goes on). Let
   go, the bar runs on with at least 1 s left. Nothing marks the pause (a mark would make the
@@ -256,14 +269,16 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   message's time), the device the exchange belongs to (it opened it or sent the last sentence)
   opens its microphone by itself, as after the double press (the microphone again, the same 8 s).
 - **The microphone closes:** after 30 s of listening (the hub's cap) the overlay shows the dots
-  at once, as after the middle press, so nobody talks on into a closed microphone. **The cap
-  coming:** in its last 5 s the level's bars go pale one by one from the right (every 0.5 s, the
-  thinking dots' resting `pale`), all pale at the cap; the bars keep following the voice. Chosen
-  after the spoken playtest (a 30 s sentence was cut with no cue) as the smallest cue inside the
-  listening bubble: no countdown digits, no new element. When the link
+  at once, as after the middle press, so nobody talks on into a closed microphone, with
+  "Stopped at 30 s" under them (above). **The cap coming** (`R8Listen`, C1): from 25 s a bar
+  fills under the waves, full at 30 s: the same bar as a reply's (4 high, 8 under the level, its
+  width), so the bubble grows by 12 while it shows; the waves stay black and keep following the
+  voice. It steps every 100 ms. (Built first as the bars going pale one by one; round 8 chose
+  the bar, the overlay's one word for time.) When the link
   drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
   and closes after 5 s; anything else just closes.
-- **Timing:** a listening overlay closes after 8 s without speech (on the device that opened it);
+- **Timing:** a listening overlay turns its microphone pale at 6 s and closes after 8 s without
+  speech (on the device that opened it);
   an error bubble after 5 s; a reply by its time on screen (above), on the device's own clock: it
   tells the hub (`shown`, `hold`; packages/protocol, "The reply's clock"), whose own timer stays
   as the backstop (and the timing for firmware before round 8: 4 s, a longer one a message's

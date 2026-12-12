@@ -217,6 +217,12 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   | asks for approval         | No            | —                    | Yes           |
   | shows an error            | closes        | closes               | closes        |
 
+  After the spoken playtest: a middle press within 500 ms of this device's listen opening is the
+  second press of a double press (the person's habit to talk) and does nothing, so a double press
+  on a reply that awaits listens instead of sending an empty listen; and on a listening this
+  device only shows (another device's, or the hub's after the link came back) the middle press
+  listens here, as the double press does: it never sends a listen nothing was recorded for.
+
 - **Opening:** a double press of the middle button (the second press within 250 ms of the first
   one's release) opens it listening as the second press goes down; every single middle press
   acts 250 ms later where a double press means something (the hub's scene on screen, the link

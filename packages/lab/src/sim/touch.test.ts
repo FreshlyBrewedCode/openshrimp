@@ -5,6 +5,7 @@ import traces from "../../../schema/touch-gestures.json" with { type: "json" };
 import { estimateMeasure as M } from "../render/measure.ts";
 import { frameOf } from "./frame.ts";
 import {
+  begin,
   createOverlay,
   fromHub,
   isOpen,
@@ -210,9 +211,13 @@ describe("the overlay takes every touch", () => {
       approval: "q1",
     });
     expect(touch(approval, flick("down", 120, 100), 900)[1]).toBeNull();
-    const listening = open({ t: "talk", state: "listening" });
+    // This device's own listen: a tap on the bubble sends; one it only shows listens here.
+    const listening = begin(createOverlay(), 0)[0];
     const b = listeningBubble();
     expect(touch(listening, tap(b.x + 4, b.y + 4), 900)[1]).toEqual({ kind: "listen-end" });
+    expect(touch(open({ t: "talk", state: "listening" }), tap(b.x + 4, b.y + 4), 900)[1]).toEqual({
+      kind: "listen-start",
+    });
     expect(touch(listening, tap(120, 20), 900)[1]).toBeNull();
     expect(touch(listening, flick("down", 120, 60), 900)[1]).toEqual({
       kind: "talk",

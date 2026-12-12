@@ -98,7 +98,7 @@ fn listening_middle_sends_left_dismisses_right_does_nothing() {
     assert_eq!(o.press(Button::Bottom, 10), None);
     assert_eq!(o.talk().state, TalkState::Listening);
     assert_eq!(
-        o.press(Button::Middle, 20),
+        o.press(Button::Middle, 2000),
         Some(Event::ListenEnd { text: None })
     );
     assert_eq!(o.talk().state, TalkState::Thinking);
@@ -1065,4 +1065,70 @@ fn hidden_ends_this_devices_listen_and_nothing_else() {
         assert_eq!(o.hidden(100), None);
         assert_eq!(o.talk(), &t);
     }
+}
+
+// ---------- after the spoken playtest: the double press on an open overlay, the link back ----------
+
+#[test]
+fn a_double_press_on_a_reply_that_awaits_listens_and_its_second_press_sends_nothing() {
+    // The board's trace: the person double presses (their habit to talk) on a reply that
+    // awaits; the first press listens at once, the second came 140 ms later and sent the listen
+    // (0.1 s of audio, "too short"): the overlay closed and nothing was heard.
+    let mut o = showing(owned(reply("Which city are you in?", true), true, 3));
+    assert_eq!(
+        o.press(Button::Middle, 1000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.press(Button::Middle, 1140), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+    assert!(o.own());
+    // Its release may come a press's length after the window: still the double press.
+    assert_eq!(o.press(Button::Middle, 1000 + SECOND_PRESS_MS - 1), None);
+    // A press later sends what was said.
+    o.hear(true, 1500);
+    assert_eq!(
+        o.press(Button::Middle, 4000),
+        Some(Event::ListenEnd { text: None })
+    );
+    // The same right after the hub's own turn to listening (the device listened by itself).
+    let mut o = showing(owned(reply("Which city are you in?", true), true, 3));
+    assert_eq!(
+        o.hub(owned(Talk::of(TalkState::Listening), true, 4), 5000, &M),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert_eq!(o.press(Button::Middle, 5200), None);
+    assert_eq!(o.talk().state, TalkState::Listening);
+}
+
+#[test]
+fn a_listening_shown_after_a_reconnect_listens_here_on_a_press_never_sends_nothing() {
+    // The link dropped while the reply awaited; the hub went on to listening meanwhile. The
+    // welcome shows it as this device's, but nothing records here: a press starts the listen
+    // (before: `listen-end` with no audio, "nothing heard", the overlay closed).
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 3000);
+    o.hub(owned(reply("For how long?", true), true, 5), 4000, &M);
+    o.lost(5000, &M);
+    assert!(!o.open());
+    o.welcome(
+        Some(owned(Talk::of(TalkState::Listening), true, 6)),
+        7000,
+        &M,
+    );
+    assert_eq!(o.talk().state, TalkState::Listening);
+    assert!(o.mine() && !o.own(), "shown, not recorded");
+    // Its silence closes it as before; no cap runs for a listen that is not this device's own.
+    assert_eq!(o.next_at(7000 + RISE_MS), Some(7000 + SILENCE_MS));
+    let mut o = Overlay::default();
+    o.welcome(
+        Some(owned(Talk::of(TalkState::Listening), true, 6)),
+        7000,
+        &M,
+    );
+    assert_eq!(
+        o.press(Button::Middle, 8000),
+        Some(Event::ListenStart { audio: None })
+    );
+    assert!(o.own());
 }

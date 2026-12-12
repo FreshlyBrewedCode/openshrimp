@@ -16,6 +16,14 @@ Instrument 992 1240
 Main 992 1240
 Mascot 992 1240
 Perimeter 992 1240
+R10After 920 4091
+R10Build 920 3560
+R10Control 920 2760
+R10Hub 920 3107
+R10Phone 920 2300
+R10Progress 920 3530
+R10Question 920 4852
+R10Trust 920 2898
 R2Motion-frame1 640 780
 R2Motion-frame2 640 780
 R2Motion-frame3 640 780

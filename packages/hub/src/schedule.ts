@@ -20,7 +20,7 @@ import { checkTimeZone, fromWallTime, localTimeZone, nextWallTime } from "./wall
  *
  *   at: 1765130400000                 once, at this instant (epoch ms)
  *   at: "2026-12-08T19:00:00+01:00"   once, ISO 8601; without an offset it is wall-clock time
- *   at: "+30m"                        once, from now (s, m, h, d)
+ *   at: "+30m" | "+1h30m"             once, from now (s, m, h, d; several add up)
  *   at: "19:00"                       once, the next time the clock shows 19:00
  *   at: "19:00", repeat: "daily"      every day at 19:00 (or "weekdays": Monday to Friday)
  *   every: 300 | "5m"                 every 5 minutes from now (seconds, or s/m/h; at least 10 s)
@@ -102,7 +102,9 @@ const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
 const ISO =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
-const RELATIVE = /^\+(\d{1,7})([smhd])$/;
+/** From now: one or more amounts with their units, largest first: "+30m", "+1h30m", "+2d". */
+const RELATIVE = /^\+((?:\d{1,7}[smhd])+)$/;
+const RELATIVE_PART = /(\d{1,7})([smhd])/g;
 const DURATION = /^(\d{1,7})([smh])$/;
 
 /** What `add` takes. */
@@ -434,8 +436,13 @@ export class Scheduler {
       if (!Number.isFinite(at)) throw new Error("at is not a time");
       return Math.round(at);
     }
-    const rel = RELATIVE.exec(at);
-    if (rel) return now + Number(rel[1]) * UNIT_MS[rel[2] as keyof typeof UNIT_MS];
+    const rel = RELATIVE.exec(at.replace(/\s+/g, ""));
+    if (rel) {
+      let ms = 0;
+      for (const [, n, unit] of rel[1]!.matchAll(RELATIVE_PART))
+        ms += Number(n) * UNIT_MS[unit as keyof typeof UNIT_MS];
+      return now + ms;
+    }
     const iso = ISO.exec(at);
     if (iso) {
       if (iso[7]) {

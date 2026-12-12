@@ -148,7 +148,7 @@ owner's (the same id again replaces the entry).
 | ------------------------------ | -------------------------------------------------------------- |
 | `at: 1765130400000`            | once, at this instant (epoch ms)                               |
 | `at: "2026-12-08T19:00+01:00"` | once (ISO 8601; without an offset: wall-clock time, see below) |
-| `at: "+30m"`                   | once, from now (`s`, `m`, `h`, `d`)                            |
+| `at: "+30m"`, `"+1h30m"`       | once, from now (`s`, `m`, `h`, `d`; several parts add up)      |
 | `at: "19:00"`                  | once, the next time the clock shows 19:00                      |
 | `at: "19:00", repeat: "daily"` | every day at 19:00 (`"weekdays"`: Monday to Friday)            |
 | `every: 300` or `"5m"`         | every 5 minutes from now (at least 10 s)                       |
@@ -1032,13 +1032,18 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   (more on a busy machine).
   **Parakeet gets none:** beam search alone drops words from ordinary English sentences there.
   Numbers: `packages/hub/eval/voice/README.md`.
-- **The context line:** a spoken sentence reaches the brain with one more line,
-  `(spoken; apps: Pomodoro, Reminders)` (a dozen titles at most, ~10–20 tokens), so it can read
+- **The context line:** every sentence reaches the brain with one more line (talk.ts
+  `contextLine`): spoken or typed, the user's local time (weekday, date, time, zone, offset:
+  wallclock.ts `timeLine`), and after a spoken one the apps,
+  `(spoken; Friday 2026-12-11 20:24, Europe/Berlin, UTC+01:00; apps: Pomodoro, Reminders)` (a
+  dozen titles at most, ~25–35 tokens). The time came after the spoken playtest (the brain asked
+  to run `date` to set a timer); the apps let it read
   through a name the recognizer missed ("Starte meine Pomodoro ab"); the brain's instructions say
   what it means. Only titles that are short names pass (at most 24 characters and three words;
   letters, digits, spaces and `'’&+.-`): any assistant token can title an app, and the line
   reaches the brain inside the user's own sentence, so a phrase that could read as an
-  instruction is left out. Typed sentences never get it. The brain log keeps it as `context`.
+  instruction is left out. Typed sentences get the time only (`(typed; …)`). The brain log keeps
+  the line as `context`.
 - **Setup:** `voice setup` fetches the setting's models (above; each exported by sherpa-onnx's
   authors, from their Hugging Face repository at a fixed revision) and Silero VAD (MIT, from
   sherpa-onnx's releases) into `<data dir>/voice/`. Every file is checked against its SHA-256

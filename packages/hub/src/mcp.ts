@@ -157,7 +157,7 @@ const BUBBLE_SCHEMA = {
 /** `reply`: the hub's own brain answers in the speech bubble (talk.ts). Only its token sees it. */
 export const REPLY_TOOL = {
   name: "reply",
-  description: `Answer the user in the speech bubble on their desk screen: a few words, aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). No pleasantries or offers. When the result goes on the screen or the work takes a moment, reply first (done true) and do the work after; never repeat what a widget shows. done true ends the conversation (the bubble closes by itself, or the user closes it; you keep working); false waits for the user's next sentence: only when you need their answer.`,
+  description: `Answer the user in the speech bubble on their desk screen: a few words, aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). No pleasantries or offers, and never repeat what the user asked. When the result goes on the screen or the work takes a moment, reply first (done true) and do the work after; never repeat what a widget shows: "Done." is enough when the screen says it all. done true ends the conversation (the bubble closes by itself, or the user closes it; you keep working); false waits for the user's next sentence: only when you need their answer.`,
   inputSchema: BUBBLE_SCHEMA,
 };
 

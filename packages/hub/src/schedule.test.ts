@@ -145,6 +145,10 @@ test("the forms of at and every", () => {
   expect(add({ at: now + 5000 }).next).toBe(now + 5000);
   expect(add({ at: "+30m" }).next).toBe(now + 1_800_000);
   expect(add({ at: "+2d" }).next).toBe(now + 2 * 86_400_000);
+  // A duration as said ("in an hour and a half"): its parts add up.
+  expect(add({ at: "+1h30m" }).next).toBe(now + 5_400_000);
+  expect(add({ at: "+ 1h 30m" }).next).toBe(now + 5_400_000);
+  expect(() => add({ at: "+1x" })).toThrow('"+30m"');
   expect(add({ at: "2026-12-08T19:00:00Z" }).next).toBe(utc("2026-12-08T19:00:00Z"));
   expect(add({ at: "2026-12-08T19:00+01:00" }).next).toBe(utc("2026-12-08T18:00:00Z"));
   // Without an offset: wall-clock time in the hub's zone.

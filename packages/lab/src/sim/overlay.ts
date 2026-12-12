@@ -307,6 +307,11 @@ export interface OverlayState {
    * began `QUESTION_GUARD_MS` after (I2, the review of round 8; `QuestionGuard`).
    */
   askedAt: number;
+  /**
+   * How many of the detail's pages have been on show for the question on screen (the second
+   * review of round 8: Yes waits for the last when the bubble cut the question).
+   */
+  seenPages: number;
   /** The shrimp: from (0 down, 1 up) to, starting at. */
   rise: { from: number; to: number; at: number };
   /** This device opened the conversation or sent last: its silence closes the listening. */
@@ -393,6 +398,7 @@ export function createOverlay(): OverlayState {
     detail: null,
     got: null,
     askedAt: 0,
+    seenPages: 0,
     rise: { from: 0, to: 0, at: 0 },
     mine: false,
     last: false,
@@ -446,10 +452,18 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   // question cut so is whole in the detail.
   const head = t.state === "approval" && m ? header(t.server, t.tool, m) : null;
   const quote = head && t.text && m ? fitEnds(t.text, m, O.quoteLines) : null;
-  const ask =
-    t.state === "approval" && m ? askOf(t, head, quote?.[1] ? (t.text ?? null) : null, m) : null;
-  const newQuestion = t.state !== "approval" || o.talk.approval !== t.approval;
-  const asks = t.state === "approval" && o.talk.approval !== t.approval;
+  const plain = t.text && m && textual && !quote ? fit(t.text, m) : null;
+  // Without the header a question past three parts ends in … (an older hub's): its whole is in
+  // the detail too.
+  const more = plain?.parts.at(-1)?.at(-1)?.endsWith(MORE) ?? false;
+  const cut = quote?.[1] || (t.state === "approval" && !head && more);
+  const ask = t.state === "approval" && m ? askOf(t, head, cut ? (t.text ?? null) : null, m) : null;
+  // A new question: another id, or (a hub that names none) another state before it or other
+  // words (the second review of round 8).
+  const asks =
+    t.state === "approval" &&
+    (o.talk.state !== "approval" || o.talk.approval !== t.approval || o.talk.text !== t.text);
+  const newQuestion = t.state !== "approval" || asks;
   const next: OverlayState = {
     ...o,
     talk: t,
@@ -457,9 +471,10 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
     heard: stays ? o.heard : false,
     own: stays ? o.own : false,
     capped: o.talk.state === "thinking" && t.state === "thinking" ? o.capped : null,
-    fit: t.text && m && textual ? (quote ? quote[0] : fit(t.text, m)) : null,
+    fit: t.text && m && textual ? (quote ? quote[0] : plain) : null,
     ask,
     detail: newQuestion ? null : o.detail,
+    seenPages: asks ? 0 : o.seenPages,
     got: t.state === "thinking" ? o.got : null,
     pills:
       t.state === "approval" && m
@@ -533,8 +548,19 @@ export function page(o: OverlayState, now: number): [number, number] {
   }
 }
 
-/** Every part of the approval on show has been on screen by `now` (one part: always). */
+/**
+ * Everything the approval on show says has been on screen by `now`: each part, and when the
+ * bubble cut the question the detail to its last page (`shrimp_core::overlay::Overlay::seen_all`).
+ */
 export function seenAll(o: OverlayState, now: number): boolean {
+  return partsSeen(o, now) && (!isCut(o) || o.seenPages >= detailPages(o));
+}
+
+/** The bubble cut the question: Yes waits for the detail's last page. */
+export const isCut = (o: OverlayState) => o.ask?.cut ?? false;
+
+/** Every part of the approval on show has been on screen by `now` (one part: always). */
+function partsSeen(o: OverlayState, now: number): boolean {
   const f = o.fit;
   if (!f || !paged(o) || o.clock.seen) return true;
   let toLast = 0;
@@ -544,7 +570,7 @@ export function seenAll(o: OverlayState, now: number): boolean {
 
 /** The person turns the approval to its next part. */
 function turn(o: OverlayState, now: number): OverlayState {
-  const seen = seenAll(o, now);
+  const seen = partsSeen(o, now);
   const n = parts(o);
   const part = (page(o, now)[0] + 1) % n;
   return { ...o, clock: { ...o.clock, part, at: now, seen: seen || part + 1 === n } };
@@ -861,7 +887,8 @@ export function press(
         if (hasDetail(o)) {
           const last = detailPages(o) - 1;
           const page = o.detail === null ? 0 : o.detail < last ? o.detail + 1 : null;
-          return [{ ...o, detail: page }, null];
+          const seenPages = page === null ? o.seenPages : Math.max(o.seenPages, page + 1);
+          return [{ ...o, detail: page, seenPages }, null];
         }
         return [paged(o) ? turn(o, now) : o, null];
       }
@@ -1192,6 +1219,12 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         color: K,
       }),
     );
+    // The bubble cut the question: its bar says there is more (the bubble's segment full, one
+    // per page of the detail, full once on show); the middle pill is the way, Yes waits.
+    if (f && isCut(o)) {
+      const by = iy + lh + O.askGap + fitLines(f) * f.lineHeight + O.barGap;
+      segments(out, ix, by, cw, 1 + detailPages(o), 1 + o.seenPages, 0);
+    }
   } else if (nodding) {
     // The nod: a check in the dots' box, centred (the icon rule, no bar).
     const s = O.nodCheck;
@@ -1342,9 +1375,10 @@ function content(o: OverlayState, now: number): [number, number] {
   }
   if (state === "approval" && o.ask?.header) {
     const f = o.fit;
+    const bar = isCut(o) ? O.barGap + O.barH : 0;
     return [
-      Math.max(f?.w ?? 0, o.ask.header[1]),
-      O.lineHeights[1]! + O.askGap + (f ? fitLines(f) * f.lineHeight : 0),
+      Math.max(f?.w ?? 0, o.ask.header[1], isCut(o) ? O.barMinW : 0),
+      O.lineHeights[1]! + O.askGap + (f ? fitLines(f) * f.lineHeight : 0) + bar,
     ];
   }
   if (!o.fit) return [O.dotsW, O.dotsH];
@@ -1377,6 +1411,8 @@ export interface Ask {
    * (the review of round 8), and, when the bubble had to cut the question, the whole question.
    */
   pages: AskRow[][];
+  /** The bubble cut the question: its whole is the detail's last page; Yes waits for it. */
+  cut: boolean;
 }
 
 /** A row of the detail: a line's label (on its first row) and a line of its value. */
@@ -1405,7 +1441,7 @@ function askOf(t: Talk, head: [string, number] | null, question: string | null, 
   const pages: AskRow[][] = [];
   const per = Math.max(1, O.detailLines);
   for (let i = 0; i < rows.length; i += per) pages.push(rows.slice(i, i + per));
-  return { header: head, pages };
+  return { header: head, pages, cut: question !== null };
 }
 
 /**

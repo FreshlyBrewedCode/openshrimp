@@ -2067,3 +2067,151 @@ fn the_detail_shows_every_value_whole_in_pages_the_middle_button_turns() {
     o.press(Button::Middle, 1000);
     assert!(!o.detail_open());
 }
+
+// ---------- the second review of round 8 ----------
+
+#[test]
+fn review2_a_question_without_an_id_takes_no_press_that_began_before_it_showed() {
+    // A hub that names no approval (before #100; the device still answers it): the guard is set
+    // only when the approval's id changes, and None == None, so it is never set.
+    let no_id = |text: &str| Talk {
+        approval: None,
+        ..Talk {
+            text: Some(text.into()),
+            ..approval()
+        }
+    };
+    let mut o = Overlay::default();
+    o.hub(no_id("Send it to the list?"), 0, &M);
+    assert_eq!(
+        o.press_from(Button::Bottom, Some(RISE_MS - 1), ASKED + 10),
+        None,
+        "a press that began while the shrimp rose answers the question"
+    );
+    // The next question after an answer: the guard is still the first one's.
+    let mut o = Overlay::default();
+    o.hub(no_id("Send it to the list?"), 0, &M);
+    assert!(o
+        .press_from(Button::Bottom, Some(ASKED), ASKED + 50)
+        .is_some());
+    let t2 = ASKED + 50 + GOT_MS + 10;
+    o.hub(no_id("And the other list?"), t2, &M);
+    assert_eq!(
+        o.press_from(Button::Bottom, Some(t2 - 5), t2 + 60),
+        None,
+        "a press begun before the second question answers it"
+    );
+}
+
+#[test]
+fn review2_yes_waits_until_a_question_cut_in_the_bubble_was_seen_whole() {
+    // With the header the bubble quotes two lines: the start and the end. A command whose
+    // dangerous part is in the middle never shows before Yes unless the person opens the detail.
+    let cmd = "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok";
+    let t = Talk {
+        server: Some("Assistant".into()),
+        tool: Some("bash".into()),
+        detail: vec![crate::protocol::DetailLine {
+            label: "command".into(),
+            value: cmd.into(),
+        }],
+        text: Some(alloc::format!("Run ls and more? \u{201c}{cmd}\u{201d}")),
+        ..approval()
+    };
+    let mut o = showing(t);
+    let shown = texts(&drawn(&o, ASKED)).join(" ");
+    assert!(!shown.contains("rm -rf"), "the premise: {shown}");
+    assert_eq!(
+        o.press(Button::Bottom, ASKED),
+        None,
+        "Yes answers a question whose middle the person has not seen: {shown}"
+    );
+    // Through the detail to its last page: then Yes answers.
+    for _ in 0..o.detail_pages() {
+        o.press(Button::Middle, ASKED + 10);
+    }
+    assert!(o.press(Button::Bottom, ASKED + 100).is_some());
+}
+
+#[test]
+fn a_cut_question_says_there_is_more_and_yes_waits_for_the_details_last_page() {
+    let cmd = "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok";
+    let bash = |text: &str| Talk {
+        server: Some("Assistant".into()),
+        tool: Some("bash".into()),
+        detail: vec![crate::protocol::DetailLine {
+            label: "command".into(),
+            value: cmd.into(),
+        }],
+        text: Some(text.into()),
+        ..approval()
+    };
+    // Nothing cut: no bar, Yes at once.
+    let mut o = showing(bash("Run ls?"));
+    assert!(!o.cut());
+    assert!(o.seen_all(ASKED));
+    assert!(o.press(Button::Bottom, ASKED).is_some());
+    // Cut: the bubble's bar counts the bubble and the detail's pages; the first full.
+    let text = alloc::format!("Run ls and more? \u{201c}{cmd}\u{201d}");
+    let mut o = showing(bash(&text));
+    assert!(o.cut());
+    let n = o.detail_pages();
+    assert!(n >= 2, "the command and the whole question");
+    let bars = |o: &Overlay| {
+        drawn(o, ASKED)
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, Cmd::Fill { color, .. } if *color == TRACK))
+            .count()
+    };
+    assert_eq!(bars(&o), 1 + n, "a segment for the bubble and each page");
+    // The Yes pill is off; No answers at any time.
+    assert!(!o.seen_all(ASKED));
+    let mut no = o.clone();
+    assert!(matches!(
+        no.press(Button::Top, ASKED),
+        Some(Event::Talk { answer: "no", .. })
+    ));
+    // Every page but the last: still no Yes, also back on the bubble.
+    for _ in 0..n - 1 {
+        o.press(Button::Middle, ASKED + 10);
+    }
+    assert_eq!(o.press(Button::Bottom, ASKED + 20), None);
+    o.press(Button::Middle, ASKED + 30);
+    assert_eq!(o.detail_page(), Some(n - 1));
+    o.press(Button::Middle, ASKED + 40);
+    assert!(!o.detail_open(), "back on the bubble, every page seen");
+    assert!(o.press(Button::Bottom, ASKED + 50).is_some());
+    // A new question starts again from nothing seen.
+    let mut o = showing(bash(&text));
+    for _ in 0..n {
+        o.press(Button::Middle, ASKED);
+    }
+    o.hub(
+        Talk {
+            approval: Some("q2".into()),
+            ..bash(&text)
+        },
+        ASKED + 100,
+        &M,
+    );
+    assert!(!o.seen_all(ASKED + 2000));
+}
+
+#[test]
+fn an_older_hubs_question_past_three_parts_is_whole_in_the_detail() {
+    let long = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent with the title Dentist, at Friday 15:00, for one hour, in the room upstairs, with a reminder?\u{201d} For: add to Calendar: Dentist, Fri 15:00, and tell Sam about it";
+    let mut o = showing(Talk {
+        text: Some(long.into()),
+        ..approval()
+    });
+    assert!(o.cut(), "three parts could not hold it: {:?}", o.fit);
+    let mut seen = String::new();
+    for _ in 0..o.detail_pages() {
+        o.press(Button::Middle, ASKED);
+        seen += &texts(&drawn(&o, ASKED)).join(" ");
+    }
+    assert!(seen.contains("tell Sam about it"), "{seen}");
+    // Every part shown, the detail too: Yes.
+    assert!(o.press(Button::Bottom, 60_000).is_some());
+}

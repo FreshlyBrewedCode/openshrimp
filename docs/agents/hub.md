@@ -760,10 +760,19 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
     Longer than a bubble, the overlay shrinks it, then pages it.
   - **server** and **tool** (design round 8, S2): who asks, for the device's header "Gmail ·
     send mail": the connection's or server's name (`sourceName`), "Assistant" for the harness's
-    own tools ("Assistant · bash"), "Hub" for the hub's own tools and questions; the tool in
-    plain words (`toolWords`: its usable title, else its name's words). With a header the device
-    quotes `text` on two lines and opens up to four `detail` lines on the middle button. An
+    own tools ("Assistant · bash"), "Hub" for the hub's own tools and questions. Those two
+    names are reserved: another server whose name reads so (any case) is "server hub"
+    (`serverLabel`), and a `claude_ai_…` server keeps its raw name (the second review of round
+    8). The tool in plain words is its **name's** words (`toolWords`), never a title. With a
+    header the device quotes `text`'s start and end on two lines; what it cut is whole in the
+    detail, which the middle button pages, and Yes waits until its last page was shown. An
     approval is always Yes or No for this one call: no "always allow" is offered.
+  - **The backstop for the device's guard** (the second review of round 8): `Hub` notes when a
+    new question (another id, other words, or after any other state) was sent to each device;
+    a `yes` or `no` from that device sooner than `QUESTION_TAKES_MS` (the rise 640 + the
+    device's guard 400, `bubble-time.ts`) is refused, logged ("too soon to have been read") and
+    the question is sent to it again. API answers (the phone app, the CLI) are not affected;
+    firmware without the guard only loses answers faster than a person could read.
 
   **The frame can't be forged:** server titles, tool names and argument values are data. A value
   goes into the headline only when it is short (≤ 32) and plain: letters, digits and a little

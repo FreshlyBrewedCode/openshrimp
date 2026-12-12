@@ -1,3 +1,4 @@
+import { QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { randomBytes } from "node:crypto";
 import {
   createState,
@@ -376,7 +377,21 @@ interface Session {
   refusedListen: boolean;
   /** A note to this device (`talkNoteTo`) waits to show the truth again. */
   cancelNote: (() => void) | null;
+  /** The last talk state sent to this device, as the device tells questions apart. */
+  talkSent: string;
+  /**
+   * When a new question was sent to this device (`questionKey` changed), or null: its Yes or
+   * No before `QUESTION_TAKES_MS` is refused (the second review of round 8).
+   */
+  askedAt: number | null;
 }
+
+/**
+ * A question as the device tells them apart (`shrimp_core::overlay`, the question guard): its
+ * id and its words; anything that is no question is "" (the next question is then new).
+ */
+const questionKey = (t: Talk): string =>
+  t.state === "approval" ? JSON.stringify([t.approval ?? null, t.text ?? null]) : "";
 
 /** Who a device is to the talk flow, across its connections (`TalkParty.who`). */
 const talkKey = (who: DeviceIdentity): string =>
@@ -814,6 +829,13 @@ export class Hub {
   }
 
   private send(d: Session, message: HubMessage) {
+    if (message.t === "talk") {
+      // A new question on this device: its answers count only once a person could have read it.
+      const key = questionKey(message);
+      if (key && key !== d.talkSent) d.askedAt = this.clock.now();
+      if (!key) d.askedAt = null;
+      d.talkSent = key;
+    }
     d.link.send(encode(message));
   }
 
@@ -1072,6 +1094,8 @@ export class Hub {
       talkRefusalsNoted: new Set(),
       refusedListen: false,
       cancelNote: null,
+      talkSent: "",
+      askedAt: null,
     };
     this.devices.add(d);
     if (c) this.send(d, c.message);
@@ -1419,6 +1443,22 @@ export class Hub {
       // sends `listen-end` on the press): never someone's running turn (#100).
       // A dismiss that names a revision is deliberate (newer firmware ends a refused listen on
       // `stop` and sends nothing for it): only the rev-less one of older firmware is filtered.
+      // The hub's backstop for the device's question guard (the second review of round 8): a
+      // Yes or No sooner after the question reached this device than the shrimp rises and a
+      // person could read is a press meant for something else (or a device that does not
+      // guard). Refused, logged; the question stays open and shows again on that device.
+      if (
+        e.kind === "talk" &&
+        (e.answer === "yes" || e.answer === "no") &&
+        d.askedAt !== null &&
+        this.clock.now() - d.askedAt < QUESTION_TAKES_MS
+      ) {
+        this.log(
+          `talk: a ${e.answer} from device ${device} ${this.clock.now() - d.askedAt} ms after the question reached it (before ${QUESTION_TAKES_MS} ms): too soon to have been read; refused, the question stays`,
+        );
+        d.talkSent = "";
+        return this.talkTruthTo(d.id);
+      }
       if (e.kind === "listen-start" || (e.kind === "talk" && e.rev !== undefined))
         d.refusedListen = false;
       else if (

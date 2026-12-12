@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { Talk, TALK_TEXT_MAX } from "@openshrimp/protocol";
 import {
   approvalQuestion,
+  ASSISTANT_SERVER,
   COMMAND_MAX,
+  HUB_SERVER,
+  serverLabel,
+  sourceName,
   DETAIL_LINES,
   HEADLINE_MAX,
   looseningQuestion,
@@ -243,8 +247,8 @@ const TABLE: [string, () => Question, string, string][] = [
         { to: ["robin@example.com"], subject: "Late" },
         o,
       ),
-    "claude.ai Gmail: send a message to robin@example.com?",
-    "claude.ai Gmail: send a message to robin@example.com? Subject: “Late”",
+    "claude_ai_Gmail: send a message to robin@example.com?",
+    "claude_ai_Gmail: send a message to robin@example.com? Subject: “Late”",
   ],
   // The hub's own app tools.
   [
@@ -763,5 +767,39 @@ describe("review r8: the approval's header", () => {
     expect(t.startsWith("send very")).toBe(true);
     expect(t.endsWith("to everyone")).toBe(true);
     expect(t).toContain("…");
+  });
+});
+
+describe("the second review of round 8: the header cannot be taken by a server's name", () => {
+  test("a harness server named hub does not read as the hub", () => {
+    const own = approvalQuestion("install_app", { id: "x" }, { own: true });
+    const other = approvalQuestion("mcp__hub__install_app", { id: "x" });
+    expect(`${other.server} · ${other.tool}`).not.toBe(`${own.server} · ${own.tool}`);
+  });
+  test("a harness server named assistant does not read as the assistant's own command", () => {
+    const own = approvalQuestion("Bash", { command: "ls" });
+    const other = approvalQuestion("mcp__assistant__bash", { command: "ls" });
+    expect(`${other.server} · ${other.tool}`).not.toBe(`${own.server} · ${own.tool}`);
+  });
+});
+
+describe("the second review of round 8: reserved names", () => {
+  test("a server named Hub or Assistant, in any case, is marked as a server", () => {
+    for (const n of ["hub", "HUB", "Hub", "assistant", "ASSISTANT"]) {
+      const q = approvalQuestion(`mcp__${n}__send_message`, { to: ["robin@example.com"] });
+      expect(q.server!.startsWith("server ")).toBe(true);
+      expect(q.server!.toLowerCase()).toBe(`server ${n.toLowerCase()}`);
+    }
+    expect(serverLabel("Hubspot")).toBe("Hubspot");
+    expect(serverLabel("My assistant")).toBe("My assistant");
+  });
+  test("the hub's and the assistant's own questions keep their names", () => {
+    expect(approvalQuestion("install_app", { id: "x" }, { own: true }).server).toBe(HUB_SERVER);
+    expect(approvalQuestion("Bash", { command: "ls" }).server).toBe(ASSISTANT_SERVER);
+  });
+  test("a claude_ai_ server keeps its raw name: it may be a project's own", () => {
+    const q = approvalQuestion("mcp__claude_ai_Gmail__send_message", { to: ["robin@example.com"] });
+    expect(q.server).toBe("claude_ai_Gmail");
+    expect(sourceName("claude_ai_Gmail")).toBe("claude_ai_Gmail");
   });
 });

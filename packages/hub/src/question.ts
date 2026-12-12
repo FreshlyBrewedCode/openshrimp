@@ -763,16 +763,29 @@ function textOf(headline: string, extra: DetailLine[]): string {
 }
 
 /**
- * A source's name: the connection's, capitalised. A harness server named `claude_ai_Gmail` (how
- * Claude Code names the account's connectors) reads "claude.ai Gmail": the name is kept whole,
- * since a project's own server may carry the same name (the review of round 8).
+ * A source's name: the connection's, capitalised. A harness server named `claude_ai_…` (how
+ * Claude Code names the account's connectors) keeps its raw name ("claude_ai_Gmail"): a
+ * project's own server may carry the same name, and the hub cannot tell them apart, so neither
+ * may read like the account's connector (the second review of round 8).
  */
 export function sourceName(name: string): string {
-  const s = flat(name)
-    .replace(/^claude_ai_/i, "claude.ai ")
-    .replace(/[_-]+/g, " ")
-    .trim();
-  return cut((s.startsWith("claude.ai ") ? s : cap(s)) || "A tool", SERVER_MAX);
+  const raw = flat(name).trim();
+  if (/^claude_ai_/i.test(raw)) return cut(raw, SERVER_MAX);
+  const s = raw.replace(/[_-]+/g, " ").trim();
+  return cut(cap(s) || "A tool", SERVER_MAX);
+}
+
+/** The names only the hub's and the assistant's own questions carry in the header. */
+const RESERVED = new Set([HUB_SERVER, ASSISTANT_SERVER].map((n) => n.toLowerCase()));
+
+/**
+ * A server in the header: its name, but never one that reads as the hub's or the assistant's
+ * own ("Hub", "Assistant", compared case-insensitively after the same readable-making): such a
+ * server is marked as one ("server Hub · install app"; the second review of round 8).
+ */
+export function serverLabel(source: string): string {
+  const key = source.replace(/\s+/g, " ").trim().toLowerCase();
+  return cut(RESERVED.has(key) ? `server ${source.trim()}` : source, SERVER_MAX);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -901,7 +914,7 @@ export function toolQuestion(
     headline,
     detail,
     text: textOf(headline, extra),
-    server: cut(source, SERVER_MAX),
+    server: serverLabel(source),
     tool: toolWords(tool),
   };
 }
@@ -932,7 +945,7 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
     headline,
     detail,
     text: textOf(headline, []),
-    server: cut(source, SERVER_MAX),
+    server: serverLabel(source),
     tool: toolWords(tool),
   };
 }
@@ -1017,7 +1030,7 @@ export function serverAsksQuestion(
     headline: headline.length <= HEADLINE_MAX ? headline : `${cut(source, 30)} asks: go ahead?`,
     detail: saysLine,
     text,
-    server: cut(source, SERVER_MAX),
+    server: serverLabel(source),
   };
 }
 

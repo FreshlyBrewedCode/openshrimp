@@ -453,7 +453,11 @@ overlay.next_at(now)                                     // the next frame: rise
   questions' guard can become the same one later.
 - **An approval's words** (`Ask`): the header cut with `cut_mid` (the tool keeps both ends),
   the question under it cut to its head and tail (`fit_ends`), and the detail's rows: every
-  `detail` value whole and wrapped, then the cut question whole, four rows a page.
+  `detail` value as received, wrapped, then the cut question whole, four rows a page.
+  `Ask::cut` (the bubble cut the question, or a question past three parts ended in …): the
+  bubble's bar counts the bubble and the detail's pages (`seen_pages`), and `seen_all` (which
+  turns the Yes pill on) waits for the detail's last page. A new question (`asks` in `set`) is
+  another id, other words or one after any other state.
 - **The microphone, then the waves:** listening draws the glyph `mic` (`Overlay.mic`, 30 units,
   baked at its one size, centred in the level's bubble at whole pixels) until the first
   speech; `hear(true)` then returns true once (the picture changes) and the level shows from

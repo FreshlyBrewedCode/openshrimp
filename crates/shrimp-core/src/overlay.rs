@@ -492,6 +492,9 @@ pub struct Overlay {
     /// The question on show takes an answer only from an input that began after it was on
     /// screen for a moment (round 8's I2, and the review of round 8).
     guard: QuestionGuard,
+    /// How many of the detail's pages have been on show for the question on screen (the second
+    /// review of round 8: Yes waits for the last when the bubble cut the question).
+    seen_pages: usize,
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
@@ -675,13 +678,32 @@ impl Overlay {
             self.fit = Some(f);
             cut_question = cut.then_some(s.as_str());
         }
+        // Without the header a question past three parts ends in … (an older hub's): its whole
+        // is in the detail too, so nothing it says is out of reach.
+        let more = self
+            .fit
+            .as_ref()
+            .and_then(|f| f.parts.last())
+            .and_then(|p| p.last())
+            .is_some_and(|l| l.ends_with(MORE));
+        if let (TalkState::Approval, None, Some(s), true) = (t.state, &header, &t.text, more) {
+            cut_question = Some(s.as_str());
+        }
         self.ask = match (t.state, m) {
             (TalkState::Approval, Some(m)) => Some(Ask::of(&t, header, cut_question, m)),
             _ => None,
         };
-        let asks = t.state == TalkState::Approval && self.talk.approval != t.approval;
-        if t.state != TalkState::Approval || self.talk.approval != t.approval {
+        // A new question: another id, or (a hub that names none) another state before it or
+        // other words (the second review of round 8: None == None never reset the guard).
+        let asks = t.state == TalkState::Approval
+            && (self.talk.state != TalkState::Approval
+                || self.talk.approval != t.approval
+                || self.talk.text != t.text);
+        if t.state != TalkState::Approval || asks {
             self.detail = None;
+        }
+        if asks {
+            self.seen_pages = 0;
         }
         if t.state != TalkState::Thinking {
             self.got = None;
@@ -1142,6 +1164,9 @@ impl Overlay {
                         Some(p) if p < last => Some(p + 1),
                         Some(_) => None,
                     };
+                    if let Some(p) = self.detail {
+                        self.seen_pages = self.seen_pages.max(p + 1);
+                    }
                 } else if self.paged() {
                     self.turn(now);
                 }
@@ -1150,7 +1175,8 @@ impl Overlay {
             // A question takes no answer from a press that began before it was on screen for a
             // moment (meant for the scene, or for the last question).
             (TalkState::Approval, _) if !self.guard.takes(began) => None,
-            // Yes answers only once the last part of a question in parts has been on show.
+            // Yes answers only once every part of a question in parts has been on show, and the
+            // detail's last page when the bubble cut the question.
             (TalkState::Approval, Bottom) if !self.seen_all(now) => None,
             (TalkState::Approval, b) => {
                 let approval = self.talk.approval.clone();
@@ -1293,11 +1319,18 @@ impl Overlay {
             }
             TalkState::Approval if self.header().is_some() => {
                 let (hw, f) = (self.header().map_or(0.0, |h| h.1), self.fit.as_ref());
+                // A cut question has a bar: the bubble and the detail's pages to see.
+                let (bw, bar) = if self.cut() {
+                    (O.bar_min_w, O.bar_gap + O.bar_h)
+                } else {
+                    (0.0, 0.0)
+                };
                 (
-                    f.map_or(0.0, |f| f.w).max(hw),
+                    f.map_or(0.0, |f| f.w).max(hw).max(bw),
                     O.line_heights[1]
                         + O.ask_gap
-                        + f.map_or(0.0, |f| f.lines() as f32 * f.line_height),
+                        + f.map_or(0.0, |f| f.lines() as f32 * f.line_height)
+                        + bar,
                 )
             }
             _ => match &self.fit {
@@ -1515,6 +1548,15 @@ impl Overlay {
                         let ly = qy + i as f32 * f.line_height;
                         push_line(l, s, f.widths[0][i], ix, ly, f.size, f.line_height, K);
                     }
+                    // The bubble cut the question (the second review of round 8): its bar says
+                    // there is more to see, as a reply's parts do: the bubble's segment full,
+                    // then one per page of the detail, full once it has been on show. The
+                    // middle pill (more) is the way there; Yes waits for the last.
+                    if self.cut() {
+                        let by = qy + f.lines() as f32 * f.line_height + O.bar_gap;
+                        let n = 1 + self.detail_pages();
+                        push_segments(l, ix, by, cw, n, 1 + self.seen_pages, 0.0);
+                    }
                 }
             }
             TalkState::Reply if self.nod() => {
@@ -1702,8 +1744,25 @@ impl Overlay {
         }
     }
 
-    /// Every part of the approval on show has been on screen by `now` (one part: always).
+    /// Everything the approval on show says has been on screen by `now`: each of its parts, and
+    /// when the bubble cut the question, the detail to its last page (the second review of
+    /// round 8: the words a Yes rests on belong on the screen that asks for it).
     pub fn seen_all(&self, now: Ms) -> bool {
+        self.parts_seen(now) && self.detail_seen()
+    }
+
+    /// The bubble cut the question: Yes waits for the detail's last page.
+    pub fn cut(&self) -> bool {
+        self.ask.as_ref().is_some_and(|a| a.cut)
+    }
+
+    /// The detail's last page has been on show (or nothing was cut).
+    fn detail_seen(&self) -> bool {
+        !self.cut() || self.seen_pages >= self.detail_pages()
+    }
+
+    /// Every part of the approval on show has been on screen by `now` (one part: always).
+    fn parts_seen(&self, now: Ms) -> bool {
         let Some(f) = self.fit.as_ref().filter(|_| self.paged()) else {
             return true;
         };
@@ -1718,7 +1777,7 @@ impl Overlay {
 
     /// The person turns the approval to its next part.
     fn turn(&mut self, now: Ms) {
-        let seen = self.seen_all(now);
+        let seen = self.parts_seen(now);
         let n = self.parts();
         self.clock.part = (self.page(now).0 + 1) % n;
         self.clock.at = now;
@@ -1804,6 +1863,9 @@ pub struct Ask {
     /// wrapped (the review of round 8: nothing the hub put into an approval is out of reach),
     /// and, when the bubble had to cut the question, the whole question last.
     pub pages: Vec<Vec<AskRow>>,
+    /// The bubble cut the question (its middle, or a tail past three parts): the whole of it is
+    /// the detail's last page, and Yes waits until that page has been on show.
+    pub cut: bool,
 }
 
 /// A row of an approval's detail: a line's label (on its first row) and a line of its value.
@@ -1852,7 +1914,11 @@ impl Ask {
             .chunks(O.detail_lines.max(1.0) as usize)
             .map(<[AskRow]>::to_vec)
             .collect();
-        Ask { header, pages }
+        Ask {
+            header,
+            pages,
+            cut: question.is_some(),
+        }
     }
 }
 

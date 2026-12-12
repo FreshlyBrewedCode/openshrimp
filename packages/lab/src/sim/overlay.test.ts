@@ -26,6 +26,7 @@ import {
   bar,
   bubbleRect,
   detailPages,
+  isCut,
   seenAll,
   finger,
   HOLD_MS,
@@ -997,5 +998,59 @@ describe("the review of round 8: approvals", () => {
     for (const w of ["rm -rf ~/projects;", "four rows", "~/work"]) expect(seen).toContain(w);
     o = press(o, "middle", 1000)[0];
     expect(o.detail).toBeNull();
+  });
+});
+
+describe("the second review of round 8", () => {
+  const cmd = "ls -la ~/work/openshrimp/packages; rm -rf ~; echo everything went fine and ok";
+  const bash = (text: string, id = "q1"): Talk => ({
+    t: "talk",
+    state: "approval",
+    approval: id,
+    no: "No",
+    yes: "Yes",
+    text,
+    server: "Assistant",
+    tool: "bash",
+    detail: [{ label: "command", value: cmd }],
+  });
+  const words = (o: OverlayState, now: number) =>
+    overlayDraws(o, now)
+      .flatMap((d) => (d.kind === "text" ? [d.text] : []))
+      .join(" ");
+
+  test("Yes waits until a question cut in the bubble was seen whole", () => {
+    let o = showing(bash(`Run ls and more? “${cmd}”`));
+    expect(words(o, ASKED)).not.toContain("rm -rf");
+    expect(isCut(o)).toBe(true);
+    expect(press(o, "bottom", ASKED)[1]).toBeNull();
+    // No answers at any time.
+    expect(press(o, "top", ASKED)[1]).toMatchObject({ answer: "no" });
+    const n = detailPages(o);
+    for (let i = 0; i < n - 1; i++) o = press(o, "middle", ASKED + 10)[0];
+    expect(press(o, "bottom", ASKED + 20)[1]).toBeNull();
+    o = press(o, "middle", ASKED + 30)[0];
+    expect(o.detail).toBe(n - 1);
+    expect(press(o, "bottom", ASKED + 40)[1]).toMatchObject({ answer: "yes" });
+    // Back on the bubble, Yes still answers; a new question starts from nothing seen.
+    o = press(o, "middle", ASKED + 50)[0];
+    expect(o.detail).toBeNull();
+    expect(seenAll(o, ASKED + 60)).toBe(true);
+    o = fromHub(o, bash(`Run ls and more? “${cmd}”`, "q2"), ASKED + 70, M);
+    expect(seenAll(o, ASKED + 3000)).toBe(false);
+    // Nothing cut: Yes at once.
+    expect(press(showing(bash("Run ls?")), "bottom", ASKED)[1]).toMatchObject({ answer: "yes" });
+  });
+
+  test("a question without an id takes no press that began before it showed", () => {
+    const noId = (text: string): Talk => ({ ...approval, approval: undefined, text });
+    let o = showing(noId("Send it to the list?"));
+    expect(press(o, "bottom", ASKED + 10, RISE_MS - 1)[1]).toBeNull();
+    let e;
+    [o, e] = press(o, "bottom", ASKED + 50, ASKED);
+    expect(e).not.toBeNull();
+    const t2 = ASKED + 50 + GOT_MS + 10;
+    o = fromHub(o, noId("And the other list?"), t2, M);
+    expect(press(o, "bottom", t2 + 60, t2 - 5)[1]).toBeNull();
   });
 });

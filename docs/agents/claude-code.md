@@ -104,8 +104,12 @@ carries no title field (checked against Claude Code 2.1: the common fields are `
 `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`; UserPromptSubmit adds `prompt`),
 which is why the transcript is read.
 
-**The headline command** (the place where a small model's summary plugs in later; unset by
-default): `headline_cmd=<command>` in `claude-code.env` or `OPENSHRIMP_HEADLINE_CMD`. It runs at
+**The hub shortens it:** with a cheap role configured (`brain.json`), a headline longer than 28
+characters gets a short one from it (never Claude's question: what you answer keeps its words), in plain words and the same language, shown
+once it arrives (a second or two); until then, and whenever the model is slow or not there, the
+text above shows (docs/agents/hub.md, "Agent headlines from the cheap role").
+
+**The headline command** (an alternative inside the session; unset by default): `headline_cmd=<command>` in `claude-code.env` or `OPENSHRIMP_HEADLINE_CMD`. It runs at
 each prompt in the background (the session never waits), gets the hook's JSON on stdin, and the
 first line it prints is the headline (cleaned and cut like a prompt); empty output falls back to 2. and 3.
 
@@ -142,8 +146,12 @@ the detail below and, once per turn, the **headline**.
 **The headline is your words.** The session's title or the first line of your prompt (at most 40
 characters, a URL cut to its host) and Claude's questions now leave the session: they are shown
 on the screen on your desk and to anything that can read the hub's screen (the MCP `list` tool,
-every paired device, the simulator). The hub never writes them to its log. To keep them in the
-session, turn the headline off: `openshrimp connect claude-code --headline off` (writes
+every paired device, the simulator). The hub never writes them to its log. **With a cheap role
+configured on the hub** (`brain.json`), a headline longer than 28 characters goes on to that
+model (Claude's questions never do) (Claude Code with `haiku` over the hub machine's own Claude Code login: so to its
+provider) to be shortened, and is kept in the brain log with the answer, like everything else
+that leaves the machine; `"agentHeadlines": false` in `brain.json` stops that and keeps the rest.
+To keep them in the session, turn the headline off: `openshrimp connect claude-code --headline off` (writes
 `headline=off` to the client file) or `OPENSHRIMP_HEADLINE=off` in the environment; the screen
 then shows plain stand-ins ("On it", "Turn complete").
 
@@ -202,8 +210,9 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
 - Answering a permission prompt or Claude's question from the device is out of scope for now
   (follow-up): the hooks cannot answer the session, so the plugin sends no `choices` and the
   device shows the question without buttons.
-- The headline is the title or the prompt as it is, not a summary; a small model writes it later
-  (the headline command is where it plugs in).
+- The headline is written from what leaves the session (the title, or the prompt's first line cut
+  to 40 characters), so the hub's short one can say no more than that; sending more of the prompt
+  would be a change to what leaves the session (#185 proposed it and left it out).
 - A session's first turn usually shows the prompt: Claude Code writes its generated title after
   that turn starts, and the headline changes at most once per turn.
 - A turn the user interrupts with Esc fires no Stop; the session turns to Done at the

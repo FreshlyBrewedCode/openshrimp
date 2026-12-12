@@ -1,4 +1,4 @@
-import type { Brain } from "./brain.ts";
+import type { Brain, StopReason } from "./brain.ts";
 
 /**
  * The cheap role (ADR 0012, #115): one-off text jobs that must be quick and small (compress a
@@ -10,7 +10,8 @@ import type { Brain } from "./brain.ts";
  * one before, and the context never grows. The process stays warm between jobs. Measured on
  * 2026-12-09 against one reused session: see docs/agents/hub.md ("The cheap role").
  *
- * No caller in the hub uses it yet; `openshrimp brain cheap "…"` runs one job from the terminal.
+ * Its caller in the hub: the agents' headlines (`headlines.ts`, #185). `openshrimp brain cheap
+ * "…"` runs one job from the terminal.
  */
 
 /** The cheap role's instructions (they replace the harness's system prompt). */
@@ -22,7 +23,9 @@ export const CHEAP_TIMEOUT_MS = 60_000;
 
 export type CheapResult =
   /** `skipped`: the text fit already, no job ran. */
-  { ok: true; text: string; ms: number; skipped?: true } | { ok: false; error: string; ms: number };
+  | { ok: true; text: string; ms: number; skipped?: true }
+  /** `reason`: how the turn ended (`timeout`: cancelled by the job's own timer). */
+  | { ok: false; error: string; ms: number; reason?: StopReason | "timeout" };
 
 /** One job: `instructions` say what to do with `text`; the result is the model's plain text. */
 export async function complete(
@@ -49,9 +52,15 @@ export async function complete(
             ok: false,
             error: `no result within ${Math.round(timeoutMs / 1000)} s`,
             ms: ms(),
+            reason: "timeout",
           };
         if (e.reason !== "end_turn")
-          return { ok: false, error: `${e.reason}${e.message ? `: ${e.message}` : ""}`, ms: ms() };
+          return {
+            ok: false,
+            error: `${e.reason}${e.message ? `: ${e.message}` : ""}`,
+            ms: ms(),
+            reason: e.reason,
+          };
       }
     }
   } finally {

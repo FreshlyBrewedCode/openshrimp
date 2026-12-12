@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
+import { Headlines, JOBS_FILE } from "./headlines.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
@@ -286,11 +287,25 @@ export function serve(opts: ServeOptions): Serving {
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
     : null;
+  // What was sent to the brain (both roles) and what came back (brain/log.ts).
+  const brainLog = opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null;
+  // The agents' short headlines from the cheap role (#185); `brains` is made below, and asked
+  // only when a report comes.
+  const headlines = new Headlines({
+    brain: () => brains.get("cheap"),
+    enabled: () => !brains.roles.ok || brains.roles.agentHeadlines !== false,
+    devices: () => hub.connectedDevices().length,
+    clock,
+    log,
+    brainLog,
+    jobsFile: opts.dataDir ? join(opts.dataDir, "brain", JOBS_FILE) : null,
+  });
   // Reported agents come back first (with a data dir), as they were before the restart.
   const agents = new Agents(hub, clock, {
     doneAfterMs: opts.agentsDoneAfterMs,
     log,
     store: data?.agents,
+    headlines,
   });
   // Apps come back first (their schedule handlers too), then the scheduler fires what is due,
   // including what came due while the hub was down (once, late).
@@ -368,6 +383,12 @@ export function serve(opts: ServeOptions): Serving {
     log,
     make: opts.makeBrain,
   });
+  if (brains.get("cheap"))
+    log(
+      brains.roles.ok && brains.roles.agentHeadlines === false
+        ? 'brain: agent headlines off ("agentHeadlines": false in brain.json)'
+        : 'brain: the cheap role shortens long agent headlines ("agentHeadlines": false in brain.json turns that off)',
+    );
 
   // The talk flow: sentences in (the API, the CLI, devices), the bubble out (Hub.setTalk).
   const talk = new TalkFlow({
@@ -376,7 +397,7 @@ export function serve(opts: ServeOptions): Serving {
     offReason: () => brains.status().assistant.detail,
     clock,
     log,
-    brainLog: opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null,
+    brainLog,
     isAppAction: (tool) => appTools?.isActionTool(tool) ?? false,
     // An approved app that calls a connection's tool can bring its content to the brain.
     connectionContent: () => apps?.readsConnections() ?? false,
@@ -951,6 +972,7 @@ export function serve(opts: ServeOptions): Serving {
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
+      headlines.close();
       hub.close();
       void server.stop(true);
       throw e;
@@ -1008,6 +1030,7 @@ export function serve(opts: ServeOptions): Serving {
       await data?.schedules.stop();
       await apps?.stop();
       agents.close();
+      headlines.close();
       hub.close();
       await Promise.all([server.stop(true), lan?.stop(true)]);
     },

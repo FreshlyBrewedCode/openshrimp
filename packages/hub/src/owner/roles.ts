@@ -77,7 +77,15 @@ export async function setRole(
     file,
     async (): Promise<{ invalid: string } | { applied: "done" | "busy" | "no-data" }> => {
       const fresh = loadRoles(configDir);
-      const roles = fresh.ok ? { ...fresh.roles, [role]: next } : { [role]: next };
+      // The file's other settings (`agentHeadlines`, fields this hub does not know) stay.
+      const roles = fresh.ok
+        ? {
+            ...fresh.ignored,
+            ...fresh.roles,
+            [role]: next,
+            ...(fresh.agentHeadlines !== undefined ? { agentHeadlines: fresh.agentHeadlines } : {}),
+          }
+        : { [role]: next };
       const checked = parseRoles(roles, file);
       if (!checked.ok) return { invalid: checked.error };
       const applied = await brains.reconfigure(role, next);

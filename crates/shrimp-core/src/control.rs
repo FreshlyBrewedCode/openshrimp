@@ -1735,4 +1735,24 @@ mod tests {
         assert!(!w.iter().any(|t| t == "OpenShrimp"), "{w:?}");
         assert!(w.iter().any(|t| t == "5c25cc2"));
     }
+
+    /// Review of #197: "Go back to the hub's firmware?" appears on a press (a short middle or a
+    /// tap dismisses "Your hub is older"), so like the trust question (#194's review) it must
+    /// take no answer from a hold that began before it appeared: a hold that fires 1 ms after
+    /// the question appeared began a whole hold (`press::SIDE_MS`) before it, on the other page.
+    #[test]
+    fn review_197_go_back_takes_no_yes_from_a_hold_begun_before_it_appeared() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        // Dismissed at 10 000 ms: the question appears.
+        c.press(Button::Middle, 10_000, &s);
+        assert_eq!(c.page, Page::GoBack);
+        // A hold that fires 1 ms later began before the question was on screen.
+        assert_eq!(
+            c.answer(1, 10_001, &s),
+            Effect::None,
+            "a hold begun before the go-back question appeared said Yes to a downgrade"
+        );
+    }
 }

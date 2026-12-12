@@ -967,5 +967,10 @@ pub fn report_at_boot(
     })
 }
 
+/// What the firmware keeps and works out around the receiver (NVS, the running image's bytes,
+/// the words); over the link's store, so with the `link` feature (the firmware's).
+#[cfg(feature = "link")]
+pub mod device;
+
 #[cfg(test)]
 mod tests;

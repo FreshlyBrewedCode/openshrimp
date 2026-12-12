@@ -79,6 +79,8 @@ const WORD_TOP: f32 = 126.0;
 const LINE1_TOP: f32 = 168.0;
 const LINE2_TOP: f32 = 190.0;
 const DOTS_TOP: f32 = 200.0;
+/// An update's bar: below the second line (which the dots' place would cut through).
+const BAR_TOP: f32 = 214.0;
 /// A line of the title card is at most this wide.
 pub const LINE_WIDTH: f32 = SPLASH.line_width;
 
@@ -110,6 +112,13 @@ pub enum Card {
     /// happened and what to do. `asked`: the owner asked for it (serial `safe-mode next`), so
     /// nothing went wrong.
     Safe { asked: bool },
+    /// A firmware update over the air (ADR 0015, section 6): "Updating 42 %", from → to under it
+    /// (`shrimp_core::update::device::from_to`), the progress as a bar in the dots' place. A
+    /// plain screen; the design round (epic #174's task 6) restyles it.
+    Updating { percent: u8, from_to: String },
+    /// The image is written and checked: "Restarting", the bar full. The next boot's card is
+    /// the ordinary one.
+    Restarting { from_to: String },
 }
 
 /// Safe mode's way out, on its card: [`crate::boot::Leave`].
@@ -152,8 +161,22 @@ impl Card {
             Card::LowBattery => ("Plug me in".into(), "Too low to start"),
             Card::Safe { asked: false } => ("Something failed".into(), SAFE_LEAVE),
             Card::Safe { asked: true } => ("Safe mode".into(), SAFE_LEAVE),
+            Card::Updating { percent, from_to } => {
+                let a = format!("Updating {} %", (*percent).min(100));
+                return (a, fitting(m, from_to));
+            }
+            Card::Restarting { from_to } => return ("Restarting".into(), fitting(m, from_to)),
         };
         (a, b.into())
+    }
+}
+
+/// An update's second line (from → to) where it fits the card, else none.
+fn fitting(m: &dyn Measure, s: &str) -> String {
+    if width(m, s, 14.0, 500) <= LINE_WIDTH {
+        s.into()
+    } else {
+        String::new()
     }
 }
 
@@ -223,11 +246,30 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             centred(l, m, &a, LINE1_TOP, 17.0, 22.0, 600, W);
             centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 500, DIM);
         }
+        Card::Updating { .. } | Card::Restarting { .. } => {
+            centred(l, m, &a, LINE1_TOP, 16.0, 22.0, 500, W);
+            if !b.is_empty() {
+                centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 500, DIM);
+            }
+        }
         _ if !a.is_empty() => {
             let c1 = if *c == Card::Connected { W } else { DIM };
             centred(l, m, &a, LINE1_TOP, 16.0, 22.0, 500, c1);
         }
         _ => {}
+    }
+    // An update's progress, under the two lines: a bar as wide as the three dots and their gaps
+    // (40), the done part warm white on the dots' dim track.
+    let progress = match c {
+        Card::Updating { percent, .. } => Some((*percent).min(100) as f32 / 100.0),
+        Card::Restarting { .. } => Some(1.0),
+        _ => None,
+    };
+    if let Some(p) = progress {
+        fill(l, 100.0, BAR_TOP, 40.0, 8.0, 4.0, OFF);
+        if p > 0.0 {
+            fill(l, 100.0, BAR_TOP, (40.0 * p).max(8.0), 8.0, 4.0, W);
+        }
     }
     let on = c.dots();
     if on > 0 {

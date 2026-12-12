@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { decodeManifest } from "@openshrimp/protocol";
 import {
   checkManifest,
+  RELEASE_KEYS,
   keyIdOf,
   publicKeyOf,
   signManifest,
@@ -104,5 +105,33 @@ describe("signing and checking manifests (the crate's vectors)", () => {
     forged.set(keyIdOf(ident), 184);
     forged.set(ident, 192);
     expect(verifyManifest(forged, ident)).toBe(false);
+  });
+});
+
+describe("the release keys", () => {
+  test("are the ones the firmware compiles in", () => {
+    // ota.rs writes each key as 32 byte literals inside `const …: [u8; 32] = [ … ];`.
+    const src = readFileSync(
+      join(import.meta.dir, "../../../../crates/shrimp-firmware/src/ota.rs"),
+      "utf8",
+    );
+    const list = /pub static RELEASE_KEYS: \[\[u8; 32\]; \d+\] = \[([^\]]*)\];/.exec(src);
+    expect(list).not.toBeNull();
+    const names = list![1]!
+      .split(",")
+      .map((n) => n.trim())
+      .filter(Boolean);
+    const firmware = names.map((name) => {
+      const def = new RegExp(`const ${name}: \\[u8; 32\\] = \\[([^\\]]*)\\];`).exec(src);
+      expect(def).not.toBeNull();
+      const bytes = def![1]!
+        .split(",")
+        .map((b) => b.trim())
+        .filter(Boolean)
+        .map(Number);
+      expect(bytes).toHaveLength(32);
+      return toHex(new Uint8Array(bytes));
+    });
+    expect(RELEASE_KEYS.map(toHex)).toEqual(firmware);
   });
 });

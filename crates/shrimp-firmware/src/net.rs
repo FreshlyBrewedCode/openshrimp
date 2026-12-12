@@ -784,6 +784,25 @@ impl Net {
         }
     }
 
+    /// Closes the connection the clean way before a restart into an update (ADR 0015): the
+    /// WebSocket close frame goes out after everything sent before it (the update's `done`), and
+    /// the hub's echo of it says all of it arrived. Nothing is sealed on the socket after this.
+    /// Waits at most `timeout_ms`; true when the hub answered in time.
+    pub fn close_clean(&mut self, timeout_ms: u32) -> bool {
+        let Some(ws) = self.ws.as_ref().filter(|_| self.open) else {
+            return false;
+        };
+        let handle = ws.handle();
+        // No sender seals another frame on it (the lock is not held while the close waits: the
+        // client's task needs it free to deliver the echo).
+        *SOCKET.lock().unwrap() = None;
+        self.open = false;
+        let r = unsafe {
+            sys::esp_websocket_client_close(handle, timeout_ms) // ticks = ms (CONFIG_FREERTOS_HZ=1000)
+        };
+        r == sys::ESP_OK
+    }
+
     /// Whether the current socket carries the encrypted link.
     pub fn encrypted(&self) -> bool {
         SOCKET

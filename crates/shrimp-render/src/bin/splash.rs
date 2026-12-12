@@ -1,6 +1,6 @@
 //! `splash <out-dir> [name]`: the device's own moments of design round 7 (#147) as the device
 //! draws them, against `R7Splash`, `R7Pair`, `R7Empty` and `R7Build`: the title card in its nine
-//! states and safe mode (#105), the way into the scene, the pairing screens (P2 with a real QR code of the pairing
+//! states, safe mode (#105) and an update over the air (ADR 0015), the way into the scene, the pairing screens (P2 with a real QR code of the pairing
 //! address, larger, checking, a wrong code, paused, the celebration, the hand-over, "Can't verify
 //! the hub"), the empty state, and the control centre's "This shrimp", "Forget studio?" and the
 //! tiles with the device's name. One PNG per screen (`<name>.png`) and `board.png` (four
@@ -160,6 +160,26 @@ fn main() {
         ("9-low-battery", card(Card::LowBattery)),
         ("10-safe-mode", card(Card::Safe { asked: false })),
         ("10-safe-mode-asked", card(Card::Safe { asked: true })),
+        (
+            "11-updating",
+            card(Card::Updating {
+                percent: 42,
+                from_to: "0.2.4 to 0.3.0".into(),
+            }),
+        ),
+        (
+            "11-updating-cable-image",
+            card(Card::Updating {
+                percent: 3,
+                from_to: "5c25cc2 to 0.3.0".into(),
+            }),
+        ),
+        (
+            "12-restarting",
+            card(Card::Restarting {
+                from_to: "0.2.4 to 0.3.0".into(),
+            }),
+        ),
         ("arrival-half", arriving(&card(Card::Connected), 0.5)),
         ("arrival-end", arriving(&card(Card::Connected), 1.0)),
         (

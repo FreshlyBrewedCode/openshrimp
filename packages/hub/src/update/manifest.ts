@@ -101,11 +101,19 @@ export function checkManifest(bytes: Uint8Array, keys: ManifestKeys): ManifestCh
 }
 
 /**
- * The project's release keys (public halves), as the firmware compiles them in. None exists yet:
- * release signing in CI is a later task (epic #174, task 9), so the list is empty and every
- * manifest a hub offers today is signed by its own firmware key.
+ * The project's release keys (public halves), as the firmware compiles them in
+ * (`crates/shrimp-firmware/src/ota.rs`, `RELEASE_KEYS`; a test keeps the two lists the same).
+ *
+ * **One TEST key, not a release key (#186):** made for the first board run of the firmware's
+ * receiver (key id `5bb8534e5eeee865`); its private half is not in this repository. With it a
+ * board can take a test image before its hub's own firmware key is trusted on the panel (epic
+ * #174's task 4). Release signing in CI (task 9) replaces it with the real keys.
  */
-export const RELEASE_KEYS: readonly Uint8Array[] = [];
+export const RELEASE_KEYS: readonly Uint8Array[] = [
+  new Uint8Array(
+    Buffer.from("3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408c305b10c113a1cc061", "hex"),
+  ),
+];
 
 /** The board and partition layout an image is made for, by its chip. */
 export const BOARDS: Record<number, { board: string; layout: string }> = {

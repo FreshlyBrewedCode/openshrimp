@@ -361,9 +361,11 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   from byte 0 (three times at most); a cancel while the shrimp is away goes out when it is back;
   back after `verifying`, the hub waits for its report rather than offering again (a lost `done`);
   a hub restarted mid-transfer simply offers again (the shrimp lets the new offer take over).
-- A shrimp takes a hub-signed image only once it trusts the hub's key (a Yes on its screen, a later
-  task of epic #174), and needs the two-slot layout and firmware with the receiver (the next task).
-  Until then the update ends with a refusal in words.
+- A shrimp needs the two-slot layout and firmware with the receiver (#186, [firmware.md,
+  "Updates over the air"](firmware.md#updates-over-the-air-186)). It takes a hub-signed image
+  only once it trusts the hub's key (a Yes on its screen, task 4 of epic #174); until then that
+  update ends refused (`signature`), and only a manifest signed by a key in `RELEASE_KEYS` (today
+  one TEST key, mirrored from the firmware) installs, given with `--manifest`.
 
 ## Phones: enrolment and the owner role (ADR 0014)
 

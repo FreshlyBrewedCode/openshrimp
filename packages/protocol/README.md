@@ -189,8 +189,9 @@ hub decides (#100), and says so per device:
   sentence from the hub's API or CLI opens one that nobody owns.
 - **Only the owner acts.** While an exchange shows, the hub takes `listen-start`, audio,
   `listen-end`, `say` and `yes` / `no` only from its owner. Another device's double press gets
-  `stop` `busy` and a calm bubble of its own ("I'm talking on your other shrimp."), and 2.5 s
-  later (`NOTE_MS`) the exchange as it is (with `mine: false`); its audio is dropped. Another
+  `stop` `busy` and a calm bubble of its own ("I'm talking on your other shrimp."), and once
+  the device has shown it (`noteMs`: the rise, then the words' time, at least 3 s, the device's
+  rule for an error) the exchange as it is (with `mine: false`); its audio is dropped. Another
   device's Yes gets the same bubble and the question stays open. An exchange that nobody owns
   goes to the first device that acts on it.
 - **Any device that may talk may close it** (`talk` `dismiss`): the person may be at the other

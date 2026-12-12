@@ -44,6 +44,7 @@ export {
   Hub,
   mayTalk,
   NOTE_MS,
+  noteMs,
   PATCH_INTERVAL_MS,
   systemClock,
   type Clock,

@@ -451,6 +451,19 @@ overlay.next_at(now)                                     // the next frame: rise
   its end `poll` returns `ListenStart`, left closes it with no event) when the hub says idle or
   is older (None), and closes everything else for an older hub. The lab's `sim/overlay.ts` mirrors all of it (`welcome`, `stop`), and its
   `overlay.test.ts` has the same cases.
+- **The link drop's one automatic listen** (the review of round 8): `armed` is set by the
+  person's own `begin` and listen-ending middle press, and spent by any answer of the hub (a
+  reply, an approval, an error), by losing the exchange (`mine` false) and by the automatic
+  listen itself (`poll` on `LINK_BACK`; the 35 s cap keeps it as it was). `lost` remembers
+  `back = mine && armed`; `welcome` gives `LINK_BACK` only then, and otherwise closes the
+  waiting bubble when the hub is idle.
+- **The vectors** (`tests/overlay-vectors.json`): `overlay_vectors` runs round 8's rules as
+  scenarios (the reply's clock and parts, the hold, the question guard and got it, a question
+  cut in, the header with its cutting and the detail's pages, a question in parts, the link
+  drop with its one automatic listen, an error's time) and the times (`show_ms`, `error_ms`).
+  The lab replays every step (`sim/vectors.test.ts`: the same event, state and drawn words) and
+  the hub checks the times (`bubble-time.test.ts`). A deliberate change:
+  `SHRIMP_WRITE_OVERLAY_VECTORS=1 cargo test -p shrimp-core vectors`, then make the lab follow.
 - **The question guard** (`QuestionGuard`, the review of round 8): an approval takes an answer
   only from an input that began `QuestionGuard::MS` (400) after the question was on screen (the
   rise's end when it opens the overlay, else when it cut in). `press_from` and `touch_from` take

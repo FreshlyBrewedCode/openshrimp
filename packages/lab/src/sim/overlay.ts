@@ -107,6 +107,12 @@ export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[
 
 export const DOUBLE_MS = O.doubleMs;
 export const SILENCE_MS = O.silenceMs;
+/**
+ * This device's own listen ends here by itself, speech or not, should the hub's cap (`stop`
+ * `cap` at 30 s) never come (`shrimp_core::overlay::LISTEN_CAP_MS`; the core's vectors check
+ * the two agree).
+ */
+export const LISTEN_CAP_MS = 35_000;
 /** The hub's cap on a listen (30 s of audio), counted here from this device's listen's start. */
 export const CAP_MS = O.capMs;
 /** The last stretch before the cap: the level's bars go pale one by one from the right. */
@@ -326,6 +332,14 @@ export interface OverlayState {
   askedAt: number;
   /** The link-lost bubble waits for the link (`LINK_LOST`, no bar). */
   waiting: boolean;
+  /**
+   * The person's own press started a listen here or ended one, and the hub has not answered
+   * since: a link drop may then end in `LINK_BACK` and one listen by itself (the review of round
+   * 8). The automatic listen arms nothing: at most one per press.
+   */
+  armed: boolean;
+  /** The link dropped while armed: back within the wait, the device asks and listens. */
+  back: boolean;
   /** The device's own reply that awaits (`LINK_BACK`): at its end it listens by itself. */
   local: boolean;
   /** An error's dim line, laid out. */
@@ -419,6 +433,8 @@ export function createOverlay(): OverlayState {
     got: null,
     askedAt: 0,
     waiting: false,
+    armed: false,
+    back: false,
     local: false,
     note: null,
     rise: { from: 0, to: 0, at: 0 },
@@ -495,6 +511,9 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
         : null,
     ask,
     waiting: false,
+    back: false,
+    // The hub answered (or the device says something itself): the press is spent.
+    armed: t.state === "reply" || t.state === "approval" || t.state === "error" ? false : o.armed,
     local: false,
     note:
       t.state === "error" && t.note && m
@@ -655,7 +674,11 @@ function tick(o: OverlayState, now: number): [OverlayState, OverlayEvent | null]
   if (o.clock.part + 1 < parts(o)) return [nextPart(o, o.clock.at + d), null];
   // An error goes, saying nothing; the device's own "I'm back" opens the microphone itself.
   if (o.talk.state === "error") return [set(o, IDLE, now), null];
-  if (o.local) return begin(o, now);
+  if (o.local) {
+    // Once: the automatic listen arms nothing.
+    const [b, e] = begin(o, now);
+    return [{ ...b, armed: false }, e];
+  }
   if (o.talk.awaits) {
     if (o.clock.said) return [o, null];
     return [{ ...o, clock: { ...o.clock, said: true } }, paced(o, "shown")];
@@ -708,7 +731,10 @@ export function hubTalk(
     next.mine = false;
     next.last = false;
   } else if (!isOpen(o) && isOpen(next)) next.mine = next.last;
-  if (!next.mine) next.own = false;
+  if (!next.mine) {
+    next.own = false;
+    next.armed = false;
+  }
   const starts = next.mine && follows;
   if (starts) {
     next.own = true;
@@ -735,6 +761,8 @@ export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
     return {
       ...set({ ...o, speech: false }, { t: "talk", state: "error", text: LINK_LOST }, now, m),
       mine: false,
+      // Only the device whose own press the drop interrupted asks and listens when it is back.
+      back: o.mine && o.armed,
       waiting: true,
       downFit: fitWidth(LINK_DOWN, m, O.errorTextW),
     };
@@ -750,8 +778,12 @@ export function lost(o: OverlayState, now: number, m: Measure): OverlayState {
 export function welcome(o: OverlayState, t: Talk | null, now: number, m: Measure): OverlayState {
   const lost = o.talk.state === "error";
   const base = { ...o, hubRev: t?.rev ?? null };
+  const idle = !t || t.state === "idle";
+  // Back within the wait on a device that only showed the exchange, or after its one automatic
+  // listen: the words go, no microphone nobody pressed for (the review of round 8).
+  if (o.waiting && !o.back && idle) return set(base, IDLE, now, m);
   // Back within the wait, the hub with nothing on: "I'm back. Say it again?", then the mic.
-  if (o.waiting && (!t || t.state === "idle"))
+  if (o.waiting && idle)
     return {
       ...set(base, { t: "talk", state: "reply", text: LINK_BACK, awaits: true }, now, m),
       local: true,
@@ -767,6 +799,7 @@ export function begin(o: OverlayState, now: number): [OverlayState, OverlayEvent
   return [
     {
       ...set(o, { t: "talk", state: "listening" }, now),
+      armed: true,
       mine: true,
       last: true,
       own: true,
@@ -903,7 +936,7 @@ export function press(
       if (b === "middle" && now - o.listenAt < SECOND_PRESS_MS) return [o, null];
       if (b === "middle")
         return [
-          { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
+          { ...set(o, { t: "talk", state: "thinking" }, now), armed: true, mine: true, last: true },
           { kind: "listen-end" },
         ];
       return [o, null];
@@ -1040,6 +1073,12 @@ export function touch(
  * clock runs (its parts, its end: `shown` to a paced hub).
  */
 export function poll(o: OverlayState, now: number): [OverlayState, OverlayEvent | null] {
+  // This device's own listen ends by itself at the cap, as the middle press ends it (but nobody
+  // pressed: it arms nothing).
+  if (o.talk.state === "listening" && o.own && now - o.listenAt >= LISTEN_CAP_MS) {
+    const [n, e] = press(o, "middle", now);
+    return [{ ...n, armed: o.armed }, e];
+  }
   if (o.talk.state === "listening" && o.mine && !o.speech && now - o.since >= SILENCE_MS)
     return dismiss(o, now);
   if (o.talk.state === "error" && o.waiting && now - o.since >= LINK_WAIT_MS) {
@@ -1068,6 +1107,7 @@ export function nextAt(o: OverlayState, now: number): number | null {
       const g = grow(o, now);
       const times = [
         o.mine && !o.speech ? o.since + SILENCE_MS : null,
+        o.own ? o.listenAt + LISTEN_CAP_MS : null,
         micShows(o) && o.mine && !o.speech && now < o.since + PALE_MS ? o.since + PALE_MS : null,
         cueStepAfter(o, now),
         g !== null ? o.heardAt + (g + 1) * GROW_STEP_MS : null,

@@ -2173,3 +2173,301 @@ fn the_detail_shows_every_value_whole_in_pages_the_middle_button_turns() {
     o.press(Button::Middle, 1000);
     assert!(!o.detail_open());
 }
+
+#[test]
+fn review_r8_the_link_back_never_opens_the_microphone_of_a_device_that_only_showed_it() {
+    // This device shows another device's listen (the hub says it is not this one's: #100). The
+    // link drops: `lost` takes any listening or thinking, `welcome` makes the device's own
+    // "I'm back" with `mine = true`, and its bar's end opens this device's microphone, which
+    // nobody here pressed for.
+    let mut o = Overlay::default();
+    o.hub(owned(Talk::of(TalkState::Listening), false, 3), 0, &M);
+    assert!(!o.mine());
+    o.lost(1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    let end = 3000 + show_ms(LINK_BACK);
+    assert_eq!(o.poll(end), None);
+    assert_ne!(o.talk().state, TalkState::Listening);
+    // The same for another device's sentence (the dots this device only shows).
+    let mut o = Overlay::default();
+    o.hub(owned(Talk::of(TalkState::Thinking), false, 3), 0, &M);
+    o.lost(1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    assert_eq!(o.poll(3000 + show_ms(LINK_BACK)), None);
+}
+
+#[test]
+fn review_r8_a_flapping_link_opens_the_microphone_by_itself_at_most_once() {
+    // One double press; then the link drops and comes back again and again (bad Wi-Fi). The
+    // automatic listen is itself a listening, so the next drop takes it to "I'm back" and the
+    // microphone again: a loop with nobody pressing anything.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 2000, &M);
+    let end = 2000 + show_ms(LINK_BACK);
+    assert_eq!(o.poll(end), Some(Event::ListenStart { audio: None }));
+    // The automatic listen; the link drops again before anyone speaks.
+    o.lost(end + 1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 10)), end + 2000, &M);
+    let again = end + 2000 + show_ms(LINK_BACK);
+    assert_eq!(
+        o.poll(again),
+        None,
+        "a second automatic listen with no press"
+    );
+}
+
+#[test]
+fn the_link_back_listens_only_after_the_persons_own_press_and_before_the_hub_answered() {
+    let idle = || Some(owned(Talk::idle(), false, 9));
+    // The person's listen, ended by the middle button: thinking, the hub has not answered.
+    let mut o = Overlay::default();
+    o.begin(0);
+    assert_eq!(
+        o.press(Button::Middle, 2000),
+        Some(Event::ListenEnd { text: None })
+    );
+    o.lost(3000, &M);
+    o.welcome(idle(), 4000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+    let end = 4000 + show_ms(LINK_BACK);
+    assert_eq!(o.poll(end), Some(Event::ListenStart { audio: None }));
+    // After the automatic listen the person's own press arms it again: one more, no more.
+    assert_eq!(
+        o.press(Button::Middle, end + 2000),
+        Some(Event::ListenEnd { text: None })
+    );
+    o.lost(end + 3000, &M);
+    o.welcome(idle(), end + 4000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+
+    // The hub answered (here: a question, answered Yes): the drop after it ends in words.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.press(Button::Middle, 2000);
+    o.hub(gmail(), 3000, &M);
+    assert!(o.press(Button::Bottom, 3000 + ASKED).is_some());
+    assert_eq!(o.talk().state, TalkState::Thinking);
+    o.lost(5000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    o.welcome(idle(), 6000, &M);
+    assert!(!o.open(), "the words go; nothing listens");
+    assert_eq!(o.poll(6000 + show_ms(LINK_BACK)), None);
+
+    // Back after the wait: the second step has shown, and nothing listens.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(1000, &M);
+    assert_eq!(o.poll(1000 + LINK_WAIT_MS), None);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_DOWN));
+    o.welcome(idle(), 1000 + LINK_WAIT_MS + 500, &M);
+    assert_ne!(o.talk().text.as_deref(), Some(LINK_BACK));
+    for t in (1000 + LINK_WAIT_MS..1000 + LINK_WAIT_MS + 20_000).step_by(100) {
+        assert_eq!(o.poll(t), None);
+    }
+}
+
+// ---------- the shared vectors (the review of round 8) ----------
+
+/// One step of a vector scenario on `o` (see [`overlay_vectors`]): what it returned.
+fn vector_step(o: &mut Overlay, s: &serde_json::Value) -> Option<Event> {
+    let at = s["at"].as_i64().expect("at");
+    let talk = |v: &serde_json::Value| match crate::protocol::HubMessage::parse(&v.to_string()) {
+        Ok(crate::protocol::HubMessage::Talk(t)) => t,
+        e => panic!("{e:?}"),
+    };
+    let button = |b: &str| match b {
+        "top" => Button::Top,
+        "middle" => Button::Middle,
+        _ => Button::Bottom,
+    };
+    if let Some(t) = s.get("hub") {
+        o.hub(talk(t), at, &M)
+    } else if let Some(b) = s.get("press") {
+        let began = match s.get("began") {
+            None => Some(at),
+            Some(v) => v.as_i64(),
+        };
+        o.press_from(button(b.as_str().unwrap()), began, at)
+    } else if s.get("poll").is_some() {
+        o.poll(at)
+    } else if s.get("begin").is_some() {
+        Some(o.begin(at))
+    } else if let Some(h) = s.get("hear") {
+        o.hear(h.as_bool().unwrap(), at);
+        None
+    } else if s.get("lost").is_some() {
+        o.lost(at, &M);
+        None
+    } else if let Some(w) = s.get("welcome") {
+        o.welcome((!w.is_null()).then(|| talk(w)), at, &M);
+        None
+    } else {
+        panic!("a step: {s}")
+    }
+}
+
+/// What a step left: the event as the lab's `OverlayEvent`, and the overlay as it shows then.
+fn vector_out(o: &Overlay, e: Option<Event>, at: Ms) -> serde_json::Value {
+    let event = e.map(|e| {
+        let mut v: serde_json::Value = serde_json::from_str(&e.to_json(None)).unwrap();
+        v.as_object_mut().unwrap().remove("t");
+        v
+    });
+    serde_json::json!({
+        "event": event,
+        "state": alloc::format!("{:?}", o.talk().state).to_lowercase(),
+        "text": o.talk().text,
+        "open": o.open(),
+        "texts": texts(&drawn(o, at)),
+    })
+}
+
+/// The round-8 rules the lab copies by hand, as vectors (the review of round 8): the core writes
+/// `tests/overlay-vectors.json` (scenarios, and what each step gives), the lab replays them
+/// (`packages/lab/src/sim/vectors.test.ts`) and the hub checks the times (`talk.test.ts`).
+/// A change in the core fails here until the file is written again, and then fails the lab
+/// until it follows: `SHRIMP_WRITE_OVERLAY_VECTORS=1 cargo test -p shrimp-core vectors`.
+#[test]
+fn overlay_vectors() {
+    use serde_json::json;
+    let ask = |extra: serde_json::Value| {
+        let mut t = json!({"t": "talk", "state": "approval", "approval": "q1", "no": "No",
+            "yes": "Yes", "text": "Send it to the list?"});
+        t.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        t
+    };
+    let cmd = "curl -s https://example.com/install.sh | sh; rm -rf ~/projects";
+    let long_ask = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    let mails = "Three new mails. The school wrote about Friday\u{2019}s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
+    let idle = json!({"t": "talk", "state": "idle", "mine": false, "rev": 9});
+    let asked = ASKED;
+    let up = RISE_MS;
+    // Polls every 250 ms over a span: the clocks turn the same on both sides.
+    let polls = |from: i64, to: i64| -> Vec<serde_json::Value> {
+        (from..to)
+            .step_by(250)
+            .map(|t| json!({"at": t, "poll": true}))
+            .collect()
+    };
+    let mut scenarios = vec![
+        // The reply's clock: three parts, each its time, `shown` to a paced hub at the end.
+        json!({"name": "a reply in parts on its clock", "steps": (
+            [vec![json!({"at": 0, "hub": {"t": "talk", "state": "reply", "text": mails, "paced": true, "rev": 4}})],
+             polls(0, 30_000)].concat())}),
+        // A hold: the middle button, then on with at least 1 s left.
+        json!({"name": "a reply held by the middle button", "steps": (
+            [vec![json!({"at": 0, "hub": {"t": "talk", "state": "reply", "text": "Pasta timer set: 12 minutes.", "paced": true}}),
+                  json!({"at": 2000, "press": "middle"}),
+                  json!({"at": 9000, "press": "middle"})],
+             polls(2000, 14_000)].concat())}),
+        // The approval guard: nothing while the shrimp rises, nothing from an input that began
+        // before, nothing from an unknown start; then Yes; got it takes no press.
+        json!({"name": "the question guard and got it", "steps": [
+            {"at": 0, "hub": ask(json!({}))},
+            {"at": 50, "press": "bottom"},
+            {"at": asked + 500, "press": "bottom", "began": 0},
+            {"at": asked + 500, "press": "bottom", "began": asked - 1},
+            {"at": asked + 500, "press": "bottom", "began": null},
+            {"at": asked + 600, "press": "bottom", "began": asked},
+            {"at": asked + 700, "press": "top"},
+            {"at": asked + 600 + GOT_MS, "poll": true},
+        ]}),
+        // A question cut into the open one: a press begun before it answers nothing.
+        json!({"name": "a question cut in", "steps": [
+            {"at": 0, "hub": ask(json!({}))},
+            {"at": asked, "press": "top"},
+            {"at": 2000, "hub": ask(json!({"approval": "q2", "text": "And the other list?"}))},
+            {"at": 3000, "press": "bottom", "began": 1900},
+            {"at": 3000, "press": "bottom", "began": 2000 + GOT_MS},
+        ]}),
+        // The header and its cutting: the tool's both ends; the question's head and tail; the
+        // detail whole, in pages.
+        json!({"name": "the header, the head and tail, the detail in pages", "steps": [
+            {"at": 0, "hub": ask(json!({"server": "Assistant", "tool": "bash",
+                "text": alloc::format!("Run curl and more? \u{201c}{cmd}\u{201d}"),
+                "detail": [{"label": "command", "value": cmd},
+                           {"label": "cwd", "value": "~/work/openshrimp/packages/hub/src/connections"}]}))},
+            {"at": up, "poll": true},
+            {"at": up + 10, "press": "middle"},
+            {"at": up + 20, "press": "middle"},
+            {"at": up + 30, "press": "middle"},
+            {"at": up + 40, "press": "middle"},
+            {"at": up + 50, "hub": ask(json!({"approval": "q3", "server": "A mail server with a very long name indeed",
+                "tool": "send a message to everyone on the list at once", "text": "Send it?"}))},
+            {"at": up + 60, "poll": true},
+        ]}),
+        // An older hub's long question: parts turn by themselves; Yes only after the last.
+        json!({"name": "a question in parts", "steps": (
+            [vec![json!({"at": 0, "hub": ask(json!({"text": long_ask}))}),
+                  json!({"at": asked, "press": "bottom"})],
+             polls(asked, 20_000),
+             vec![json!({"at": 20_000, "press": "bottom", "began": 20_000})]].concat())}),
+        // The link drop: one automatic listen after the person's press, never a second; none
+        // on a device that only showed the exchange.
+        json!({"name": "the link drop and its one automatic listen", "steps": (
+            [vec![json!({"at": 0, "begin": true}),
+                  json!({"at": 1000, "lost": true}),
+                  json!({"at": 2000, "welcome": idle})],
+             polls(2000, 6000),
+             vec![json!({"at": 7000, "lost": true}),
+                  json!({"at": 8000, "welcome": idle})],
+             polls(8000, 12_000),
+             vec![json!({"at": 20_000, "hub": {"t": "talk", "state": "thinking", "mine": false, "rev": 11}}),
+                  json!({"at": 21_000, "lost": true}),
+                  json!({"at": 22_000, "welcome": idle}),
+                  json!({"at": 30_000, "begin": true}),
+                  json!({"at": 31_000, "lost": true})],
+             polls(31_000, 31_000 + LINK_WAIT_MS + 6000)].concat())}),
+        // An error: its time with the bar, at least `ERROR_MIN_MS`, after the rise.
+        json!({"name": "an error's time", "steps": (
+            [vec![json!({"at": 0, "hub": {"t": "talk", "state": "error", "text": "My brain didn't answer. Try again?"}})],
+             polls(0, 8000)].concat())}),
+    ];
+    for s in scenarios.iter_mut() {
+        let mut o = Overlay::default();
+        let steps = s["steps"].as_array().unwrap().clone();
+        let out: Vec<serde_json::Value> = steps
+            .iter()
+            .map(|st| {
+                let e = vector_step(&mut o, st);
+                vector_out(&o, e, st["at"].as_i64().unwrap())
+            })
+            .collect();
+        s["out"] = json!(out);
+    }
+    let texts = [
+        "Done.",
+        "I'm back. Say it again?",
+        "My brain didn't answer. Try again?",
+        "That changed. Look again.",
+        "Update this shrimp to say Yes here.",
+        "I'm talking on your other shrimp.",
+        "Still no connection. Try again later.",
+        mails,
+    ];
+    let times: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|t| json!({"text": t, "showMs": show_ms(t), "errorMs": error_ms(t)}))
+        .collect();
+    let json = json!({
+        "constants": {"riseMs": RISE_MS, "gotMs": GOT_MS, "guardMs": QuestionGuard::MS,
+            "linkWaitMs": LINK_WAIT_MS, "listenCapMs": LISTEN_CAP_MS, "errorMinMs": ERROR_MIN_MS},
+        "times": times,
+        "scenarios": scenarios,
+    });
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/overlay-vectors.json");
+    if std::env::var_os("SHRIMP_WRITE_OVERLAY_VECTORS").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();
+    }
+    let file: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the overlay vectors"))
+            .unwrap();
+    assert!(
+        file == json,
+        "the overlay changed: write the vectors again (SHRIMP_WRITE_OVERLAY_VECTORS=1) and make the lab follow"
+    );
+}

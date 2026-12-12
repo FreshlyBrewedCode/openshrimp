@@ -292,7 +292,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   | What happened                           | The bubble says                          | Then                                   |
   | --------------------------------------- | ---------------------------------------- | -------------------------------------- |
   | the link dropped, listening or thinking | I lost the connection. One moment.       | waits up to 10 s, no bar               |
-  | the link is back in time                | I'm back. Say it again?                  | a reply that awaits; listens by itself |
+  | the link is back in time (own press)    | I'm back. Say it again?                  | a reply that awaits; listens by itself |
   | the link stays down                     | Still no connection. Try again later.    | its time with the bar, then closes     |
   | voice is not set up                     | Voice isn't set up yet. (and where)      | closes                                 |
   | voice failed this once                  | I couldn't hear you just now. Try again? | closes; middle listens                 |
@@ -305,7 +305,21 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   nothing going on, the device itself says "I'm back. Say it again?" as a reply that awaits,
   and at its end opens its microphone (left closes it and tells the hub nothing); when the hub
   has something on, that shows instead. After 10 s it says "Still no connection. Try again
-  later." and goes.
+  later." and goes. **The microphone that opens by itself is bounded** (the review of round 8):
+  - **Who:** only the device whose own press started the listen (the double press, the middle
+    button) or ended it and sent the sentence. A device that only showed the exchange (another
+    device's listen or sentence, a typed one) shows the first step and, when the link is back,
+    lets it go: no microphone nobody here pressed for.
+  - **When:** only if the link dropped while that listen was on, or after the person sent it and
+    before the hub answered anything (a reply, a question, an error spends the press); and only
+    when the link is back within the 10 s wait.
+  - **Once:** at most one automatic listen per press of the person. The automatic listen arms
+    nothing (nor does the device's own 35 s cap ending it), so a link that drops again ends in
+    words only, however often it flaps; the person's next press arms it again.
+  - **Where the audio goes:** the automatic listen is an ordinary `listen-start` on the new link,
+    to the hub that just welcomed the device, and streams only while the overlay shows it
+    listening, as any listen. Nothing from before the drop is kept or sent again (what was said
+    is gone, and the bubble says so by asking).
 
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 

@@ -7,8 +7,10 @@ import {
   IMAGE_PULL_CREDIT,
   LAYOUT_OTA_7M,
   readManifest,
+  toBase64url,
   updateOrigin,
   type FirmwareManifest,
+  type FirmwareTrust,
   type UpdateOffer,
   type UpdateOrigin,
   type UpdateReason,
@@ -33,6 +35,11 @@ import { keyIdOf, verifyManifest } from "./manifest.ts";
  * (`crates/shrimp-core/src/update/tests.rs`). This one is a test double, not a second authority:
  * it plays the core's recorded exchange (`crates/shrimp-core/src/update/exchange.json`) and must
  * say what the core said (fake-receiver.test.ts).
+ *
+ * Trusting the hub's firmware key (`shrimp_core::update::trust`) is played the same way: a
+ * `firmware-key` opens the question ({@link FakeReceiver.question}), and only a press
+ * ({@link FakeReceiver.press}) answers it; "Forget hub" ({@link FakeReceiver.forgetHub}) drops the
+ * key.
  */
 
 /** The core's `IDLE_MS`. */
@@ -58,7 +65,7 @@ export interface FakeReceiverOptions {
   next?: "proven" | "timeout" | "reset";
 }
 
-type Send = (m: UpdateState) => void;
+type Send = (m: UpdateState | FirmwareTrust) => void;
 
 interface Receiving {
   id: number;
@@ -97,8 +104,15 @@ export class FakeReceiver {
   done: { manifest: FirmwareManifest; id: number; signer: "release" | "hub" } | null = null;
   /** After a restart into a new image: the report to send once connected. */
   report: UpdateState | null = null;
-  /** Every refusal or failure it said, for tests. */
+  /** Everything it said about updates, for tests. */
   readonly said: UpdateState[] = [];
+  /** What it said about the hub's firmware key, for tests. */
+  readonly trustSaid: FirmwareTrust[] = [];
+  /**
+   * The panel's question about the hub's firmware key (`shrimp_core::update::trust`): the key
+   * offered, and whether it differs from the one kept. Answered only by {@link press}.
+   */
+  question: { key: string; changed: boolean } | null = null;
   private send: Send = () => {};
 
   constructor(o: FakeReceiverOptions = {}) {
@@ -119,7 +133,8 @@ export class FakeReceiver {
   /** Connected and welcomed by its hub: from now on it answers there. */
   connected(send: Send) {
     this.send = (m) => {
-      this.said.push(m);
+      if (m.t === "firmware-trust") this.trustSaid.push(m);
+      else this.said.push(m);
       send(m);
     };
     if (this.report) {
@@ -169,6 +184,38 @@ export class FakeReceiver {
         image,
         reason: this.next,
       };
+  }
+
+  /**
+   * The hub's `firmware-key` on its encrypted link (the core's `Trust::offer` from the pinned
+   * hub): a key it keeps already is `trusted` at once; another opens the question (worded as a
+   * new key when it keeps one); while one is open, the same key is `asking`, another `busy`.
+   */
+  firmwareKey(key: string) {
+    const kept = this.hubKey ? toBase64url(this.hubKey) : null;
+    if (kept === key) return this.say(key, "trusted");
+    if (this.question) return this.say(key, this.question.key === key ? "asking" : "busy");
+    this.question = { key, changed: kept !== null };
+    this.say(key, "asking");
+  }
+
+  /** A press on the panel: Yes keeps the key (in the old one's place), No changes nothing. */
+  press(yes: boolean) {
+    const q = this.question;
+    if (!q) return;
+    this.question = null;
+    if (yes) this.hubKey = fromBase64url(q.key, 32);
+    this.say(q.key, yes ? "trusted" : "declined");
+  }
+
+  /** "Forget hub" or `not-paired`: the key goes with the binding, an open question closes. */
+  forgetHub() {
+    this.hubKey = null;
+    this.question = null;
+  }
+
+  private say(key: string, state: string) {
+    this.send({ t: "firmware-trust", key, state });
   }
 
   /** The core's `on_offer`. */

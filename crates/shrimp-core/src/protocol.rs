@@ -211,6 +211,12 @@ enum Raw {
     UpdateCancel {
         id: u32,
     },
+    /// The hub's firmware key, offered over the pinned link (`crate::update::trust`).
+    #[serde(rename = "firmware-key")]
+    FirmwareKey {
+        #[serde(default)]
+        key: String,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -430,6 +436,10 @@ pub enum HubMessage {
     UpdateCancel {
         id: u32,
     },
+    /// The hub offers its firmware key (ADR 0015, section 2; `crate::update::trust`): heard only
+    /// on the encrypted link to the pinned hub, answered only by a press on the device. A key
+    /// that is not 32 bytes of base64url reads as [`HubMessage::Unknown`].
+    FirmwareKey([u8; 32]),
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -514,6 +524,9 @@ impl HubMessage {
                 origin: crate::update::Origin::from_wire(&origin),
             }),
             Raw::UpdateCancel { id } => HubMessage::UpdateCancel { id },
+            Raw::FirmwareKey { key } => crate::sign_in::decode_exact::<32>(&key)
+                .map(HubMessage::FirmwareKey)
+                .unwrap_or(HubMessage::Unknown),
             Raw::Unknown => HubMessage::Unknown,
         })
     }
@@ -751,8 +764,14 @@ pub enum PairHubMessage {
     PakeConfirm { mac: String },
     /// The device's mac did not check out: a wrong code.
     PakeFail,
-    /// The hub stored the device under this name: pin the hub and reconnect.
-    Paired { name: String },
+    /// The hub stored the device under this name: pin the hub and reconnect. `fwkey`: the hub's
+    /// firmware key (32 bytes, base64url), for the question "Trust firmware from <hub>?" (ADR
+    /// 0015, section 2); absent from a hub before that.
+    Paired {
+        name: String,
+        #[serde(default)]
+        fwkey: Option<String>,
+    },
 }
 
 impl PairHubMessage {
@@ -816,10 +835,39 @@ mod tests {
         assert_eq!(
             PairHubMessage::parse(r#"{"t":"paired","name":"desk"}"#).unwrap(),
             PairHubMessage::Paired {
+                fwkey: None,
+                name: "desk".into()
+            }
+        );
+        // The hub's firmware key rides in `paired` (ADR 0015); an older hub sends none.
+        assert_eq!(
+            PairHubMessage::parse(r#"{"t":"paired","name":"desk","fwkey":"Kw"}"#).unwrap(),
+            PairHubMessage::Paired {
+                fwkey: Some("Kw".into()),
                 name: "desk".into()
             }
         );
         assert!(PairHubMessage::parse(r#"{"t":"welcome"}"#).is_err());
+        // Over the pinned link: `firmware-key`, 32 bytes or nothing at all.
+        let key = crate::sign_in::to_base64url(&[9; 32]);
+        assert_eq!(
+            HubMessage::parse(&alloc::format!(
+                r#"{{"t":"firmware-key","key":"{key}","more":1}}"#
+            ))
+            .unwrap(),
+            HubMessage::FirmwareKey([9; 32])
+        );
+        for bad in [
+            r#"{"t":"firmware-key","key":"AAAA"}"#,
+            r#"{"t":"firmware-key"}"#,
+            r#"{"t":"firmware-key","key":"not base64url!"}"#,
+        ] {
+            assert_eq!(
+                HubMessage::parse(bad).unwrap(),
+                HubMessage::Unknown,
+                "{bad}"
+            );
+        }
         let v: Value =
             serde_json::from_str(&pair_json("shrimp-c6", "0.1.0+abc", "K", "S")).unwrap();
         assert_eq!(v["t"], "pair");

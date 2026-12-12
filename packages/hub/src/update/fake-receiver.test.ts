@@ -25,7 +25,7 @@ describe("the fake receiver and the core", () => {
       floor: script.device.floor,
     });
     let said: UpdateState[] = [];
-    rx.connected((m) => said.push(m));
+    rx.connected((m) => m.t === "update-state" && said.push(m));
     for (const step of script.steps) {
       said = [];
       switch (step.do) {
@@ -40,7 +40,7 @@ describe("the fake receiver and the core", () => {
           break;
         case "link-lost":
           rx.disconnected();
-          rx.connected((m) => said.push(m));
+          rx.connected((m) => m.t === "update-state" && said.push(m));
           break;
         case "tick":
           rx.tick(step.ms);

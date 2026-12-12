@@ -170,6 +170,13 @@ export class Pairing {
       accepts?: readonly PairingVia[];
       /** The log's word for this core (default "pairing"; the phone's: "phone"). */
       label?: string;
+      /**
+       * This hub's firmware key (ADR 0015, section 2), sent in `paired` (`fwkey`) so the shrimp
+       * asks "Trust firmware from <hub>?" (epic #174's task 4); null: none (no secret store).
+       */
+      firmwareKey?: () => Uint8Array | null;
+      /** `paired` carried the firmware key to the shrimp with this device key (update/trust.ts). */
+      onFirmwareKey?: (deviceKey: string, name: string, key: Uint8Array) => void;
     },
   ) {}
 
@@ -284,6 +291,14 @@ export class Pairing {
   log(line: string) {
     this.say(line);
   }
+  /** @internal The firmware key `paired` carries, if any; the hub hears that it went out. */
+  firmwareKeyFor(deviceKey: string, name: string): string | undefined {
+    const key = this.opts.firmwareKey?.() ?? null;
+    if (!key) return undefined;
+    this.opts.onFirmwareKey?.(deviceKey, name, key);
+    return toBase64url(key);
+  }
+
   /** @internal */
   lookup(key: string) {
     return this.opts.lookup(key);
@@ -437,7 +452,11 @@ class Session implements PairingSessionHandle {
     if (this.step !== "name") return;
     const stored = this.core.lookup(device.key);
     if (!stored || stored.name !== name) return this.drop("the device is not in the device store");
-    this.channel.send({ t: "paired", name });
+    // The hub's firmware key rides along (ADR 0015): inside this channel, after both
+    // confirmations, so it comes from the hub the person paired with; the shrimp asks before it
+    // keeps it.
+    const fwkey = this.core.firmwareKeyFor(device.key, name);
+    this.channel.send({ t: "paired", name, ...(fwkey ? { fwkey } : {}) });
     this.step = "done";
     this.cancelStep = this.core.clock.later(PAIRED_LINGER_MS, () => this.channel.close());
     this.abort.abort();

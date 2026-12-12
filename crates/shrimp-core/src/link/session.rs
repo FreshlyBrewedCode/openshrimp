@@ -100,6 +100,10 @@ pub struct PairStep {
     pub show: Option<PairShow>,
     pub end: Option<Ending>,
     pub pin: Option<Pin>,
+    /// With the pin: the hub's firmware key from `paired` (ADR 0015), offered inside the pairing
+    /// channel after both confirmations; the device asks before it keeps it
+    /// (`crate::update::trust`). None from a hub that sends none, or one that is not 32 bytes.
+    pub fw_key: Option<[u8; 32]>,
 }
 
 enum State {
@@ -229,8 +233,9 @@ impl Pair {
                 _ => failed(),
             },
             State::Identity(mut s) => match open(&mut s, frame) {
-                Some(PairHubMessage::Paired { .. }) => PairStep {
+                Some(PairHubMessage::Paired { fwkey, .. }) => PairStep {
                     end: Some(Ending::Paired),
+                    fw_key: fwkey.as_deref().and_then(decode_exact::<32>),
                     pin: Some(Pin {
                         hub_id: s.hub_id,
                         key: s.hub_key,
@@ -426,9 +431,15 @@ mod tests {
         let payload = sign::payload(Mode::Pair, &HUB_ID, &est.hash, &key);
         vk.verify_strict(&payload, &ed25519_dalek::Signature::from_bytes(&sig))
             .unwrap();
-        let paired = seal_text(&mut est.link, r#"{"t":"paired","name":"desk"}"#);
+        // `paired` brings the hub's firmware key (ADR 0015): the device asks before it keeps it.
+        let fwkey = to_base64url(&[5; 32]);
+        let paired = seal_text(
+            &mut est.link,
+            &format!(r#"{{"t":"paired","name":"desk","fwkey":"{fwkey}"}}"#),
+        );
         let step = dev.frame(&paired, &SEED);
         assert_eq!(step.end, Some(Ending::Paired));
+        assert_eq!(step.fw_key, Some([5; 32]));
         let pin = step.pin.unwrap();
         assert_eq!(pin, hub.pin());
 

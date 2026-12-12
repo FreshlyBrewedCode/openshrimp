@@ -16,7 +16,13 @@ import {
 import { z } from "zod";
 import { AUDIO_FORMATS, AUDIO_RATE } from "./audio.ts";
 import { Scene, WidgetId } from "./scene.ts";
-import { UpdateCancel, UpdateOffer, UpdateState } from "./update.ts";
+import {
+  FirmwareKeyOffer,
+  FirmwareTrust,
+  UpdateCancel,
+  UpdateOffer,
+  UpdateState,
+} from "./update.ts";
 import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
 
 /**
@@ -234,7 +240,7 @@ export const Event = z.discriminatedUnion("kind", [
 ]);
 export type Event = z.infer<typeof Event>;
 
-export const DeviceMessage = z.discriminatedUnion("t", [Hello, Event, UpdateState]);
+export const DeviceMessage = z.discriminatedUnion("t", [Hello, Event, UpdateState, FirmwareTrust]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
 // ---------- hub → device ----------
@@ -535,10 +541,12 @@ export const HubMessage = z.discriminatedUnion("t", [
   PairingNotice,
   UpdateOffer,
   UpdateCancel,
+  FirmwareKeyOffer,
 ]);
 export type HubMessage =
   | UpdateOffer
   | UpdateCancel
+  | FirmwareKeyOffer
   | Talk
   | StopMessage
   | PairingNotice

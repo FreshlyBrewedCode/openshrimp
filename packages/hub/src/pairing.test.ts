@@ -58,7 +58,10 @@ class ScriptedFlow implements PairingFlow {
   kinds = () => this.events.map((e) => e.kind);
 }
 
-function rig(paired: Map<string, string> = new Map()) {
+function rig(
+  paired: Map<string, string> = new Map(),
+  extra: Pick<ConstructorParameters<typeof Pairing>[0], "firmwareKey" | "onFirmwareKey"> = {},
+) {
   const clock = new ManualClock();
   const lines: string[] = [];
   const hubId = new Uint8Array(randomBytes(16));
@@ -67,6 +70,7 @@ function rig(paired: Map<string, string> = new Map()) {
     lookup: (k) => (paired.has(k) ? { name: paired.get(k)! } : null),
     clock,
     log: (l) => lines.push(l),
+    ...extra,
   });
   const flow = new ScriptedFlow();
   /** A device in pair mode: the channel the transport would hand over, and its side. */
@@ -177,6 +181,36 @@ describe("the pairing core: the window, the session, the limits", () => {
     expect(d.closed()).toBe(true);
     // The code is never logged.
     expect(r.lines.join("\n")).not.toContain(d.code);
+  });
+
+  test("paired carries the hub's firmware key, inside the channel, and the hub expects the answer", async () => {
+    const fw = new Uint8Array(32).fill(5);
+    const offered: [string, string, Uint8Array][] = [];
+    const r = rig(new Map(), {
+      firmwareKey: () => fw,
+      onFirmwareKey: (k, n, key) => offered.push([k, n, key]),
+    });
+    r.pairing.open(r.flow);
+    const d = r.device()!;
+    r.flow.secrets[0]!({ via: "code", digits: d.code });
+    await tick();
+    d.reply();
+    d.identify();
+    r.paired.set(d.key.key, "desk");
+    r.flow.names[0]!("desk");
+    await tick();
+    expect(d.last()).toEqual({ t: "paired", name: "desk", fwkey: toBase64url(fw) });
+    expect(parsePairHubMessage(JSON.stringify(d.last())).ok).toBe(true);
+    expect(offered).toEqual([[d.key.key, "desk", fw]]);
+    // Nothing before both confirmations: a wrong code never hears the key.
+    const r2 = rig(new Map(), { firmwareKey: () => fw });
+    r2.pairing.open(r2.flow);
+    const d2 = r2.device()!;
+    r2.flow.secrets[0]!({ via: "code", digits: d2.code === "000000" ? "111111" : "000000" });
+    await tick();
+    d2.reply();
+    expect(d2.sent.some((m) => m.t === "paired")).toBe(false);
+    expect(JSON.stringify(d2.sent)).not.toContain(toBase64url(fw));
   });
 
   test("one at a time: a second shrimp gets no slot until the first one's session ends", async () => {

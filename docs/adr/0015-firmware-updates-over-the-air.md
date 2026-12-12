@@ -372,6 +372,23 @@ SHA-256); `espflash read-flash` of 16 MB fails over the VM's USB passthrough (1 
 12. **The daily check by default** (an outbound call). _Recommendation: on, said at setup, with one
     switch to turn it off (principle 5)._
 
+### Built on the recommendations of 1 to 3, awaiting the decision
+
+Epic #174's task 4 (trusting the hub's firmware key) builds open points 1 to 3 as recommended,
+read the conservative way where they leave room (ask more, trust less), so a decision changes
+one place (`shrimp_core::update::trust` on the device, `packages/hub/src/update/trust.ts` on the
+hub):
+
+- **1:** the same question and Yes over the pinned `NK` link (`firmware-key`), started by the
+  owner only (`openshrimp device trust-firmware <name>`): the hub never asks by itself, not on
+  connect and not when an update is refused.
+- **2:** a key that differs from the one kept asks again, worded "Trust the new firmware key from <hub>?"; the old key stays until that Yes, and a No keeps it.
+- **3:** "Forget hub" and `not-paired` drop the key and close an open question; pairing with a
+  hub asks again.
+- Everywhere: only a press on the device answers (no hub message says Yes), leaving the question
+  any other way is a No, it does not time out on the device, and one question is open at a time
+  (another key is answered `busy`).
+
 ## Verified, and to test later
 
 - **Verified:** ESP-IDF v5.5.2's OTA, rollback and partition documentation for the C6; the source

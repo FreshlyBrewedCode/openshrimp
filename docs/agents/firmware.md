@@ -1370,11 +1370,18 @@ recommendation for open point 3). **Today `RELEASE_KEYS` holds one TEST key** (k
 (`TRUST_TEST_RELEASE_KEY` in `packages/hub/src/update/manifest.ts`; a hub test keeps the two the
 same). A release build (`SHRIMP_RELEASE=1 cargo build --release`) fails with the feature on
 (`build.rs`), `SHRIMP_RELEASE=1 ./image.sh` refuses an image with the key, and the CI job checks
-that both refuse it. Release CI (task 9) turns it off and brings the real keys. **Nothing writes
-`h0_fwkey` yet**: the hub sends its key and the panel asks "Trust firmware from …?" in task 4. Until then a
-board takes only images signed by a key in `RELEASE_KEYS` (`openshrimp device update <name>
-<image.bin> --manifest <signed manifest>`). There is no developer mode, no unsigned image and
-no console command that changes trust.
+that both refuse it. Release CI (task 9) turns it off and brings the real keys. **`h0_fwkey` is written
+only after a Yes on the panel** (task 4 of epic #174; `shrimp_core::update::trust`, the main loop
+in `main.rs`, `keys::Keys::keep_fw_key`): the hub offers its key in `paired` (at pairing) or in
+`firmware-key` over `NK` (`openshrimp device trust-firmware <name>`); anything else (version 2,
+another hub, no pin) is ignored. The question "Trust firmware from <hub>?" ("Trust the new firmware key from <hub>?" when another key is kept) is the control centre's `Page::Trust`, shown once
+nothing else of the OS's is asking; a hold or a tap answers (left No, right Yes), leaving it any
+other way (a middle hold, Forget hub) is a No, and it never closes by itself. The answer reaches
+the hub as `firmware-trust` once the link to the pinned hub is up. "Forget hub" and `not-paired`
+drop the key and close the question. Before the Yes a board takes only images signed by a key in
+`RELEASE_KEYS` (`openshrimp device update <name> <image.bin> --manifest <signed manifest>`).
+**Not tried on the board yet** (task 4 was built and tested on the host and in the simulator).
+There is no developer mode, no unsigned image and no console command that changes trust.
 
 **The console** (read only): `firmware` prints one `FW|…` line: the running slot and its state,
 the proof, the next slot and its size, the image's SHA-256 and what it says it is, its order,

@@ -17,6 +17,12 @@
 //! and then forgets the pinned hub (the serial `forget-hub`'s work); the hub's side stays as it
 //! is (`device remove` there).
 //!
+//! **"Trust firmware from <hub>?"** (ADR 0015, section 2; epic #174's task 4) is the OS's own
+//! question too, on orange like "Forget <hub>?", No and Yes. It is not reached through the tiles:
+//! the firmware opens it ([`Control::ask_trust`]) when its hub offers its firmware key
+//! (`crate::update::trust`), and only a hold (or a tap) on the device answers it. It does not close
+//! by itself; leaving it any other way is a No.
+//!
 //! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
 //! without a press and with Sleep. Besides the tiles it draws the OS's full screens of the hold
 //! ("Keep holding to power off", "Off"), the hold mark under a held button and the fill of an
@@ -53,6 +59,8 @@ pub const SPEED_FACTOR: [f32; 3] = [1.25, 2.0, 3.0];
 pub const CONFIRM: &str = "~power-off";
 /// The id of the OS's own question "Forget <hub>?".
 pub const FORGET: &str = "~forget";
+/// The id of the OS's own question "Trust firmware from <hub>?" (`crate::update::trust`).
+pub const TRUST: &str = "~trust-firmware";
 
 const W: Color = Color(0xF4EFE8);
 const K: Color = Color(0x000000);
@@ -96,6 +104,11 @@ pub enum Page {
     Confirm,
     /// "Forget <hub>?", the OS's own question behind "This shrimp".
     Forget,
+    /// "Trust firmware from <hub>?" (`changed`: "Trust the new firmware key from <hub>?"), the OS's own
+    /// question when the pinned hub offers its firmware key (`crate::update::trust`).
+    Trust {
+        changed: bool,
+    },
 }
 
 /// How the hub link stands, for the hub tile and "This shrimp".
@@ -151,6 +164,9 @@ pub enum Effect {
     Forget,
     /// "Pair" on a shrimp that is not paired: look for a pairing window again.
     Pair,
+    /// "Trust firmware from <hub>?" answered: Yes (true) or No. Only a press or a tap on the
+    /// device gives it (`crate::update::trust::Trust::answer`).
+    Trust(bool),
     /// Left the control centre.
     Close,
 }
@@ -215,9 +231,25 @@ impl Control {
         self.page = Page::Tiles;
     }
 
-    /// Closed by itself: 20 s without a press.
+    /// Closed by itself: 20 s without a press. The trust question never closes by itself: it
+    /// waits for its answer.
     pub fn expired(&self, now: Ms) -> bool {
-        self.open && now - self.since >= CLOSE_AFTER_MS
+        self.open && !self.trusting() && now - self.since >= CLOSE_AFTER_MS
+    }
+
+    /// Opens "Trust firmware from <hub>?" over whatever shows (the tiles included).
+    pub fn ask_trust(&mut self, changed: bool, now: Ms) {
+        *self = Control {
+            open: true,
+            page: Page::Trust { changed },
+            since: now,
+            ..Control::default()
+        };
+    }
+
+    /// The trust question is on screen.
+    pub fn trusting(&self) -> bool {
+        self.open && matches!(self.page, Page::Trust { .. })
     }
 
     /// The ringed tile.
@@ -273,6 +305,9 @@ impl Control {
                 }
                 Effect::None
             }
+            // The trust question is answered by a hold (or a tap) only: a short press does
+            // nothing, so a press meant for something else never says Yes or No.
+            Page::Trust { .. } => Effect::None,
         }
     }
 
@@ -306,6 +341,10 @@ impl Control {
                 self.page = Page::Shrimp;
                 Effect::None
             }
+            (Page::Trust { .. }, o) => {
+                self.close();
+                Effect::Trust(o == 1)
+            }
             _ => Effect::None,
         }
     }
@@ -335,19 +374,35 @@ pub fn confirm_frame() -> Frame {
     full_frame(CONFIRM, "orange")
 }
 
+/// A hub's name for the OS's questions: plain characters, at most 24 of them (cut after a
+/// whole word when there is one, and marked "…" where it was cut), "your hub" when nothing is
+/// left.
+fn plain_hub(hub: &str) -> String {
+    let plain: alloc::vec::Vec<char> = hub
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | ' ' | '.' | '_'))
+        .collect();
+    let mut hub: String = plain.iter().take(24).collect();
+    let cut = plain.len() > 24 && plain[24..].iter().any(|c| *c != ' ');
+    if cut && plain[24] != ' ' {
+        if let Some(i) = hub.rfind(' ') {
+            hub.truncate(i);
+        }
+    }
+    let hub = hub.trim();
+    if hub.is_empty() {
+        "your hub".into()
+    } else if cut {
+        format!("{hub}…")
+    } else {
+        hub.into()
+    }
+}
+
 /// "Forget <hub>?": the OS's own question on orange (as "Power off?"), Cancel and Forget,
 /// answered like every ask. `hub`: its name, kept to plain characters.
 pub fn forget_widget(hub: &str) -> Widget {
-    let hub: String = hub
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | ' ' | '.' | '_'))
-        .take(24)
-        .collect();
-    let hub = if hub.trim().is_empty() {
-        "your hub"
-    } else {
-        hub.trim()
-    };
+    let hub = plain_hub(hub);
     let define = format!(
         r#"{{"t":"define","id":"{FORGET}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
             {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
@@ -357,6 +412,41 @@ pub fn forget_widget(hub: &str) -> Widget {
     match HubMessage::parse(&define) {
         Ok(HubMessage::Define(w)) => w,
         _ => panic!("control: the forget question does not parse"),
+    }
+}
+
+/// "Trust firmware from <hub>?" (ADR 0015, section 2): the OS's own question on orange, No and
+/// Yes, answered like every ask (hold left for No, hold right for Yes). A plain screen in the
+/// design language; the design round (epic #174's task 6) restyles it. `changed`: the hub
+/// offers another key than the one kept, so the question says so ("Trust <hub>'s new firmware
+/// key?"): the old key is never replaced without this Yes (ADR 0015, open point 2).
+pub fn trust_widget(hub: &str, changed: bool) -> Widget {
+    let hub = plain_hub(hub);
+    let headline = if changed {
+        format!("Trust the new firmware key from {hub}?")
+    } else {
+        format!("Trust firmware from {hub}?")
+    };
+    let define = format!(
+        r#"{{"t":"define","id":"{TRUST}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}},
+            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"No","value":"no"}},{{"label":"Yes","value":"yes"}}]}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => w,
+        _ => panic!("control: the trust question does not parse"),
+    }
+}
+
+/// The OS's question a page shows, if it is one: "Power off?", "Forget <hub>?" or "Trust
+/// firmware from <hub>?" (`hub`: the pinned hub's name).
+pub fn question_widget(page: Page, hub: Option<&str>) -> Option<Widget> {
+    match page {
+        Page::Confirm => Some(confirm_widget()),
+        Page::Forget => Some(forget_widget(hub.unwrap_or(""))),
+        Page::Trust { changed } => Some(trust_widget(hub.unwrap_or(""), changed)),
+        _ => None,
     }
 }
 

@@ -147,11 +147,9 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
             }
             c.answer(u8::from(x >= 120.0), now, st)
         }
-        Page::Confirm | Page::Forget => {
-            let w = if c.page == Page::Confirm {
-                control::confirm_widget()
-            } else {
-                control::forget_widget(st.hub.as_deref().unwrap_or(""))
+        Page::Confirm | Page::Forget | Page::Trust { .. } => {
+            let Some(w) = control::question_widget(c.page, st.hub.as_deref()) else {
+                return Effect::None;
             };
             let frame = control::confirm_frame_of(&w);
             match target::at(

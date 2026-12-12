@@ -7,7 +7,9 @@ import {
   knownReason,
   readManifest,
   toBase64url,
+  type FirmwareKeyOffer,
   type FirmwareManifest,
+  type FirmwareTrust,
   type UpdateCancel,
   type UpdateOffer,
   type UpdateReason,
@@ -15,6 +17,7 @@ import {
 } from "@openshrimp/protocol";
 import type { Clock, Log } from "../hub.ts";
 import type { FirmwareImage } from "./image.ts";
+import { FirmwareTrustAsks, memoryTrust, type AskResult, type TrustRecords } from "./trust.ts";
 
 /**
  * Firmware updates over the air, the hub's side (ADR 0015; rebuilt from spike #155): one update
@@ -41,7 +44,7 @@ export interface UpdatePeer {
   name: string;
   /** What its `hello` said (for words only: images carry no version). */
   firmware: string;
-  send(message: UpdateOffer | UpdateCancel): void;
+  send(message: UpdateOffer | UpdateCancel | FirmwareKeyOffer): void;
   /** One binary frame inside the link (its binary kind). */
   sendBinary(bytes: Uint8Array): void;
 }
@@ -261,6 +264,8 @@ export class Updates {
   private undelivered = new Map<string, number>();
   private byId = new Map<number, Session>();
   private nextId: number;
+  /** Which shrimps trust this hub's firmware key, and the asks (trust.ts). */
+  readonly trust: FirmwareTrustAsks;
 
   constructor(
     private readonly clock: Clock,
@@ -268,8 +273,30 @@ export class Updates {
     readonly records: InstalledRecords = memoryRecords(),
     /** The first offer's id (tests fix it; the hub starts somewhere random). */
     firstId = 1 + Math.floor(Math.random() * 0x7fff_ffff),
+    trustRecords: TrustRecords = memoryTrust(),
   ) {
     this.nextId = firstId;
+    this.trust = new FirmwareTrustAsks(clock, log, trustRecords);
+  }
+
+  /**
+   * The owner asks the shrimp named `name` to trust this hub's firmware key (`openshrimp device
+   * trust-firmware`): it must be connected on the encrypted link.
+   */
+  askTrust(name: string, key: Uint8Array): AskResult {
+    const peer = this.peerByName(name);
+    if (!peer)
+      return {
+        ok: false,
+        error: `${name} is not connected on the encrypted link; it must be paired and connected now, on protocol version 3`,
+      };
+    return this.trust.ask(peer, key);
+  }
+
+  /** A `firmware-trust` from a connected shrimp. */
+  firmwareTrust(connection: number, m: FirmwareTrust) {
+    const peer = this.peers.get(connection);
+    if (peer) this.trust.answer(peer, m);
   }
 
   /** A connected device that can take an update, by name. */
@@ -290,7 +317,12 @@ export class Updates {
     name: string,
     image: FirmwareImage,
     manifestBytes: Uint8Array,
-    o: { allowDowngrade?: boolean } = {},
+    o: {
+      allowDowngrade?: boolean;
+      /** This hub's firmware key id (hex): an image it signed goes only to a shrimp that said
+       * Yes to that key (the shrimp checks again, and is the authority). */
+      hubKeyId?: string | null;
+    } = {},
   ): StartResult {
     const read = readManifest(manifestBytes);
     if (!read.ok) return { ok: false, status: 400, error: "not a firmware manifest" };
@@ -302,6 +334,19 @@ export class Updates {
         status: 409,
         error: `${name} is not connected on the encrypted link; updates go to a paired shrimp that is connected now, on protocol version 3`,
       };
+    const keyId = Buffer.from(m.keyId).toString("hex");
+    if (o.hubKeyId && keyId === o.hubKeyId) {
+      const t = this.trust.trusts(peer.key, keyId);
+      if (t !== "yes")
+        return {
+          ok: false,
+          status: 409,
+          error:
+            t === "other"
+              ? `${name} trusts another firmware key of this hub (from before a move or a new key), not this one (key id ${keyId}): run openshrimp device trust-firmware ${name} and say Yes on the shrimp; it signs nothing until then`
+              : `${name} does not trust this hub's firmware key (key id ${keyId}) yet: run openshrimp device trust-firmware ${name} and say Yes on the shrimp (release firmware needs no Yes)`,
+        };
+    }
     const running = this.byKey.get(peer.key);
     if (running && !running.over)
       return {

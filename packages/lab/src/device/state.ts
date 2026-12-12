@@ -9,6 +9,7 @@ import type {
 } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import { renderable } from "./renderable.ts";
+import type { TrustQuestion } from "./trust.ts";
 
 /**
  * What a device holds, as plain data, and the pure rules that change it. Everything here is a
@@ -87,6 +88,8 @@ export interface DeviceState {
   encrypted: boolean;
   /** Pairing on screen (the simulator's own screens, not the hub's); null: not pairing. */
   pairing: PairingView | null;
+  /** "Trust firmware from <hub>?" on screen (trust.ts; the client keeps it); null: none. */
+  trust: TrustQuestion | null;
   /** Hub clock minus device clock (ms): add it to the device clock for the hub's time. */
   clockOffset: number;
   widgets: Record<string, Held>;
@@ -123,6 +126,7 @@ export function initial(first: number): DeviceState {
     hub: null,
     encrypted: false,
     pairing: null,
+    trust: null,
     clockOffset: 0,
     widgets: {},
     scene: EMPTY_SCENE,
@@ -175,6 +179,10 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
     // packages/hub/src/update/fake-receiver.ts.
     case "update":
     case "update-cancel":
+      return s;
+    // The hub's firmware key (ADR 0015): the client asks the person (trust.ts), on the encrypted
+    // link to the pinned hub only; nothing to keep here.
+    case "firmware-key":
       return s;
     // Stop streaming audio: the simulator sends none (it has no microphone yet), but the
     // overlay ends its listen (`sim/overlay.ts` `stop`, as the core does): a refused or

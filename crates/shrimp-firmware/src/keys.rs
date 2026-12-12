@@ -181,6 +181,24 @@ impl Keys {
         Ok(())
     }
 
+    /// The firmware key kept for the pinned hub (ADR 0015; `h0_fwkey`), if any.
+    pub fn fw_key(&self) -> Option<[u8; 32]> {
+        let pin = self.pin.as_ref()?;
+        store::load_fw_key(&Nvs(self.nvs().ok()?), pin)
+    }
+
+    /// Keeps `key` as the pinned hub's firmware key, after a Yes on the panel
+    /// (`shrimp_core::update::trust`). `hub_id`: the hub that asked; nothing is kept for another.
+    pub fn keep_fw_key(&mut self, hub_id: &[u8; 16], key: &[u8; 32]) -> anyhow::Result<()> {
+        let pin = self
+            .pin
+            .as_ref()
+            .filter(|p| &p.hub_id == hub_id)
+            .ok_or_else(|| anyhow::anyhow!("the hub that asked is not the pinned one"))?;
+        store::save_fw_key(&mut Nvs(self.nvs()?), pin, key)?;
+        Ok(())
+    }
+
     /// Forgets the pinned hub only (the hub removed this device: `not-paired` over `NK`).
     pub fn unpin(&mut self) -> anyhow::Result<bool> {
         self.pin = None;

@@ -36,6 +36,8 @@ import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
 import { handleUpdate, UPDATE_PATH } from "./update/update-api.ts";
 import { fileRecords, memoryRecords, Updates } from "./update/updates.ts";
+import { describeKey, FIRMWARE_KEY_LOCK, firmwareKey } from "./update/firmware-key.ts";
+import { fileTrust, memoryTrust } from "./update/trust.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
@@ -329,6 +331,23 @@ export function serve(opts: ServeOptions): Serving {
       "WARNING: --remote-talk: every device may talk to the brain and answer its approvals, also on the clear-text LAN link (protocol version 2) and unpaired behind --allow-host; a Yes can run a command as this user",
     );
   const linkKey = opts.linkKey ?? memoryLinkKey();
+  // This hub's firmware key (ADR 0015, section 2), its public half: read at the start, made on
+  // first use (a pairing window, `device update`, `firmware sign`) under the CLI's lock file.
+  let hubFirmwareKey: Uint8Array | null = null;
+  const loadFirmwareKey = async (create: boolean) => {
+    if (!opts.secrets) return;
+    try {
+      const got = await firmwareKey(opts.secrets, {
+        create,
+        lock: join(stateDir(), FIRMWARE_KEY_LOCK),
+      });
+      hubFirmwareKey = got?.key.public ?? null;
+      if (got?.created) log(`firmware key: made this hub's firmware key (${describeKey(got.key)})`);
+    } catch (e) {
+      log(`firmware key: not available (${(e as Error).message})`);
+    }
+  };
+  void loadFirmwareKey(false);
   // The pairing core (#125): the window, the session, the limits; the CLI's flow reaches it
   // over loopback (pair-api.ts), a shrimp over the version 3 link (secure-link.ts).
   const pairing = new Pairing({
@@ -337,7 +356,16 @@ export function serve(opts: ServeOptions): Serving {
     clock,
     log,
     // A board paired the old way (version 2) learns that a window is open and asks to pair.
-    onWindow: (open) => hub.pairingWindow(open),
+    // A window is a first use of the firmware key: it is made now if there is none yet (long
+    // before anyone has typed the six digits).
+    onWindow: (open) => {
+      hub.pairingWindow(open);
+      if (open) void loadFirmwareKey(true);
+    },
+    // The hub's firmware key goes to the shrimp in `paired` (ADR 0015): the shrimp asks "Trust
+    // firmware from <hub>?".
+    firmwareKey: () => hubFirmwareKey,
+    onFirmwareKey: (deviceKey, name, key) => updates.trust.offeredAtPairing(deviceKey, name, key),
   });
   const pairFlow: { current: LoopbackFlow | null } = { current: null };
   // The phones' core (ADR 0014): a window of its own, `join` secrets only, so a shrimp that asks
@@ -508,6 +536,8 @@ export function serve(opts: ServeOptions): Serving {
     clock,
     log,
     opts.dataDir ? fileRecords(join(opts.dataDir, "firmware.json")) : memoryRecords(),
+    undefined,
+    opts.dataDir ? fileTrust(join(opts.dataDir, "firmware-trust.json")) : memoryTrust(),
   );
   hub.onUpdates(updates);
   const talkMcp = {

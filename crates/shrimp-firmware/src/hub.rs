@@ -56,6 +56,9 @@ pub enum Effect {
     Update(shrimp_core::update::Offer),
     /// The hub withdrew update `id`.
     UpdateCancel(u32),
+    /// The hub offers its firmware key (ADR 0015): the main loop hands it to the trust question
+    /// (`shrimp_core::update::trust`), from the pinned hub's encrypted link only.
+    FirmwareKey([u8; 32]),
     /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
     /// on it (a hub that does not know voice answers `listen-start` this way).
     Error(String),
@@ -250,6 +253,7 @@ impl Hub {
             HubMessage::Pairing { open } => Effect::Pairing(open),
             HubMessage::Update(o) => Effect::Update(o),
             HubMessage::UpdateCancel { id } => Effect::UpdateCancel(id),
+            HubMessage::FirmwareKey(k) => Effect::FirmwareKey(k),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,

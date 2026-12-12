@@ -112,3 +112,7 @@ export { isSecureOrigin, phoneCommand, terminalQr, type PhoneOptions } from "./c
 export { OWNER_HELLO_MS, OWNER_TICK_MS, OwnerService } from "./owner/service.ts";
 export { SETTLED_KEEP_MS } from "./owner/asks.ts";
 export { SUBMIT_WAIT_MS } from "./owner/pair-flow.ts";
+export { MemorySecretStore } from "./secrets/memory.ts";
+export { loopbackCaller } from "./update/cli-update.ts";
+export { trustFirmwareCommand } from "./update/cli-trust.ts";
+export { firmwareKey } from "./update/firmware-key.ts";

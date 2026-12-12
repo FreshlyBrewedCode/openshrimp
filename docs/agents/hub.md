@@ -334,6 +334,7 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 nix develop -c bun run hub firmware key                    # this hub's firmware key: key id and public key
 nix develop -c bun run hub firmware sign shrimp.bin        # writes shrimp.bin.manifest, signed with it
 nix develop -c bun run hub firmware verify shrimp.bin shrimp.bin.manifest
+nix develop -c bun run hub device trust-firmware desk     # asks desk to trust this hub's firmware key (Yes on its screen)
 nix develop -c bun run hub device update desk shrimp.bin   # sign, send, follow to "Done: desk runs …"
 ```
 
@@ -363,10 +364,22 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   from byte 0 (three times at most); a cancel while the shrimp is away goes out when it is back;
   back after `verifying`, the hub waits for its report rather than offering again (a lost `done`);
   a hub restarted mid-transfer simply offers again (the shrimp lets the new offer take over).
+- **Trusting the hub's firmware key** (task 4 of epic #174): a shrimp takes a hub-signed image
+  only after a Yes on its own screen to this hub's firmware key. Pairing asks ("Trust firmware
+  from <hub>?", the key travels in `paired`; the key is made when a pairing window opens). A
+  shrimp paired before, one that said No, or one whose hub has a new key is asked by
+  `device trust-firmware <name>`: the hub sends the key over the encrypted link, the shrimp asks
+  on its screen, and the command prints the answer in words (Yes: "desk trusts this hub's
+  firmware key"; No, another question open, not connected, or 10 minutes without an answer).
+  A new key asks "Trust the new firmware key from <hub>?" and the old one stays until that Yes. "Forget
+  hub" on the shrimp and `device remove` (its `not-paired`) drop the key. Until the Yes,
+  `device update` with a hub-signed manifest is refused on the hub in words, naming the command;
+  the hub's record of the answers is `<data dir>/firmware-trust.json`, a hint for those words
+  only (the shrimp decides). These rules rest on ADR 0015's recommendations for open points 1
+  to 3, not decided yet.
 - A shrimp needs the two-slot layout and firmware with the receiver (#186, [firmware.md,
-  "Updates over the air"](firmware.md#updates-over-the-air-186)). It takes a hub-signed image
-  only once it trusts the hub's key (a Yes on its screen, task 4 of epic #174); until then that
-  update ends refused (`signature`), and only a manifest signed by a key in `RELEASE_KEYS` (today
+  "Updates over the air"](firmware.md#updates-over-the-air-186)). Before it trusts the hub's key
+  only a manifest signed by a key in `RELEASE_KEYS` (today
   one TEST key, behind the development switch `TRUST_TEST_RELEASE_KEY`, mirrored from the
   firmware's default feature) installs, given with `--manifest`. **A test manifest must have
   floor 0**: the TEST key counts as a release key, so its floor would hold for good.

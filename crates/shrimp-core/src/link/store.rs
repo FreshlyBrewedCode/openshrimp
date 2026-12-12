@@ -34,8 +34,8 @@ pub const SETUP: &str = "setup";
 /// one pinned ([`load_fw_key`]), so a key left behind by an earlier binding never signs for
 /// another hub, whatever order a forget, a pairing or a torn write leaves the keys in.
 ///
-/// Nothing writes it yet: the message that brings the key and the panel's Yes are epic #174's
-/// task 4 ([`save_fw_key`] is the layout it writes).
+/// Written only after the panel's Yes (`crate::update::trust`, [`save_fw_key`] the layout); the
+/// hub offers the key in `paired` or, over `NK`, in `firmware-key`.
 pub const PIN_FW_KEY: &str = "h0_fwkey";
 
 /// Every key this firmware writes or reads in the namespace (NVS keys are at most 15 bytes).

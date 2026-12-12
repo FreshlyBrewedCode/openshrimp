@@ -23,6 +23,7 @@ import {
   type HubMessage,
   type StopMessage,
   type Talk,
+  type FirmwareTrust,
   type UpdateState,
 } from "@openshrimp/protocol";
 import {
@@ -184,6 +185,8 @@ export interface UpdateHooks {
   connected(peer: UpdatePeer): void;
   disconnected(connection: number): void;
   state(connection: number, m: UpdateState): void;
+  /** A shrimp's answer about this hub's firmware key (update/trust.ts). */
+  firmwareTrust(connection: number, m: FirmwareTrust): void;
 }
 
 /** What the transport calls on the hub for a connection. */
@@ -1166,6 +1169,7 @@ export class Hub {
     if (m.t === "hello") return this.hello(d, m);
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
     if (m.t === "update-state") return this.updateState(d, m);
+    if (m.t === "firmware-trust") return this.firmwareTrust(d, m);
     this.event(d, m);
   }
 
@@ -1330,6 +1334,17 @@ export class Hub {
         "firmware updates travel on the encrypted link of a paired device only",
       );
     this.updateHooks?.state(d.id, m);
+  }
+
+  /** A shrimp's answer about this hub's firmware key: like an update, encrypted and paired only. */
+  private firmwareTrust(d: Session, m: FirmwareTrust) {
+    if (!this.updatePeer(d))
+      return this.error(
+        d,
+        "invalid",
+        "the firmware key is answered on the encrypted link of a paired device only",
+      );
+    this.updateHooks?.firmwareTrust(d.id, m);
   }
 
   /**

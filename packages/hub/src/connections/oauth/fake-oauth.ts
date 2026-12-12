@@ -67,6 +67,8 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
     twoQuestions: false,
     /** The answers the last `send_mail` round brought. */
     lastResponses: null as unknown,
+    /** `send_mail` asks for this method instead of a confirmation (one the hub does not offer). */
+    otherMethod: null as string | null,
   };
 
   const as = Bun.serve({
@@ -322,6 +324,12 @@ export function serveFakeOAuth(o: FakeOAuthOptions = {}) {
                     "This action requires user confirmation, which this client does not support.",
                   data: { requiredCapabilities: { elicitation: { form: {} } } },
                 },
+              });
+            if (state.otherMethod)
+              return rpc(msg.id, {
+                resultType: "input_required",
+                inputRequests: { other: { method: state.otherMethod, params: {} } },
+                requestState: "x",
               });
             const r = responses?.approval_choice;
             if (responses) state.lastResponses = responses;

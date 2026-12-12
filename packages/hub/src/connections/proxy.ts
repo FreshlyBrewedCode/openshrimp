@@ -119,6 +119,25 @@ const result = (text: string, isError = false): CallToolResult => ({
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/**
+ * How the hub's own note to the brain begins: a content part of its own after the result, never
+ * the service's (the brain's instructions say so).
+ */
+export const HUB_NOTE = "(The hub: ";
+/** The service's text that reads like the hub's note: marked as the service's (`serviceContent`). */
+const NOTE_LIKE = /[(（]\s*the\s+hub\s*[:：]/giu;
+export const SERVICE_MARK = "[the service wrote] ";
+
+/** A result's part from the service, its words that look like the hub's note marked as its own. */
+function serviceContent<T>(part: T): T {
+  const mark = (t: string) => t.replace(NOTE_LIKE, (m) => `${SERVICE_MARK}${m}`);
+  const p = part as { type?: unknown; text?: unknown; resource?: { text?: unknown } };
+  if (p?.type === "text" && typeof p.text === "string") return { ...part, text: mark(p.text) };
+  if (p?.type === "resource" && typeof p.resource?.text === "string")
+    return { ...part, resource: { ...p.resource, text: mark(p.resource.text) } };
+  return part;
+}
+
 export class Connections {
   private file: ConnectionsFile = { version: 1, connections: {} };
   /** The file's version last read (`connectionsStamp`); null: not read yet. */
@@ -422,8 +441,8 @@ export class Connections {
       const notes = this.notes.get(id) ?? [];
       return {
         content: [
-          ...(r.content ?? []),
-          ...notes.map((text) => ({ type: "text" as const, text: `(The hub: ${text})` })),
+          ...(r.content ?? []).map(serviceContent),
+          ...notes.map((text) => ({ type: "text" as const, text: `${HUB_NOTE}${text})` })),
         ],
         ...(r.isError ? { isError: true } : {}),
       } as CallToolResult;
@@ -671,6 +690,7 @@ export class Connections {
         version: this.o.version,
         ...(conn.auth === "oauth" ? { oauth: this.signIns.session(name) } : {}),
         ...(this.o.asker ? { elicit: (call, params) => this.elicit(name, call, params) } : {}),
+        log: this.log,
         ...this.o.upstream,
       });
       this.upstreams.set(name, up);

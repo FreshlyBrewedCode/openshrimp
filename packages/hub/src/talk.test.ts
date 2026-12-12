@@ -455,6 +455,7 @@ describe("the talk flow", () => {
     await env.api("", { text: "say nothing" });
     await until(() => !env.serving.talk.busy && env.last().state === "error");
     expect(env.last()).toEqual({ t: "talk", state: "error", text: BUBBLES.failed });
+    expect(BUBBLES.failed).toBe("My brain didn't answer. Try again?");
     env.clock.advance(ERROR_MS);
     expect(env.last().state).toBe("idle");
     expect(log(env).map((e) => e.kind)).toContain("fallback");

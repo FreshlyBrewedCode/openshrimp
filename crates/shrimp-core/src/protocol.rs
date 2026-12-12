@@ -312,6 +312,9 @@ pub struct Talk {
     pub tool: Option<String>,
     /// An approval's labelled lines (the hub's `detail`): the detail view.
     pub detail: Vec<DetailLine>,
+    /// An error's dim line under its words (design round 8: where to fix it, "openshrimp voice
+    /// setup"). None from a hub before that.
+    pub note: Option<String>,
 }
 
 /// One labelled line of an approval's detail (`talk.detail`).
@@ -347,6 +350,8 @@ struct RawTalk {
     tool: Option<String>,
     #[serde(default)]
     detail: Vec<DetailLine>,
+    #[serde(default)]
+    note: Option<String>,
 }
 
 impl RawTalk {
@@ -365,6 +370,7 @@ impl RawTalk {
             server: self.server,
             tool: self.tool,
             detail: self.detail,
+            note: self.note,
         })
     }
 }
@@ -883,6 +889,7 @@ mod tests {
                 server: None,
                 tool: None,
                 detail: alloc::vec![],
+                note: None,
             })
         );
         // Design round 8: who asks (server · tool) and the detail lines.

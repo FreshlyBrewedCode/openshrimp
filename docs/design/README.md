@@ -180,7 +180,7 @@ draw and time them alike.
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),
 boards `R5dStage`, `R5dTalkFlow`, `R5dTalk`), **built basic in #118**; a design round follows
 after a few days of use. (That round is round 8, [round-8-overlay.md](rounds/round-8-overlay.md),
-decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201; approvals, #202.) Its own category: not a widget and not a way for one to arrive, but a
+decided on 2026-12-12; its build, epic #101, folds it in below part by part: the replies, #200; listening, #201; approvals, #202; errors, #203.) Its own category: not a widget and not a way for one to arrive, but a
 layer the OS draws over everything in the widget UI (asks included) from the hub's `talk` state.
 The core (`shrimp_core::overlay`) and the simulator (`sim/overlay.ts`, `Overlay.tsx`) draw it
 from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and `mic`).
@@ -218,7 +218,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   in " …". Each part shows once (they never start again). The bubble keeps the size of its
   largest part, so its bottom edge and the bar never move; the text sits at its top.
 - **Time on screen** (`R8Reply`): **1 s + 70 ms a character, at least 2 s**, each part its own
-  (German or English, the rule counts characters). A reply shows it as **the bar**: 4 high
+  (German or English, the rule counts characters; an error the same, at least 3 s). A reply shows it as **the bar**: 4 high
   (radius 2), 8 under the text, as wide as the text (at least 60), track `trackOnWhite`, fill
   black, filling in steps of 100 ms. A reply in parts has **one segment a part** (4 apart; P2:
   the earlier full, the one on show filling, the later empty; no "2/3": three segments are
@@ -294,6 +294,48 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   on show; No answers always. (The review of round 8: a hub without round 8's header sends the
   whole question as the bubble's text, and its end is what the Yes rests on.) Past three parts
   the last ends in …; the whole question is then in the detail, and Yes waits for that too.
+- **An error** (`R8Errors`, E2 and E3's eye): the shrimp's short sentence (what happened, then
+  what to do; no codes, no "error"), led by the system's **warning mark** (`badgeWarning`, 20,
+  white ring, black triangle, white "!"; 8 before the words, which wrap in 146), the bar under
+  it across the bubble's content, and the shrimp's eye a **cross** (two strokes of 4, 3.2 wide).
+  No red, no orange. It stays its words' time (the reply rule, at least 3 s) and goes by itself,
+  saying nothing; left and right close it, the middle button listens again at once (not where
+  listening cannot help: a refused listen, voice not set up, the link still down). Where the fix
+  is elsewhere a dim line under the words says where (15, `dimOnWhite`, 4 below): voice not set
+  up names `openshrimp voice setup`. The texts (the hub's, and the device's own for the link):
+
+  | What happened                           | The bubble says                          | Then                                   |
+  | --------------------------------------- | ---------------------------------------- | -------------------------------------- |
+  | the link dropped, listening or thinking | I lost the connection. One moment.       | waits up to 10 s, no bar               |
+  | the link is back in time (own press)    | I'm back. Say it again?                  | a reply that awaits; listens by itself |
+  | the link stays down                     | Still no connection. Try again later.    | its time with the bar, then closes     |
+  | voice is not set up                     | Voice isn't set up yet. (and where)      | closes                                 |
+  | voice failed this once                  | I couldn't hear you just now. Try again? | closes; middle listens                 |
+  | sent, but no words in it                | I didn't catch that.                     | a reply that awaits: listens again     |
+  | the brain failed or timed out           | My brain didn't answer. Try again?       | closes; middle listens                 |
+  | the cap cut the sentence                | (the dots) Stopped at 30 s               | thinks on                              |
+
+  **The link drop in two steps:** the device shows "I lost the connection. One moment." and
+  waits (its buttons close it, nothing more). When the hub comes back within 10 s and has
+  nothing going on, the device itself says "I'm back. Say it again?" as a reply that awaits,
+  and at its end opens its microphone (left closes it and tells the hub nothing); when the hub
+  has something on, that shows instead. After 10 s it says "Still no connection. Try again
+  later." and goes. **The microphone that opens by itself is bounded** (the review of round 8):
+  - **Who:** only the device whose own press started the listen (the double press, the middle
+    button) or ended it and sent the sentence. A device that only showed the exchange (another
+    device's listen or sentence, a typed one) shows the first step and, when the link is back,
+    lets it go: no microphone nobody here pressed for.
+  - **When:** only if the link dropped while that listen was on, or after the person sent it and
+    before the hub answered anything (a reply, a question, an error spends the press); and only
+    when the link is back within the 10 s wait.
+  - **Once:** at most one automatic listen per press of the person. The automatic listen arms
+    nothing (nor does the device's own 35 s cap ending it), so a link that drops again ends in
+    words only, however often it flaps; the person's next press arms it again.
+  - **Where the audio goes:** the automatic listen is an ordinary `listen-start` on the new link,
+    to the hub that just welcomed the device, and streams only while the overlay shows it
+    listening, as any listen. Nothing from before the drop is kept or sent again (what was said
+    is gone, and the bubble says so by asking).
+
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 
   | The overlay               | Left          | Middle                                   | Right                                     |
@@ -303,7 +345,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   | shows a reply that ends   | sends it away | holds it (again: on)                     | the next part; on the last, sends it away |
   | shows a reply that awaits | dismisses     | listens now                              | —                                         |
   | asks for approval         | No            | more / back (detail), else the next part | Yes (once every part has shown)           |
-  | shows an error            | closes        | closes                                   | closes                                    |
+  | shows an error            | closes        | listens again                            | closes                                    |
 
   Touch while a reply that ends shows: a tap turns to the next part (on the last it sends it
   away), a flick down sends it away; a finger that rests holds it (above).
@@ -328,11 +370,11 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   width), so the bubble grows by 12 while it shows; the waves stay black and keep following the
   voice. It steps every 100 ms. (Built first as the bars going pale one by one; round 8 chose
   the bar, the overlay's one word for time.) When the link
-  drops while it listens or thinks, the error bubble says "I lost the connection. Try again."
-  and closes after 5 s; anything else just closes.
+  drops while it listens or thinks, the link drop's two steps follow (above); anything else just
+  closes.
 - **Timing:** a listening overlay turns its microphone pale at 6 s and closes after 8 s without
   speech (on the device that opened it);
-  an error bubble after 5 s; a reply by its time on screen (above), on the device's own clock: it
+  an error and a reply by their time on screen (above), on the device's own clock: it
   tells the hub (`shown`, `hold`; packages/protocol, "The reply's clock"), whose own timer stays
   as the backstop (and the timing for firmware before round 8: 4 s, a longer one a message's
   time of 4 s + 1.5 s a further line).

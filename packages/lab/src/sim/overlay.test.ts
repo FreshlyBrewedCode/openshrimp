@@ -8,7 +8,6 @@ import {
   createOverlay,
   cue,
   DOUBLE_MS,
-  ERROR_MS,
   fit,
   fromHub,
   IDLE,
@@ -46,6 +45,12 @@ import {
   GROW_STEP_MS,
   GOT_MS,
   CUT,
+  ERROR_MIN_MS,
+  LINK_WAIT_MS,
+  LISTEN_CAP_MS,
+  LINK_BACK,
+  LINK_DOWN,
+  VOICE_SETUP,
   header,
   hasDetail,
   grow,
@@ -168,12 +173,17 @@ describe("the state machine and the buttons", () => {
     expect(t.talk.state).toBe("thinking");
   });
 
-  test("an error goes on any press and says nothing", () => {
-    for (const b of ["top", "middle", "bottom"] as const) {
+  test("an error closes on left and right, and middle listens again", () => {
+    for (const b of ["top", "bottom"] as const) {
       const [o, e] = press(showing({ t: "talk", state: "error", text: "No." }), b, 10);
       expect(e).toBeNull();
       expect(isOpen(o)).toBe(false);
     }
+    const [o, e] = press(showing({ t: "talk", state: "error", text: "No." }), "middle", 10);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(o.talk.state).toBe("listening");
+    for (const text of [STOP_REFUSED, STOP_UNAVAILABLE, LINK_DOWN])
+      expect(press(showing({ t: "talk", state: "error", text }), "middle", 10)[1]).toBeNull();
   });
 });
 
@@ -203,12 +213,18 @@ describe("the device's timers", () => {
     expect(poll(o, 60_000)).toEqual([o, null]);
   });
 
-  test("an error closes after 5 s and says nothing", () => {
+  test("an error stays its words' time with a bar, at least 3 s, and says nothing", () => {
+    expect(ERROR_MIN_MS).toBe(3000);
     const o = showing({ t: "talk", state: "error", text: "No." });
-    expect(nextAt(o, RISE_MS)).toBe(ERROR_MS);
-    const [c, e] = poll(o, ERROR_MS);
+    expect(bar(o, RISE_MS)).toBe(0);
+    expect(isOpen(poll(o, RISE_MS + ERROR_MIN_MS - 1)[0])).toBe(true);
+    const [c, e] = poll(o, RISE_MS + ERROR_MIN_MS);
     expect(e).toBeNull();
     expect(isOpen(c)).toBe(false);
+    // The warning mark leads it; the shrimp's eye is a cross.
+    const d = overlayDraws(o, RISE_MS + 10);
+    expect(d.some((x) => x.kind === "glyph" && x.glyph === "badgeWarning")).toBe(true);
+    expect(d.filter((x) => x.kind === "line")).toHaveLength(2);
   });
 
   test("the shrimp rises in 640 ms and sinks as long", () => {
@@ -439,10 +455,12 @@ describe("the hub's stop", () => {
       t: "talk",
       state: "error",
       text: STOP_UNAVAILABLE,
+      note: VOICE_SETUP,
     });
-    // The bubble closes by itself after ERROR_MS and says nothing.
+    // The bubble closes by itself after its time (at least 3 s) and says nothing.
     const o = stop(listening(), "refused", 0, M);
-    expect(poll(o, ERROR_MS)).toEqual([expect.objectContaining({ talk: IDLE }), null]);
+    const end = o.clock.at + Math.max(showMs(STOP_REFUSED), ERROR_MIN_MS);
+    expect(poll(o, end)).toEqual([expect.objectContaining({ talk: IDLE }), null]);
     expect(stop(createOverlay(), "refused", 0, M).talk).toBe(IDLE);
     const r = showing(reply("Done."));
     expect(stop(r, "unavailable", 0, M).talk).toBe(r.talk);
@@ -535,10 +553,10 @@ describe("whose exchange it is (talk ownership, #100)", () => {
     let o = welcome(showing(owned(reply("On it."), true, 7)), owned(IDLE, false, 900), 100, M);
     expect(isOpen(o)).toBe(false);
     expect(o.hubRev).toBe(900);
-    // The link lost while thinking: a hub that says idle leaves the bubble its 5 s.
+    // The link lost while thinking: back with the hub idle, "I'm back. Say it again?".
     const lostThinking = () => lost(press(begin(createOverlay(), 0)[0], "middle", 100)[0], 200, M);
     o = welcome(lostThinking(), owned(IDLE, false, 5), 300, M);
-    expect(o.talk.text).toBe(LINK_LOST);
+    expect(o.talk.text).toBe(LINK_BACK);
     // The hub still on it: the truth at once, this device's.
     o = welcome(lostThinking(), owned(thinking, true, 6), 300, M);
     expect(o.talk.state).toBe("thinking");
@@ -548,7 +566,7 @@ describe("whose exchange it is (talk ownership, #100)", () => {
     expect(isOpen(o)).toBe(false);
     expect(o.hubRev).toBeNull();
     o = welcome(lost(begin(createOverlay(), 0)[0], 10, M), null, 20, M);
-    expect(o.talk.state).toBe("error");
+    expect(o.talk.text).toBe(LINK_BACK);
   });
 });
 
@@ -610,13 +628,22 @@ describe("listening again after a reply that awaits (the playtest)", () => {
 });
 
 describe("the link drops (the playtest)", () => {
-  test("listening or thinking: the calm bubble, closed by itself after 5 s", () => {
+  test("listening or thinking: it waits 10 s, then says it is still down and goes", () => {
+    expect(LINK_WAIT_MS).toBe(10_000);
     for (const thinkingToo of [false, true]) {
       let o = begin(createOverlay(), 0)[0];
       if (thinkingToo) o = press(o, "middle", 1000)[0];
       o = lost(o, 2000, M);
       expect(o.talk).toEqual({ t: "talk", state: "error", text: LINK_LOST });
-      expect(poll(o, 2000 + ERROR_MS)).toEqual([expect.objectContaining({ talk: IDLE }), null]);
+      expect(o.waiting).toBe(true);
+      expect(bar(o, 3000)).toBeNull();
+      expect(press(o, "middle", 2100)[1]).toBeNull();
+      expect(nextAt(o, 2100)).toBe(2000 + LINK_WAIT_MS);
+      o = poll(o, 2000 + LINK_WAIT_MS)[0];
+      expect(o.talk.text).toBe(LINK_DOWN);
+      expect(bar(o, 2000 + LINK_WAIT_MS)).toBe(0);
+      o = poll(o, 2000 + LINK_WAIT_MS + showMs(LINK_DOWN))[0];
+      expect(isOpen(o)).toBe(false);
     }
   });
   test("a reply or an approval just closes", () => {
@@ -755,19 +782,97 @@ describe("after the spoken playtest (the core's tests of the same names)", () =>
 });
 
 describe("the link drops during a listen and comes back (the spoken playtest)", () => {
-  test("the bubble says so, stays its 5 s over the hub's idle, and a double press listens again", () => {
+  test("back in time it asks again, and the microphone opens by itself", () => {
     let o = begin(createOverlay(), 0)[0];
     o = hear(o, true, 1000);
     o = lost(o, 2000, M);
     expect(o.talk.text).toBe(LINK_LOST);
     expect(o.own).toBe(false);
-    o = welcome(o, { t: "talk", state: "idle", mine: false, rev: 9 }, 3000, M);
-    expect(o.talk.text).toBe(LINK_LOST);
-    o = poll(o, 2000 + ERROR_MS)[0];
-    expect(isOpen(o)).toBe(false);
-    const [l, e] = begin(o, 8000);
+    o = welcome(o, { t: "talk", state: "idle", mine: false, rev: 9 }, 5000, M);
+    expect(o.talk.text).toBe(LINK_BACK);
+    expect(o.talk.awaits).toBe(true);
+    const end = 5000 + showMs(LINK_BACK);
+    expect(poll(o, end - 1)[1]).toBeNull();
+    const [l, e] = poll(o, end);
     expect(e).toEqual({ kind: "listen-start" });
     expect(l.own).toBe(true);
+    // Left closes it and tells the hub nothing.
+    expect(press(o, "top", 5100)[1]).toBeNull();
+  });
+
+  const idle: Talk = { t: "talk", state: "idle", mine: false, rev: 9 };
+  test("the link back never opens the microphone of a device that only showed it", () => {
+    for (const state of ["listening", "thinking"] as const) {
+      let o = fromHub(createOverlay(), { t: "talk", state, mine: false, rev: 3 }, 0, M);
+      expect(o.mine).toBe(false);
+      o = lost(o, 1000, M);
+      expect(o.talk.text).toBe(LINK_LOST);
+      o = welcome(o, idle, 3000, M);
+      expect(isOpen(o)).toBe(false);
+      expect(poll(o, 3000 + showMs(LINK_BACK))[1]).toBeNull();
+    }
+  });
+
+  test("a flapping link opens the microphone by itself at most once", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = welcome(lost(o, 1000, M), idle, 2000, M);
+    const end = 2000 + showMs(LINK_BACK);
+    let e;
+    [o, e] = poll(o, end);
+    expect(e).toEqual({ kind: "listen-start" });
+    o = welcome(lost(o, end + 1000, M), idle, end + 2000, M);
+    expect(isOpen(o)).toBe(false);
+    expect(poll(o, end + 2000 + showMs(LINK_BACK))[1]).toBeNull();
+    // Nor when the automatic listen reaches the device's own cap and the link drops then.
+    o = welcome(lost(begin(createOverlay(), 0)[0], 1000, M), idle, 2000, M);
+    [o] = poll(o, end);
+    [o, e] = poll(o, end + LISTEN_CAP_MS);
+    expect(e).toEqual({ kind: "listen-end" });
+    o = welcome(lost(o, end + LISTEN_CAP_MS + 100, M), idle, end + LISTEN_CAP_MS + 200, M);
+    expect(isOpen(o)).toBe(false);
+  });
+
+  test("it listens again only after the person's own press, and before the hub answered", () => {
+    // The person's press ends the listen; the drop while the hub thinks: back, and it asks.
+    let o = press(begin(createOverlay(), 0)[0], "middle", 2000)[0];
+    o = welcome(lost(o, 3000, M), idle, 4000, M);
+    expect(o.talk.text).toBe(LINK_BACK);
+    let e;
+    [o, e] = poll(o, 4000 + showMs(LINK_BACK));
+    expect(e).toEqual({ kind: "listen-start" });
+    // The person ends the automatic listen with a press: that arms it once more.
+    o = press(o, "middle", 9000)[0];
+    o = welcome(lost(o, 9500, M), idle, 9600, M);
+    expect(o.talk.text).toBe(LINK_BACK);
+    // The hub answered (a question, answered Yes): the drop after it ends in words.
+    o = press(begin(createOverlay(), 0)[0], "middle", 2000)[0];
+    o = fromHub(o, approval, 3000, M);
+    [o, e] = press(o, "bottom", 3000 + ASKED);
+    expect(e).toMatchObject({ answer: "yes" });
+    o = welcome(lost(o, 5000, M), idle, 6000, M);
+    expect(isOpen(o)).toBe(false);
+    // Back after the wait: nothing listens.
+    o = lost(begin(createOverlay(), 0)[0], 1000, M);
+    o = poll(o, 1000 + LINK_WAIT_MS)[0];
+    expect(o.talk.text).toBe(LINK_DOWN);
+    o = welcome(o, idle, 1000 + LINK_WAIT_MS + 500, M);
+    expect(o.talk.text).not.toBe(LINK_BACK);
+    for (let t = 1000 + LINK_WAIT_MS; t < 1000 + LINK_WAIT_MS + 20_000; t += 100) {
+      const r = poll(o, t);
+      expect(r[1]).toBeNull();
+      o = r[0];
+    }
+  });
+
+  test("this device's own listen ends by itself at the cap, as the core's does", () => {
+    // Speech goes on (the silence's close never comes), but the microphone stops at the cap.
+    const o = hear(begin(createOverlay(), 0)[0], true, 1000);
+    expect(nextAt(o, 34_990)).toBe(LISTEN_CAP_MS);
+    expect(poll(o, LISTEN_CAP_MS - 1)[1]).toBeNull();
+    expect(poll(o, LISTEN_CAP_MS)[1]).toEqual({ kind: "listen-end" });
+    // Another device's listen has no cap here.
+    const other = fromHub(createOverlay(), { t: "talk", state: "listening", mine: false }, 0, M);
+    expect(poll(other, LISTEN_CAP_MS)[1]).toBeNull();
   });
 });
 

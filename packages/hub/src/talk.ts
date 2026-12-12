@@ -1,3 +1,4 @@
+import { errorMs, READ_MS, showMs } from "./bubble-time.ts";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -138,8 +139,16 @@ export const CHARS_PER_LINE = 17;
 export const LISTEN_MS = 30_000;
 /** @deprecated the listening time-out; use `LISTEN_MS`. */
 export const AWAIT_MS = LISTEN_MS;
-/** An error bubble stays this long. */
+/** An error bubble stayed this long before design round 8 (firmware before it still closes then). */
 export const ERROR_MS = 5000;
+
+/**
+ * How long the hub keeps an error up: the device's own time for its words (`errorMs`, the
+ * round-8 rule), and never less than older firmware's `ERROR_MS`.
+ */
+export function errorTime(text: string): number {
+  return Math.max(ERROR_MS, errorMs(text));
+}
 /** Bubbles the brain says by itself while the user is in an exchange wait; at most this many. */
 export const SAY_QUEUE_MAX = 3;
 /**
@@ -174,11 +183,8 @@ export function messageMs(text: string): number {
   return MESSAGE_MS + MESSAGE_LINE_MS * (lines - 1);
 }
 
-/** Design round 8: a bubble stays this long, plus `CHAR_MS` a character … */
-export const READ_MS = 1000;
-export const CHAR_MS = 70;
-/** … and at least this long (`shrimp_core::overlay::show_ms`; `metrics.Overlay` in tokens.json). */
-export const MIN_MS = 2000;
+/** Design round 8: a bubble's time on the device (`showMs`, `errorMs`): `bubble-time.ts`. */
+export { CHAR_MS, errorMs, MIN_MS, READ_MS, showMs } from "./bubble-time.ts";
 /** A reply in more parts than one bubble has at most this many (each its own time). */
 export const PARTS = 3;
 /** A held bubble (a finger on the glass, the middle button) runs on by itself after this. */
@@ -187,11 +193,6 @@ export const HOLD_MS = 30_000;
 export const FLOOR_CHARS = 85;
 /** About this many characters fill one part of a reply in parts (three lines of 17). */
 export const PART_CHARS = 50;
-
-/** How long the device shows `text` on its own clock (design round 8): 1 s and 70 ms a character. */
-export function showMs(text: string): number {
-  return Math.max(MIN_MS, READ_MS + CHAR_MS * [...text].length);
-}
 
 /**
  * How long a device on its own clock needs for `text`, every part once: `showMs` of all of it,
@@ -263,9 +264,12 @@ export const BUBBLES = {
   noBrain: "I have no brain set up yet.",
   resting: "I'm resting for now. Try me again later.",
   refusal: "I can't help with that one.",
-  failed: "Sorry, that didn't work. Try again?",
-  voiceOff: "Voice isn't set up on my hub yet.",
-  voiceFailed: "Sorry, I couldn't listen just now. Try again?",
+  /** The brain failed, timed out or was never there (design round 8, R8Errors). */
+  failed: "My brain didn't answer. Try again?",
+  voiceOff: "Voice isn't set up yet.",
+  /** Under `voiceOff`: where to set it up (the error's dim line, `talk.note`). */
+  voiceSetup: "openshrimp voice setup",
+  voiceFailed: "I couldn't hear you just now. Try again?",
   /** Another device's listen or answer while this exchange is on show (talk ownership, #100). */
   elsewhere: "I'm talking on your other shrimp.",
   /** A sentence that could not be taken (before the first reply, or one waits already). */
@@ -711,7 +715,7 @@ export class TalkFlow {
         this.viewOwner = null;
         this.viewPicked = false;
       }
-      this.show({ t: "talk", state: "error", text: BUBBLES.noBrain }, ERROR_MS);
+      this.show({ t: "talk", state: "error", text: BUBBLES.noBrain }, errorTime(BUBBLES.noBrain));
       return {
         ok: false,
         status: 503,
@@ -865,13 +869,19 @@ export class TalkFlow {
   /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
   voiceUnavailable() {
     if ((this.busy && !this.following) || this.closed) return;
-    this.show({ t: "talk", state: "error", text: BUBBLES.voiceOff }, ERROR_MS);
+    this.show(
+      { t: "talk", state: "error", text: BUBBLES.voiceOff, note: BUBBLES.voiceSetup },
+      errorTime(BUBBLES.voiceOff),
+    );
   }
 
   /** Speech to text failed: a short error bubble. */
   voiceFailed() {
     if ((this.busy && !this.following) || this.closed) return;
-    this.show({ t: "talk", state: "error", text: BUBBLES.voiceFailed }, ERROR_MS);
+    this.show(
+      { t: "talk", state: "error", text: BUBBLES.voiceFailed },
+      errorTime(BUBBLES.voiceFailed),
+    );
   }
 
   /**
@@ -1428,7 +1438,10 @@ export class TalkFlow {
     }
     if (x.reply) return this.showSettled(x.reply);
     if (end.reason === "limit")
-      return this.show({ t: "talk", state: "error", text: BUBBLES.resting }, ERROR_MS);
+      return this.show(
+        { t: "talk", state: "error", text: BUBBLES.resting },
+        errorTime(BUBBLES.resting),
+      );
     if (end.reason === "cancelled") return this.toIdle();
     const fallback = x.text.replace(/\s+/g, " ").trim();
     if (fallback) {
@@ -1442,7 +1455,7 @@ export class TalkFlow {
         state: "error",
         text: end.reason === "refusal" ? BUBBLES.refusal : BUBBLES.failed,
       },
-      ERROR_MS,
+      errorTime(end.reason === "refusal" ? BUBBLES.refusal : BUBBLES.failed),
     );
   }
 

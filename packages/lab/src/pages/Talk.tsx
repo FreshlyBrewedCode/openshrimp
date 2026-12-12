@@ -15,7 +15,13 @@ import {
   FRAME_MS,
   fromHub,
   hear,
+  LINK_BACK,
+  LINK_DOWN,
   LINK_LOST,
+  LINK_WAIT_MS,
+  lost,
+  STOP_UNAVAILABLE,
+  welcome,
   partMs,
   poll,
   press,
@@ -44,6 +50,7 @@ const REFUSED = "I can't talk over this link yet.";
 /** A question longer than one bubble, as a hub without round 8's header sends it. */
 const LONG_ASK =
   "Calendar asks (maybe for longer than once): \u201cAllow the hub to use createevent?\u201d For: add to Calendar: Dentist, Fri 15:00";
+const BRAIN = "My brain didn't answer. Try again?";
 /** `R8Reply`'s question that awaits an answer. */
 const AWAIT = "Which city are you in?";
 
@@ -134,6 +141,8 @@ interface Case {
   capAt?: number;
   /** Buttons pressed at these times (an approval's more, or its Yes). */
   press?: { at: number; button: "middle" | "bottom" }[];
+  /** How this device got here on its own (with `own`): the stop, the link lost, the link back. */
+  setup?: "unavailable" | "lost" | "back";
 }
 
 function cases(): Case[] {
@@ -289,10 +298,42 @@ function cases(): Case[] {
       at: up,
     },
     {
+      name: "error-brain",
+      caption: "The brain did not answer (E2, E3)",
+      talk: { t: "talk", state: "error", text: BRAIN },
+      at: up + Math.trunc((showMs(BRAIN) * 2) / 5),
+    },
+    {
+      name: "error-voice-off",
+      caption: "Voice is not set up",
+      talk: { t: "talk", state: "error", text: STOP_UNAVAILABLE },
+      at: up + 1200,
+      own: true,
+      setup: "unavailable",
+    },
+    {
       name: "error-link-lost",
-      caption: "The link lost while listening",
+      caption: "The link lost while listening: it waits",
       talk: { t: "talk", state: "error", text: LINK_LOST },
-      at: up,
+      at: up + 1000,
+      own: true,
+      setup: "lost",
+    },
+    {
+      name: "error-link-back",
+      caption: "Back in time: it asks again",
+      talk: { t: "talk", state: "reply", text: LINK_BACK },
+      at: 3000 + Math.trunc(showMs(LINK_BACK) / 2),
+      own: true,
+      setup: "back",
+    },
+    {
+      name: "error-link-down",
+      caption: "Still down after 10 s",
+      talk: { t: "talk", state: "error", text: LINK_DOWN },
+      at: 1000 + LINK_WAIT_MS + Math.trunc((showMs(LINK_DOWN) * 2) / 5),
+      own: true,
+      setup: "lost",
     },
     { name: "rising", caption: "Rising, half-way", talk: reply(ANSWER), at: up / 2 },
     { name: "over-a-split", caption: "Over a split", talk: reply(TEXT1), at: up, split: true },
@@ -312,12 +353,16 @@ function Screen({ c, scale }: { c: Case; scale: number }) {
   if (c.heardAt !== undefined) o = hear(o, true, c.heardAt);
   if (c.capAt !== undefined) o = stop(o, "cap", c.capAt, canvasMeasure);
   for (const p of c.press ?? []) o = press(o, p.button, p.at)[0];
-  // A reply's clock runs as the device polls it: each frame up to the drawn time.
-  for (let t = 0; c.talk.state === "reply" && t < c.at; t += FRAME_MS) {
+  if (c.setup === "unavailable") o = stop(o, "unavailable", 0, canvasMeasure);
+  if (c.setup === "lost" || c.setup === "back") o = lost(o, 1000, canvasMeasure);
+  if (c.setup === "back") o = welcome(o, { t: "talk", state: "idle" }, 3000, canvasMeasure);
+  // A reply's and an error's clock runs as the device polls it: each frame up to the drawn time.
+  const clocked = c.talk.state === "reply" || c.talk.state === "error";
+  for (let t = 0; clocked && t < c.at; t += FRAME_MS) {
     if (c.held !== undefined && c.held >= t && c.held < t + FRAME_MS) o = press(o, "middle", t)[0];
     o = poll(o, t)[0];
   }
-  if (c.talk.state === "reply") o = poll(o, c.at)[0];
+  if (clocked) o = poll(o, c.at)[0];
   return (
     <DeviceFrame scale={scale} bezel={scale < 2}>
       {c.split ? (

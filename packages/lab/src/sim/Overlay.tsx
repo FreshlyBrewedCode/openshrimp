@@ -44,15 +44,37 @@ export function Overlay({ overlay, now }: { overlay: OverlayState; now: number }
                       ? { mic: d.color ?? K }
                       : d.glyph === "markCheck"
                         ? { mark: K }
-                        : d.glyph === "holdBack"
-                          ? { back: d.color ?? K }
-                          : { ring: K, fill: d.color ?? W }
+                        : d.glyph === "badgeWarning"
+                          ? { ring: W, badge: K, ink: W }
+                          : d.glyph === "holdBack"
+                            ? { back: d.color ?? K }
+                            : { ring: K, fill: d.color ?? W }
                 }
                 width={d.size}
                 height={d.size}
                 style={{ position: "absolute", left: d.x, top: d.y }}
               />
             );
+          case "line": {
+            // A stroke from (x1, y1) to (x2, y2): a turned bar (the oops eye's cross).
+            const len = Math.hypot(d.x2 - d.x1, d.y2 - d.y1);
+            const deg = (Math.atan2(d.y2 - d.y1, d.x2 - d.x1) * 180) / Math.PI;
+            return (
+              <div
+                key={i}
+                style={{
+                  position: "absolute",
+                  left: (d.x1 + d.x2) / 2 - len / 2,
+                  top: (d.y1 + d.y2) / 2 - d.width / 2,
+                  width: len,
+                  height: d.width,
+                  borderRadius: d.width / 2,
+                  background: K,
+                  transform: `rotate(${deg}deg)`,
+                }}
+              />
+            );
+          }
           case "rect":
             return (
               <div

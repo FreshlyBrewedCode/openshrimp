@@ -176,9 +176,14 @@ overrides it. `?bare` shows just the screen.
   `paced` it says `shown` and `hold`. Round 8's listening is there too: the waves grow out of
   the microphone, the microphone pales at 6 s with nothing typed, a bar fills under the waves
   from 25 s, a reply that awaits ends its bar in a small microphone, and a reply with no text is
-  the nod (`#/talk` has each as a screen). The overlay is `sim/overlay.ts` (pure: the state machine,
+  the nod; an error leads with the warning mark, has the bar and the cross eye, and the link drop
+  waits 10 s before "Still no connection" or "I'm back. Say it again?" (`#/talk` has each as a
+  screen). The overlay is `sim/overlay.ts` (pure: the state machine,
   the double press, the timers, the text fit, the reply's clock, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
-  layer at half), the same numbers as the core's `overlay`.
+  layer at half), the same numbers as the core's `overlay`. `sim/vectors.test.ts` replays the
+  core's round-8 vectors (`crates/shrimp-core/tests/overlay-vectors.json`: the reply's clock, the
+  question guard and got it, the header and its cutting, the link drop's one automatic listen)
+  step by step, so a change in the core fails the lab until it follows ([core.md](core.md)).
 - **The encrypted link (protocol version 3, #121):** the simulator speaks version 3 like a board
   will: `?v=3`, a Noise `NK` handshake through `@openshrimp/link` (the board's Rust as
   WebAssembly, [link.md](link.md)), a `hello` signed over the handshake hash with its own Ed25519

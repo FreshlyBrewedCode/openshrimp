@@ -866,8 +866,10 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
   listen, sentence or answer opens an exchange owns it; the API and the CLI open one nobody
   owns. While it shows, only the owner's `listen-start`, audio, `listen-end`, `say` and Yes / No
   count: another device's gets `stop busy` (with audio) and the calm bubble "I'm talking on your
-  other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `NOTE_MS`
-  (2.5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
+  other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `noteMs(text)`
+  (the device's own time for an error with those words: `errorMs` in `bubble-time.ts`, the rise
+  and `showMs`, at least 3 s; checked against the core's vectors). Errors the talk flow shows
+  stay `errorTime` (that, and never less than older firmware's 5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
   the driver's call): voice then throws every open utterance away (`Voice.dropAll`), and the
   owner's capture ends with its overlay. The brain's own `say` (or a turn of its own) goes to
   the device that spoke last within `OWNER_RECENT_MS` (15 min) and is connected, else the
@@ -1213,12 +1215,12 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   disk space first (the download plus 1 GB), checks files already there instead of fetching them
   again, and writes `ready.json` last. The hub never fetches anything itself: without the files
   it starts as before, a device that wants to talk gets `stop` `unavailable` and the bubble
-  "Voice isn't set up on my hub yet.", and the banner and `GET /health` (`voice`) say so. A hub
+  "Voice isn't set up yet." (with the dim line "openshrimp voice setup", `talk.note`), and the banner and `GET /health` (`voice`) say so. A hub
   picks up a new setup at its next start.
 - **The flow:** `listen-start` with a `format` shows `listening` and warms speech to text; the
   hub takes the listen (its `ack`) **at once, never waiting for the model**: the first listen
   after a start or an idle stop loads it while the frames wait in memory, and a model that fails
-  to load is said at `listen-end` ("Sorry, I couldn't listen just now."). The frames go into the
+  to load is said at `listen-end` ("I couldn't hear you just now. Try again?"). The frames go into the
   intake (`intake.ts`: in order, gaps and repeats counted, nothing cut from the start: the board
   drops its codec's settling itself, at most 30 s); `listen-end` shows `thinking`, the voice
   detector finds the speech (none: the overlay closes quietly, nothing goes to the brain; when
@@ -1247,7 +1249,7 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   as base64 in memory. It **starts on the first `listen-start`** and loads while the person
   speaks (~2.2 s on this machine), stays while used, and **stops after 10 idle minutes**
   (`serve --voice-idle <minutes>`, env `OPENSHRIMP_VOICE_IDLE`). A worker that dies fails its
-  sentence ("Sorry, I couldn't listen just now.") and the next listen starts a new one. 4
+  sentence ("I couldn't hear you just now. Try again?") and the next listen starts a new one. 4
   recognizer threads (fewer on a smaller machine).
 - **Nix:** sherpa-onnx's prebuilt addon (`sherpa-onnx-node`, pinned; its Linux build ships
   `libonnxruntime.so` and `libsherpa-onnx-c-api.so`, ~33 MB in `node_modules`) links

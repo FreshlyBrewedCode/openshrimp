@@ -435,7 +435,8 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   sends (`listen-end`, with the typed sentence in the simulator); left dismisses (`talk`
   `dismiss`). **Timers:** the device owns the short ones: the double press's window (250 ms),
   closing a listening overlay after 8 s without speech (only on the device that opened it or
-  sent last; it says `dismiss`), closing an error bubble after 5 s (it says nothing) and turning
+  sent last; it says `dismiss`), closing an error bubble after its time on screen (at least 3 s; it says nothing), the link
+  drop's two steps (it waits 10 s for the hub, then asks again or says the link is still down) and turning
   the pages of a long text. The hub owns the exchange: how long a reply stays, when a reply that
   awaits turns to listening, the approval's time-out. A device that may not talk (`mayTalk`:
   a clear-text LAN link, or an unpaired device behind a proxy, without `--remote-talk`;
@@ -503,7 +504,7 @@ leaves the hub and is never written to disk.
   reply answers starts capture for it by itself (`listen-start`, as for a double press); every
   other device shows the bubble and keeps its microphone shut. **The cap:** at 30 s of audio the
   hub says `stop` (`cap`) and hears what it has at once, without the press; the brain is told the
-  sentence was cut, and the device shows the cap coming (the level's bars go pale in its last 5 s). The board keeps the
+  sentence was cut, and the device shows the cap coming (a bar fills in its last 5 s). The board keeps the
   first 500 ms of a listen out of the speech check (the codec settling) and sends nothing before
   the hub's `ack` of its `listen-start` ([the protocol README](../packages/protocol/README.md#voice),
   [agents/firmware.md](agents/firmware.md#voice-capture-123)).

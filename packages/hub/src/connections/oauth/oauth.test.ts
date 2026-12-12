@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemorySecretStore, redactSecrets } from "../../secrets/index.ts";
 import type { OutsideAnswer, OutsideAsk } from "../approver.ts";
+import type { ElicitCall } from "../client.ts";
 import {
   confirmationOf,
   elicitQuestion,
@@ -28,17 +29,22 @@ import { readSignIn } from "./signin.ts";
 
 const cleanups: (() => unknown)[] = [];
 
-type Elicit = (
-  c: string,
-  call: { tool: string | null; id: string | null },
-  params: ElicitParams,
-) => Promise<ElicitAnswer>;
-/** A server's yes/no with nothing to fill in. */
-const CONFIRM: ElicitParams = {
+type Elicit = (c: string, call: ElicitCall, params: ElicitParams) => Promise<ElicitAnswer>;
+/** Google's confirmation: the one shape the hub's Yes may answer by itself. */
+const GOOGLE: ElicitParams = {
   mode: "form",
-  message: "Go on?",
-  requestedSchema: { properties: {} },
+  message: "To: robin@example.com",
+  requestedSchema: {
+    properties: {
+      approval_choice: {
+        type: "string",
+        enum: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+      },
+    },
+  },
 };
+/** The call a question came in the reply of. */
+const own = (tool: string, id: string): ElicitCall => ({ tool, id, inReply: true, running: [id] });
 
 async function waitFor(what: () => boolean, ms = 5000) {
   const end = Date.now() + ms;
@@ -367,7 +373,7 @@ describe("a server's own confirmation (elicitation)", () => {
     // The server's question (its title) quoted first, then the call in the hub's words.
     expect(question.headline).toBe("Mail asks: “Allow the agent to send this email?”");
     expect(question.text).toBe(
-      "Mail asks: “Allow the agent to send this email?” For: send mail to robin@example.com",
+      "Mail asks: “Allow the agent to send this email?” Yes: “Allow once” For: send mail to robin@example.com",
     );
     expect(question.text.length).toBeLessThanOrEqual(TALK_TEXT_MAX);
     expect(question.text).not.toContain("🟢");
@@ -421,7 +427,7 @@ describe("a server's own confirmation (elicitation)", () => {
     expect(asker.notes).toEqual([
       {
         tool: "mail/send_mail (the server asks)",
-        text: "Allow the agent to send this email? — To: robin@example.com",
+        text: "Allow the agent to send this email? — To: robin@example.com — Yes: Allow once",
         answeredBy: "the CLI",
       },
     ]);
@@ -464,29 +470,20 @@ describe("a server's own confirmation (elicitation)", () => {
     const sending = t.call("send_mail", { to: "robin@example.com" });
     await waitFor(() => t.fake.state.counts.calls > calls);
     // The approved call is in flight (id call-1). Questions that are not its own are asked:
-    const elicit = (c: string, call: { tool: string | null; id: string | null }) =>
-      (t.conns as unknown as { elicit: Elicit }).elicit(c, call, CONFIRM);
-    expect(await elicit("calendar", { tool: "send_mail", id: "call-1" })).toEqual({
-      action: "decline",
-    });
-    expect(await elicit("mail", { tool: null, id: null })).toEqual({ action: "decline" });
-    expect(await elicit("mail", { tool: "list_unread", id: "call-1" })).toEqual({
-      action: "decline",
-    });
-    expect(await elicit("mail", { tool: "send_mail", id: "call-2" })).toEqual({
-      action: "decline",
-    });
+    // (Google's shape each time: one the call's own Yes could answer.)
+    const elicit = (c: string, call: ElicitCall) =>
+      (t.conns as unknown as { elicit: Elicit }).elicit(c, call, GOOGLE);
+    expect(await elicit("calendar", own("send_mail", "call-1"))).toEqual({ action: "decline" });
+    expect(await elicit("mail", own("list_unread", "call-1"))).toEqual({ action: "decline" });
+    expect(await elicit("mail", own("send_mail", "call-2"))).toEqual({ action: "decline" });
     release();
     t.fake.state.hold = null;
     expect((await sending).isError).toBe(false);
     // After the call ended, its id answers nothing.
-    expect(await elicit("mail", { tool: "send_mail", id: "call-1" })).toEqual({
-      action: "decline",
-    });
+    expect(await elicit("mail", own("send_mail", "call-1"))).toEqual({ action: "decline" });
     expect(asker.asked.map((a) => a.tool)).toEqual([
       "mail/send_mail",
       "calendar/send_mail (the server asks)",
-      "mail/? (the server asks)",
       "mail/list_unread (the server asks)",
       "mail/send_mail (the server asks)",
       "mail/send_mail (the server asks)",
@@ -505,9 +502,9 @@ describe("a server's own confirmation (elicitation)", () => {
     await waitFor(() => t.fake.state.counts.calls > calls);
     const elicit = (t.conns as unknown as { elicit: Elicit }).elicit.bind(t.conns);
     // A first question during the call takes the Yes (not asked) …
-    expect(await elicit("mail", { tool: "send_mail", id: "call-1" }, CONFIRM)).toEqual({
+    expect(await elicit("mail", own("send_mail", "call-1"), GOOGLE)).toEqual({
       action: "accept",
-      content: {},
+      content: { approval_choice: "ALLOW_ONCE" },
     });
     release();
     t.fake.state.hold = null;
@@ -527,7 +524,7 @@ describe("a server's own confirmation (elicitation)", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toContain("No name given.");
     expect(r.text).toContain(
-      "(The hub: mail asked the user for more than a yes or no (name); the hub can't ask that yet, so it declined.)",
+      "(The hub: mail asked the user to fill in a form the hub does not answer (more than a yes or no), so it declined.)",
     );
     expect(asker.asked).toEqual([]);
   });
@@ -559,8 +556,14 @@ describe("the parts", () => {
     expect(confirmationOf(choice(["ALLOW_TOOL_ALWAYS", "DENY_ONCE"]))).toBeNull();
     expect(confirmationOf(choice(["red", "green"]))).toBeNull();
     expect(confirmationOf(choice(["yes", "maybe", "no"]))).toBeNull();
+    // A checkbox: only one it names (what a Yes ticks shows).
     expect(
-      confirmationOf({ requestedSchema: { properties: { ok: { type: "boolean" } } } })?.yes.content,
+      confirmationOf({ requestedSchema: { properties: { ok: { type: "boolean" } } } }),
+    ).toBeNull();
+    expect(
+      confirmationOf({
+        requestedSchema: { properties: { ok: { type: "boolean", title: "Send it?" } } },
+      })?.yes.content,
     ).toEqual({ ok: true });
     expect(confirmationOf({ message: "Go on?", requestedSchema: { properties: {} } })?.yes).toEqual(
       {
@@ -579,7 +582,7 @@ describe("the parts", () => {
     const long = elicitQuestion(
       "mail",
       { message: "x".repeat(500) },
-      { title: null, yes: { action: "accept" }, auto: true },
+      { title: null, yes: { action: "accept" }, auto: true, warn: false },
     );
     expect(long.startsWith("mail asks: “xxx")).toBe(true);
     expect(long.length).toBeLessThanOrEqual(240);
@@ -589,7 +592,7 @@ describe("the parts", () => {
       elicitQuestion(
         "mail",
         { message: 'Send "now"? 🟢' },
-        { title: null, yes: { action: "accept" }, auto: false },
+        { title: null, yes: { action: "accept" }, auto: false, warn: false },
       ),
     ).toBe("mail asks: “Send 'now'?”");
   });
@@ -729,7 +732,7 @@ describe("where a sign-in may go (#140's review)", () => {
 describe("one Yes: more than one question, more than one call", () => {
   const yes: OutsideAnswer = { yes: true, by: "the CLI" };
 
-  test("two questions in one round (2026-07-28): the Yes answers one, the other is asked", async () => {
+  test("two questions in one round (2026-07-28): the Yes answers the first (Google's), the second is asked", async () => {
     const asker: Asker = { asked: [], answer: () => yes };
     const t = await setup({ asker });
     await t.signIn();
@@ -747,30 +750,9 @@ describe("one Yes: more than one question, more than one call", () => {
     expect(t.fake.state.outbox).toEqual([{ tool: "send_mail", to: "robin@example.com" }]);
   });
 
-  test("an app's call and the brain's approved call in flight together: both servers' questions are asked", async () => {
-    // The server's questions wait for each other, so both arrive while both calls are in flight.
-    let arrived = 0;
-    let bothArrived = () => {};
-    const both = new Promise<void>((r) => (bothArrived = r));
-    const asked: OutsideAsk[] = [];
-    const t = await setup({
-      asker: {
-        asked,
-        answer: () => yes,
-      },
-    });
-    // The asker above answers at once; wrap it so the server's questions meet first.
-    const conns = t.conns as unknown as {
-      o: { asker: { askOutside: (a: OutsideAsk) => Promise<OutsideAnswer> } };
-    };
-    const plainAsk = conns.o.asker.askOutside;
-    conns.o.asker.askOutside = async (a) => {
-      if (a.tool.endsWith("(the server asks)")) {
-        if (++arrived === 2) bothArrived();
-        await both;
-      }
-      return plainAsk(a);
-    };
+  test("an app's call and the brain's approved call in flight together: each question is its own call's (2026-07-28), the app's asked", async () => {
+    const asker: Asker = { asked: [], answer: () => yes };
+    const t = await setup({ asker });
     await t.signIn();
     let release = () => {};
     t.fake.state.hold = new Promise<void>((r) => (release = r));
@@ -782,10 +764,13 @@ describe("one Yes: more than one question, more than one call", () => {
     t.fake.state.hold = null;
     expect((await brain).isError).toBe(false);
     expect((await app).isError).toBeFalsy();
-    expect(asked.map((a) => a.tool)).toEqual([
+    // The brain's call: its own Yes; the app's: asked (an app's call has no Yes of the hub's).
+    expect(asker.asked.map((a) => a.tool)).toEqual([
       "mail/send_mail",
-      "mail/? (the server asks)",
-      "mail/? (the server asks)",
+      "mail/send_mail (the server asks)",
     ]);
+    expect(asker.notes?.map((n) => n.answeredBy)).toEqual(
+      expect.arrayContaining(["the CLI", null]),
+    );
   });
 });

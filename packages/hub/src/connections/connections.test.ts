@@ -442,7 +442,7 @@ describe("the brain's time line (connection_tools)", () => {
   });
 });
 
-describe("what a server asks: once, asked, or a standing permission (elicit.ts analyse)", () => {
+describe("what a server asks: once, asked, or a lasting permission (elicit.ts analyse)", () => {
   const field = (p: Record<string, unknown>, key = "c"): ElicitParams => ({
     mode: "form",
     requestedSchema: { type: "object", properties: { [key]: p } },
@@ -451,7 +451,7 @@ describe("what a server asks: once, asked, or a standing permission (elicit.ts a
     const a = analyse(x);
     return a.kind === "confirm" ? (a.confirm.auto ? "auto" : "ask") : a.kind;
   };
-  test("only an empty form or an explicit once-choice may take the hub's Yes", () => {
+  test("only the one known shape may take the hub's Yes (an allow-list, AUTO_SHAPE)", () => {
     const google = field(
       {
         type: "string",
@@ -470,13 +470,33 @@ describe("what a server asks: once, asked, or a standing permission (elicit.ts a
     expect(analyse(google)).toMatchObject({
       confirm: { yes: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } },
     });
-    expect(kind({ mode: "form", message: "Go on?", requestedSchema: { properties: {} } })).toBe(
-      "auto",
+    // The same values without the standing ones, and in another order: still the known shape.
+    expect(kind(field({ type: "string", enum: ["DENY_ONCE", "ALLOW_ONCE"] }, "x"))).toBe("auto");
+    // No deny: asked. A third choice the hub can't read (neither a no nor lasting): not a
+    // yes/no, declined. A second field: declined.
+    expect(kind(field({ type: "string", enum: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS"] }))).toBe("ask");
+    expect(kind(field({ type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE", "SHARE_FILE"] }))).toBe(
+      "other",
     );
-    // A plain yes is asked (no once said), a boolean too.
+    expect(
+      kind({
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            approval_choice: { type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE"] },
+            note: { type: "string" },
+          },
+        },
+      }),
+    ).toBe("other");
+    // An empty form is always asked.
+    expect(kind({ mode: "form", message: "Go on?", requestedSchema: { properties: {} } })).toBe(
+      "ask",
+    );
+    // A plain yes is asked, a boolean too.
     expect(kind(field({ type: "string", title: "Send it?", enum: ["yes", "no"] }))).toBe("ask");
     expect(kind(field({ type: "boolean", title: "Send it?" }))).toBe("ask");
-    // "once" in a label counts.
     // A choice the hub can't read as a yes is not a yes/no at all (declined).
     expect(
       kind(
@@ -493,15 +513,15 @@ describe("what a server asks: once, asked, or a standing permission (elicit.ts a
           ],
         }),
       ),
-    ).toBe("auto");
-    // An empty form whose words say "always" is asked.
+    ).toBe("ask"); // "once" in a label is the server's word, not a known value: asked.
+    // An empty form whose words say "always" is declined as a lasting permission.
     expect(
       kind({
         mode: "form",
         message: "Always allow this from now on?",
         requestedSchema: { properties: {} },
       }),
-    ).toBe("ask");
+    ).toBe("standing");
   });
 
   test("always, remember, again, forever, trust: in the key, title, description or the yes's label, never answered yes", () => {
@@ -526,9 +546,9 @@ describe("what a server asks: once, asked, or a standing permission (elicit.ts a
       expect(kind(x)).toBe("standing");
     // The brain hears why.
     expect(refusedWhy("mail", field({ type: "boolean" }, "dont_ask_again"))).toContain(
-      "a standing permission",
+      "a lasting permission",
     );
-    // A standing choice beside a once-choice is fine: the once is picked.
+    // A standing choice beside a once-choice outside the known shape: asked, the once picked.
     expect(
       analyse(
         field({
@@ -539,7 +559,7 @@ describe("what a server asks: once, asked, or a standing permission (elicit.ts a
       ),
     ).toMatchObject({
       kind: "confirm",
-      confirm: { auto: true, yes: { content: { c: "allow_once" } } },
+      confirm: { auto: false, yes: { content: { c: "allow_once" } } },
     });
     // Anything richer is "other".
     expect(kind(field({ type: "string" }))).toBe("other");

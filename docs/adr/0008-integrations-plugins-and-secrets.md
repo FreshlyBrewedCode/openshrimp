@@ -225,13 +225,26 @@ agents API keeps working as it is. The MCP client, gateway and secrets come afte
 >   and a read of many items, with their own question, which came after the hub's own question
 >   was answered; the second question was awkward and its text long. Now a Yes that counts to
 >   the hub's question for a call answers a yes/no question of the server's during **that same
->   call**, once; the server's text goes to the brain log. The binding is by the call (an id
->   the connection's client carries while it runs, the one call in flight on that connection),
->   never by the tool's name, and only on a 2026-07-28 connection (the question comes inside the
->   call's reply; an older server's is always asked); only a plain once-confirmation (an empty
->   form, or an explicit once-choice, nothing reading as "always") is answered so, a lone
->   checkbox never; anything else is asked as before, a No never reaches the server. A question
->   whose only yes would be a standing permission is declined, asked or not (#181's review).
+>   call**, once; the server's full text goes to the brain log. The binding is by the call: the
+>   question must come in the reply to that call's own request (2026-07-28 rounds, which the
+>   hub's client drives per call), never by the tool's name; an older server's question, or one
+>   in another request's reply, is asked, and it uses up the Yes of every call running on that
+>   connection. **The automatic answer is an allow-list of one known shape** (#181's second
+>   review): one string choice whose values all come from `ALLOW_ONCE`, `DENY_ONCE` and
+>   `ALLOW_<scope>_ALWAYS` (Google's, as it sent it), with `ALLOW_ONCE` and a deny among them;
+>   the answer is `ALLOW_ONCE`. Every other question is asked: an empty form, a checkbox, a
+>   label saying "once", unknown values. A list of words ("always", "until revoked", "nicht mehr
+>   fragen", …) only declines a question whose yes would be a lasting permission, or warns in an
+>   asked question's frame; it never makes one automatic. A checkbox without a title is
+>   declined. Only the call's first question, and only while nothing the server asked during it
+>   was answered No, declined or timed out: a No is never followed by an automatic Yes. A No to
+>   the hub's question never reaches the server. The hub's note to the brain about a declined
+>   question is in the hub's words only and goes to that question's call; one with no call is
+>   dropped.
+> - **The residual risk:** even `ALLOW_ONCE` may confirm a side effect the hub's own question
+>   did not show (for example, sharing an attached file with the recipient), since the
+>   server's question can say more than the call's arguments. So the server's full question
+>   text stays in the brain log, where the person can read what the Yes answered.
 >   When the hub did not ask (a tool on `runs`), the server's question is asked once: its own
 >   words quoted (its title first, where "always" would show), then the call in the hub's words.
 > - **The brain's three connection tools are always listed:** the hub's MCP server is stateless

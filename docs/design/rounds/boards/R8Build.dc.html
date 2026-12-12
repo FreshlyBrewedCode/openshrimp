@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The builders' sheet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+.leg{display:flex;gap:8px 22px;align-items:center;flex-wrap:wrap;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+.lg{display:inline-block;width:14px;height:14px;box-sizing:border-box;vertical-align:-2px;margin-right:6px}
+.rr{display:flex;gap:44px;align-items:flex-start;padding:0 20px}
+.rt{flex:1;display:flex;flex-direction:column;gap:10px;padding-top:38px}
+.rt h3{font:600 22px/27px 'Space Grotesk',sans-serif;color:#111;margin:0}
+table.rt-t{width:100%}
+table.rt-t td:first-child{width:150px;vertical-align:top}
+table.t td{vertical-align:top}
+code{font:500 12px/18px ui-monospace,Menlo,monospace;color:#111}
+.pairs{display:grid;grid-template-columns:1fr 1fr;gap:36px 32px;padding:0 20px;align-items:start}
+.hf h3{font:600 18px/24px 'Space Grotesk',sans-serif;color:#111;margin:26px 0 6px}
+.hf table.rt-t td:first-child{width:84px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.two table.t{width:100%}
+.tl{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+.tlr{display:flex;align-items:center;gap:14px}
+.tll{width:112px;flex:none;font:600 12px/16px Inter,sans-serif;color:#111}
+.tlb{flex:1;display:flex;gap:2px;min-width:0}
+.tls{height:36px;min-width:0;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;white-space:nowrap;overflow:hidden;font:600 11px/13px Inter,sans-serif;background:#111;color:#F4EFE8}
+.tls.o{background:#FF6A3D;color:#000}
+.tls.w{background:#F4EFE8;color:#111;box-shadow:inset 0 0 0 1px #bdbdbd}
+.tls.g{background:#c9c9c6;color:#111}
+.tls.x{background:transparent;color:#5a5a5a;box-shadow:inset 0 0 0 1px #c4c4c2}
+.cell .tag{min-height:32px;display:flex;align-items:flex-end}
+.keys{display:grid;grid-template-columns:90px 60px 90px;width:240px;margin:-8px 0 -6px;text-align:center;font:600 11px/13px Inter,sans-serif;color:#161616}
+.keys i{display:block;width:26px;height:5px;border-radius:3px;background:#161616;margin:0 auto 4px}
+.keys .n{color:#a6a6a3;font-weight:500}
+.keys .n i{background:#c4c4c2}
+.tt td{white-space:nowrap}
+.tb{display:inline-block;height:9px;border-radius:2px;vertical-align:0;margin-right:8px}
+</style>
+</helmet>
+<div style="width: 920px; height: 2468px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 8 · THE OVERLAY · THE BUILDERS' SHEET</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">The recommended overlay in numbers</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">Everything recommended on the six boards, as units, milliseconds and presses, for the core (shrimp_core::overlay), the simulator (sim/overlay.ts) and the hub's talk flow. Nothing here is built or decided; it is what "yes to the recommendations" would mean. Units are the 240 design units; the panel draws them at 2×.</p>
+</div>
+<h2 class="h2">1 · Where things sit</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">REPLY</div><div class="dev" style="background:#000;color:#7a7874;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#7a7874"/><circle cx="12" cy="13.6" r="8.6" fill="#7a7874"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm" style="flex:1">Pasta</div></div><div class="v" style="font-size:72px;line-height:76px;margin-top:8px;white-space:nowrap">12:40</div><div class="det" style="color:#454340;margin-top:6px">Ends at 18:52</div></div><div style="position:absolute;left:70px;bottom:-36px"><svg viewBox="0 -18 118 118" width="112" height="112" fill="none" stroke="{{accent}}" style="display:block" role="img" aria-label="The assistant's shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="35 325" transform="rotate(236 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="35 325" transform="rotate(274 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="35 325" transform="rotate(312 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="33 327" transform="rotate(350 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="4" stroke-linecap="round"/><circle cx="23" cy="37" r="4.4" fill="#000"/></svg></div><div style="position:absolute;left:19px;bottom:72px;width:203px;height:97px"><svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:89px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16Z" fill="#F4EFE8" stroke="#000" stroke-width="6" stroke-linejoin="round"/></svg>
+<div style="position:absolute;inset:0;background:#F4EFE8;color:#000;border-radius:20px;box-shadow:0 0 0 3px #000;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap"><div style="display:flex;flex-direction:column;align-items:flex-start;gap:8px;width:171px"><div style="font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap;text-align:left;height:63px">Three new mails. The<br>school wrote about<br>Friday's trip.</div><div style="display:flex;align-items:center;gap:7px;width:171px;height:4px"><div style="flex:1;display:flex;gap:4px"><div style="flex:1;height:4px;border-radius:2px;background:#DDD7CF;overflow:hidden"><div style="width:50%;height:4px;border-radius:2px;background:#000"></div></div><div style="flex:1;height:4px;border-radius:2px;background:#DDD7CF;overflow:hidden"><div style="width:0%;height:4px;border-radius:2px;background:#000"></div></div><div style="flex:1;height:4px;border-radius:2px;background:#DDD7CF;overflow:hidden"><div style="width:0%;height:4px;border-radius:2px;background:#000"></div></div></div></div></div></div>
+<svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:89px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16ZV-4H2Z" fill="#F4EFE8"/></svg></div><div style="position:absolute;left:35px;top:82px;width:171px;height:63px;box-sizing:border-box;border:2px dashed #1F6FEB;background:rgba(31,111,235,0.18)"></div><div style="position:absolute;left:35px;top:153px;width:171px;height:4px;box-sizing:border-box;border:2px dashed #1F6FEB;background:rgba(31,111,235,0.18)"></div><div style="position:absolute;left:120px;top:54px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">text: 3 × 21</div><div style="position:absolute;left:120px;top:182px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">bar: 4 high, 8 under the text</div></div><div class="cap">A reply with its bar <span>· the bubble's bottom edge stays 72 above the screen's. Inside: the text, 8, the bar (4 high, radius 2, the bubble's text width; segments 4 apart). With something at its end (a pause, a microphone of 14, a count) the row is 14 high and the bar is centred in it, 7 from that thing</span></div></div>
+<div class="cell"><div class="tag">APPROVAL</div><div class="dev" style="background:#000;color:#7a7874;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#7a7874"/><circle cx="12" cy="13.6" r="8.6" fill="#7a7874"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm" style="flex:1">Pasta</div></div><div class="v" style="font-size:72px;line-height:76px;margin-top:8px;white-space:nowrap">12:40</div><div class="det" style="color:#454340;margin-top:6px">Ends at 18:52</div></div><div style="position:absolute;left:70px;bottom:-36px"><svg viewBox="0 -18 118 118" width="112" height="112" fill="none" stroke="{{accent}}" style="display:block" role="img" aria-label="The assistant's shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="35 325" transform="rotate(236 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="35 325" transform="rotate(274 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="35 325" transform="rotate(312 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="33 327" transform="rotate(350 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="4" stroke-linecap="round"/><circle cx="23" cy="37" r="4.4" fill="#000"/></svg></div><div style="position:absolute;left:17px;bottom:72px;width:206px;height:87px"><svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:91px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16Z" fill="#F4EFE8" stroke="#000" stroke-width="6" stroke-linejoin="round"/></svg>
+<div style="position:absolute;inset:0;background:#F4EFE8;color:#000;border-radius:20px;box-shadow:0 0 0 3px #000;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap"><div style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:174px"><div style="font:600 15px/19px 'Space Grotesk',sans-serif;color:#5A5652;white-space:nowrap;text-align:left">Gmail asks</div><div style="font:600 17px/21px 'Space Grotesk',sans-serif;color:#000;white-space:nowrap;text-align:left">“Allow the assistant<br>to send this email o…</div></div></div>
+<svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:91px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16ZV-4H2Z" fill="#F4EFE8"/></svg></div><div style="position:absolute;left:32px;top:6px;width:56px;height:28px;box-sizing:border-box;border-radius:14px;border:2px solid #F4EFE8;background:#000;color:#F4EFE8;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif">No</div><div style="position:absolute;left:152px;top:6px;width:56px;height:28px;box-sizing:border-box;border-radius:14px;border:2px solid #F4EFE8;background:#F4EFE8;color:#000;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif">Yes</div><div style="position:absolute;left:100px;top:6px;width:40px;height:28px;box-sizing:border-box;border-radius:14px;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif;border:2px solid #5A5652;background:#000"><svg viewBox="0 0 22 6" width="22" height="6" style="display:block"><circle cx="3" cy="3" r="2.6" fill="#8A8580"/><circle cx="11" cy="3" r="2.6" fill="#8A8580"/><circle cx="19" cy="3" r="2.6" fill="#8A8580"/></svg></div><div style="position:absolute;left:0px;top:0px;width:100px;height:46px;box-sizing:border-box;border:2px dashed #1F6FEB;background:rgba(31,111,235,0.18)"></div><div style="position:absolute;left:100px;top:0px;width:40px;height:46px;box-sizing:border-box;border:2px dashed #1F6FEB;background:rgba(31,111,235,0.18)"></div><div style="position:absolute;left:140px;top:0px;width:100px;height:46px;box-sizing:border-box;border:2px dashed #1F6FEB;background:rgba(31,111,235,0.18)"></div><div style="position:absolute;left:120px;top:58px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">hit areas: 100 · 40 · 100</div></div><div class="cap">An approval <span>· the frame line at 15 in the dim on white, 4, the quote at 17 on two lines. The pills as built (56 × 28 at 60 and 180); the middle pill is 40 × 28 at 120, outlined in the off colour, and exists only with detail</span></div></div>
+<div class="cell"><div class="tag">ERROR</div><div class="dev" style="background:#000;color:#7a7874;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#7a7874"/><circle cx="12" cy="13.6" r="8.6" fill="#7a7874"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm" style="flex:1">Pasta</div></div><div class="v" style="font-size:72px;line-height:76px;margin-top:8px;white-space:nowrap">12:40</div><div class="det" style="color:#454340;margin-top:6px">Ends at 18:52</div></div><div style="position:absolute;left:70px;bottom:-36px"><svg viewBox="0 -18 118 118" width="112" height="112" fill="none" stroke="{{accent}}" style="display:block" role="img" aria-label="The assistant's shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="35 325" transform="rotate(236 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="35 325" transform="rotate(274 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="35 325" transform="rotate(312 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="33 327" transform="rotate(350 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="4" stroke-linecap="round"/><circle cx="23" cy="37" r="4.4" fill="#000"/></svg></div><div style="position:absolute;left:26px;bottom:72px;width:188px;height:97px"><svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:82px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16Z" fill="#F4EFE8" stroke="#000" stroke-width="6" stroke-linejoin="round"/></svg>
+<div style="position:absolute;inset:0;background:#F4EFE8;color:#000;border-radius:20px;box-shadow:0 0 0 3px #000;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap"><div style="display:flex;flex-direction:column;align-items:flex-start;gap:8px;width:156px"><div style="display:flex;align-items:flex-start;gap:8px"><div style="width:22px;height:21px;display:flex;align-items:center;justify-content:center;overflow:visible"><svg viewBox="-6 -6 60 60" width="25" height="25" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#F4EFE8" stroke-width="5.5" stroke-linecap="round"/></svg></div><div style="font:600 17px/21px 'Space Grotesk',sans-serif;color:#000;white-space:nowrap;text-align:left">My brain didn't<br>answer. Try<br>again?</div></div><div style="display:flex;align-items:center;gap:7px;width:156px;height:4px"><div style="flex:1;display:flex;gap:4px"><div style="flex:1;height:4px;border-radius:2px;background:#DDD7CF;overflow:hidden"><div style="width:40%;height:4px;border-radius:2px;background:#000"></div></div></div></div></div></div>
+<svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:82px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16ZV-4H2Z" fill="#F4EFE8"/></svg></div><div style="position:absolute;left:62px;top:52px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">mark 20</div><div style="position:absolute;left:154px;top:52px;transform:translate(-50%,-50%);background:#1F6FEB;color:#fff;font:700 11px/15px Inter,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap;box-shadow:0 0 0 1.5px #fff">text in 146</div></div><div class="cap">An error <span>· the warning badge (20) at the left of the first line, 8, the text at 17 in 146 on up to three lines; a dim line of 15 under it where there is one; 8; the bar</span></div></div></div>
+<div class="two"><table class="t"><tr><th>Element</th><th>Units</th></tr>
+<tr><td><b>the time bar</b></td><td>4 high, radius 2; track <code>trackOnWhite</code>, fill <code>black</code>; up to 3 segments, 4 apart</td></tr>
+<tr><td><b>the bar's end mark</b></td><td>the pause (two bars of 3.6 × 12), or <code>mic</code> at 14; the row is 14 high</td></tr>
+<tr><td><b>the nod</b></td><td>a check in the dots' box (46 wide, 24 high), stroke 5, black; no tail</td></tr>
+<tr><td><b>microphone to waves</b></td><td>bars 5 and 6 at 16, 4 and 7 at 10, 3 and 8 at 6; then all ten</td></tr>
+<tr><td><b>the pale microphone</b></td><td><code>mic</code> at 30 in the dots' pale grey (<code>#A8A39C</code>)</td></tr>
+<tr><td><b>the dim line</b></td><td>15 / 600, <code>dimOnWhite</code>, one line, cut at the end</td></tr>
+<tr><td><b>the warning mark</b></td><td><code>badgeWarning</code> at 20 on the white surface</td></tr>
+<tr><td><b>a quote</b></td><td>17 / 600 in “ ”, two lines, cut with …</td></tr>
+<tr><td><b>the detail view</b></td><td>up to four lines of 15: the label in <code>dimOnWhite</code>, 8, the value in black</td></tr>
+<tr><td><b>the middle pill</b></td><td>40 × 28 at x 120, border 2 in <code>off</code>, three dots or the back arrow in <code>dim</code></td></tr></table>
+<table class="t"><tr><th>Time</th><th>ms</th></tr>
+<tr><td><b>a bubble stays</b></td><td>1,000 + 70 a character, at least 2,000; per part</td></tr>
+<tr><td><b>an error stays</b></td><td>the same, at least 3,000</td></tr>
+<tr><td><b>the bar steps</b></td><td>every 100, linear</td></tr>
+<tr><td><b>microphone to waves</b></td><td>3 steps of 80</td></tr>
+<tr><td><b>the microphone pales</b></td><td>at 6,000 without speech; closes at 8,000</td></tr>
+<tr><td><b>the cap's bar</b></td><td>from 25,000 to 30,000</td></tr>
+<tr><td><b>"got it" on a pill</b></td><td>400; the pills are dead that long after a new question</td></tr>
+<tr><td><b>the nod</b></td><td>1,200</td></tr>
+<tr><td><b>the made widget</b></td><td>lit at the bubble's end, the rest at 640; holds until 1,200, then <code>move</code> (960)</td></tr>
+<tr><td><b>link lost: waits</b></td><td>10,000</td></tr>
+<tr><td><b>a held bubble runs on</b></td><td>after 30,000; with at least 1,000 left</td></tr>
+<tr><td><b>unchanged</b></td><td>rise and sink 640, dots 300 a step, double press 250, silence 8,000</td></tr></table></div>
+<h2 class="h2">2 · Buttons and touch, every state</h2>
+<table class="t" style="width:100%"><tr><th style="width:190px">The overlay</th><th>Left</th><th>Middle</th><th>Right</th><th>Touch</th></tr>
+<tr><td><b>listens</b></td><td>dismisses</td><td>sends</td><td>—</td><td>tap the bubble: sends · flick down: dismisses</td></tr>
+<tr><td><b>thinks</b></td><td>dismisses</td><td>—</td><td>—</td><td>flick down: dismisses</td></tr>
+<tr><td><b>a reply that ends</b> (one bubble, the last part)</td><td>away</td><td class="yes">holds it / goes on</td><td>away</td><td>tap: away · <span class="yes">hold: holds it</span> · flick down: away</td></tr>
+<tr><td><b>a part with more to come</b></td><td>away</td><td class="yes">holds it / goes on</td><td class="yes">the next part</td><td><span class="yes">tap: the next part · hold: holds it</span> · flick down: away</td></tr>
+<tr><td><b>a reply that awaits</b></td><td>dismisses</td><td>listens now</td><td>—</td><td><span class="yes">hold: holds it</span> · flick down: dismisses</td></tr>
+<tr><td><b>the nod</b></td><td>away</td><td>—</td><td>away</td><td>tap: away</td></tr>
+<tr><td><b>an approval</b></td><td>No</td><td class="yes">more / back, when there is detail</td><td>Yes</td><td>tap a pill: answers · <span class="yes">tap the bubble: more / back</span> · a flick does nothing</td></tr>
+<tr><td><b>an error</b></td><td>closes</td><td class="yes">listens again</td><td>closes</td><td>tap: closes · flick down: closes</td></tr></table>
+<div class="rules"><p class="q"><b>Bold is new;</b> everything else is the overlay as built. A hold of a button still means nothing in the overlay.</p></div>
+<h2 class="h2">3 · What changes hands</h2>
+<table class="t" style="width:100%"><tr><th style="width:230px">Today</th><th>Recommended</th></tr>
+<tr><td>the hub times a reply (4 s, or its estimate of the pages)</td><td>the device runs the reply's clock and says when it has been shown (one new event); the hub closes or listens on that, with a time-out of its own behind it</td></tr>
+<tr><td>the device pages a long text at 15 and loops</td><td>parts of three lines at 17, at most three, each once; a part ends at a sentence's end when the rest still fits the parts that are left</td></tr>
+<tr><td>the scene under the overlay is the OS's scene, dimmed</td><td>the hub names the widgets an exchange made or changed; while the overlay is up the last of them rides on top as a quarter pane; when the bubble goes it lights first, holds until 1.2 s, and moves to its place</td></tr>
+<tr><td>an approval is one text</td><td>the question, an optional frame ("Gmail asks"), an optional quote or detail line, and up to four detail lines for the second view: the fields the hub's question already has</td></tr>
+<tr><td>a reply always has text</td><td>a reply may be empty: the nod. An awaiting reply is at most 85 characters</td></tr>
+<tr><td>the cap's stop shows the dots</td><td>the dots and "Stopped at 30 s"; the hub tells the brain the sentence was cut</td></tr></table>
+<div class="rules"><p class="q"><b>What it costs on the C6:</b> nothing here animates the screen. The bar is a rectangle a few units wide, ten times a second; the microphone's change is three small redraws; every change of a bubble is a cut; the scene under the overlay only cuts. The one move is the made widget going to its place, after the shrimp has sunk, which is a move the OS plays today.</p><p class="q"><b>Fonts and glyphs:</b> no new size (17 / 600, 15 / 600, 14 / 600 and 28 / 700 are baked); the check and the pause are shapes; the microphone at 14 and the warning badge at 20 are new sizes of glyphs that exist.</p></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":920,"height":2468}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

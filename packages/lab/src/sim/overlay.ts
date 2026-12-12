@@ -59,6 +59,8 @@ type Num =
   | "pillPad"
   | "doubleMs"
   | "silenceMs"
+  | "capMs"
+  | "capCueMs"
   | "errorMs"
   | "messageMs"
   | "lineMs";
@@ -67,6 +69,10 @@ export const O = P.metrics.Overlay as Record<Num, number> & Record<List, number[
 
 export const DOUBLE_MS = O.doubleMs;
 export const SILENCE_MS = O.silenceMs;
+/** The hub's cap on a listen (30 s of audio), counted here from this device's listen's start. */
+export const CAP_MS = O.capMs;
+/** The last stretch before the cap: the level's bars go pale one by one from the right. */
+export const CAP_CUE_MS = O.capCueMs;
 /** A middle press this soon after this device's listen began is a double press's second one. */
 export const SECOND_PRESS_MS = 2 * O.doubleMs;
 export const ERROR_MS = O.errorMs;
@@ -223,7 +229,7 @@ export interface OverlayState {
    * after a reconnect): a middle press there listens here (`shrimp_core::overlay::Overlay::own`).
    */
   own: boolean;
-  /** When this device's listen began. */
+  /** When this device's listen began (the cap's cue counts from here). */
   listenAt: number;
   /** The revision of the hub's last `talk` (#100): answers name it. Null from an older hub. */
   hubRev: number | null;
@@ -427,6 +433,29 @@ export function hear(o: OverlayState, speech: boolean, now: number): OverlayStat
 /** The bubble shows the microphone (listening, no speech yet in this listen). */
 export const micShows = (o: OverlayState) => o.talk.state === "listening" && !o.heard;
 
+/**
+ * The cap's cue at `now` (`shrimp_core::overlay::Overlay::cue`): how many of the level's bars
+ * are still dark, the rest pale; null outside the last `CAP_CUE_MS` before the cap of this
+ * device's own listen, or before the level shows.
+ */
+export function cue(o: OverlayState, now: number): number | null {
+  if (o.talk.state !== "listening" || !o.own || !o.heard) return null;
+  const into = now - o.listenAt - (CAP_MS - CAP_CUE_MS);
+  if (into < 0) return null;
+  const n = O.level.length;
+  return n - Math.min(n, Math.floor(into / (CAP_CUE_MS / n)));
+}
+
+/** When the cue's next bar goes pale after `now`, if one does. */
+function cueStepAfter(o: OverlayState, now: number): number | null {
+  if (o.talk.state !== "listening" || !o.own || !o.heard) return null;
+  const start = o.listenAt + CAP_MS - CAP_CUE_MS;
+  const step = CAP_CUE_MS / O.level.length;
+  if (now >= o.listenAt + CAP_MS) return null;
+  if (now < start) return start + step;
+  return start + (Math.floor((now - start) / step) + 1) * step;
+}
+
 /** The hub's revision of what showed, for an answer (none from an older hub). */
 const named = (o: OverlayState) => (o.hubRev !== null ? { rev: o.hubRev } : {});
 
@@ -547,9 +576,11 @@ export function nextAt(o: OverlayState, now: number): number | null {
       return null;
     case "thinking":
       return o.since + (Math.floor(t / DOT_STEP_MS) + 1) * DOT_STEP_MS;
-
-    case "listening":
-      return o.mine && !o.speech ? o.since + SILENCE_MS : null;
+    case "listening": {
+      const times = [o.mine && !o.speech ? o.since + SILENCE_MS : null, cueStepAfter(o, now)];
+      const due = times.filter((x): x is number => x !== null);
+      return due.length ? Math.min(...due) : null;
+    }
     case "error":
       return o.since + ERROR_MS;
     default: {
@@ -634,6 +665,8 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
       size: O.mic,
     });
   } else if (state === "listening") {
+    // The cap coming: from the right, the bars go pale one by one.
+    const dark = cue(o, now) ?? O.level.length;
     O.level.forEach((bar, i) => {
       const bh = o.speech ? bar : O.levelBar;
       out.push({
@@ -643,7 +676,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         w: O.levelBar,
         h: bh,
         r: O.levelBar / 2,
-        fill: K,
+        fill: i < dark ? K : PALE,
       });
     });
   } else if (state === "thinking") {

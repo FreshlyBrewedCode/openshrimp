@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
-import { Headlines } from "./headlines.ts";
+import { Headlines, JOBS_FILE } from "./headlines.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
@@ -298,6 +298,7 @@ export function serve(opts: ServeOptions): Serving {
     clock,
     log,
     brainLog,
+    jobsFile: opts.dataDir ? join(opts.dataDir, "brain", JOBS_FILE) : null,
   });
   // Reported agents come back first (with a data dir), as they were before the restart.
   const agents = new Agents(hub, clock, {

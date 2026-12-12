@@ -407,8 +407,8 @@ configured in `brain.json` in the config dir (no keys in it); no file means no b
   minutes; a cancel a wedged agent ignores stops its process after 10 s.
 - **The cheap role:** Claude Code with `haiku`, no tools and no MCP server at all, a fresh
   session for every job on a warm process, no transcript kept. Its caller: the watched agents'
-  headlines (a headline or question longer than a pane shows whole gets a short one, never
-  waited for, cached, capped; `"agentHeadlines": false` in `brain.json` turns it off; #185).
+  headlines (a headline longer than a pane shows whole gets a short one, never a question the
+  user answers; never waited for, cached, capped per minute, hour and day; `"agentHeadlines": false` in `brain.json` turns it off; #185).
   `openshrimp brain cheap` runs one job.
 - **Credentials:** the login belongs to the harness; the hub never reads, copies, stores or asks
   for a login or a key.

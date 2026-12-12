@@ -302,7 +302,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   show: they are the person's, and close by themselves. **While it is covered nothing listens
   and nothing reaches it:** a listen ends (`dismiss`), none starts (the double press, a reply
   that awaits, the listen after a link drop waits), no audio goes out, no press or touch
-  answers, a reply's bar waits and runs at least 1 s more when it shows again, and a question's
+  answers (nor one begun under the cover and let go after), a reply's bar waits and runs at least 1 s more when it shows again, and a question's
   guard counts from when it is seen. An approval that arrives under safe mode or an update
   under way cannot be seen: the shrimp tells the hub (`unshown`), which points the person to
   the phone app or the CLI; the approval keeps its time.

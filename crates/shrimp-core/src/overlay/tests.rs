@@ -2303,6 +2303,27 @@ fn no_input_reaches_a_covered_overlay() {
     assert_eq!(o.press(Button::Top, 2100), dismiss());
 }
 
+// No press crosses from what was on screen to the overlay: one begun while it was covered (on
+// the card, the question or the control centre over it) or before it opened (on the scene) is
+// spent there, even when it is let go once the overlay shows.
+#[test]
+fn an_input_begun_before_the_overlay_was_on_screen_never_reaches_it() {
+    let tap = Gesture::Tap { x: 120.0, y: 60.0 };
+    let mut o = showing(reply("Pasta timer set: 12 minutes.", false));
+    o.cover(Cover::Hidden, 1000);
+    o.cover(Cover::Seen, 2000);
+    assert_eq!(o.press_from(Button::Top, Some(1500), 2100), None);
+    assert_eq!(o.touch_from(&tap, Some(1999), 2100), None);
+    assert_eq!(o.talk().state, TalkState::Reply);
+    assert_eq!(o.press_from(Button::Top, Some(2000), 2100), dismiss());
+    // Opened by the hub while a button was down for the scene.
+    let mut o = Overlay::default();
+    o.hub(reply("Pasta timer set: 12 minutes.", false), 600, &M);
+    assert_eq!(o.press_from(Button::Top, Some(500), 700), None);
+    assert_eq!(o.touch_from(&tap, Some(599), 2000), None);
+    assert_eq!(o.press_from(Button::Top, Some(600), 2000), dismiss());
+}
+
 // A reply covered for its whole time waits, held as a finger holds it (`hold` once to a paced
 // hub, whose backstop still bounds it), and shows when the cover goes, its bar running on with
 // at least `HOLD_LEFT_MS` left. No 30 s run-on while covered: nobody would see it.
@@ -2773,6 +2794,14 @@ fn overlay_vectors() {
             {"at": 9000, "cover": "seen"},
             {"at": 9100, "press": "bottom", "began": 9000},
             {"at": 9500, "press": "bottom", "began": 9000 + GOT_MS},
+        ]}),
+        // A press begun while covered does nothing when let go after; one begun after does.
+        json!({"name": "covered: a press begun under the cover is spent there", "steps": [
+            {"at": 0, "hub": {"t": "talk", "state": "reply", "text": "Pasta timer set: 12 minutes."}},
+            {"at": 1000, "cover": "hidden"},
+            {"at": 2000, "cover": "seen"},
+            {"at": 2100, "press": "top", "began": 1500},
+            {"at": 2200, "press": "top", "began": 2100},
         ]}),
         // The link back waits while covered, and listens only after it has shown.
         json!({"name": "covered: the link back waits", "steps": (

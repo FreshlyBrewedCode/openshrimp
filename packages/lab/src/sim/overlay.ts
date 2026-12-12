@@ -386,6 +386,9 @@ export interface OverlayState {
   cover: Cover;
   /** The approval the hub was told this device cannot show (`unshown`); undefined: none. */
   unshown?: string | null;
+  /** Since when it is on screen for input (it opened, or was seen again after a cover): an
+   * input begun before never reaches it (`Overlay::seen_from`). */
+  seenFrom?: number;
 }
 
 /** A bubble's own clock (`shrimp_core::overlay::Clock`). */
@@ -565,6 +568,7 @@ function set(o: OverlayState, t: Talk, now: number, m?: Measure): OverlayState {
   const open = isOpen(next);
   if (open !== was) next.rise = { from: linear(o, now), to: open ? 1 : 0, at: now };
   if (!open) next.mine = false;
+  if (!was && open) next.seenFrom = Math.max(o.seenFrom ?? 0, now);
   // The clock starts once the bubble shows (the shrimp up).
   const { from, to, at } = next.rise;
   const rising = to > 0 && linear(next, now) !== to;
@@ -601,6 +605,7 @@ export function cover(o: OverlayState, c: Cover, now: number): [OverlayState, Ov
   const was = o.cover;
   o = { ...o, cover: c };
   if (c === "seen") {
+    if (was !== "seen") o = { ...o, seenFrom: Math.max(o.seenFrom ?? 0, now) };
     if (was !== "seen" && o.clock.covered)
       return [holdOff({ ...o, clock: { ...o.clock, covered: false } }, now), null];
     return [o, null];
@@ -1021,8 +1026,9 @@ export function press(
   began: number | null = now,
 ): [OverlayState, OverlayEvent | null] {
   const { state, awaits, approval } = o.talk;
-  // Covered: nothing reaches it (a press there was meant for what covers it).
-  if (o.cover !== "seen") return [o, null];
+  // Covered, or begun before it was on screen: nothing reaches it (a press then was meant for
+  // what covered it, or for the scene under a closed overlay).
+  if (o.cover !== "seen" || (began !== null && began < (o.seenFrom ?? 0))) return [o, null];
   if (gotShows(o, now)) return [o, null];
   switch (state) {
     case "idle":
@@ -1126,7 +1132,7 @@ export function touch(
   now: number,
   began: number | null = now,
 ): [OverlayState, OverlayEvent | null] {
-  if (o.cover !== "seen") return [o, null];
+  if (o.cover !== "seen" || (began !== null && began < (o.seenFrom ?? 0))) return [o, null];
   const down = g.kind === "flick" && g.dir === "down";
   const tap = g.kind === "tap" ? g : null;
   const inside = (r: { x: number; y: number; w: number; h: number }) =>

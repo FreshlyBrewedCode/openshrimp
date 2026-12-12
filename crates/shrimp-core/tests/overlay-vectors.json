@@ -8251,6 +8251,82 @@
       ]
     },
     {
+      "name": "covered: a press begun under the cover is spent there",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "dismiss",
+            "kind": "talk"
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "state": "reply",
+            "t": "talk",
+            "text": "Pasta timer set: 12 minutes."
+          }
+        },
+        {
+          "at": 1000,
+          "cover": "hidden"
+        },
+        {
+          "at": 2000,
+          "cover": "seen"
+        },
+        {
+          "at": 2100,
+          "began": 1500,
+          "press": "top"
+        },
+        {
+          "at": 2200,
+          "began": 2100,
+          "press": "top"
+        }
+      ]
+    },
+    {
       "name": "covered: the link back waits",
       "out": [
         {

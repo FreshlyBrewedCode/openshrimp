@@ -1374,12 +1374,23 @@ that both refuse it. Release CI (task 9) turns it off and brings the real keys. 
 only after a Yes on the panel** (task 4 of epic #174; `shrimp_core::update::trust`, the main loop
 in `main.rs`, `keys::Keys::keep_fw_key`): the hub offers its key in `paired` (at pairing) or in
 `firmware-key` over `NK` (`openshrimp device trust-firmware <name>`); anything else (version 2,
-another hub, no pin) is ignored. The question "Trust firmware from <hub>?" ("Trust the new firmware key from <hub>?" when another key is kept) is the control centre's `Page::Trust`, shown once
-nothing else of the OS's is asking; a hold or a tap answers (left No, right Yes), leaving it any
-other way (a middle hold, Forget hub) is a No, and it never closes by itself. The answer reaches
-the hub as `firmware-trust` once the link to the pinned hub is up. "Forget hub" and `not-paired`
-drop the key and close the question. Before the Yes a board takes only images signed by a key in
-`RELEASE_KEYS` (`openshrimp device update <name> <image.bin> --manifest <signed manifest>`).
+another hub, no pin) is ignored (`shrimp_core::update::trust::via` decides). The question
+"Trust firmware key <fingerprint> from <hub>?" ("Trust the new firmware key … from <hub>?" when
+another key is kept) is the control centre's `Page::Trust`, opened once nothing else of the OS's
+is asking, no button is down and no finger is on the glass. The right button's whole hold says
+Yes (a tap never does, `control::QUESTION_YES_BY_TAP`); the left hold, a tap on No, and leaving on
+purpose (`Control::leave`: the middle hold, a flick up) say No; each counts only if it began
+500 ms or more after the question was seen (`Control::question_seen`, set when its frame is on the
+panel, past the fade up of a dark screen; `Control::accepts` with the hold's button-down time or
+the touch's finger-down time, and a gesture with no finger-down seen does nothing). A second
+button during a hold cancels it (`Control::button_down`, `Presses::void`), and `side`/`side_at`
+change only for a press that is not ignored. Closed any other way (the screen going off, Forget
+hub) it is not answered: it opens again on a lit screen, and only its first showing is news (it
+wakes the screen); the screen keeps its normal timers. It never closes by itself. After a No
+the hub is not asked again this boot (`declined-earlier`). The answer reaches the hub as `firmware-trust` once the link to the
+pinned hub is up. "Forget hub" and `not-paired` drop the key (first) and close the question;
+writing a pin drops a key left behind. Before the Yes a board takes only images signed by a key
+in `RELEASE_KEYS` (`openshrimp device update <name> <image.bin> --manifest <signed manifest>`).
 **Not tried on the board yet** (task 4 was built and tested on the host and in the simulator).
 There is no developer mode, no unsigned image and no console command that changes trust.
 

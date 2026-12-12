@@ -35,6 +35,7 @@ import {
   plainVersion,
 } from "./lifeline.ts";
 import { pinStore, simulatorSeed, type SeedStorage } from "./secure.ts";
+import { QUESTION_GUARD_MS } from "./trust.ts";
 import type { DeviceState } from "./state.ts";
 
 // Versions and the lifeline in the simulator (ADR 0015, section 5; epic #174's task 5): the rules
@@ -66,28 +67,65 @@ describe("the rules (the core's)", () => {
     expect(helloVersion(PROTOCOL_VERSION)).toBe(PROTOCOL_VERSION);
   });
 
-  test("a hub older than the shrimp: the statement, then the question, and only Yes asks", () => {
-    const o = olderOf(lifeline(3), 5, "0.3.0");
-    expect(olderHeadline(o)).toBe("Your hub is older (0.2.0) than this shrimp (0.3.0)");
-    const shown = { view: o, page: "older" as const };
-    // Dismissed: the question follows (there is a way back).
-    expect(answerOlder(shown, true)).toEqual({
-      next: { view: o, page: "go-back" },
-      request: null,
+  test("a hub older than the shrimp: the statement, then the question, and only a whole hold says Yes", () => {
+    const run = (release: string | null, image: string | null = null) => ({
+      board: BOARD_C6,
+      image,
+      release,
+      floor: 0,
     });
-    const asked = { view: o, page: "go-back" as const };
-    expect(answerOlder(asked, false)).toEqual({ next: null, request: null });
-    expect(answerOlder(asked, true)).toEqual({
+    const o = olderOf(lifeline(3), 5, run("0.3.0"));
+    expect(olderHeadline(o)).toBe("Your hub is older (0.2.0) than this shrimp (0.3.0)");
+    const shown = { view: o, page: "older" as const, shown: 0 };
+    // Dismissed (a tap, at 10 000): the question follows, its guard counts from there.
+    const d = answerOlder(shown, { by: "tap", yes: true, began: 10_000 }, 10_000);
+    expect(d).toEqual({
+      next: { view: o, page: "go-back", shown: 10_000 },
+      request: null,
+      took: true,
+    });
+    const asked = d.next!;
+    // The second tap of a double tap, a hold begun before it appeared, a short press: nothing.
+    for (const input of [
+      { by: "tap" as const, yes: true, began: 10_050 },
+      { by: "hold" as const, yes: true, began: 9_000 },
+      { by: "hold" as const, yes: true, began: 10_499 },
+      { by: "press" as const, yes: false, began: 11_000 },
+    ])
+      expect(answerOlder(asked, input, 12_000).took).toBe(false);
+    // A tap never says Yes; a tap on No, the left hold or leaving say No.
+    expect(answerOlder(asked, { by: "tap", yes: true, began: 11_000 }, 11_100).took).toBe(false);
+    for (const input of [
+      { by: "tap" as const, yes: false, began: 11_000 },
+      { by: "hold" as const, yes: false, began: 11_000 },
+      { by: "leave" as const, yes: true, began: 11_000 },
+    ])
+      expect(answerOlder(asked, input, 12_000)).toEqual({ next: null, request: null, took: true });
+    // Yes: the right button's whole hold, begun a guard after the question appeared.
+    expect(answerOlder(asked, { by: "hold", yes: true, began: 10_500 }, 11_300)).toEqual({
       next: null,
       request: { t: "update-request", image: "01".repeat(32) },
+      took: true,
     });
     // No way back: dismissed, it closes.
-    const none = { view: olderOf(lifeline(3, []), 5, null), page: "older" as const };
+    const none = { view: olderOf(lifeline(3, []), 5, run(null)), page: "older" as const, shown: 0 };
     expect(olderHeadline(none.view)).toBe("Your hub is older (0.2.0) than this shrimp");
-    expect(answerOlder(none, true)).toEqual({ next: null, request: null });
+    expect(answerOlder(none, { by: "tap", yes: true, began: 1 }, 1)).toEqual({
+      next: null,
+      request: null,
+      took: true,
+    });
     expect(goBackDefine(none.view)).toBeNull();
+    // Only an image for this board, at or above the floor, not the one running.
+    const other = { ...image("0.2.0", 1), board: "s3-other" };
+    expect(olderOf(lifeline(3, [other]), 5, run("0.3.0")).back).toBeNull();
+    expect(olderOf(lifeline(3), 5, { ...run("0.3.0"), floor: 5 }).back).toBeNull();
+    expect(olderOf(lifeline(3), 5, run("0.3.0", "01".repeat(32))).back).toBeNull();
+    expect(olderOf(lifeline(3, [other, image("0.2.1", 2)]), 5, run("0.3.0")).back?.version).toBe(
+      "0.2.1",
+    );
     // A shrimp older than its hub: its hub updates it, nothing to go back to.
-    const behind = olderOf(lifeline(9), 3, "0.1.0");
+    const behind = olderOf(lifeline(9), 3, run("0.1.0"));
     expect(olderHeadline(behind)).toBe("This shrimp (0.1.0) is older than your hub (0.2.0)");
     expect(behind.back).toBeNull();
     expect(plainVersion("0.3.0-rc.1+build.77")).toBe("0.3.0-rc.1");
@@ -111,7 +149,7 @@ describe("the rules (the core's)", () => {
     expect(core).toContain('Behind::Hub => "Update the hub"');
     expect(core).toContain('Behind::Shrimp => "Your hub updates it"');
     expect(core).toContain("pub const VERSION_CHARS: usize = 10;");
-    const o = olderOf(lifeline(3), 5, "0.3.0");
+    const o = olderOf(lifeline(3), 5, { board: BOARD_C6, image: null, release: "0.3.0", floor: 0 });
     expect(olderDefine(o).elements.map((e) => e.type)).toEqual(["Label", "Headline", "Detail"]);
     expect(goBackDefine(o)!.elements.map((e) => e.type)).toEqual(["Label", "Headline", "Choice"]);
     expect(JSON.stringify(goBackDefine(o))).toContain("Go back to the hub's firmware (0.2.0)?");
@@ -240,10 +278,14 @@ describe("the simulator against a real hub", () => {
         (l) => l.includes("desk-sim") && l.includes("is on the lifeline") && l.includes("newer"),
       ),
     ).toBe(true);
-    // Dismissed: the question. Yes (a hold right) asks the hub for its firmware.
-    r.client.answerOlder(false);
-    expect(r.client.getState().older?.page).toBe("go-back");
-    r.client.answerOlder(true);
+    // Dismissed by a tap: the question. The second tap of a double tap does nothing; the
+    // right button's whole hold, begun a guard after the question appeared, says Yes.
+    expect(r.client.answerOlder(false, performance.now(), "tap")).toBe(true);
+    const asked = r.client.getState().older!;
+    expect(asked.page).toBe("go-back");
+    expect(r.client.answerOlder(true, performance.now(), "tap")).toBe(false);
+    expect(r.client.answerOlder(true, asked.shown + 100, "hold")).toBe(false);
+    expect(r.client.answerOlder(true, asked.shown + QUESTION_GUARD_MS, "hold")).toBe(true);
     expect(r.client.getState().older).toBeNull();
     const deadline = Date.now() + 3000;
     while (

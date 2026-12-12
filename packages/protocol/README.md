@@ -736,23 +736,45 @@ signs once a person said Yes to that key on its panel (ADR 0015, section 2; `upd
 shrimp paired before the key existed or after the hub's key changed, in `firmware-key`, which the
 owner starts (`openshrimp device trust-firmware <name>`).
 
-| `t`              | Direction    | Says                                                                                                                                                                         |
-| ---------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `firmware-key`   | hub → device | `key` (32 bytes, base64url): "trust this key for firmware?"                                                                                                                  |
-| `firmware-trust` | device → hub | `key` (the key it is about), `state`: `asking` (the question is on screen), `trusted` (kept, or kept already), `declined` (No, or left), `busy` (another key is being asked) |
+| `t`              | Direction    | Says                                                                                                                                                                                                                                              |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `firmware-key`   | hub → device | `key` (32 bytes, base64url): "trust this key for firmware?"                                                                                                                                                                                       |
+| `firmware-trust` | device → hub | `key` (the key it is about), `state`: `asking` (the question is on screen), `trusted` (kept, or kept already), `declined` (No, or left), `busy` (another key is being asked), `declined-earlier` (a No this boot holds: not asked, nothing shown) |
 
 - **Only from the pinned hub, only over `NK`:** a `firmware-key` on version 2, during pairing, or
   with no hub pinned does nothing (no answer). The hub reads `firmware-trust` from a paired device
-  on the encrypted link only, and only while it asked that device about that key; anything else
-  (unasked, another key, a replay after the answer) is logged and ignored.
-- **Only a press answers:** there is no hub message that says Yes. The question is a
-  full-screen OS question (No and Yes under the side buttons, a hold or a tap); leaving it any
-  other way is a No. It does not time out on the device; the hub stops waiting after 10 minutes.
+  on the encrypted link only, and only about the key it last offered that device, once: an
+  answer that comes after the hub stopped waiting still counts (a late `asking` opens the ask
+  again, a late `trusted` is recorded); anything else (unasked, another key, a repeat after the
+  answer) is logged and ignored.
+- **Only a press begun on the question answers:** there is no hub message that says Yes. The
+  question is a full-screen OS question, "Trust firmware key 5bb8 534e from <hub>?" (the key's
+  short fingerprint: the first 4 bytes of its key id, which the CLI prints too; a hub name that
+  has a character outside plain ASCII letters, digits, space and dash or reads like the
+  project's releases shows as "your hub"), No and Yes under the side buttons. Yes is the right
+  button's whole hold (a tap never says Yes); No is the left hold, a tap on No, the middle hold
+  or a flick up. The device opens it only while no button is down and no finger is on the glass,
+  and a press or a touch that began before its frame was on a lit screen (plus 500 ms) neither
+  answers nor leaves it; a second button during a hold ends that hold with no answer. Closed any
+  other way (the screen going off) it is not answered and shows again. It does not time out on
+  the device.
+- **A No holds for the boot:** after a No, the device does not ask that hub again, whatever key
+  it offers, until it restarts or pairs again; it answers `declined-earlier` and shows nothing.
+  A hub restart or a new link does not reset it; a restart of the device does (a hub can cause
+  one per install of release firmware). After a No to a new key the device still trusts the
+  earlier one.
 - **A key already kept** is answered `trusted` with no question. **Another key** for a hub that
-  has one kept asks again ("Trust the new firmware key from <hub>?"); the old key stays until that Yes.
-- **The key goes with the binding:** "Forget hub" and `not-paired` drop it.
-- Hub-signed firmware (`device update <name> <image>`) is refused on the hub, in words, until the
-  device trusts the key; release-signed firmware needs no Yes.
+  has one kept asks again ("Trust the new firmware key … from <hub>?"); the old key stays until
+  that Yes.
+- **The key goes with the binding:** "Forget hub" and `not-paired` drop it, and writing a pin
+  (pairing) drops any key left behind first.
+- **The hub's side:** it stops waiting after 10 minutes; a shrimp that says nothing at all within
+  15 s has firmware too old to know `firmware-key` (`hello` cannot say so: its schema is strict),
+  and the owner is told so. Hub-signed firmware (`device update <name> <image>`) is refused on
+  the hub, in words, until the device trusts the key; release-signed firmware needs no Yes.
+- **Tied to the device:** the core records one exchange (`crates/shrimp-core/src/update/
+trust-exchange.json`); the hub's test double and the simulator play it and must end every step
+  as the core did.
 
 These two messages are in the frozen lifeline set (below): a hub that moved, or made a new
 firmware key, must still be able to ask a shrimp on the lifeline to trust it, or going back to

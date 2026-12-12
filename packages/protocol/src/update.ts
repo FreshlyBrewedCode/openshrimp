@@ -209,10 +209,18 @@ export type FirmwareKeyOffer = z.infer<typeof FirmwareKeyOffer>;
 /**
  * The device's answer about a firmware key (device → hub), for the key it names: `asking` (the
  * question is on its screen), `trusted` (kept, or kept already), `declined` (the person said No,
- * or left the question: nothing changed), `busy` (another question is open). A newer device may
- * say another state: kept as text, and the hub changes nothing for it.
+ * or left the question: nothing changed), `busy` (another question is open), `declined-earlier`
+ * (the person said No to this hub earlier this boot: not asked again until the shrimp restarts or
+ * pairs again; nothing showed). A newer device may say another state: kept as text, and the hub
+ * changes nothing for it.
  */
-export const FIRMWARE_TRUST_STATES = ["asking", "trusted", "declined", "busy"] as const;
+export const FIRMWARE_TRUST_STATES = [
+  "asking",
+  "trusted",
+  "declined",
+  "busy",
+  "declined-earlier",
+] as const;
 export type FirmwareTrustState = (typeof FIRMWARE_TRUST_STATES)[number];
 
 export const FirmwareTrust = z.looseObject({

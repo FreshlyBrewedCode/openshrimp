@@ -113,6 +113,9 @@ describe("the hub's firmware key (ADR 0015, epic #174's task 4)", () => {
 
   test("the states are the core's", () => {
     for (const s of FIRMWARE_TRUST_STATES) expect(trust).toContain(`=> "${s}"`);
+    // And every name the core has is here.
+    const core = [...trust.matchAll(/Answer::\w+ => "([a-z-]+)"/g)].map((m) => m[1] ?? "");
+    expect([...FIRMWARE_TRUST_STATES].sort() as string[]).toEqual(core.sort());
   });
 
   test("what the core writes parses as firmware-trust, and is lenient", () => {

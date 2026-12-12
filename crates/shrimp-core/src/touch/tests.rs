@@ -512,24 +512,24 @@ fn a_tap_on_a_tile_rings_and_presses_it() {
     c.open(0);
     // Brightness: one step on, the ring goes with the finger.
     assert_eq!(
-        rules::control(&mut c, &tap(183.0, 81.0), 10, &st, &M),
+        rules::control(&mut c, &tap(183.0, 81.0), 10, 10, &st, &M),
         Effect::Bright(4)
     );
     assert_eq!(c.ring, 2);
     // Battery opens its detail; a tap there goes back.
     assert_eq!(
-        rules::control(&mut c, &tap(120.0, 81.0), 20, &st, &M),
+        rules::control(&mut c, &tap(120.0, 81.0), 20, 20, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Battery);
     assert_eq!(
-        rules::control(&mut c, &tap(10.0, 10.0), 30, &st, &M),
+        rules::control(&mut c, &tap(10.0, 10.0), 30, 30, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Tiles);
     // Sleep: the screen goes off, the tiles close.
     assert_eq!(
-        rules::control(&mut c, &tap(57.0, 81.0), 40, &st, &M),
+        rules::control(&mut c, &tap(57.0, 81.0), 40, 40, &st, &M),
         Effect::Sleep
     );
     assert!(!c.open);
@@ -541,7 +541,7 @@ fn power_off_asks_and_a_tap_answers_and_a_flick_up_closes() {
     let mut c = Control::default();
     c.open(0);
     assert_eq!(
-        rules::control(&mut c, &tap(183.0, 144.0), 10, &st, &M),
+        rules::control(&mut c, &tap(183.0, 144.0), 10, 10, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Confirm);
@@ -550,25 +550,32 @@ fn power_off_asks_and_a_tap_answers_and_a_flick_up_closes() {
     let w = crate::control::confirm_widget();
     let (_, [cancel, off]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
     assert_eq!(
-        rules::control(&mut c, &tap(cancel.x + 10.0, cancel.y + 10.0), 20, &st, &M),
+        rules::control(
+            &mut c,
+            &tap(cancel.x + 10.0, cancel.y + 10.0),
+            20,
+            20,
+            &st,
+            &M
+        ),
         Effect::None
     );
     assert_eq!(c.page, Page::Tiles);
-    rules::control(&mut c, &tap(183.0, 144.0), 30, &st, &M);
+    rules::control(&mut c, &tap(183.0, 144.0), 30, 30, &st, &M);
     assert_eq!(
-        rules::control(&mut c, &tap(off.x + 10.0, off.y + 10.0), 40, &st, &M),
+        rules::control(&mut c, &tap(off.x + 10.0, off.y + 10.0), 40, 40, &st, &M),
         Effect::PowerOff
     );
     let mut c = Control::default();
     c.open(0);
     assert_eq!(
-        rules::control(&mut c, &flick(Dir::Up, 120.0, 200.0), 50, &st, &M),
+        rules::control(&mut c, &flick(Dir::Up, 120.0, 200.0), 50, 50, &st, &M),
         Effect::Close
     );
     // Other flicks do nothing there.
     for d in [Dir::Down, Dir::Left, Dir::Right] {
         assert_eq!(
-            rules::control(&mut c, &flick(d, 120.0, 100.0), 60, &st, &M),
+            rules::control(&mut c, &flick(d, 120.0, 100.0), 60, 60, &st, &M),
             Effect::None
         );
     }
@@ -580,32 +587,46 @@ fn this_shrimp_answers_back_and_forget_by_a_tap_and_forget_asks_first() {
     let mut c = Control::default();
     c.open(0);
     // The hub tile (the fifth): "This shrimp".
-    rules::control(&mut c, &tap(120.0, 144.0), 10, &st, &M);
+    rules::control(&mut c, &tap(120.0, 144.0), 10, 10, &st, &M);
     assert_eq!(c.page, Page::Shrimp);
     // Above the buttons: nothing (no tap goes back by accident any more).
     assert_eq!(
-        rules::control(&mut c, &tap(120.0, 100.0), 20, &st, &M),
+        rules::control(&mut c, &tap(120.0, 100.0), 20, 20, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Shrimp);
     // Back: the left half of the bottom band (120 × 63).
-    rules::control(&mut c, &tap(30.0, 230.0), 30, &st, &M);
+    rules::control(&mut c, &tap(30.0, 230.0), 30, 30, &st, &M);
     assert_eq!(c.page, Page::Tiles);
-    rules::control(&mut c, &tap(120.0, 144.0), 40, &st, &M);
+    rules::control(&mut c, &tap(120.0, 144.0), 40, 40, &st, &M);
     // Forget: the right half; it asks first, "Forget <hub>?" on orange.
     assert_eq!(
-        rules::control(&mut c, &tap(200.0, 190.0), 50, &st, &M),
+        rules::control(&mut c, &tap(200.0, 190.0), 50, 50, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Forget);
     let w = crate::control::forget_widget(st.hub.as_deref().unwrap());
     let f = crate::control::confirm_frame_of(&w);
     let (_, [cancel, forget]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
-    rules::control(&mut c, &tap(cancel.x + 10.0, cancel.y + 10.0), 60, &st, &M);
+    rules::control(
+        &mut c,
+        &tap(cancel.x + 10.0, cancel.y + 10.0),
+        60,
+        60,
+        &st,
+        &M,
+    );
     assert_eq!(c.page, Page::Shrimp);
-    rules::control(&mut c, &tap(200.0, 190.0), 70, &st, &M);
+    rules::control(&mut c, &tap(200.0, 190.0), 70, 70, &st, &M);
     assert_eq!(
-        rules::control(&mut c, &tap(forget.x + 10.0, forget.y + 10.0), 80, &st, &M),
+        rules::control(
+            &mut c,
+            &tap(forget.x + 10.0, forget.y + 10.0),
+            80,
+            80,
+            &st,
+            &M
+        ),
         Effect::Forget
     );
     assert!(!c.open);

@@ -1,4 +1,5 @@
 import {
+  BOARD_C6,
   PROTOCOL_VERSION,
   type Define,
   type Lifeline,
@@ -6,6 +7,7 @@ import {
   type Scene,
   type UpdateRequest,
 } from "@openshrimp/protocol";
+import { QUESTION_GUARD_MS, QUESTION_YES_BY_TAP } from "./trust.ts";
 
 /**
  * Versions and the lifeline, the simulator's side (ADR 0015, section 5; epic #174's task 5): the
@@ -16,12 +18,19 @@ import {
  *   ([`helloVersion`], the core's `hello_version`).
  * - A hub that does not serve that version fully answers with a non-fatal `version` error and a
  *   `lifeline` message: the simulator shows "Your hub is older (x) than this shrimp" (or "This
- *   shrimp is older …"), full screen. Dismissed (a short middle press or a tap), it asks "Go back
- *   to the hub's firmware (x)?" when the hub has an image to offer; only a hold right (or a tap)
- *   on Yes sends `update-request`.
- * - The simulator runs no image: it has no release, no floor and no board, so any image the hub
- *   lists is a way back (a board takes only its own board's, at or above its floor).
+ *   shrimp is older …"), full screen. Dismissed (a short middle press, a tap, leaving it), it
+ *   asks "Go back to the hub's firmware (x)?" when the hub has an image for its board at or
+ *   above its floor that is not the one running.
+ * - That question matters as the trust question does (`Page::matters`): nothing that began
+ *   before it appeared (plus {@link QUESTION_GUARD_MS}) answers it, a short press does nothing,
+ *   a tap may say No but never Yes ({@link QUESTION_YES_BY_TAP}); only the right button's whole
+ *   hold says Yes and sends `update-request`.
+ * - The simulator stands in for a board ({@link SIM_BOARD}); it runs no image (no release, floor
+ *   0). The tests check these rules against the core's vectors (`lifeline-vectors.json`).
  */
+
+/** The board the simulator stands in for when it picks the hub's image to go back to. */
+export const SIM_BOARD = BOARD_C6;
 
 /** The screens' ids (`shrimp_core::control::OLDER`, `GO_BACK`). */
 export const OLDER_ID = "~older";
@@ -42,10 +51,12 @@ export interface OlderView {
   back: LifelineImage | null;
 }
 
-/** On screen: the statement, then (with a way back) the question. */
+/** On screen: the statement, then (with a way back) the question; `shown`: when the page
+ * appeared (on the input's clock: the question's guard counts from there). */
 export interface OlderShown {
   view: OlderView;
   page: "older" | "go-back";
+  shown: number;
 }
 
 /** At most this many characters of a version on the screen (`lifeline::VERSION_CHARS`). */
@@ -60,14 +71,29 @@ export function plainVersion(v: string): string {
   return s || "?";
 }
 
-/** The screen for a `lifeline` (`lifeline::older`, without a board, a floor or a running image). */
-export function olderOf(l: Lifeline, spoken: number, release: string | null): OlderView {
+/** What runs and what may run (`lifeline::older`'s arguments). */
+export interface Running {
+  board: string;
+  /** SHA-256 (hex) of the running image; null for none (the simulator). */
+  image: string | null;
+  release: string | null;
+  floor: number;
+}
+
+/** The screen for a `lifeline` (`lifeline::older`): the way back is the first image for this
+ * board, at or above the floor, that is not the one running. */
+export function olderOf(l: Lifeline, spoken: number, r: Running): OlderView {
   const behind = l.v < spoken ? "hub" : "shrimp";
   return {
     behind,
     hub: plainVersion(l.hub),
-    shrimp: release ? plainVersion(release) : null,
-    back: behind === "hub" ? (l.firmware[0] ?? null) : null,
+    shrimp: r.release ? plainVersion(r.release) : null,
+    back:
+      behind === "hub"
+        ? (l.firmware.find(
+            (i) => i.board === r.board && i.order >= r.floor && i.image !== r.image,
+          ) ?? null)
+        : null,
   };
 }
 
@@ -84,18 +110,51 @@ export function olderDetail(o: OlderView): string {
   return o.behind === "hub" ? "Update the hub" : "Your hub updates it";
 }
 
-/** A press or a tap on the screen (the core's `Control::press` / `answer` on these pages). */
+/** An input on the screen: a short `press` (the middle button), a whole `hold` (left: No,
+ * right: Yes), a `tap` on an option (or anywhere on the statement), or `leave` (the middle hold,
+ * a flick up); `began` when it began, on the clock of {@link OlderShown.shown}. */
+export interface OlderInput {
+  by: "press" | "hold" | "tap" | "leave";
+  yes: boolean;
+  began: number;
+}
+
+/** An input on the screen at `now` (the core's `Control::press`, `answer_from`, `tap`, `leave`
+ * on these pages): the next screen, the request to send, and whether it did anything. */
 export function answerOlder(
   s: OlderShown | null,
-  yes: boolean,
-): { next: OlderShown | null; request: UpdateRequest | null } {
-  if (!s) return { next: null, request: null };
-  if (s.page === "older")
-    return { next: s.view.back ? { ...s, page: "go-back" } : null, request: null };
+  input: OlderInput,
+  now: number,
+): { next: OlderShown | null; request: UpdateRequest | null; took: boolean } {
+  const nothing = { next: s, request: null, took: false };
+  if (!s) return nothing;
+  if (s.page === "older") {
+    // The statement: anything on purpose dismisses it; the question follows, not seen yet.
+    return {
+      next: s.view.back ? { ...s, page: "go-back", shown: now } : null,
+      request: null,
+      took: true,
+    };
+  }
+  if (input.began < s.shown + QUESTION_GUARD_MS) return nothing;
+  if (input.by === "press") return nothing;
+  if (input.by === "tap" && input.yes && !QUESTION_YES_BY_TAP) return nothing;
+  const yes = input.by !== "leave" && input.yes;
   return {
     next: null,
     request: yes && s.view.back ? { t: "update-request", image: s.view.back.image } : null,
+    took: true,
   };
+}
+
+/** The device's own full screens in the core's order (`control::FullScreen::ORDER`; the tests
+ * check it against `lifeline-vectors.json`): an earlier one wins over a later one. */
+export const FULL_SCREENS = ["safe", "updating", "trust", "older"] as const;
+export type FullScreen = (typeof FULL_SCREENS)[number];
+
+/** Which of the full screens that want the screen shows (`control::full_screen`). */
+export function fullScreen(wanted: readonly FullScreen[]): FullScreen | null {
+  return FULL_SCREENS.find((f) => wanted.includes(f)) ?? null;
 }
 
 const define = (id: string, elements: unknown[]): Define =>

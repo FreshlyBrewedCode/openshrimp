@@ -27,8 +27,16 @@ import {
   type PairingView,
 } from "./state.ts";
 import type { Pin, PinStore } from "./secure.ts";
-import { answerOlder, helloVersion, olderOf } from "./lifeline.ts";
-import { answerKey, offerKey, type TrustBound, type TrustVia } from "./trust.ts";
+import { answerOlder, helloVersion, olderOf, SIM_BOARD, type OlderInput } from "./lifeline.ts";
+import {
+  accepts,
+  answerKey,
+  keyFingerprint,
+  offerKey,
+  QUESTION_YES_BY_TAP,
+  type TrustBound,
+  type TrustVia,
+} from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
 
 /**
@@ -144,6 +152,9 @@ export class DeviceClient {
   private lookingTries = 0;
   /** Answers about the hub's firmware key, until the encrypted link to the pinned hub is up. */
   private trustOutbox: FirmwareTrust[] = [];
+  /** The hub said No to this load (the simulator's boot): not asked again until a reload or a
+   * pairing (`shrimp_core::update::trust`). */
+  private trustDeclined: string | null = null;
 
   constructor(opts: ClientOptions) {
     this.opts = {
@@ -378,7 +389,16 @@ export class DeviceClient {
         if (this.socket === socket)
           this.set({
             ...this.state,
-            older: { view: olderOf(r.message, spoken, null), page: "older" },
+            older: {
+              view: olderOf(r.message, spoken, {
+                board: SIM_BOARD,
+                image: null,
+                release: null,
+                floor: 0,
+              }),
+              page: "older",
+              shown: performance.now(),
+            },
           });
         return;
       }
@@ -557,33 +577,58 @@ export class DeviceClient {
 
   /** The hub offers its firmware key (`paired`'s `fwkey`, or `firmware-key` on the NK link). */
   private offerFirmwareKey(via: TrustVia, key: string) {
-    const r = offerKey(this.state.trust, via, this.bound(), key);
-    if (r.question !== this.state.trust) this.set({ ...this.state, trust: r.question });
+    const r = offerKey(
+      { question: this.state.trust, declined: this.trustDeclined },
+      via,
+      this.bound(),
+      key,
+      performance.now(),
+    );
+    this.trustDeclined = r.declined;
+    if (r.question !== this.state.trust) {
+      this.set({ ...this.state, trust: r.question });
+      // The fingerprint the question shows (the browser's SHA-256 is asynchronous).
+      const q = r.question;
+      if (q)
+        void keyFingerprint(q.key).then((fingerprint) => {
+          if (this.state.trust === q) this.set({ ...this.state, trust: { ...q, fingerprint } });
+        });
+    }
     if (r.reply) this.queueTrust(r.reply);
   }
 
   /**
    * The person answered "Trust firmware from <hub>?" on the simulator's buttons (or a tap): Yes
    * keeps the key with the pin. Only the page's input calls this; nothing the hub sends does.
+   * `began`: when the press or the touch began (`performance.now()`'s clock); one that began
+   * before the question appeared (plus the guard) does nothing. `by`: a hold or a tap; a tap
+   * never says Yes (`QUESTION_YES_BY_TAP`). False when it did nothing.
    */
-  answerTrust(yes: boolean) {
-    const r = answerKey(this.state.trust, yes, this.bound());
-    if (!this.state.trust) return;
+  answerTrust(yes: boolean, began: number, by: "hold" | "tap"): boolean {
+    const q = this.state.trust;
+    if (!q || !accepts(q, began)) return false;
+    if (by === "tap" && yes && !QUESTION_YES_BY_TAP) return false;
+    const r = answerKey({ question: q, declined: this.trustDeclined }, yes, this.bound());
+    this.trustDeclined = r.declined;
     this.set({ ...this.state, trust: null });
     const pin = this.pinned;
     if (r.keep && pin) this.opts.secure!.pins.set(this.opts.url, { ...pin, fwkey: r.keep });
     if (r.reply) this.queueTrust(r.reply);
+    return true;
   }
 
   /**
-   * The person dismissed "Your hub is older …" or answered "Go back to the hub's firmware?" on
-   * the simulator's buttons (or a tap). Only Yes on the question sends `update-request`.
+   * An input on "Your hub is older …" or "Go back to the hub's firmware?" (lifeline.ts
+   * `answerOlder`): `began` on `performance.now()`'s clock. Only the right button's whole hold
+   * on the question, begun a guard after it appeared, sends `update-request`. False when it did
+   * nothing.
    */
-  answerOlder(yes: boolean) {
-    const r = answerOlder(this.state.older, yes);
-    if (!this.state.older) return;
+  answerOlder(yes: boolean, began: number, by: OlderInput["by"]): boolean {
+    const r = answerOlder(this.state.older, { yes, began, by }, performance.now());
+    if (!r.took) return false;
     this.set({ ...this.state, older: r.next });
     if (r.request) this.transmit?.(encode(r.request));
+    return true;
   }
 
   private queueTrust(m: FirmwareTrust) {
@@ -599,6 +644,7 @@ export class DeviceClient {
   /** The binding went: the question closes, the answers for that hub go. */
   private dropTrust() {
     this.trustOutbox = [];
+    this.trustDeclined = null;
     if (this.state.trust) this.set({ ...this.state, trust: null });
   }
 

@@ -122,12 +122,25 @@ pub fn tile_at(x: f32, y: f32) -> Option<usize> {
     (i < TILES.len()).then_some(i)
 }
 
-/// A gesture in the control centre: what it asks of the firmware (as [`Control::press`] and
-/// [`Control::answer`] say it), [`Effect::Close`] to leave the control centre.
-pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measure) -> Effect {
+/// A gesture in the control centre whose finger went down at `began`: what it asks of the
+/// firmware (as [`Control::press`], [`Control::tap`] and [`Control::leave`] say it),
+/// [`Effect::Close`] to leave the control centre (on the trust question a flick up is its No).
+pub fn control(
+    c: &mut Control,
+    g: &Gesture,
+    began: Ms,
+    now: Ms,
+    st: &Status,
+    m: &dyn Measure,
+) -> Effect {
+    // A touch that began before the trust question was seen does nothing on it: no answer, and
+    // no leaving it (a No).
+    if !c.accepts(began) {
+        return Effect::None;
+    }
+    // A flick up leaves on purpose: on the trust question that is its No.
     if let Gesture::Flick { dir: Dir::Up, .. } = g {
-        c.since = now;
-        return Effect::Close;
+        return c.leave(began, now);
     }
     let Gesture::Tap { x, y } = *g else {
         return Effect::None;
@@ -145,7 +158,7 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
             if y < control::SHRIMP_BUTTONS_TOP {
                 return Effect::None;
             }
-            c.answer(u8::from(x >= 120.0), now, st)
+            c.tap(u8::from(x >= 120.0), began, now, st)
         }
         Page::Confirm | Page::Forget | Page::Trust { .. } | Page::Older | Page::GoBack => {
             let Some(w) = c.question(st.hub.as_deref()) else {
@@ -161,9 +174,10 @@ pub fn control(c: &mut Control, g: &Gesture, now: Ms, st: &Status, m: &dyn Measu
                 x,
                 y,
             ) {
-                Target::Option { choice, index } => c.answer(choice.options[index].0, now, st),
+                // A tap on Yes on a question that matters gives nothing (`control::QUESTION_YES_BY_TAP`).
+                Target::Option { choice, index } => c.tap(choice.options[index].0, began, now, st),
                 // "Your hub is older" has nothing to answer: a tap dismisses it.
-                _ if c.page == Page::Older => c.answer(0, now, st),
+                _ if c.page == Page::Older => c.tap(0, began, now, st),
                 _ => Effect::None,
             }
         }

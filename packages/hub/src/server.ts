@@ -551,6 +551,11 @@ export function serve(opts: ServeOptions): Serving {
     () => (hubFirmwareKey ? Buffer.from(keyIdOf(hubFirmwareKey)).toString("hex") : null),
   );
   hub.onUpdates(updates);
+  // What a removed device said about the firmware key goes with it (`device remove` edits the
+  // device store, maybe while the hub was stopped): pruned now and whenever the store changes.
+  const pruneTrust = () =>
+    opts.devices && updates.trust.prune((k) => opts.devices!.lookup(k) !== null);
+  pruneTrust();
   const talkMcp = {
     reply: talk.reply.bind(talk),
     say: talk.speakUp.bind(talk),
@@ -1009,6 +1014,7 @@ export function serve(opts: ServeOptions): Serving {
     opts.devices?.watch?.(() => {
       hub.recheckDevices();
       owner.recheck();
+      pruneTrust();
     }) ?? (() => {});
   const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
   lanDeviceUrl = lan ? `ws://${lanHost}:${lan.port}${DEVICE_PATH}` : null;

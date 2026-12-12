@@ -23,8 +23,16 @@ import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
 import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
 import { EMPTY_SCENE } from "../device/state.ts";
 import { renderable } from "../device/renderable.ts";
-import { GO_BACK_ID, goBackDefine, OLDER_ID, olderDefine, olderScene } from "../device/lifeline.ts";
-import { TRUST_ID, TRUST_SCENE, trustDefine } from "../device/trust.ts";
+import {
+  fullScreen,
+  GO_BACK_ID,
+  goBackDefine,
+  OLDER_ID,
+  olderDefine,
+  olderScene,
+} from "../device/lifeline.ts";
+import { TRUST_ID, TRUST_SCENE, QUESTION_YES_BY_TAP, trustDefine } from "../device/trust.ts";
+import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
   begin,
   createOverlay,
@@ -99,12 +107,18 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // screen over the hub's scene until a press answers it, as on the board.
   const trust = state.trust;
   const trustSpec = useMemo(
-    () => (trust ? renderable(trustDefine(trust.hub, trust.changed)) : null),
+    () =>
+      trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
     [trust],
   );
   // "Your hub is older …", then "Go back to the hub's firmware?" (ADR 0015, section 5;
-  // device/lifeline.ts): the device's own screens, full screen over everything until dismissed.
-  const older = state.older;
+  // device/lifeline.ts): the device's own screens, full screen until dismissed or answered, in
+  // the core's order of full screens (`fullScreen`): the trust question goes first.
+  const full = fullScreen([
+    ...(state.trust ? ["trust" as const] : []),
+    ...(state.older ? ["older" as const] : []),
+  ]);
+  const older = full === "older" ? state.older : null;
   const olderSpec = useMemo(() => {
     if (!older) return null;
     const d = older.page === "older" ? olderDefine(older.view) : goBackDefine(older.view);
@@ -256,19 +270,23 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       d.swallow = false;
       return;
     }
-    // "Your hub is older": a short middle dismisses it; on "Go back to the hub's firmware?" a
-    // hold answers (left No, right Yes) and a short middle is No. Nothing reaches the hub.
+    // "Your hub is older": a short middle dismisses it. "Go back to the hub's firmware?" as the
+    // trust question: a whole hold begun a guard after it appeared answers (left No, right Yes,
+    // a middle hold leaves it: No); a short press does nothing. Nothing else reaches the hub.
     if (older) {
-      if (older.page === "older") {
-        if (button === "middle" && kind === "short") client.answerOlder(false);
-      } else if (kind === "long") client.answerOlder(button === "bottom");
-      else if (button === "middle") client.answerOlder(false);
+      const began = performance.now() - (kind === "long" ? LONG_PRESS_MS : 0);
+      if (kind === "short") {
+        if (button === "middle") client.answerOlder(false, began, "press");
+      } else if (button === "middle") client.answerOlder(false, began, "leave");
+      else client.answerOlder(button === "bottom", began, "hold");
       return;
     }
     // The trust question: a hold answers it (left No, right Yes; a middle hold leaves it, a No),
-    // a short press does nothing. Nothing else reaches the hub meanwhile.
+    // if it began after the question appeared (a long press fires LONG_PRESS_MS after it went
+    // down); a short press does nothing. Nothing else reaches the hub meanwhile.
     if (trust && view.kind === "scene") {
-      if (kind === "long") client.answerTrust(button === "bottom");
+      if (kind === "long")
+        client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS, "hold");
       return;
     }
     if (isOpen(ovRef.current)) {
@@ -289,11 +307,12 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     }
     client.press(button, kind);
   };
+  const touchDown = useRef(Number.NEGATIVE_INFINITY);
   const onTouch = (w: WidgetInput) =>
     w.widget === OLDER_ID || w.widget === GO_BACK_ID
-      ? w.event === "choose" && client.answerOlder(w.value === "yes")
+      ? w.event === "choose" && client.answerOlder(w.value === "yes", touchDown.current, "tap")
       : w.widget === TRUST_ID
-        ? w.event === "choose" && client.answerTrust(w.value === "yes")
+        ? w.event === "choose" && client.answerTrust(w.value === "yes", touchDown.current, "tap")
         : w.event === "choose"
           ? client.choose(w.widget, w.element, String(w.value))
           : client.toggle(w.widget, w.element, w.value === true);
@@ -301,21 +320,37 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
+    if (t.kind === "down") touchDown.current = performance.now();
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
-    // "Your hub is older": a tap dismisses it; on the question only No or Yes does something.
+    // "Your hub is older": a tap dismisses it (a flick up leaves it); on the question only a tap
+    // on No does something (a tap never says Yes), and nothing begun before it appeared.
     if (older && olderSpec) {
+      const began = touchDown.current;
+      // A gesture whose start was not seen fails closed.
+      touchDown.current = Number.NEGATIVE_INFINITY;
+      if (t.kind === "flick" && t.dir === "up") {
+        const took = client.answerOlder(false, began, "leave");
+        return setTouchNote(`${what}: ${took ? "leaves it" : "nothing"}`);
+      }
+      if (t.kind !== "tap") return setTouchNote(`${what}: nothing`);
       if (older.page === "older") {
-        if (t.kind !== "tap") return setTouchNote(`${what}: nothing`);
         setTouchNote(`${what}: dismisses "Your hub is older"`);
-        return client.answerOlder(false);
+        return void client.answerOlder(false, began, "tap");
       }
       const tr = motion.transition;
       const live = anim >= tr.start + tr.ms + LIVE_MS;
       const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
       if (a.kind !== "answer" || a.widget !== GO_BACK_ID) return setTouchNote(`${what}: nothing`);
-      setTouchNote(`${what}: ${a.value === "yes" ? "Yes" : "No"} to the hub's firmware`);
-      return client.answerOlder(a.value === "yes");
+      const yes = a.value === "yes";
+      const took = client.answerOlder(yes, began, "tap");
+      return setTouchNote(
+        took
+          ? `${what}: No to the hub's firmware`
+          : yes
+            ? `${what}: nothing (a tap never says Yes here: hold the right button)`
+            : `${what}: nothing (it began before the question)`,
+      );
     }
     if (state.pairing?.step === "stopped" && t.kind === "tap") {
       setTouchNote(`${what}: asks to pair again`);
@@ -333,14 +368,22 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       return setTouchNote(`${what}: nothing`);
     }
     if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
-    // The trust question: only a tap on No or Yes does something, and it stays on the device.
+    // The trust question: only a tap on No does something (a tap never says Yes:
+    // QUESTION_YES_BY_TAP), and it stays on the device.
     if (trust) {
       const tr = motion.transition;
       const live = anim >= tr.start + tr.ms + LIVE_MS;
       const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
       if (a.kind !== "answer" || a.widget !== TRUST_ID) return setTouchNote(`${what}: nothing`);
-      setTouchNote(`${what}: ${a.value === "yes" ? "Yes" : "No"} to the firmware key`);
-      return client.answerTrust(a.value === "yes");
+      const yes = a.value === "yes";
+      const took = client.answerTrust(yes, touchDown.current, "tap");
+      return setTouchNote(
+        took
+          ? `${what}: ${yes ? "Yes" : "No"} to the firmware key`
+          : yes && !QUESTION_YES_BY_TAP
+            ? `${what}: nothing (a tap never says Yes here: hold the right button)`
+            : `${what}: nothing (it began before the question)`,
+      );
     }
     if (isOpen(ovRef.current)) {
       setTouchNote(`${what}: the overlay's`);
@@ -357,7 +400,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return client.tap(a.widget);
       case "answer":
         setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
-        if (a.widget === TRUST_ID) return client.answerTrust(a.value === "yes");
+        if (a.widget === TRUST_ID)
+          return void client.answerTrust(a.value === "yes", touchDown.current, "tap");
         return client.choose(a.widget, a.element, a.value);
       case "step":
         setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);

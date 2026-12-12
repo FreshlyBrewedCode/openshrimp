@@ -6,9 +6,10 @@ import { askText, type AskState } from "./trust.ts";
 
 /**
  * `openshrimp device trust-firmware <name>` (ADR 0015, section 2; epic #174's task 4): asks a
- * paired, connected shrimp to trust this hub's firmware key. The shrimp shows "Trust firmware
- * from <hub>?" (or, when it keeps another key of this hub, "Trust the new firmware key from <hub>?"),
- * and only a press on the shrimp answers it. For a shrimp paired before the hub had the key (ADR
+ * paired, connected shrimp to trust this hub's firmware key. The shrimp shows "Trust firmware key
+ * <fingerprint> from <hub>?" (or, when it keeps another key of this hub, "Trust the new firmware
+ * key <fingerprint> from <hub>?"), and only a press on the shrimp answers it. The command prints
+ * the same fingerprint, so the owner can compare. For a shrimp paired before the hub had the key (ADR
  * 0015, open point 1), or after the hub's key changed (open point 2); at pairing the shrimp asks
  * by itself. Makes the key on first use, as `device update` does.
  */
@@ -46,7 +47,10 @@ export async function trustFirmwareCommand(o: TrustOptions): Promise<number> {
     return 1;
   }
   const id = Number(started.body.id);
-  out(`Asking ${o.name} to trust this hub's firmware key (key id ${String(started.body.keyId)}).`);
+  const fp = String(started.body.fingerprint ?? "");
+  out(
+    `Asking ${o.name} to trust this hub's firmware key ${fp} (key id ${String(started.body.keyId)}).`,
+  );
   // The offer went out ("sent"): what follows is the shrimp's word.
   let state: AskState = "sent";
   for (;;) {
@@ -61,7 +65,8 @@ export async function trustFirmwareCommand(o: TrustOptions): Promise<number> {
     const now = r.body.state as AskState;
     if (now !== state) {
       state = now;
-      (now === "trusted" || now === "asking" ? out : err)(askText(now, o.name));
+      const earlier = typeof r.body.earlier === "string" ? r.body.earlier : undefined;
+      (now === "trusted" || now === "asking" ? out : err)(askText(now, o.name, fp, earlier));
     }
     if (r.body.over === true) return state === "trusted" ? 0 : 1;
   }

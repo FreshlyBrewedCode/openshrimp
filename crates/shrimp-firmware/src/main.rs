@@ -3476,6 +3476,12 @@ fn main() -> anyhow::Result<()> {
                     dirty = true;
                 }
             }
+            // An open question not drawn (the above, or a card of the splash such as "Updating"
+            // in its place) counts as on screen only once it shows again: a press or a touch
+            // begun on what covered it never answers it (`Overlay::covered`).
+            if hidden || moment_now.is_some() {
+                talk.covered(now_ms);
+            }
         }
         // Voice: the capture for the hub runs while this device's overlay listens on a live link
         // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never

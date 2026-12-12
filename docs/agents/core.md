@@ -403,6 +403,7 @@ if let Some(e) = overlay.press_from(button, presses.began(button), now) { send(e
 if let Some(e) = overlay.touch_from(&gesture, finger_down, now) { send(e) }            // a gesture on the overlay, with when the finger landed
 if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; a reply's and an error's clock (`shown`, `hold`); the link's 10 s
 overlay.finger(down, now);                               // a finger came down on the glass / the last one left: it holds a reply
+overlay.covered(now);                                    // every round the overlay is open but not drawn (the control centre, a card): a question's guard counts from when it shows again
 overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
 overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection. One moment."
 overlay.welcome(talk, now, &FontMeasure);                // `welcome`'s talk state (#100): the truth; None from an older hub
@@ -474,7 +475,11 @@ overlay.next_at(now)                                     // the next frame: rise
   `touch` (the start = now) are for tests and the simulator. The middle button (more) is no
   answer. While "got it" shows (`GOT_MS`) no press acts. `Presses` cancels a held button when a
   second goes down before anything acted. The guard is its own small type so the OTA
-  questions' guard can become the same one later.
+  questions' guard can become the same one later. **Covered:** while the overlay is open but
+  something else is drawn instead (the control centre and its questions, such as the trust
+  question; the hold's screens; a dark panel; a preview; a card such as "Updating"), the
+  firmware calls `covered(now)` every round, and the question counts as on screen only from
+  when it shows again: a press or a touch begun on what covered it never answers it.
 - **An approval's words** (`Ask`): the header cut with `cut_mid` (the tool keeps both ends),
   the question under it cut to its head and tail (`fit_ends`), and the detail's rows: every
   `detail` value as received, wrapped, then the cut question whole, four rows a page.

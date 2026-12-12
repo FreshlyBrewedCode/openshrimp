@@ -222,6 +222,12 @@ impl QuestionGuard {
     pub fn takes(&self, began: Option<Ms>) -> bool {
         began.is_some_and(|b| b >= self.shown_at + Self::MS)
     }
+
+    /// The question could not be seen at `at` (something else covered it): it counts as on
+    /// screen from then on at the earliest.
+    pub fn covered(&mut self, at: Ms) {
+        self.shown_at = self.shown_at.max(at);
+    }
 }
 
 /// The double press of the middle button. Where a double press means something (the overlay is
@@ -1096,6 +1102,17 @@ impl Overlay {
             self.dismiss(now)
         } else {
             None
+        }
+    }
+
+    /// Something else is on screen instead of the overlay at `now` (the control centre and its
+    /// questions, the hold's screens, a dark panel, a preview, a card such as "Updating"): a
+    /// question's guard ([`QuestionGuard`]) counts from when it shows again, so an input begun
+    /// while it was covered (meant for what covered it) never answers it. The firmware calls
+    /// this on every round the overlay is open but not drawn.
+    pub fn covered(&mut self, now: Ms) {
+        if self.talk.state == TalkState::Approval {
+            self.guard.covered(now);
         }
     }
 

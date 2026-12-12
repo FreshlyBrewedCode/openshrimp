@@ -21,11 +21,22 @@
 //! question too, on orange like "Forget <hub>?", No and Yes. It is not reached through the tiles:
 //! the firmware opens it ([`Control::ask_trust`]) when its hub offers its firmware key
 //! (`crate::update::trust`), and only the person on the device answers it: the right button's
-//! whole hold says Yes ([`TRUST_YES_BY_TAP`]: a tap never does); the left button's hold, a tap on
+//! whole hold says Yes ([`QUESTION_YES_BY_TAP`]: a tap never does); the left button's hold, a tap on
 //! No, or leaving it on purpose ([`Control::leave`]: the middle hold, a flick up) says No. It
 //! does not close by itself. Closed any other way (the screen going off, the firmware putting
 //! something else up) it is not answered: it shows again, and its guard counts again from when
-//! it is seen ([`Control::trust_seen`]).
+//! it is seen ([`Control::question_seen`]).
+//!
+//! **"Your hub is older (0.2.0) than this shrimp (0.3.0)"** (ADR 0015, section 5; epic #174's
+//! task 5; [`crate::update::lifeline`]) is the OS's own full screen too, opened by the firmware
+//! ([`Control::ask_older`]) when its hub keeps it on the lifeline. It names the way out in words
+//! ("Update the hub") and is dismissed by a short middle press, a tap or leaving it; it does not
+//! close by itself. When the hub has firmware to go back to, the OS's question follows it: "Go
+//! back to the hub's firmware (0.2.0)?", No and Yes. That question matters as the trust question
+//! does ([`Page::matters`]): the same guard, counted from when the question itself is seen, no
+//! Yes by a tap, no short press, a second button cancels a hold; closed any other way it is not
+//! answered ([`Control::ask_go_back`]). A shrimp older than its hub gets the statement the other
+//! way round ("This shrimp is older …"), and no question.
 //!
 //! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
 //! without a press and with Sleep. Besides the tiles it draws the OS's full screens of the hold
@@ -36,6 +47,8 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::buttons::Button;
 use crate::display::{
@@ -65,18 +78,24 @@ pub const CONFIRM: &str = "~power-off";
 pub const FORGET: &str = "~forget";
 /// The id of the OS's own question "Trust firmware from <hub>?" (`crate::update::trust`).
 pub const TRUST: &str = "~trust-firmware";
-/// The trust question takes an answer only from a press or a touch that began this long after
-/// it was first seen on a lit screen ([`Control::trust_seen`], [`Control::accepts`]): one that
-/// began before (on another page, as it opened under the finger, or the press that woke the
-/// screen) never answers it, neither Yes nor No.
-pub const TRUST_GUARD_MS: Ms = 500;
+/// The id of the OS's own screen "Your hub is older …" (`crate::update::lifeline`).
+pub const OLDER: &str = "~older";
+/// The id of the OS's own question "Go back to the hub's firmware (x)?".
+pub const GO_BACK: &str = "~go-back";
+/// A question that matters ([`Page::matters`]: the trust question, "Go back to the hub's
+/// firmware?") takes an answer only from a press or a touch that began this long after it was
+/// first seen on a lit screen ([`Control::question_seen`], [`Control::accepts`]): one that began
+/// before (on another page, as it opened under the finger, the tap that dismissed the screen
+/// before it, or the press that woke the screen) never answers it, neither Yes nor No.
+pub const QUESTION_GUARD_MS: Ms = 500;
 
-/// The driver's decision on #194 (reversible: the user decides in the design round, ADR 0015's
-/// open points): on the trust question a tap may say No but never Yes. Yes needs the whole hold
-/// of the right button ([`crate::press::SIDE_MS`]); the touch rules have no hold of their own to
-/// offer instead. A single tap is the gesture of every agent approval, and this is the one
-/// question that hands over the firmware. This one constant is the place to change it.
-pub const TRUST_YES_BY_TAP: bool = false;
+/// The driver's decision on #194 and #197 (reversible: the user decides in the design round,
+/// ADR 0015's open points): on a question that matters ([`Page::matters`]) a tap may say No but
+/// never Yes. Yes needs the whole hold of the right button ([`crate::press::SIDE_MS`]); the touch
+/// rules have no hold of their own to offer instead. A single tap is the gesture of every agent
+/// approval, and these questions hand over the firmware (a key to trust, a downgrade). This one
+/// constant is the place to change it.
+pub const QUESTION_YES_BY_TAP: bool = false;
 
 const W: Color = Color(0xF4EFE8);
 const K: Color = Color(0x000000);
@@ -127,6 +146,76 @@ pub enum Page {
         changed: bool,
         key: crate::update::KeyId,
     },
+    /// "Your hub is older (x) than this shrimp (y)" (or the other way round), the OS's own
+    /// full screen while the hub keeps the shrimp on the lifeline ([`Control::older`] says it).
+    Older,
+    /// "Go back to the hub's firmware (x)?", the OS's own question after [`Page::Older`] when the
+    /// hub has firmware to go back to.
+    GoBack,
+}
+
+impl Page {
+    /// A question that matters: its Yes changes the firmware (the trust question hands the hub
+    /// a key; "Go back to the hub's firmware?" asks for a downgrade). Only these take the
+    /// guard ([`QUESTION_GUARD_MS`]), never a Yes by a tap ([`QUESTION_YES_BY_TAP`]), no short
+    /// press, and a second button cancels a hold ([`Control::button_down`]). The firmware opens
+    /// them, and "Your hub is older" before the second, only while no button is down and no
+    /// finger is on the glass. "Power off?" and "Forget <hub>?" need none of it: they open only
+    /// from the person's own press or tap, which is over by then.
+    pub fn matters(self) -> bool {
+        matches!(self, Page::Trust { .. } | Page::GoBack)
+    }
+
+    /// An OS question with two answers (a Choice answered like every ask: hold left, hold
+    /// right): the confirm, Forget, Trust, and "Go back to the hub's firmware?".
+    pub fn asks(self) -> bool {
+        matches!(
+            self,
+            Page::Confirm | Page::Forget | Page::Trust { .. } | Page::GoBack
+        )
+    }
+}
+
+/// The device's own full screens that put themselves up, in the order they take the screen
+/// (ADR 0015; #197's review): an earlier one wins over a later one, a later one opens only while
+/// no earlier one wants the screen, and one that an earlier one outranks closes unanswered (it
+/// shows again when its turn comes). The firmware and the simulator both take the order from
+/// here ([`full_screen`]; `lifeline-vectors.json` carries it to the lab).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FullScreen {
+    /// Safe mode's card (#105): nothing else shows over it.
+    Safe,
+    /// An update under way: "Updating 42 %", "Restarting".
+    Updating,
+    /// "Trust firmware key … from <hub>?" ([`Page::Trust`]).
+    Trust,
+    /// "Your hub is older …" and the question after it ([`Page::Older`], [`Page::GoBack`]).
+    Older,
+}
+
+impl FullScreen {
+    /// All of them, first to last.
+    pub const ORDER: [FullScreen; 4] = [
+        FullScreen::Safe,
+        FullScreen::Updating,
+        FullScreen::Trust,
+        FullScreen::Older,
+    ];
+
+    /// Its name in `lifeline-vectors.json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            FullScreen::Safe => "safe",
+            FullScreen::Updating => "updating",
+            FullScreen::Trust => "trust",
+            FullScreen::Older => "older",
+        }
+    }
+}
+
+/// Which of the full screens that want the screen shows: the first in [`FullScreen::ORDER`].
+pub fn full_screen(wanted: &[FullScreen]) -> Option<FullScreen> {
+    wanted.iter().copied().min()
 }
 
 /// How the hub link stands, for the hub tile and "This shrimp".
@@ -156,8 +245,12 @@ pub struct Status {
     pub link: Link,
     /// The Wi-Fi signal, 0…4 bars.
     pub bars: u8,
-    /// The key's fingerprint, the firmware version.
+    /// The key's fingerprint.
     pub key: String,
+    /// The firmware that runs, as `hello` says it ([`crate::update::device::firmware_text`]'s
+    /// form): `0.3.0+5c25cc2`, the release and the short hash; a cable image only its hash. "This
+    /// shrimp" shows it as two rows, OpenShrimp `0.3.0` and Firmware `5c25cc2`
+    /// ([`release_and_hash`]; the hub's `device list` says "OpenShrimp 0.3.0 · firmware 5c25cc2").
     pub version: String,
     /// The local time, `HH:MM` (None while the device does not know its zone: an older hub).
     pub time: Option<String>,
@@ -185,6 +278,13 @@ pub enum Effect {
     /// "Trust firmware from <hub>?" answered: Yes (true) or No. Only a press or a tap on the
     /// device gives it (`crate::update::trust::Trust::answer`).
     Trust(bool),
+    /// "Go back to the hub's firmware (x)?" answered: Yes (the right button's whole hold) asks
+    /// the hub for its firmware (`update-request`, [`crate::update::lifeline::request_json`]);
+    /// No (the left hold, a tap on No, leaving it on purpose) changes nothing. Closed any other
+    /// way it is not answered: the firmware opens it again ([`Control::ask_go_back`]).
+    GoBack(bool),
+    /// "Your hub is older" was dismissed and no question follows (no way back): done.
+    OlderSeen,
     /// Left the control centre.
     Close,
 }
@@ -200,8 +300,10 @@ pub struct Control {
     pub since: Ms,
     /// A widget that asked while the tiles were open: its peek shows over the tiles.
     pub peek: Option<String>,
+    /// What "Your hub is older" says ([`Page::Older`]).
+    pub older: Option<crate::update::lifeline::Older>,
     /// When the trust question was first seen: drawn on a lit screen, and the screen's fade up
-    /// over ([`Control::trust_seen`]); `None` while it is not yet (or no longer) on screen.
+    /// over ([`Control::question_seen`]); `None` while it is not yet (or no longer) on screen.
     pub seen: Option<Ms>,
 }
 
@@ -213,6 +315,7 @@ impl Default for Control {
             ring: 0,
             since: 0,
             peek: None,
+            older: None,
             seen: None,
         }
     }
@@ -256,13 +359,70 @@ impl Control {
     /// Closed by itself: 20 s without a press. The trust question never closes by itself: it
     /// waits for its answer.
     pub fn expired(&self, now: Ms) -> bool {
-        self.open && !self.trusting() && now - self.since >= CLOSE_AFTER_MS
+        self.open && !self.trusting() && !self.older_open() && now - self.since >= CLOSE_AFTER_MS
+    }
+
+    /// Opens "Your hub is older …" over whatever shows (the tiles included). It stays until it is
+    /// dismissed ([`Effect::OlderSeen`], or the question after it). The caller opens it only
+    /// while no button is down and no finger is on the glass.
+    pub fn ask_older(&mut self, o: crate::update::lifeline::Older, now: Ms) {
+        *self = Control {
+            open: true,
+            page: Page::Older,
+            since: now,
+            older: Some(o),
+            ..Control::default()
+        };
+    }
+
+    /// Opens "Go back to the hub's firmware (x)?" again after it was closed unanswered (the
+    /// screen went off, something else was put up), as [`Control::ask_trust`] does; its guard
+    /// counts again from when it is seen. Nothing when there is no way back.
+    pub fn ask_go_back(&mut self, o: crate::update::lifeline::Older, now: Ms) {
+        if o.back.is_none() {
+            return;
+        }
+        *self = Control {
+            open: true,
+            page: Page::GoBack,
+            since: now,
+            older: Some(o),
+            ..Control::default()
+        };
+    }
+
+    /// "Your hub is older", or the question that follows it, is on screen.
+    pub fn older_open(&self) -> bool {
+        self.open && matches!(self.page, Page::Older | Page::GoBack)
+    }
+
+    /// "Your hub is older" is dismissed: the question follows when there is a way back (not yet
+    /// seen: its guard counts from when it is), otherwise it closes, [`Effect::OlderSeen`].
+    fn older_seen(&mut self) -> Effect {
+        if self.page == Page::Older && self.older.as_ref().is_some_and(|o| o.back.is_some()) {
+            self.page = Page::GoBack;
+            self.seen = None;
+            Effect::None
+        } else {
+            self.close();
+            Effect::OlderSeen
+        }
+    }
+
+    /// The OS's question or screen the page shows, if it is one ([`question_widget`], and
+    /// [`older_widget`] and [`go_back_widget`] for "Your hub is older").
+    pub fn question(&self, hub: Option<&str>) -> Option<Widget> {
+        match self.page {
+            Page::Older => self.older.as_ref().map(older_widget),
+            Page::GoBack => self.older.as_ref().and_then(go_back_widget),
+            page => question_widget(page, hub),
+        }
     }
 
     /// Opens "Trust firmware from <hub>?" over whatever shows (the tiles included), again after
     /// it was closed unanswered. The caller opens it only while no button is down and no finger
-    /// is on the glass; nothing answers it until it is seen ([`Control::trust_seen`]), and then
-    /// only a press or a touch that began [`TRUST_GUARD_MS`] after that ([`Control::accepts`]).
+    /// is on the glass; nothing answers it until it is seen ([`Control::question_seen`]), and then
+    /// only a press or a touch that began [`QUESTION_GUARD_MS`] after that ([`Control::accepts`]).
     pub fn ask_trust(&mut self, changed: bool, key: crate::update::KeyId, now: Ms) {
         *self = Control {
             open: true,
@@ -272,23 +432,27 @@ impl Control {
         };
     }
 
-    /// The trust question is on a lit screen from `at` on: the firmware calls this when the
-    /// frame that shows it is on the panel, with `at` past the fade up of a screen that was
-    /// dark. Only the first call counts until the question is opened again.
-    pub fn trust_seen(&mut self, at: Ms) {
-        if self.trusting() && self.seen.is_none() {
+    /// A question that matters ([`Page::matters`]) is on screen.
+    pub fn guarded(&self) -> bool {
+        self.open && self.page.matters()
+    }
+
+    /// The question that matters on screen is on a lit screen from `at` on: the firmware calls
+    /// this when the frame that shows it is on the panel, with `at` past the fade up of a screen
+    /// that was dark. Only the first call counts until the question is opened (or, after "Your
+    /// hub is older", reached) again.
+    pub fn question_seen(&mut self, at: Ms) {
+        if self.guarded() && self.seen.is_none() {
             self.seen = Some(at);
         }
     }
 
     /// Whether a press or a touch that began at `began` may act on what shows. Always, except
-    /// on the trust question: there only one that began [`TRUST_GUARD_MS`] after it was seen,
-    /// so a hold or a tap meant for another page (or under way as it opened, or the press that
-    /// woke the screen) neither says Yes nor No. "Power off?" and "Forget <hub>?" need no such
-    /// rule: they open only from the person's own press or tap, which is over by then (a hold
-    /// fires once).
+    /// on a question that matters ([`Page::matters`]): there only one that began
+    /// [`QUESTION_GUARD_MS`] after it was seen, so a hold or a tap meant for another page (or
+    /// under way as it opened, or the press that woke the screen) neither says Yes nor No.
     pub fn accepts(&self, began: Ms) -> bool {
-        !self.trusting() || self.seen.is_some_and(|s| began >= s + TRUST_GUARD_MS)
+        !self.guarded() || self.seen.is_some_and(|s| began >= s + QUESTION_GUARD_MS)
     }
 
     /// The person leaves the control centre on purpose (the middle hold, a flick up), with a
@@ -301,26 +465,34 @@ impl Control {
             return Effect::None;
         }
         self.since = now;
-        if self.trusting() {
-            self.close();
-            Effect::Trust(false)
-        } else {
-            Effect::Close
+        match self.page {
+            _ if !self.open => Effect::Close,
+            Page::Trust { .. } => {
+                self.close();
+                Effect::Trust(false)
+            }
+            Page::GoBack => {
+                self.close();
+                Effect::GoBack(false)
+            }
+            // Leaving "Your hub is older" dismisses it (the question follows, unseen).
+            Page::Older => self.older_seen(),
+            _ => Effect::Close,
         }
     }
 
     /// A tap on an option of the page shown (option values as [`Control::answer_from`]): the
-    /// same answer as its hold, except Yes on the trust question, which a tap never gives
-    /// ([`TRUST_YES_BY_TAP`]).
+    /// same answer as its hold, except Yes on a question that matters, which a tap never gives
+    /// ([`QUESTION_YES_BY_TAP`]).
     pub fn tap(&mut self, option: u8, began: Ms, now: Ms, st: &Status) -> Effect {
-        if self.trusting() && option == 1 && !TRUST_YES_BY_TAP {
+        if self.guarded() && option == 1 && !QUESTION_YES_BY_TAP {
             return Effect::None;
         }
         self.answer_from(option, began, now, st)
     }
 
     /// A button went down at `at` (`acts`, `woke` as [`Presses::down`]); false if it is ignored
-    /// (another button is down). On the trust question a second button going down cancels the
+    /// (another button is down). On a question that matters a second button going down cancels the
     /// hold under way ([`Presses::void`]), so pressing a second button never completes, or
     /// moves the start of, a hold that the question's guard refused.
     ///
@@ -337,7 +509,7 @@ impl Control {
         if p.down(b, at, acts, woke) {
             return true;
         }
-        if self.trusting() {
+        if self.guarded() {
             p.void();
         }
         false
@@ -346,6 +518,31 @@ impl Control {
     /// The trust question is on screen.
     pub fn trusting(&self) -> bool {
         self.open && matches!(self.page, Page::Trust { .. })
+    }
+
+    /// The full screen this control centre shows now, if it shows one ([`FullScreen::Trust`]
+    /// or [`FullScreen::Older`]; safe mode's card and an update's are the firmware's own).
+    pub fn full_screen(&self) -> Option<FullScreen> {
+        if self.trusting() {
+            Some(FullScreen::Trust)
+        } else if self.older_open() {
+            Some(FullScreen::Older)
+        } else {
+            None
+        }
+    }
+
+    /// `first` takes the screen ([`full_screen`] of all that want it): a page of this control
+    /// centre that it outranks closes unanswered (it shows again when its turn comes). True when
+    /// one closed.
+    pub fn give_way(&mut self, first: Option<FullScreen>) -> bool {
+        match self.full_screen() {
+            Some(mine) if first != Some(mine) => {
+                self.close();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The ringed tile.
@@ -404,6 +601,13 @@ impl Control {
             // The trust question is answered by a hold (or a tap on No) only: a short press
             // does nothing, so a press meant for something else never says Yes or No.
             Page::Trust { .. } => Effect::None,
+            // "Your hub is older": a short middle dismisses it (the question follows when there is
+            // a way back).
+            Page::Older if b == Button::Middle => self.older_seen(),
+            Page::Older => Effect::None,
+            // "Go back to the hub's firmware?", like the trust question: a hold (or a tap on No)
+            // only, so a press meant for something else never answers it.
+            Page::GoBack => Effect::None,
         }
     }
 
@@ -450,6 +654,14 @@ impl Control {
             (Page::Trust { .. }, o) => {
                 self.close();
                 Effect::Trust(o == 1)
+            }
+            // The statement has nothing to answer: any answer (a tap) dismisses it.
+            (Page::Older, _) => self.older_seen(),
+            // Yes only when there is a way back; No closes.
+            (Page::GoBack, o) => {
+                let back = o == 1 && self.older.as_ref().is_some_and(|x| x.back.is_some());
+                self.close();
+                Effect::GoBack(back)
             }
             _ => Effect::None,
         }
@@ -586,7 +798,7 @@ pub fn trust_hub_name(hub: &str) -> String {
 }
 
 /// "Trust firmware from <hub>?" (ADR 0015, section 2): the OS's own question on orange, No and
-/// Yes, answered by a hold (left for No, right for Yes) or a tap on No ([`TRUST_YES_BY_TAP`]).
+/// Yes, answered by a hold (left for No, right for Yes) or a tap on No ([`QUESTION_YES_BY_TAP`]).
 /// A plain screen in the design language; the design round (epic #174's task 6) restyles it.
 /// `hub`: the pinned hub's name ([`trust_hub_name`]). `changed`: the hub offers another key than
 /// the one kept, so the question says so ("Trust the new firmware key from <hub>?"): the old key
@@ -610,6 +822,43 @@ pub fn trust_widget(hub: &str, changed: bool, key: &crate::update::KeyId) -> Wid
     match HubMessage::parse(&define) {
         Ok(HubMessage::Define(w)) => w,
         _ => panic!("control: the trust question does not parse"),
+    }
+}
+
+/// "Your hub is older (0.2.0) than this shrimp (0.3.0)" (ADR 0015, section 5): the OS's own full
+/// screen on orange, the way out in words under it ("Update the hub"; a shrimp older than its
+/// hub: "Your hub updates it"), nothing to answer. A plain screen in the design language; the
+/// design round (epic #174's task 6) restyles it. Versions are kept to plain characters
+/// ([`crate::update::lifeline::plain_version`]).
+pub fn older_widget(o: &crate::update::lifeline::Older) -> Widget {
+    let headline = o.headline();
+    let detail = o.detail();
+    let define = format!(
+        r#"{{"t":"define","id":"{OLDER}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}},
+            {{"key":"why","type":"Detail","props":{{"text":"{detail}"}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => w,
+        _ => panic!("control: the older screen does not parse"),
+    }
+}
+
+/// "Go back to the hub's firmware (0.2.0)?": the OS's own question on orange after
+/// [`older_widget`], No and Yes, answered like every ask (hold left for No, hold right for Yes).
+/// None when there is no way back.
+pub fn go_back_widget(o: &crate::update::lifeline::Older) -> Option<Widget> {
+    let question = o.question()?;
+    let define = format!(
+        r#"{{"t":"define","id":"{GO_BACK}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
+            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
+            {{"key":"state","type":"Headline","props":{{"text":"{question}"}}}},
+            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"No","value":"no"}},{{"label":"Yes","value":"yes"}}]}}}}]}}"#
+    );
+    match HubMessage::parse(&define) {
+        Ok(HubMessage::Define(w)) => Some(w),
+        _ => panic!("control: the go-back question does not parse"),
     }
 }
 
@@ -948,8 +1197,18 @@ pub fn shrimp_second(st: &Status) -> &'static str {
     }
 }
 
+/// The release and the short hash in [`Status::version`] (`0.3.0+5c25cc2`): the text before the
+/// last `+` and after it; a cable image's (no `+`) has no release.
+pub fn release_and_hash(version: &str) -> (Option<&str>, &str) {
+    match version.rsplit_once('+') {
+        Some((r, h)) if !r.is_empty() => (Some(r), h),
+        _ => (None, version),
+    }
+}
+
 /// "This shrimp" (`R7Pair`): the shrimp and "This shrimp", the device's name as the headline,
-/// its rows (Hub, Key, ShrimpOS), the buttons Back and Forget (or Pair).
+/// its rows (Hub, Key, OpenShrimp and Firmware: the release and the image's short hash; a cable
+/// image has no OpenShrimp row), the buttons Back and Forget (or Pair).
 pub fn shrimp_page(st: &Status, m: &dyn Measure) -> DisplayList {
     let mut l = DisplayList::default();
     begin(&mut l);
@@ -979,16 +1238,19 @@ pub fn shrimp_page(st: &Status, m: &dyn Measure) -> DisplayList {
         Link::NotPaired => "not paired".into(),
         Link::Refused(why) => why.clone(),
     };
-    let rows: [(&str, String); 3] = [
-        ("Hub", hub),
-        ("Key", st.key.clone()),
-        ("ShrimpOS", st.version.clone()),
-    ];
-    let mut y = y0 + 70.0;
+    let (release, hash) = release_and_hash(&st.version);
+    let mut rows: Vec<(&str, String)> = vec![("Hub", hub), ("Key", st.key.clone())];
+    if let Some(r) = release {
+        rows.push(("OpenShrimp", crate::update::lifeline::plain_version(r)));
+    }
+    rows.push(("Firmware", hash.into()));
+    // Four rows fit above the buttons at 18 apart (three kept the board's 20).
+    let step = if rows.len() > 3 { 18.0 } else { 20.0 };
+    let mut y = y0 + if rows.len() > 3 { 68.0 } else { 70.0 };
     for (k, v) in &rows {
         text(&mut l, m, k, 30.0, y, 15.0, 500, DIM, false);
         text(&mut l, m, v, 210.0, y, 15.0, 600, W, true);
-        y += 20.0;
+        y += step;
     }
     for (i, word) in ["Back", shrimp_second(st)].iter().enumerate() {
         let x = 30.0 + i as f32 * 95.0;
@@ -1521,7 +1783,7 @@ mod tests {
             "kitchen",
             "Hub",
             "Key",
-            "ShrimpOS",
+            "Firmware",
             "Back",
             "Forget",
         ] {
@@ -1643,5 +1905,188 @@ mod tests {
         assert!((s - 1.0).abs() < 0.01 && c.abs() < 0.01);
         let (s, c) = turn_sin_cos(0.5);
         assert!(s.abs() < 0.01 && (c + 1.0).abs() < 0.01);
+    }
+
+    fn older(back: bool) -> crate::update::lifeline::Older {
+        use crate::update::lifeline::{older, HubImage, Lifeline};
+        let images = if back {
+            vec![HubImage {
+                board: "c6".into(),
+                version: "0.2.0".into(),
+                order: 4,
+                image: [1; 32],
+            }]
+        } else {
+            vec![]
+        };
+        let l = Lifeline {
+            v: 3,
+            oldest: 2,
+            hub: "0.2.0".into(),
+            images,
+        };
+        let running = crate::update::Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        older(&l, 5, "c6", &running, Some("0.3.0"), 0)
+    }
+
+    #[test]
+    fn the_hub_is_older_screen_is_dismissed_then_asks_before_going_back() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        assert!(c.older_open());
+        assert_eq!(c.page, Page::Older);
+        // It never closes by itself.
+        assert!(!c.expired(10_000_000));
+        let w = c.question(None).expect("the screen");
+        assert_eq!(w.id, OLDER);
+        // No button on it does anything but the middle, which dismisses it into the question.
+        assert_eq!(c.press(Button::Top, 1, &s), Effect::None);
+        assert_eq!(c.page, Page::Older);
+        assert_eq!(c.press(Button::Middle, 2, &s), Effect::None);
+        assert_eq!(c.page, Page::GoBack);
+        assert!(c.guarded());
+        assert_eq!(c.question(None).expect("the question").id, GO_BACK);
+        // A short press on the question does nothing (like the trust question).
+        assert_eq!(c.press(Button::Middle, 3, &s), Effect::None);
+        assert_eq!(c.page, Page::GoBack);
+        // Not seen yet: nothing answers it, a Yes no more than a No.
+        assert_eq!(c.answer_from(1, 5000, 6000, &s), Effect::None);
+        assert_eq!(c.answer_from(0, 5000, 6000, &s), Effect::None);
+        assert_eq!(c.leave(5000, 6000), Effect::None);
+        // Seen at 1000: from 1500 on a whole hold answers; a tap may say No but never Yes.
+        c.question_seen(1000);
+        c.question_seen(4000);
+        assert_eq!(c.answer_from(1, 1499, 3000, &s), Effect::None);
+        assert_eq!(c.tap(1, 1600, 1700, &s), Effect::None);
+        assert_eq!(c.page, Page::GoBack);
+        assert_eq!(c.answer_from(1, 1500, 3000, &s), Effect::GoBack(true));
+        assert!(!c.open);
+        // No: the left hold, a tap on No, or leaving it on purpose.
+        for no in 0..3 {
+            c.ask_go_back(older(true), 10_000);
+            c.question_seen(10_000);
+            let e = match no {
+                0 => c.answer_from(0, 10_600, 11_400, &s),
+                1 => c.tap(0, 10_600, 10_700, &s),
+                _ => c.leave(10_600, 11_400),
+            };
+            assert_eq!(e, Effect::GoBack(false));
+            assert!(!c.open);
+        }
+        // Closed by itself (the screen going off) is no answer; a new question counts again.
+        c.ask_go_back(older(true), 20_000);
+        c.question_seen(20_000);
+        c.close();
+        c.ask_go_back(older(true), 30_000);
+        assert_eq!(c.answer_from(1, 20_600, 31_000, &s), Effect::None);
+        // A second button during a hold cancels it.
+        c.question_seen(30_000);
+        let mut p = crate::press::Presses::new(6000, crate::press::TILES_MS);
+        assert!(c.button_down(&mut p, Button::Bottom, 30_600, true, false));
+        assert!(!c.button_down(&mut p, Button::Top, 30_700, true, false));
+        assert_eq!(p.poll(30_600 + crate::press::SIDE_MS), None);
+    }
+
+    #[test]
+    fn the_full_screens_take_the_screen_in_one_order() {
+        use FullScreen::*;
+        assert_eq!(FullScreen::ORDER, [Safe, Updating, Trust, Older]);
+        assert_eq!(full_screen(&[]), None);
+        assert_eq!(full_screen(&[Older, Trust]), Some(Trust));
+        assert_eq!(full_screen(&[Older, Updating]), Some(Updating));
+        assert_eq!(full_screen(&[Trust, Older, Updating, Safe]), Some(Safe));
+        // An open page that an earlier screen outranks closes unanswered; its own turn keeps it.
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        assert_eq!(c.full_screen(), Some(Older));
+        assert!(!c.give_way(Some(Older)));
+        assert!(c.older_open());
+        assert!(c.give_way(Some(Updating)));
+        assert!(!c.open);
+        c.ask_older(older(true), 1);
+        assert!(c.give_way(Some(Trust)));
+        c.ask_trust(true, [7; 8], 2);
+        assert_eq!(c.full_screen(), Some(Trust));
+        assert!(!c.give_way(Some(Trust)));
+        assert!(c.give_way(Some(Safe)));
+        assert!(!c.trusting());
+        // Nothing of its own open: nothing to give.
+        assert!(!c.give_way(Some(Safe)));
+    }
+
+    #[test]
+    fn without_a_way_back_the_hub_is_older_screen_only_says_it() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(false), 0);
+        assert_eq!(c.question(None).expect("the screen").id, OLDER);
+        // Dismissed, it closes: no question, and no Yes anywhere.
+        assert_eq!(c.answer(1, 1, &s), Effect::OlderSeen);
+        // With no way back the question never opens.
+        c.ask_go_back(older(false), 2);
+        assert!(!c.open);
+        assert!(go_back_widget(&older(false)).is_none());
+        c.ask_older(older(false), 2);
+        c.press(Button::Middle, 3, &s);
+        assert!(!c.open);
+    }
+
+    #[test]
+    fn this_shrimp_shows_the_release_and_the_firmware() {
+        assert_eq!(
+            release_and_hash("0.3.0+5c25cc2"),
+            (Some("0.3.0"), "5c25cc2")
+        );
+        assert_eq!(
+            release_and_hash("0.3.0-rc.1+b+5c25cc2"),
+            (Some("0.3.0-rc.1+b"), "5c25cc2")
+        );
+        assert_eq!(release_and_hash("5c25cc2"), (None, "5c25cc2"));
+        let m = FontMeasure;
+        let words = |version: &str| -> Vec<String> {
+            let st = Status {
+                version: version.into(),
+                ..st()
+            };
+            shrimp_page(&st, &m)
+                .cmds
+                .iter()
+                .filter_map(|c| match c {
+                    Cmd::Text(t) => Some(t.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let w = words("0.3.0+5c25cc2");
+        for x in ["OpenShrimp", "0.3.0", "Firmware", "5c25cc2"] {
+            assert!(w.iter().any(|t| t == x), "{x} in {w:?}");
+        }
+        let w = words("5c25cc2");
+        assert!(!w.iter().any(|t| t == "OpenShrimp"), "{w:?}");
+        assert!(w.iter().any(|t| t == "5c25cc2"));
+    }
+
+    /// Review of #197: "Go back to the hub's firmware?" appears on a press (a short middle or a
+    /// tap dismisses "Your hub is older"), so like the trust question (#194's review) it must
+    /// take no answer from a hold that began before it appeared: a hold that fires 1 ms after
+    /// the question appeared began a whole hold (`press::SIDE_MS`) before it, on the other page.
+    #[test]
+    fn review_197_go_back_takes_no_yes_from_a_hold_begun_before_it_appeared() {
+        let s = st();
+        let mut c = Control::default();
+        c.ask_older(older(true), 0);
+        // Dismissed at 10 000 ms: the question appears.
+        c.press(Button::Middle, 10_000, &s);
+        assert_eq!(c.page, Page::GoBack);
+        // A hold that fires 1 ms later began before the question was on screen.
+        assert_eq!(
+            c.answer(1, 10_001, &s),
+            Effect::None,
+            "a hold begun before the go-back question appeared said Yes to a downgrade"
+        );
     }
 }

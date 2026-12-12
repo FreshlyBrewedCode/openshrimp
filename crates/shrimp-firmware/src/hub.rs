@@ -59,6 +59,12 @@ pub enum Effect {
     /// The hub offers its firmware key (ADR 0015): the main loop hands it to the trust question
     /// (`shrimp_core::update::trust`), from the pinned hub's encrypted link only.
     FirmwareKey([u8; 32]),
+    /// The hub keeps this shrimp on the lifeline (ADR 0015, section 5): updates only, and the
+    /// firmware it can offer. The main loop shows "Your hub is older …".
+    Lifeline(shrimp_core::update::lifeline::Lifeline),
+    /// The hub turned the owner's Yes to going back to its firmware down (a non-fatal `error`
+    /// `update`, after `update-request`): its words, for "Your hub is older …".
+    UpdateRefused(String),
     /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
     /// on it (a hub that does not know voice answers `listen-start` this way).
     Error(String),
@@ -254,6 +260,7 @@ impl Hub {
             HubMessage::Update(o) => Effect::Update(o),
             HubMessage::UpdateCancel { id } => Effect::UpdateCancel(id),
             HubMessage::FirmwareKey(k) => Effect::FirmwareKey(k),
+            HubMessage::Lifeline(l) => Effect::Lifeline(l),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,
@@ -267,6 +274,8 @@ impl Hub {
                 );
                 if fatal {
                     Effect::Refused(code)
+                } else if code == "update" {
+                    Effect::UpdateRefused(message)
                 } else {
                     Effect::Error(code)
                 }

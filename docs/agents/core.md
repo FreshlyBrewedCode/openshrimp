@@ -41,7 +41,9 @@ set module) and `Cmd::Quad` (a convex quadrilateral, clockwise, 4 × 4 samples a
 celebration's turned confetti, the sleeping shrimp's "z"). Both are clipped like the others and
 dimmed by the overlay's `dim`. `shrimp-render --bin splash <out-dir>` draws every state of round
 7 (the title card, the arrival over it, the pairing screens, the hand-over, "This shrimp", the
-forget question, the tiles with the device's name, the empty state); `--bin pairing <out-dir>`
+forget question, the tiles with the device's name, the empty state, the trust question, and
+"Your hub is older" with its question: `cc-hub-older`, `cc-hub-older-go-back`,
+`cc-hub-older-cable-image`, `cc-shrimp-older`); `--bin pairing <out-dir>`
 draws what the firmware shows for each of its `Why`s through its own `screens::moment`. The QR
 codes decode (`nix shell nixpkgs#zbar -c zbarimg -q <png>`). Baked for it: the shrimp, its eyes
 and the battery at 176 px, the warning badge at 98, the heavy cut at 72 (`build/bake.rs`

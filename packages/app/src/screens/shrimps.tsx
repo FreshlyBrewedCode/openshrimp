@@ -44,7 +44,7 @@ export function Shrimps() {
             <div className="d" style={{ marginTop: 2 }}>
               {s.where}
               {s.battery !== undefined ? ` · ${s.battery}%` : ""}
-              {s.online ? "" : " · offline"}
+              {s.online ? "" : s.updatesOnly ? " · connected for updates only" : " · offline"}
             </div>
             <div
               className="t"
@@ -74,7 +74,7 @@ export function ShrimpPage({ id }: { id: string }) {
     <Screen
       kind="device"
       name="Shrimps"
-      right={s.online ? "Online" : "Offline"}
+      right={s.online ? "Online" : s.updatesOnly ? "Updates only" : "Offline"}
       title={s.name}
       strip={
         <Strip>

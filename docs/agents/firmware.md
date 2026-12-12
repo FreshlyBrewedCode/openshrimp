@@ -1378,9 +1378,9 @@ another hub, no pin) is ignored (`shrimp_core::update::trust::via` decides). The
 "Trust firmware key <fingerprint> from <hub>?" ("Trust the new firmware key … from <hub>?" when
 another key is kept) is the control centre's `Page::Trust`, opened once nothing else of the OS's
 is asking, no button is down and no finger is on the glass. The right button's whole hold says
-Yes (a tap never does, `control::TRUST_YES_BY_TAP`); the left hold, a tap on No, and leaving on
+Yes (a tap never does, `control::QUESTION_YES_BY_TAP`); the left hold, a tap on No, and leaving on
 purpose (`Control::leave`: the middle hold, a flick up) say No; each counts only if it began
-500 ms or more after the question was seen (`Control::trust_seen`, set when its frame is on the
+500 ms or more after the question was seen (`Control::question_seen`, set when its frame is on the
 panel, past the fade up of a dark screen; `Control::accepts` with the hold's button-down time or
 the touch's finger-down time, and a gesture with no finger-down seen does nothing). A second
 button during a hold cancels it (`Control::button_down`, `Presses::void`), and `side`/`side_at`
@@ -1393,6 +1393,45 @@ writing a pin drops a key left behind. Before the Yes a board takes only images 
 in `RELEASE_KEYS` (`openshrimp device update <name> <image.bin> --manifest <signed manifest>`).
 **Not tried on the board yet** (task 4 was built and tested on the host and in the simulator).
 There is no developer mode, no unsigned image and no console command that changes trust.
+
+**Versions and the lifeline** (task 5 of epic #174; `shrimp_core::update::lifeline`, the main
+loop in `main.rs`):
+
+- **`hello`.** On `NK` it says the hub's message version when that is this core's N−1, else its
+  own (`hello_version` of the `hub` message's `v`). To a hub whose `hub` message said `lifeline`,
+  it adds `image` and `order`: the running image (`IMAGE`, set at boot from `ota.running()`).
+- **The `lifeline` message**, heard only from the pinned hub over `NK`:
+  - it shows "Your hub is older (x) than this shrimp (y)" (or "This shrimp is older …") as the
+    control centre's `Page::Older`, once nothing else of the OS's is asking;
+  - the link status says `refused: version`;
+  - a short middle press or a tap dismisses it;
+  - when the hub lists an image for `BOARD_C6` at or above the floor that is not the one running,
+    `Page::GoBack` follows: "Go back to the hub's firmware (x)?". It matters like the trust
+    question (`Page::matters`, `Control::guarded`). It is seen when drawn (`question_seen`), and
+    only input begun 500 ms after that counts. A short press does nothing. A tap may say No,
+    never Yes. A second button cancels a hold. Closed by itself, it shows again at that step.
+  - it opens only when it is first in `control::full_screen`: safe mode's card, an update under
+    way, the trust question, then this one. One that is outranked closes unanswered
+    (`Control::give_way`).
+  - it also waits until no button is down and no finger is on the glass.
+- **A new `lifeline` while the screen is open** (`lifeline::OlderState`): when what the hub
+  says changes, the open screen closes unanswered and the new one shows, with the guard
+  restarted. The Yes asks for exactly the image the question showed (`OlderState::yes`), and
+  dismissing a screen that is no longer the newest keeps the newer news (`OlderState::done`).
+- **What may go out** (`shrimp_core::update::outgoing::gate`, called through `may_send` in
+  `main.rs`): trust answers and `update-report` wait until the pinned hub has answered (`welcome`
+  or `lifeline`); `update-state` is dropped before that; `update-request` goes out only on the
+  lifeline. So the trust answer reaches the hub on the lifeline too, which the hub needs before
+  it lists an image signed by its own key.
+- **Its Yes** sends `update-request`, and the hub's offer runs through every check as ever.
+  When the hub turns it down (a non-fatal `error` `update`, `Effect::UpdateRefused`), the
+  statement shows again with the hub's words in place of "Update the hub"
+  (`Older::refused`), with no question.
+- **An image on the lifeline never gets a `welcome`**, so it never proves itself and goes back
+  by itself.
+- "This shrimp" shows **OpenShrimp** (the release) and **Firmware** (the short hash) from
+  `firmware_text`.
+- **Not tried on the board yet** (task 5 was built and tested on the host and in the simulator).
 
 **The console** (read only): `firmware` prints one `FW|…` line: the running slot and its state,
 the proof, the next slot and its size, the image's SHA-256 and what it says it is, its order,
@@ -1451,6 +1490,10 @@ nix develop -c ./with-env.sh ./flash.sh --monitor $PORT 600   # log only (the mo
 nix develop -c ./with-env.sh ./flash.sh --send key $PORT 10   # a serial command, then 10 s of log (no reset)
 nix develop -c ./image.sh <out.bin>                           # the image for an update over the air, checked
 ```
+
+An image for the hub's `<data dir>/firmware/` (what a shrimp on the lifeline may go back to) is
+always a plain `cargo build --release`, never one built with `with-env.sh`: the hub hands it to
+any paired shrimp that says it is newer.
 
 **No secrets by default:** `cargo build --release` alone makes an image with no Wi-Fi and no hub
 URL in it; the board reads them from NVS ([Setup over USB](#setup-over-usb)). CI needs no dummy

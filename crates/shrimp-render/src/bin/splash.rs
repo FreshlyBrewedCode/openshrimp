@@ -14,6 +14,8 @@ use shrimp_core::overlay::{self, Overlay};
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::splash::{self, Card, Handover, Pair, Qr};
+use shrimp_core::update::lifeline::{self, HubImage, Lifeline};
+use shrimp_core::update::Running;
 use shrimp_core::widget::Widget;
 use shrimp_render::{render, rgb, write_png, Cut};
 
@@ -58,7 +60,7 @@ fn status(link: Link) -> Status {
         link,
         bars: 3,
         key: "7c2e-91ab-40d3".into(),
-        version: "0.1.0".into(),
+        version: "0.3.0+5c25cc2".into(),
         time: Some("14:32".into()),
         name: Some("kitchen".into()),
         hub: Some(HUB.into()),
@@ -152,6 +154,52 @@ fn main() {
         compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
     };
 
+    // "Your hub is older" (ADR 0015, section 5; epic #174's task 5): with the way back to the hub's
+    // firmware, without one, and a shrimp older than its hub.
+    let older = |hub_v: u32, images: Vec<HubImage>, release: Option<&str>, question: bool| {
+        let l = Lifeline {
+            v: hub_v,
+            oldest: hub_v - 1,
+            hub: "0.2.0".into(),
+            images,
+        };
+        let running = Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, release, 0);
+        let w = if question {
+            control::go_back_widget(&o).expect("a way back")
+        } else {
+            control::older_widget(&o)
+        };
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+    // The statement again after the hub turned the Yes down, in its words.
+    let refused = |words: &str| {
+        let l = Lifeline {
+            v: 3,
+            oldest: 2,
+            hub: "0.2.0".into(),
+            images: vec![],
+        };
+        let running = Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, Some("0.3.0"), 0).refused(words);
+        let w = control::older_widget(&o);
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+    let hub_image = HubImage {
+        board: "c6-amoled-2.16".into(),
+        version: "0.2.0".into(),
+        order: 4,
+        image: [1; 32],
+    };
+
     let cases: Vec<(&str, DisplayList)> = vec![
         ("1-boot", card(Card::Boot)),
         ("2-wifi", card(Card::Wifi)),
@@ -233,6 +281,24 @@ fn main() {
         (
             "cc-trust-firmware-release-name",
             trust("OpenShrimp Releases", false),
+        ),
+        (
+            "cc-hub-older",
+            older(3, vec![hub_image.clone()], Some("0.3.0"), false),
+        ),
+        (
+            "cc-hub-older-go-back",
+            older(3, vec![hub_image.clone()], Some("0.3.0"), true),
+        ),
+        (
+            "cc-hub-older-cable-image",
+            older(3, vec![hub_image.clone()], None, false),
+        ),
+        ("cc-shrimp-older", older(9, vec![], Some("0.1.0"), false)),
+        ("cc-hub-older-refused", refused("Hub's key not trusted")),
+        (
+            "cc-hub-older-refused-busy",
+            refused("Being updated already"),
         ),
         ("cc-tiles-name", tiles),
         ("empty-0", empty_at(0)),

@@ -5,6 +5,7 @@ import {
   encodeImageChunk,
   toBase64url,
   type FirmwareTrust,
+  type UpdateRequest,
   type UpdateState,
 } from "@openshrimp/protocol";
 import { FakeReceiver } from "./fake-receiver.ts";
@@ -100,6 +101,65 @@ describe("the fake receiver and the core", () => {
         says: step.says,
         question: step.question,
         kept: step.kept,
+      });
+    }
+  });
+  // The core's recorded lifeline exchange (crates/shrimp-core/src/update/lifeline-exchange.json):
+  // the hub's `lifeline`, the panel's inputs on "Your hub is older" and its question (with the
+  // guard), the Yes and its `update-request`, the hub's offer of its firmware up to the install,
+  // and a Yes the hub turns down in words. After each step the double must show and say what
+  // the core did.
+  test("end every step of the core's recorded lifeline exchange as the core did", () => {
+    const x = JSON.parse(
+      readFileSync(
+        join(import.meta.dir, "../../../../crates/shrimp-core/src/update/lifeline-exchange.json"),
+        "utf8",
+      ),
+    );
+    const image = hex(x.image);
+    const manifest = toBase64url(hex(x.manifest));
+    const rx = new FakeReceiver({
+      board: x.device.board,
+      hubKey: hex(x.device.hubKey),
+      running: x.device.running,
+      runningRelease: x.device.release,
+      floor: x.device.floor,
+    });
+    let said: (UpdateState | UpdateRequest)[] = [];
+    rx.connected((m) => m.t !== "firmware-trust" && said.push(m));
+    for (const step of x.steps) {
+      said = [];
+      switch (step.do) {
+        case "lifeline":
+          rx.lifeline(step.message, x.device.spoken, step.at);
+          break;
+        case "input":
+          rx.olderInput(step, step.at);
+          break;
+        case "refused":
+          rx.updateRefused(step.words, step.at);
+          break;
+        case "offer":
+          rx.offer({ t: "update", id: step.id, manifest, origin: step.origin });
+          break;
+        case "chunk":
+          rx.chunk(encodeImageChunk(step.id, step.at, image.subarray(step.at, step.at + 4096)));
+          break;
+        default:
+          throw new Error(step.do);
+      }
+      const o = rx.older;
+      const screen =
+        o === null
+          ? null
+          : o.page === "older"
+            ? { page: "older", headline: o.headline, detail: o.detail, back: o.back?.image ?? null }
+            : { page: "go-back", question: o.question, back: o.back?.image ?? null };
+      expect({ step: step.do, at: step.at, screen, says: said }).toEqual({
+        step: step.do,
+        at: step.at,
+        screen: step.screen,
+        says: step.says,
       });
     }
   });

@@ -1,0 +1,264 @@
+{
+  "_": "The device core's lifeline rules (crates/shrimp-core/src/update/lifeline.rs, control::full_screen, update::outgoing::gate as [link, encrypted, pinned, message, send|hold|drop]): checked by the core and the lab (packages/lab/src/device/lifeline.test.ts).",
+  "fullScreen": [
+    [[], null],
+    [["safe"], "safe"],
+    [["updating"], "updating"],
+    [["safe", "updating"], "safe"],
+    [["trust"], "trust"],
+    [["safe", "trust"], "safe"],
+    [["updating", "trust"], "updating"],
+    [["safe", "updating", "trust"], "safe"],
+    [["older"], "older"],
+    [["safe", "older"], "safe"],
+    [["updating", "older"], "updating"],
+    [["safe", "updating", "older"], "safe"],
+    [["trust", "older"], "trust"],
+    [["safe", "trust", "older"], "safe"],
+    [["updating", "trust", "older"], "updating"],
+    [["safe", "updating", "trust", "older"], "safe"]
+  ],
+  "helloVersion": [
+    [0, 3],
+    [1, 3],
+    [2, 2],
+    [3, 3],
+    [4, 3],
+    [5, 3],
+    [4294967295, 3]
+  ],
+  "messagesVersion": 3,
+  "order": ["safe", "updating", "trust", "older"],
+  "outgoing": [
+    ["down", true, true, "trust-answer", "hold"],
+    ["down", true, true, "update-request", "drop"],
+    ["down", true, true, "update-state", "drop"],
+    ["down", true, true, "update-report", "hold"],
+    ["down", true, false, "trust-answer", "hold"],
+    ["down", true, false, "update-request", "drop"],
+    ["down", true, false, "update-state", "drop"],
+    ["down", true, false, "update-report", "hold"],
+    ["down", false, true, "trust-answer", "hold"],
+    ["down", false, true, "update-request", "drop"],
+    ["down", false, true, "update-state", "drop"],
+    ["down", false, true, "update-report", "hold"],
+    ["opening", true, true, "trust-answer", "hold"],
+    ["opening", true, true, "update-request", "drop"],
+    ["opening", true, true, "update-state", "drop"],
+    ["opening", true, true, "update-report", "hold"],
+    ["opening", true, false, "trust-answer", "hold"],
+    ["opening", true, false, "update-request", "drop"],
+    ["opening", true, false, "update-state", "drop"],
+    ["opening", true, false, "update-report", "hold"],
+    ["opening", false, true, "trust-answer", "hold"],
+    ["opening", false, true, "update-request", "drop"],
+    ["opening", false, true, "update-state", "drop"],
+    ["opening", false, true, "update-report", "hold"],
+    ["hello", true, true, "trust-answer", "hold"],
+    ["hello", true, true, "update-request", "drop"],
+    ["hello", true, true, "update-state", "drop"],
+    ["hello", true, true, "update-report", "hold"],
+    ["hello", true, false, "trust-answer", "hold"],
+    ["hello", true, false, "update-request", "drop"],
+    ["hello", true, false, "update-state", "drop"],
+    ["hello", true, false, "update-report", "hold"],
+    ["hello", false, true, "trust-answer", "hold"],
+    ["hello", false, true, "update-request", "drop"],
+    ["hello", false, true, "update-state", "drop"],
+    ["hello", false, true, "update-report", "hold"],
+    ["lifeline", true, true, "trust-answer", "send"],
+    ["lifeline", true, true, "update-request", "send"],
+    ["lifeline", true, true, "update-state", "send"],
+    ["lifeline", true, true, "update-report", "send"],
+    ["lifeline", true, false, "trust-answer", "hold"],
+    ["lifeline", true, false, "update-request", "drop"],
+    ["lifeline", true, false, "update-state", "drop"],
+    ["lifeline", true, false, "update-report", "hold"],
+    ["lifeline", false, true, "trust-answer", "hold"],
+    ["lifeline", false, true, "update-request", "drop"],
+    ["lifeline", false, true, "update-state", "drop"],
+    ["lifeline", false, true, "update-report", "hold"],
+    ["live", true, true, "trust-answer", "send"],
+    ["live", true, true, "update-request", "drop"],
+    ["live", true, true, "update-state", "send"],
+    ["live", true, true, "update-report", "send"],
+    ["live", true, false, "trust-answer", "hold"],
+    ["live", true, false, "update-request", "drop"],
+    ["live", true, false, "update-state", "drop"],
+    ["live", true, false, "update-report", "hold"],
+    ["live", false, true, "trust-answer", "hold"],
+    ["live", false, true, "update-request", "drop"],
+    ["live", false, true, "update-state", "drop"],
+    ["live", false, true, "update-report", "hold"]
+  ],
+  "plainVersion": [
+    ["0.3.0", "0.3.0"],
+    ["0.3.0-rc.1+build.77", "0.3.0-rc.1"],
+    ["0.3.0-nightly.2026", "0.3.0-nigh"],
+    ["<b>\"x\"</b>", "bxb"],
+    ["Café 1.0", "Caf1.0"],
+    ["  ", "?"],
+    ["", "?"]
+  ],
+  "plainWords": [
+    ["Hub's key not trusted", "Hub's key not trusted"],
+    ["It does not trust the hub's firmware key", "It does not trust the hu"],
+    ["\"quoted\" \\ <b>bold</b>\u001b[31m", "quoted  bboldb31m"],
+    ["Ünïcödé, then plain", "ncd, then plain"],
+    [
+      "long long long long long long long long long long long long long long long long long long long long ",
+      "long long long long long"
+    ],
+    [" \n\t ", "?"]
+  ],
+  "screens": [
+    {
+      "back": "0101010101010101010101010101010101010101010101010101010101010101",
+      "detail": "Update the hub",
+      "headline": "Your hub is older (0.2.0x) than this shrimp (0.3.0)",
+      "lifeline": {
+        "firmware": [
+          {
+            "board": "c6-amoled-2.16",
+            "image": "0101010101010101010101010101010101010101010101010101010101010101",
+            "order": 4,
+            "version": "0.2.0"
+          }
+        ],
+        "hub": "0.2.0<x>+77",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "question": "Go back to the hub's firmware (0.2.0)?",
+      "running": {
+        "board": "c6-amoled-2.16",
+        "floor": 0,
+        "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "release": "0.3.0"
+      },
+      "spoken": 3
+    },
+    {
+      "back": "0101010101010101010101010101010101010101010101010101010101010101",
+      "detail": "Update the hub",
+      "headline": "Your hub is older (0.2.0x) than this shrimp (0.3.0)",
+      "lifeline": {
+        "firmware": [
+          {
+            "board": "s3-box",
+            "image": "0202020202020202020202020202020202020202020202020202020202020202",
+            "order": 9,
+            "version": "0.2.0"
+          },
+          {
+            "board": "c6-amoled-2.16",
+            "image": "0101010101010101010101010101010101010101010101010101010101010101",
+            "order": 4,
+            "version": "0.2.0+b.7"
+          }
+        ],
+        "hub": "0.2.0<x>+77",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "question": "Go back to the hub's firmware (0.2.0)?",
+      "running": {
+        "board": "c6-amoled-2.16",
+        "floor": 0,
+        "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "release": "0.3.0"
+      },
+      "spoken": 3
+    },
+    {
+      "back": null,
+      "detail": "Update the hub",
+      "headline": "Your hub is older (0.2.0x) than this shrimp",
+      "lifeline": {
+        "firmware": [
+          {
+            "board": "c6-amoled-2.16",
+            "image": "0101010101010101010101010101010101010101010101010101010101010101",
+            "order": 4,
+            "version": "0.2.0"
+          }
+        ],
+        "hub": "0.2.0<x>+77",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "question": null,
+      "running": {
+        "board": "c6-amoled-2.16",
+        "floor": 5,
+        "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "release": null
+      },
+      "spoken": 3
+    },
+    {
+      "back": "0303030303030303030303030303030303030303030303030303030303030303",
+      "detail": "Update the hub",
+      "headline": "Your hub is older (0.2.0x) than this shrimp",
+      "lifeline": {
+        "firmware": [
+          {
+            "board": "c6-amoled-2.16",
+            "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "order": 4,
+            "version": "0.2.0"
+          },
+          {
+            "board": "c6-amoled-2.16",
+            "image": "0303030303030303030303030303030303030303030303030303030303030303",
+            "order": 3,
+            "version": "0.1.9"
+          }
+        ],
+        "hub": "0.2.0<x>+77",
+        "oldest": 0,
+        "t": "lifeline",
+        "v": 1
+      },
+      "question": "Go back to the hub's firmware (0.1.9)?",
+      "running": {
+        "board": "c6-amoled-2.16",
+        "floor": 0,
+        "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "release": ""
+      },
+      "spoken": 3
+    },
+    {
+      "back": null,
+      "detail": "Your hub updates it",
+      "headline": "This shrimp (0.3.0) is older than your hub (0.2.0x)",
+      "lifeline": {
+        "firmware": [
+          {
+            "board": "c6-amoled-2.16",
+            "image": "0101010101010101010101010101010101010101010101010101010101010101",
+            "order": 4,
+            "version": "0.2.0"
+          }
+        ],
+        "hub": "0.2.0<x>+77",
+        "oldest": 4,
+        "t": "lifeline",
+        "v": 5
+      },
+      "question": null,
+      "running": {
+        "board": "c6-amoled-2.16",
+        "floor": 0,
+        "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "release": "0.3.0"
+      },
+      "spoken": 3
+    }
+  ],
+  "wordsChars": 24
+}

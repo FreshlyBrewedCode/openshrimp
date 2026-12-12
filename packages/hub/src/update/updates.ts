@@ -10,12 +10,17 @@ import {
   type FirmwareKeyOffer,
   type FirmwareManifest,
   type FirmwareTrust,
+  type LifelineImage,
   type UpdateCancel,
+  type UpdateRequest,
   type UpdateOffer,
   type UpdateReason,
   type UpdateState,
 } from "@openshrimp/protocol";
+import { printable } from "../device-auth.ts";
 import type { Clock, Log } from "../hub.ts";
+import type { HubFirmware } from "./hub-firmware.ts";
+import { lifelineImage, understood } from "./hub-firmware.ts";
 import type { FirmwareImage } from "./image.ts";
 import { FirmwareTrustAsks, memoryTrust, type AskResult, type TrustRecords } from "./trust.ts";
 
@@ -44,6 +49,16 @@ export interface UpdatePeer {
   name: string;
   /** What its `hello` said (for words only: images carry no version). */
   firmware: string;
+  /**
+   * The running image's SHA-256 (hex) and order, when its `hello` said them (a hub that
+   * announced the lifeline hears them; older firmware says neither).
+   */
+  image?: string;
+  order?: number;
+  /** The protocol version its `hello` said. */
+  protocol?: number;
+  /** On the lifeline: another protocol version, firmware updates only. */
+  lifeline?: boolean;
   send(message: UpdateOffer | UpdateCancel | FirmwareKeyOffer): void;
   /** One binary frame inside the link (its binary kind). */
   sendBinary(bytes: Uint8Array): void;
@@ -54,7 +69,26 @@ export interface Installed {
   order: number;
   /** SHA-256, hex. */
   sha256: string;
+  /** The release ("0.3.0"); empty for an image flashed by cable. */
   version: string;
+}
+
+/** The release a `hello`'s `firmware` names (`0.3.0+5c25cc2`, the core's `firmware_text`). */
+export const releaseOf = (firmware: string): string => {
+  const plus = firmware.lastIndexOf("+");
+  return plus > 0 ? firmware.slice(0, plus) : "";
+};
+
+/**
+ * How a shrimp's firmware is shown (ADR 0015, 5.5): "OpenShrimp 0.3.0 · firmware 5c25cc2", the
+ * release and the image's short hash; "firmware 5c25cc2" for an image flashed by cable. Without
+ * the image's hash (firmware from before it said it), its own words.
+ */
+export function firmwareLine(o: { version?: string; sha256?: string; firmware?: string }): string {
+  if (!o.sha256) return o.firmware ? `firmware "${printable(o.firmware)}"` : "firmware unknown";
+  const release = printable(o.version || (o.firmware ? releaseOf(o.firmware) : ""));
+  const hash = `firmware ${shortHash(o.sha256)}`;
+  return release ? `OpenShrimp ${release} · ${hash}` : hash;
 }
 
 /**
@@ -62,8 +96,9 @@ export interface Installed {
  * by cable, or that has never been updated by this hub, is unknown, and counts as order 0, as
  * the device counts itself (ADR 0015, 3).
  *
- * Until `hello` carries the running image's order and hash (epic #174, task 5), this record is
- * how the hub sees a downgrade before it offers one; the device decides in the end.
+ * Firmware that says its running image in `hello` (`image`, `order`) keeps it current at every
+ * sign-in; for older firmware this record is how the hub sees a downgrade before it offers one.
+ * The device decides in the end.
  */
 export interface InstalledRecords {
   get(key: string): Installed | null;
@@ -142,6 +177,29 @@ export const AWAY_MS = 10 * 60_000;
 export const PROOF_WAIT_MS = 4 * 60_000;
 /** A transfer that starts again from byte 0 (the device restarted) at most this often. */
 export const MAX_ATTEMPTS = 3;
+/**
+ * What a shrimp's screen says when the hub turns its Yes to going back down (`error` `update`):
+ * one line under the headline, so at most {@link REFUSED_CHARS} characters each.
+ */
+export const REFUSED = {
+  onlyNewer: "Only for newer shrimps",
+  notPaired: "Not paired",
+  none: "The hub offers none",
+  notConnected: "Not connected",
+  underWay: "Being updated already",
+  tooSoon: "Asked a moment ago",
+  gone: "Image gone from hub",
+  untrusted: "Hub's key not trusted",
+  unreadable: "Image does not read",
+  notOffered: "Hub can't offer it",
+  simulator: "Not for a simulator",
+} as const;
+
+/** The core's `lifeline::WORDS_CHARS`: what fits on the line (the tests check both). */
+export const REFUSED_CHARS = 24;
+
+/** A shrimp asks for the hub's firmware (`update-request`) at most once in this long. */
+export const REQUEST_MS = 10_000;
 /** Progress events every this many percent. */
 const PROGRESS_STEP = 5;
 
@@ -190,7 +248,9 @@ export const reasonText = (r: DeviceReason | HubReason): string => {
 };
 
 /** The short image hash people see ("firmware 5c25cc2", ADR 0015, 5.5). */
-export const shortHash = (sha256: string) => sha256.slice(0, 7);
+export function shortHash(sha256: string): string {
+  return sha256.slice(0, 7);
+}
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
@@ -250,7 +310,8 @@ class Session {
   }
 
   offer(): UpdateOffer {
-    // The CLI is the owner's own command for this image (ADR 0015, 2).
+    // The CLI is the owner's own command for this image (ADR 0015, 2), and so is the owner's
+    // Yes on the shrimp to going back to the hub's firmware (`update-request`).
     return { t: "update", id: this.id, manifest: toBase64url(this.manifestBytes), origin: "owner" };
   }
 }
@@ -274,9 +335,97 @@ export class Updates {
     /** The first offer's id (tests fix it; the hub starts somewhere random). */
     firstId = 1 + Math.floor(Math.random() * 0x7fff_ffff),
     trustRecords: TrustRecords = memoryTrust(),
+    /** The hub's own firmware, which a shrimp newer than the hub may go back to (hub-firmware.ts). */
+    private readonly hubFirmware: HubFirmware | null = null,
+    /** This hub's firmware key id (hex), when it has one: its images need the shrimp's Yes. */
+    private readonly hubKeyId: () => string | null = () => null,
   ) {
     this.nextId = firstId;
     this.trust = new FirmwareTrustAsks(clock, log, trustRecords);
+  }
+
+  /**
+   * The firmware the shrimp with device key `deviceKey` may go back to from the lifeline (one
+   * per board): only what it will take. An image signed by this hub's firmware key is listed
+   * only when the shrimp trusts that key as the hub knows it; release firmware always (the
+   * shrimp checks again, and is the authority).
+   */
+  lifelineImages(deviceKey: string): LifelineImage[] {
+    const hubKey = this.hubKeyId();
+    return (this.hubFirmware?.images() ?? [])
+      .filter((i) => {
+        const keyId = Buffer.from(i.manifest.keyId).toString("hex");
+        return keyId !== hubKey || this.trust.trusts(deviceKey, keyId) === "yes";
+      })
+      .map(lifelineImage);
+  }
+
+  /** When each shrimp (by device key) last asked for the hub's firmware. */
+  private asked = new Map<string, number>();
+  /** Shrimps told "not yet" in the log since their last request that counted: once each. */
+  private toldTooSoon = new Set<string>();
+
+  /**
+   * A shrimp asks for the hub's firmware (`update-request`): the owner said Yes on its panel to
+   * "back to the hub's firmware" (the hub core let only a shrimp on the lifeline, newer than the
+   * hub, through). Offered with `origin` `owner` (that Yes is the owner's own command for this
+   * very image) and as a downgrade if it is one; the shrimp checks the floor and everything
+   * else, as for any offer.
+   *
+   * Cheap before it is costly: an update under way, or a request within {@link REQUEST_MS} of
+   * the last, is turned down before the image is read and hashed. Returns null when offered,
+   * else why not in a few words for the shrimp's screen.
+   */
+  request(connection: number, m: UpdateRequest): string | null {
+    const peer = this.peers.get(connection);
+    if (!peer) return REFUSED.notConnected;
+    const name = peer.name;
+    const running = this.byKey.get(peer.key);
+    if (running && !running.over) return REFUSED.underWay;
+    const now = this.clock.now();
+    const last = this.asked.get(peer.key);
+    if (last !== undefined && now - last < REQUEST_MS) {
+      // One line until a request counts again: a shrimp that keeps asking does not flood the log.
+      if (!this.toldTooSoon.has(peer.key)) {
+        this.toldTooSoon.add(peer.key);
+        this.log(
+          `device ${name} asks for the hub's firmware again within ${REQUEST_MS / 1000} s: not yet (said once)`,
+        );
+      }
+      return REFUSED.tooSoon;
+    }
+    this.asked.set(peer.key, now);
+    this.toldTooSoon.delete(peer.key);
+    const found = this.hubFirmware?.find(m.image) ?? null;
+    if (!found) {
+      this.log(
+        `device ${name} asks for firmware ${shortHash(m.image)}, which this hub does not have to offer`,
+      );
+      return REFUSED.gone;
+    }
+    const keyId = Buffer.from(found.manifest.keyId).toString("hex");
+    const hubKey = this.hubKeyId();
+    if (keyId === hubKey && this.trust.trusts(peer.key, keyId) !== "yes") {
+      this.log(
+        `device ${name} asks for the hub's firmware, signed by this hub's key (key id ${keyId}), which it does not trust: openshrimp device trust-firmware ${name}`,
+      );
+      return REFUSED.untrusted;
+    }
+    const image = found.load();
+    if (typeof image === "string") {
+      this.log(`device ${name} asks for the hub's firmware, which does not read: ${image}`);
+      return REFUSED.unreadable;
+    }
+    this.log(
+      `device ${name} asks for the hub's firmware ${found.manifest.version} (firmware ${shortHash(found.sha256)}): the owner said Yes on its panel`,
+    );
+    const r = this.start(name, image, found.manifestBytes, {
+      allowDowngrade: true,
+      hubKeyId: hubKey,
+    });
+    if (r.ok) return null;
+    this.log(`device ${name}: the hub's firmware is not offered: ${r.error}`);
+    return REFUSED.notOffered;
   }
 
   /**
@@ -334,6 +483,9 @@ export class Updates {
         status: 409,
         error: `${name} is not connected on the encrypted link; updates go to a paired shrimp that is connected now, on protocol version 3`,
       };
+    // The hub leads: it never offers firmware newer than it understands (ADR 0015, 5.1).
+    const tooNew = understood(m);
+    if (tooNew) return { ok: false, status: 409, error: tooNew };
     const keyId = Buffer.from(m.keyId).toString("hex");
     if (o.hubKeyId && keyId === o.hubKeyId) {
       const t = this.trust.trusts(peer.key, keyId);
@@ -354,7 +506,11 @@ export class Updates {
         status: 409,
         error: `${name} is being updated already (${running.phase})`,
       };
-    const now = this.records.get(peer.key);
+    // What runs: as its `hello` said, else as this hub last saw it proven.
+    const now: Installed | null =
+      peer.image !== undefined
+        ? { sha256: peer.image, order: peer.order ?? 0, version: releaseOf(peer.firmware) }
+        : this.records.get(peer.key);
     if (now?.sha256 === image.sha256)
       return {
         ok: false,
@@ -373,7 +529,7 @@ export class Updates {
     this.byKey.set(peer.key, s);
     this.byId.set(id, s);
     this.log(
-      `update #${id}: offering ${m.version} (firmware ${shortHash(image.sha256)}, order ${m.order}, ${image.size} bytes) to ${name}, which runs ${peer.firmware}`,
+      `update #${id}: offering ${m.version} (firmware ${shortHash(image.sha256)}, order ${m.order}, ${image.size} bytes) to ${name}, which runs ${printable(peer.firmware)}`,
     );
     this.offer(s);
     return { ok: true, id };
@@ -397,6 +553,17 @@ export class Updates {
   /** A device signed in on the encrypted link. */
   connected(peer: UpdatePeer) {
     this.peers.set(peer.connection, peer);
+    // What it runs, as it says (the record `device list` shows), when it says it.
+    if (peer.image !== undefined) {
+      const was = this.records.get(peer.key);
+      const is = {
+        order: peer.order ?? 0,
+        sha256: peer.image,
+        version: releaseOf(peer.firmware),
+      };
+      if (was?.sha256 !== is.sha256 || was.order !== is.order || was.version !== is.version)
+        this.records.set(peer.key, is);
+    }
     const cancelled = this.undelivered.get(peer.key);
     if (cancelled !== undefined) {
       this.undelivered.delete(peer.key);

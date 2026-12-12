@@ -20,7 +20,7 @@
 //!   pinned does nothing at all.
 //! - **Only a press on the device answers** ([`Trust::answer`]): nothing the hub sends can say
 //!   Yes. The question is the control centre's page ([`crate::control::Page::Trust`]): the
-//!   right button's whole hold says Yes (a tap never does, `crate::control::TRUST_YES_BY_TAP`);
+//!   right button's whole hold says Yes (a tap never does, `crate::control::QUESTION_YES_BY_TAP`);
 //!   the left hold, a tap on No or leaving it on purpose (the middle hold, a flick up:
 //!   `crate::control::Control::leave`) says No. Closed any other way (the screen going off) it
 //!   is not answered and shows again.
@@ -330,7 +330,7 @@ mod tests {
     /// once.
     fn ask(c: &mut Control, changed: bool, now: crate::time::Ms) {
         c.ask_trust(changed, crate::update::manifest::key_id(&K1), now);
-        c.trust_seen(now);
+        c.question_seen(now);
     }
 
     fn states(t: &mut Trust) -> Vec<(u8, &'static str)> {
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(c.answer(1, 1002, &st), Effect::None);
         assert!(c.trusting());
         // A whole hold begun on the question (after the guard): left No, right Yes.
-        let fires = 1000 + control::TRUST_GUARD_MS + crate::press::SIDE_MS;
+        let fires = 1000 + control::QUESTION_GUARD_MS + crate::press::SIDE_MS;
         assert_eq!(
             c.answer(1, fires - 1, &st),
             Effect::None,
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(
             c.answer(
                 0,
-                10_000 + control::TRUST_GUARD_MS + crate::press::SIDE_MS,
+                10_000 + control::QUESTION_GUARD_MS + crate::press::SIDE_MS,
                 &st
             ),
             Effect::Trust(false)
@@ -492,7 +492,7 @@ mod tests {
     // to "Forget <hub>?") and is still held when the trust question opens over it completed as a
     // Yes: the firmware keeps the hold's side and calls `Control::answer` on the page shown at
     // release, and `ask_trust` replaces the page mid-hold. Now the question takes only a press or
-    // a touch that began `TRUST_GUARD_MS` after it appeared (and the firmware does not open it
+    // a touch that began `QUESTION_GUARD_MS` after it appeared (and the firmware does not open it
     // while a button is down or a finger is on the glass).
     #[test]
     fn a_hold_begun_before_the_question_does_not_answer_it() {
@@ -537,7 +537,7 @@ mod tests {
         assert!(c.trusting());
         // A hold begun on the question answers it.
         assert_eq!(
-            c.answer_from(1, 1500 + control::TRUST_GUARD_MS, 3000, &st),
+            c.answer_from(1, 1500 + control::QUESTION_GUARD_MS, 3000, &st),
             Effect::Trust(true)
         );
         // "Power off?" and "Forget <hub>?" open only from the person's own finished press: the
@@ -789,8 +789,8 @@ mod tests {
         assert_eq!(c.answer_from(1, 60_100, 60_900, &st), Effect::None);
         assert_eq!(c.answer_from(0, 60_100, 60_900, &st), Effect::None);
         // Drawn, and the fade up over, at 60 400: the guard counts from there.
-        c.trust_seen(60_400);
-        c.trust_seen(61_000);
+        c.question_seen(60_400);
+        c.question_seen(61_000);
         assert_eq!(c.seen, Some(60_400), "only the first sight counts");
         assert_eq!(c.answer_from(1, 60_899, 61_700, &st), Effect::None);
         assert!(c.trusting());
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(c.answer_from(1, 9_000, 9_800, &st), Effect::None);
         assert_eq!(c.leave(9_000, 9_800), Effect::None);
         assert!(c.trusting());
-        c.trust_seen(1300);
+        c.question_seen(1300);
         assert_eq!(c.answer_from(0, 1700, 2500, &st), Effect::None);
         assert_eq!(c.answer_from(0, 1800, 2600, &st), Effect::Trust(false));
         // Seen is per opening: open again and it is unseen again.
@@ -822,7 +822,7 @@ mod tests {
         // Other pages are not guarded and not touched.
         let mut c = Control::default();
         c.open(0);
-        c.trust_seen(5);
+        c.question_seen(5);
         assert_eq!(c.seen, None);
         assert!(c.accepts(0));
     }
@@ -931,7 +931,7 @@ mod tests {
         );
     }
 
-    // Second review of #194, finding 11 (the driver's decision, `control::TRUST_YES_BY_TAP`): a
+    // Second review of #194, finding 11 (the driver's decision, `control::QUESTION_YES_BY_TAP`): a
     // tap may say No on the trust question but never Yes; Yes is the right button's whole hold.
     #[test]
     fn review2_a_tap_says_no_but_never_yes() {

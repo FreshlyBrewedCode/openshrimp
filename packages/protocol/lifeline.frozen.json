@@ -1,0 +1,404 @@
+{
+  "about": "ADR 0015's frozen lifeline core (open point 4: its recommendation, NOT decided by the user). Never edit a frozen field here to make a test pass: a change here locks shrimps out of their own updates. Add an optional field beside it instead (packages/protocol/src/lifeline.ts).",
+  "link": {
+    "version": 3,
+    "frame1Byte": 3,
+    "noise": {
+      "connect": "Noise_NK_25519_ChaChaPoly_SHA256",
+      "pair": "Noise_NX_25519_ChaChaPoly_SHA256"
+    },
+    "prologue": {
+      "connect": "6f70656e736872696d702f6c696e6b000000000301",
+      "pair": "6f70656e736872696d702f6c696e6b000000000302"
+    }
+  },
+  "signIn": {
+    "context": "openshrimp/device-sign-in",
+    "payloadBytes": 110,
+    "version": 3,
+    "vector": {
+      "v": 3,
+      "hubId": "0102030405060708090a0b0c0d0e0f10",
+      "nonce": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "payload": "6f70656e736872696d702f6465766963652d7369676e2d696e00000000030102030405060708090a0b0c0d0e0f10202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+    }
+  },
+  "lifeline": 1,
+  "imageChunk": {
+    "kind": 2,
+    "headerBytes": 9,
+    "maxData": 4096
+  },
+  "manifest": {
+    "context": "openshrimp/fw-v1",
+    "bytes": 256,
+    "signedBytes": 192
+  },
+  "messages": {
+    "hub": {
+      "required": ["hubId", "name", "t", "v"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "hub"
+        },
+        "v": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hubId": {
+          "type": "string",
+          "minLength": 22,
+          "maxLength": 22,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "lifeline": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "hello": {
+      "required": ["device", "firmware", "t", "v"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "hello"
+        },
+        "v": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "device": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "firmware": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "key": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "sig": {
+          "type": "string",
+          "minLength": 86,
+          "maxLength": 86,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "error": {
+      "required": ["code", "message", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "error"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "version",
+            "profile",
+            "catalog",
+            "hello-first",
+            "invalid",
+            "unknown-widget",
+            "sign-in",
+            "not-paired",
+            "update"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fatal": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "lifeline": {
+      "required": ["firmware", "hub", "oldest", "t", "v"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "lifeline"
+        },
+        "v": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "oldest": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "firmware": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "board": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "image": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": ["board", "version", "order", "image"],
+            "additionalProperties": {}
+          }
+        }
+      }
+    },
+    "update": {
+      "required": ["id", "manifest", "origin", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "manifest": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{342}$"
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "update-state": {
+      "required": ["state", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-state"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "credit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "update-cancel": {
+      "required": ["id", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-cancel"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "update-request": {
+      "required": ["image", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-request"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "firmware-key": {
+      "required": ["key", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "firmware-key"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      }
+    },
+    "firmware-trust": {
+      "required": ["key", "state", "t"],
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "firmware-trust"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    }
+  },
+  "vectors": [
+    {
+      "t": "hub",
+      "v": 3,
+      "hubId": "AAAAAAAAAAAAAAAAAAAAAA",
+      "name": "Home hub",
+      "lifeline": 1,
+      "later": "ignored"
+    },
+    {
+      "t": "hello",
+      "v": 9,
+      "device": "desk",
+      "firmware": "0.9.0+5c25cc2",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "image": "5c25cc2000000000000000000000000000000000000000000000000000000000",
+      "order": 12,
+      "later": "ignored"
+    },
+    {
+      "t": "error",
+      "code": "version",
+      "message": "this hub speaks protocol versions 2 and 3, not 9",
+      "later": "ignored"
+    },
+    {
+      "t": "lifeline",
+      "v": 3,
+      "oldest": 2,
+      "hub": "0.2.0",
+      "firmware": [
+        {
+          "board": "c6-amoled-2.16",
+          "version": "0.2.0",
+          "order": 7,
+          "image": "5c25cc2000000000000000000000000000000000000000000000000000000000",
+          "later": "ignored"
+        }
+      ],
+      "later": "ignored"
+    },
+    {
+      "t": "update",
+      "id": 7,
+      "manifest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "origin": "owner",
+      "later": "ignored"
+    },
+    {
+      "t": "update-state",
+      "id": 7,
+      "state": "pull",
+      "offset": 0,
+      "credit": 8,
+      "later": "ignored"
+    },
+    {
+      "t": "update-state",
+      "state": "proven",
+      "order": 7,
+      "image": "5c25cc2000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "t": "update-cancel",
+      "id": 7,
+      "later": "ignored"
+    },
+    {
+      "t": "update-request",
+      "image": "5c25cc2000000000000000000000000000000000000000000000000000000000",
+      "later": "ignored"
+    },
+    {
+      "t": "firmware-key",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "later": "ignored"
+    },
+    {
+      "t": "firmware-trust",
+      "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "state": "trusted",
+      "later": "ignored"
+    }
+  ]
+}

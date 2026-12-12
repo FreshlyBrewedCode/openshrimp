@@ -403,7 +403,7 @@ hub):
   device; one question is open at a time (another key is answered `busy`). The hub counts a late
   answer about the key it last offered that shrimp (after its 15 s or 10 minutes), once.
 - **A tap never says Yes** (the driver's decision on #194, to be put to the user in the design
-  round; one constant, `shrimp_core::control::TRUST_YES_BY_TAP`): a single tap is the gesture of
+  round; one constant, `shrimp_core::control::QUESTION_YES_BY_TAP`): a single tap is the gesture of
   every agent approval, and this is the one question that hands over the firmware.
 - **A No holds for the boot** (after the review of #194): the device does not ask that hub again,
   whatever key it offers, until it restarts or pairs again (`declined-earlier`, nothing shown),
@@ -411,6 +411,49 @@ hub):
   mistake restarts the shrimp and the owner asks again. A restart resets the No, and a hub can
   cause one: each install of release firmware it offers ends in a restart (once per install),
   after which it may ask again. That is one more question per install, not a loop.
+
+### Built on the recommendation of 4, awaiting the decision
+
+Epic #174's task 5 (versions and the lifeline) builds open point 4 as recommended. The frozen
+set lives in one place, `LIFELINE_MESSAGES` in `packages/protocol/src/lifeline.ts`, and is
+pinned in `packages/protocol/lifeline.frozen.json`. A test on each side fails when a frozen
+field, a requirement or a constant changes. A decision changes that one place. Details:
+[the protocol README, "Versions and the lifeline"](../../packages/protocol/README.md#versions-and-the-lifeline).
+
+- **Frozen:**
+  - the link's version (3), the sign-in payload and context, the chunk frame (`0x02`), and
+    manifest `fw-v1`;
+  - the `hub` message;
+  - `hello`'s head (`t`, `v`, `device`, `firmware`, `key`, `sig`, and the new `image` and `order`);
+  - `error`, `lifeline`, `update`, `update-state`, `update-cancel`, `update-request`.
+- **`firmware-key` and `firmware-trust` are in the set.** A hub that moved, or made a new key,
+  must still be able to ask a shrimp on the lifeline to trust its key. Without that, going back
+  to the hub's own (hub-signed) firmware would need a release.
+- **Frozen means additive only:** a reader ignores what it does not know (the readers are
+  `looseObject`s), a writer never removes, renames or changes the meaning of a field. A frozen
+  list of values may grow: `error`'s codes (pinned through the hub's own `ErrorMessage`) gained
+  `update`, the hub's refusal of `update-request` in words; a reader shows a code it does not
+  know as words.
+- **Pinned byte for byte too** (after #197's review): the Noise protocol names and the prologue,
+  one sign-in payload, the manifest's context and signed length. A message that disappears from
+  the file fails the test, it is never skipped.
+- **What going back gives away** (after #197's re-check): "newer than the hub" is the shrimp's
+  own claim. Anyone holding a paired device's key, a paired simulator included, can make it and
+  receive the whole image in `<data dir>/firmware/`. So that folder holds secret-free builds
+  only, never an image built with `with-env.sh`. A simulator (`firmware` starting with `lab`)
+  gets no image unless the hub runs with `--dev`.
+- **One rule for what may go out** (after #197's re-check): whether a trust answer,
+  `update-request`, `update-state` or `update-report` may go out in a link state is one pure
+  function, `shrimp_core::update::outgoing::gate` (send, hold or drop). The firmware calls it.
+  The lab mirrors it and checks every case against the core's shared vectors, so a gap like the
+  trust answer the board kept back on the lifeline fails the gate.
+- **Who may say Yes to going back** (after #197's review): "Go back to the hub's firmware?" is a
+  question that matters, guarded like the trust question (`Page::matters`). A tap may say No but
+  never Yes (`QUESTION_YES_BY_TAP`: **the driver's choice, awaiting the user's**). The hub takes
+  `update-request` only on the lifeline of a shrimp newer than it. It lists only images that
+  shrimp will take, and turns any other request down in words that the shrimp shows.
+- **The message version** (`PROTOCOL_VERSION`, in `hello.v`) moves on while the link's stays 3:
+  the sign-in on the encrypted link signs version 3 whatever `hello.v` says.
 
 ## Verified, and to test later
 

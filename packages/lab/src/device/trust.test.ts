@@ -25,10 +25,10 @@ import {
   keyFingerprint,
   offerKey,
   plainHub,
-  TRUST_GUARD_MS,
+  QUESTION_GUARD_MS,
   TRUST_ID,
   TRUST_NAME_REFUSED,
-  TRUST_YES_BY_TAP,
+  QUESTION_YES_BY_TAP,
   trustDefine,
   trustHubName,
   type TrustBound,
@@ -115,13 +115,13 @@ describe("the rules (the core's)", () => {
     const q = offerKey({ question: null, declined: null }, "pinned", den, K1, 1000).question!;
     expect(q.shown).toBe(1000);
     expect(accepts(q, 900)).toBe(false);
-    expect(accepts(q, 1000 + TRUST_GUARD_MS - 1)).toBe(false);
-    expect(accepts(q, 1000 + TRUST_GUARD_MS)).toBe(true);
+    expect(accepts(q, 1000 + QUESTION_GUARD_MS - 1)).toBe(false);
+    expect(accepts(q, 1000 + QUESTION_GUARD_MS)).toBe(true);
     const core = readFileSync(
       join(import.meta.dir, "../../../../crates/shrimp-core/src/control.rs"),
       "utf8",
     );
-    expect(core).toContain(`pub const TRUST_GUARD_MS: Ms = ${TRUST_GUARD_MS};`);
+    expect(core).toContain(`pub const QUESTION_GUARD_MS: Ms = ${QUESTION_GUARD_MS};`);
   });
 
   test("the question is the core's widget, with the key's fingerprint and a plain name", async () => {
@@ -170,7 +170,7 @@ describe("the rules (the core's)", () => {
       join(import.meta.dir, "../../../../crates/shrimp-core/src/control.rs"),
       "utf8",
     );
-    expect(core).toContain(`pub const TRUST_YES_BY_TAP: bool = ${TRUST_YES_BY_TAP};`);
+    expect(core).toContain(`pub const QUESTION_YES_BY_TAP: bool = ${QUESTION_YES_BY_TAP};`);
   });
 });
 
@@ -295,7 +295,7 @@ async function rig() {
 }
 
 /** A hold or a tap begun on the question, after its guard. */
-const onIt = (s: DeviceState) => s.trust!.shown + TRUST_GUARD_MS;
+const onIt = (s: DeviceState) => s.trust!.shown + QUESTION_GUARD_MS;
 
 describe("the simulator against a real hub", () => {
   test("pairing brings the key; Yes on the simulator keeps it with the pin; the hub hears it", async () => {
@@ -310,7 +310,7 @@ describe("the simulator against a real hub", () => {
     expect(r.pins.get(r.url)?.fwkey).toBeUndefined();
     expect(r.client.answerTrust(true, s.trust!.shown - 1, "hold")).toBe(false);
     expect(r.client.getState().trust).not.toBeNull();
-    // A tap never says Yes (TRUST_YES_BY_TAP): the right button's whole hold does.
+    // A tap never says Yes (QUESTION_YES_BY_TAP): the right button's whole hold does.
     expect(r.client.answerTrust(true, onIt(s), "tap")).toBe(false);
     expect(r.client.getState().trust).not.toBeNull();
     expect(r.client.answerTrust(true, onIt(s), "hold")).toBe(true);

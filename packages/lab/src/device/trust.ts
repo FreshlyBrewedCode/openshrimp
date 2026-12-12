@@ -11,8 +11,8 @@ import { fromBase64url, type Define, type FirmwareTrust, type Scene } from "@ope
  * - Only the pinned hub is heard: `paired`'s `fwkey` (inside the pairing channel) or
  *   `firmware-key` on the `NK` link to the hub it pinned. Anything else does nothing.
  * - Only a press on the simulator's buttons (or a tap on No) answers; nothing the hub sends can,
- *   a tap never says Yes ({@link TRUST_YES_BY_TAP}), and a press or touch that began before the
- *   question appeared (plus {@link TRUST_GUARD_MS}) does nothing on it ({@link accepts}). The
+ *   a tap never says Yes ({@link QUESTION_YES_BY_TAP}), and a press or touch that began before the
+ *   question appeared (plus {@link QUESTION_GUARD_MS}) does nothing on it ({@link accepts}). The
  *   simulator draws the question at once, so it counts as seen when it is offered (the board
  *   counts from its first lit frame).
  * - A key that differs from the one kept asks again ("Trust the new firmware key … from
@@ -25,12 +25,12 @@ import { fromBase64url, type Define, type FirmwareTrust, type Scene } from "@ope
 /** The OS's question's id (`shrimp_core::control::TRUST`). */
 export const TRUST_ID = "~trust-firmware";
 
-/** `shrimp_core::control::TRUST_GUARD_MS`. */
-export const TRUST_GUARD_MS = 500;
+/** `shrimp_core::control::QUESTION_GUARD_MS`. */
+export const QUESTION_GUARD_MS = 500;
 
-/** `shrimp_core::control::TRUST_YES_BY_TAP` (the driver's decision on #194, reversible): a tap
+/** `shrimp_core::control::QUESTION_YES_BY_TAP` (the driver's decision on #194, reversible): a tap
  * may say No on the trust question but never Yes; Yes is the right button's whole hold. */
-export const TRUST_YES_BY_TAP = false;
+export const QUESTION_YES_BY_TAP = false;
 
 export type TrustVia = "pairing" | "pinned" | "other";
 
@@ -112,8 +112,8 @@ export function answerKey(
 }
 
 /** Whether a press or a touch that began at `began` may answer the question
- * (`Control::accepts`): only one begun {@link TRUST_GUARD_MS} after it appeared. */
-export const accepts = (q: TrustQuestion, began: number) => began >= q.shown + TRUST_GUARD_MS;
+ * (`Control::accepts`): only one begun {@link QUESTION_GUARD_MS} after it appeared. */
+export const accepts = (q: TrustQuestion, began: number) => began >= q.shown + QUESTION_GUARD_MS;
 
 /** The key's short fingerprint (`shrimp_core::update::trust::fingerprint`): the first 4 bytes of
  * SHA-256 over the key, in hex, in two groups ("5bb8 534e"). */

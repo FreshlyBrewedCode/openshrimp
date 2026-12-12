@@ -49,8 +49,8 @@ pub struct Setup {
     pub seed: [u8; 32],
     pub device: &'static str,
     pub firmware: String,
-    /// The `hello` (version 3) from the key and the signature.
-    pub hello: fn(&str, &str) -> String,
+    /// The `hello` on the encrypted link from the key, the signature and the hub's `hub` message.
+    pub hello: fn(&str, &str, &shrimp_core::protocol::HubIntro) -> String,
 }
 
 fn stack_left() -> u32 {

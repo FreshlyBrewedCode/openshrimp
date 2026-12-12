@@ -217,8 +217,25 @@ enum Raw {
         #[serde(default)]
         key: String,
     },
+    /// The lifeline (`crate::update::lifeline`): the hub does not serve this version fully.
+    Lifeline {
+        v: u32,
+        oldest: u32,
+        hub: String,
+        #[serde(default)]
+        firmware: Vec<RawImage>,
+    },
     #[serde(other)]
     Unknown,
+}
+
+/// One image of a `lifeline` message, as on the wire.
+#[derive(Deserialize)]
+struct RawImage {
+    board: String,
+    version: String,
+    order: u32,
+    image: String,
 }
 
 /// Why the hub tells the device to stop capturing audio (`stop`, voice, epic #102).
@@ -440,6 +457,9 @@ pub enum HubMessage {
     /// on the encrypted link to the pinned hub, answered only by a press on the device. A key
     /// that is not 32 bytes of base64url reads as [`HubMessage::Unknown`].
     FirmwareKey([u8; 32]),
+    /// The hub does not serve this core's protocol version fully: the lifeline
+    /// (`crate::update::lifeline`). Images whose hash does not read are left out.
+    Lifeline(crate::update::lifeline::Lifeline),
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -527,9 +547,48 @@ impl HubMessage {
             Raw::FirmwareKey { key } => crate::sign_in::decode_exact::<32>(&key)
                 .map(HubMessage::FirmwareKey)
                 .unwrap_or(HubMessage::Unknown),
+            Raw::Lifeline {
+                v,
+                oldest,
+                hub,
+                firmware,
+            } => HubMessage::Lifeline(crate::update::lifeline::Lifeline {
+                v,
+                oldest,
+                hub,
+                images: firmware
+                    .into_iter()
+                    .filter_map(|i| {
+                        Some(crate::update::lifeline::HubImage {
+                            image: from_hex32(&i.image)?,
+                            board: i.board,
+                            version: i.version,
+                            order: i.order,
+                        })
+                    })
+                    .collect(),
+            }),
             Raw::Unknown => HubMessage::Unknown,
         })
     }
+}
+
+/// 32 bytes from 64 lowercase hex digits.
+fn from_hex32(s: &str) -> Option<[u8; 32]> {
+    let b = s.as_bytes();
+    if b.len() != 64 {
+        return None;
+    }
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = digit(b[2 * i])? << 4 | digit(b[2 * i + 1])?;
+    }
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -555,6 +614,12 @@ pub struct Hello<'a> {
     pub key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sig: Option<&'a str>,
+    /// The running image's SHA-256 (lowercase hex) and its order (ADR 0015): sent only to a hub
+    /// whose `hub` message carried `lifeline` (an older hub's `hello` is strict).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
 }
 
 impl<'a> Hello<'a> {
@@ -573,6 +638,8 @@ impl<'a> Hello<'a> {
             firmware,
             key: None,
             sig: None,
+            image: None,
+            order: None,
         }
     }
 
@@ -731,8 +798,25 @@ impl Event {
 // ---------------------------------------------------------------------------------------------
 // Version 3 (ADR 0010; packages/protocol/README.md, "Link" and "Pairing")
 
-/// The protocol version of the encrypted link (`shrimp_link::VERSION`).
+/// The protocol version of the encrypted link (`shrimp_link::VERSION`): frame 1's version byte
+/// and the signed payload's version. Frozen (the lifeline, `crate::update::lifeline`).
 pub const LINK_PROTOCOL_VERSION: u32 = 3;
+
+/// The message version this core speaks inside the encrypted link (N; `PROTOCOL_VERSION` in
+/// `packages/protocol`). It speaks N−1 too.
+pub const MESSAGES_VERSION: u32 = 3;
+
+/// The `hello.v` to say to a hub whose `hub` message said `hub` (its newest version): the hub's
+/// own when it is this core's N−1 (this core speaks it too), else this core's N (a hub serves its
+/// N and N−1 fully, and keeps the lifeline for any other).
+pub fn hello_version(hub: u32) -> u32 {
+    // Checked: a hub that says u32::MAX is not this core's N−1 (and must not overflow).
+    if hub.checked_add(1) == Some(MESSAGES_VERSION) {
+        hub
+    } else {
+        MESSAGES_VERSION
+    }
+}
 
 /// The payload of the hub's handshake message (frame 2): who the hub is. `hub_id` is unpadded
 /// base64url, as on the wire.
@@ -743,6 +827,10 @@ pub struct HubIntro {
     #[serde(rename = "hubId")]
     pub hub_id: String,
     pub name: String,
+    /// The lifeline's revision: this hub serves N and N−1, keeps the lifeline for any other
+    /// version, and reads `hello`'s `image` and `order`. None from an older hub.
+    #[serde(default)]
+    pub lifeline: Option<u32>,
 }
 
 impl HubIntro {
@@ -1203,5 +1291,210 @@ mod tests {
             e.to_json(None),
             r#"{"element":"choice","kind":"choose","rev":3,"t":"event","value":"yes","widget":"w"}"#
         );
+    }
+
+    /// ADR 0015's frozen lifeline core (open point 4: its recommendation, not decided):
+    /// `packages/protocol/lifeline.frozen.json`, which the protocol package's test also reads.
+    const FROZEN: &str = include_str!("../../../packages/protocol/lifeline.frozen.json");
+
+    /// The keys of one JSON object message.
+    fn keys(json: &str) -> alloc::vec::Vec<String> {
+        match serde_json::from_str::<Value>(json).unwrap() {
+            Value::Object(o) => o.keys().cloned().collect(),
+            _ => panic!("not an object: {json}"),
+        }
+    }
+
+    #[test]
+    fn the_frozen_lifeline_reads() {
+        let frozen: Value = serde_json::from_str(FROZEN).unwrap();
+        // The link and the sign-in this core signs with stay as frozen.
+        assert_eq!(frozen["link"]["version"], LINK_PROTOCOL_VERSION);
+        #[cfg(feature = "link")]
+        assert_eq!(
+            frozen["signIn"]["version"],
+            u32::from(crate::link::shrimp_link::VERSION)
+        );
+        assert_eq!(frozen["imageChunk"]["kind"], crate::update::CHUNK_FRAME);
+        assert_eq!(
+            frozen["imageChunk"]["headerBytes"],
+            crate::update::CHUNK_HEADER
+        );
+        assert_eq!(frozen["imageChunk"]["maxData"], crate::update::CHUNK_MAX);
+        assert_eq!(frozen["manifest"]["bytes"], shrimp_manifest::BYTES);
+        assert_eq!(
+            frozen["manifest"]["context"],
+            core::str::from_utf8(shrimp_manifest::CONTEXT).unwrap()
+        );
+        assert_eq!(
+            frozen["manifest"]["signedBytes"],
+            shrimp_manifest::SIGNED_BYTES
+        );
+        // The sign-in: its separator, its length, and one payload byte for byte.
+        let si = &frozen["signIn"];
+        assert_eq!(
+            si["context"],
+            core::str::from_utf8(crate::sign_in::DOMAIN).unwrap()
+        );
+        assert_eq!(si["payloadBytes"], crate::sign_in::PAYLOAD_LEN);
+        let bytes = |k: &str| -> Vec<u8> {
+            let h = si["vector"][k]
+                .as_str()
+                .unwrap_or_else(|| panic!("signIn.vector.{k}"));
+            (0..h.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let payload = crate::sign_in::payload(
+            si["vector"]["v"].as_u64().unwrap() as u32,
+            &bytes("hubId").try_into().unwrap(),
+            &bytes("nonce").try_into().unwrap(),
+            &bytes("key").try_into().unwrap(),
+        );
+        assert_eq!(payload.to_vec(), bytes("payload"));
+        // Every frozen message is in the file: one that went missing fails, never skips.
+        const HUB_SENDS: [&str; 6] = [
+            "hub",
+            "error",
+            "lifeline",
+            "update",
+            "update-cancel",
+            "firmware-key",
+        ];
+        const DEVICE_SENDS: [&str; 4] =
+            ["hello", "update-state", "update-request", "firmware-trust"];
+        for t in HUB_SENDS.iter().chain(DEVICE_SENDS.iter()) {
+            assert!(
+                frozen["messages"][t]["required"].is_array()
+                    && frozen["messages"][t]["properties"].is_object(),
+                "the frozen message {t} is missing from lifeline.frozen.json"
+            );
+        }
+        let vectors = frozen["vectors"].as_array().unwrap();
+        for t in HUB_SENDS {
+            assert!(
+                vectors.iter().any(|v| v["t"] == t),
+                "no frozen vector for {t}"
+            );
+        }
+        // Every hub → device vector reads as what it is, a field nobody knows yet included.
+        for v in vectors {
+            let t = v["t"].as_str().unwrap();
+            let text = v.to_string();
+            if !HUB_SENDS.contains(&t) {
+                continue;
+            }
+            if t == "hub" {
+                let intro = HubIntro::parse(text.as_bytes()).expect("the hub message reads");
+                assert_eq!(intro.lifeline, Some(1));
+                continue;
+            }
+            let m = HubMessage::parse(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            let ok = match (t, &m) {
+                ("error", HubMessage::Error { code, fatal, .. }) => code == "version" && !fatal,
+                ("lifeline", HubMessage::Lifeline(l)) => {
+                    l.v == 3 && l.oldest == 2 && l.images.len() == 1 && l.images[0].order == 7
+                }
+                ("update", HubMessage::Update(o)) => o.id == 7,
+                ("update-cancel", HubMessage::UpdateCancel { id }) => *id == 7,
+                ("firmware-key", HubMessage::FirmwareKey(_)) => true,
+                _ => false,
+            };
+            assert!(ok, "{t} read as {m:?}");
+        }
+        // What this core writes on the lifeline carries the frozen fields and nothing else.
+        let image = Some("5c".repeat(32));
+        let hello = Hello {
+            key: Some("k"),
+            sig: Some("s"),
+            image: image.clone(),
+            order: Some(4),
+            ..Hello::new("desk", "0.3.0+5c5c5c5")
+        }
+        .to_json();
+        let written = [
+            (
+                "update-request",
+                crate::update::lifeline::request_json(&[0x5c; 32]),
+            ),
+            (
+                "update-state",
+                crate::update::Out::Pull {
+                    id: 1,
+                    offset: 0,
+                    credit: 8,
+                }
+                .to_json()
+                .unwrap(),
+            ),
+            (
+                "update-state",
+                crate::update::Report::RolledBack {
+                    id: Some(1),
+                    order: 4,
+                    image: [1; 32],
+                    reason: crate::update::Reason::Timeout,
+                }
+                .to_json(),
+            ),
+            (
+                "firmware-trust",
+                crate::update::trust::Reply {
+                    key: [2; 32],
+                    answer: crate::update::trust::Answer::Trusted,
+                }
+                .to_json(),
+            ),
+        ];
+        for (t, json) in written {
+            let m = &frozen["messages"][t];
+            for k in keys(&json) {
+                assert!(m["properties"].get(&k).is_some(), "{t}: {k} is not frozen");
+            }
+            for r in m["required"].as_array().unwrap() {
+                assert!(
+                    keys(&json).contains(&r.as_str().unwrap().into()),
+                    "{t}: no {r}"
+                );
+            }
+        }
+        // `hello`: every frozen field it carries is frozen as it is; the rest is version N's.
+        let frozen_hello = &frozen["messages"]["hello"];
+        for r in frozen_hello["required"].as_array().unwrap() {
+            assert!(
+                keys(&hello).contains(&r.as_str().unwrap().into()),
+                "hello: no {r}"
+            );
+        }
+        assert!(hello.contains(r#""image":"5c5c"#) && hello.contains(r#""order":4"#));
+    }
+
+    #[test]
+    fn the_version_said_in_hello_follows_the_hub() {
+        // Its own N to a hub of N or newer, or of N−2 and older (the lifeline); N−1 to a hub of N−1.
+        assert_eq!(hello_version(MESSAGES_VERSION), MESSAGES_VERSION);
+        assert_eq!(hello_version(MESSAGES_VERSION + 1), MESSAGES_VERSION);
+        assert_eq!(hello_version(MESSAGES_VERSION - 1), MESSAGES_VERSION - 1);
+        assert_eq!(hello_version(MESSAGES_VERSION - 2), MESSAGES_VERSION);
+        assert_eq!(hello_version(u32::MAX), MESSAGES_VERSION);
+        assert_eq!(hello_version(0), MESSAGES_VERSION);
+        // Without the lifeline the hub hears neither `image` nor `order` (an older hub's `hello`
+        // is strict): the fields are left out when unset.
+        let h = Hello::new("desk", "0.0.0").to_json();
+        assert!(!h.contains("image") && !h.contains("order"));
+    }
+
+    #[test]
+    fn an_unknown_message_and_a_lifeline_image_that_does_not_read_are_ignored() {
+        assert_eq!(
+            HubMessage::parse(r#"{"t":"from-the-future","x":{"y":1}}"#),
+            Ok(HubMessage::Unknown)
+        );
+        let l = HubMessage::parse(
+            r#"{"t":"lifeline","v":3,"oldest":2,"hub":"0.2.0","firmware":[{"board":"b","version":"1","order":1,"image":"nothex"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(l, HubMessage::Lifeline(ref l) if l.images.is_empty()));
     }
 }

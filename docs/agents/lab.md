@@ -196,6 +196,23 @@ overrides it. `?bare` shows just the screen.
   names of `shrimp-render --bin splash`). **Under
   `serve --dev`** (the lab's dev flow, `bun run demo`) the hub gives its key at `GET /link-key`
   and lets the unpaired key in: no pairing. The page closes its link on `pagehide`.
+- **Another protocol version (`?protocol=5`):** the simulator says that message version in its
+  `hello` (default: this build's), to stand in for a shrimp newer or older than the hub. A hub
+  that does not serve it fully keeps it on the lifeline (ADR 0015, section 5;
+  `device/lifeline.ts`, the core's rules and widgets). The simulator then shows the device's own
+  "Your hub is older (x) than this shrimp" full screen. A short middle press or a tap dismisses
+  it. With an image in the hub's `<data dir>/firmware/` that the simulator will take (signed
+  by the hub's key only after its Yes to that key), "Go back to the hub's firmware (x)?"
+  follows. The question is guarded like the trust question: nothing begun before it appeared
+  plus 500 ms counts. A long press of the right button (the whole hold) sends `update-request`.
+  A tap may say No but never Yes. The long middle press or a flick up says No. The trust question
+  comes first: the core's order of full screens (`FULL_SCREENS`). When the hub turns the Yes
+  down, the screen shows again with its words. A new `lifeline` that says something else
+  replaces the open screen (the guard restarts). The simulator takes no firmware: the offer that
+  follows is ignored. The hub lists no way back to a simulator and refuses its ask unless it runs
+  with `--dev`. Trust answers and `update-request` go out only when the core's `outgoing` rule
+  says so (the same vectors). The rules are checked against the core's `lifeline-vectors.json`, and the
+  core's recorded `lifeline-exchange.json` is played through them.
 - **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
   encrypted_ on version 2), _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub

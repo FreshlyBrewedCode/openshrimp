@@ -84,6 +84,15 @@
           "minLength": 86,
           "maxLength": 86,
           "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         }
       },
       "required": [
@@ -483,6 +492,24 @@
         "t",
         "key",
         "state"
+      ],
+      "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-request"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "t",
+        "image"
       ],
       "additionalProperties": {}
     }

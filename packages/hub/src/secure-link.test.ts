@@ -152,6 +152,7 @@ describe("version 3: the encrypted link", () => {
       v: 3,
       hubId: toBase64url(serving.hub.hubId),
       name: "OpenShrimp hub",
+      lifeline: 1,
     });
     expect(verdict).toMatchObject({ t: "welcome", v: 3 });
     await device.until((m) => m.t === "scene");
@@ -188,9 +189,13 @@ describe("version 3: the encrypted link", () => {
       tamper: (h) => ({ ...h, sig: toBase64url(desk.sign(new Uint8Array(110))) }),
     });
     expect(relayed.verdict).toMatchObject({ t: "error", code: "sign-in" });
-    // A version 2 hello (v: 2) inside the channel is the wrong version.
-    const old = await secure(loopUrl, hubKey, desk, { extra: { v: 2 } });
+    // Version 2 (N−1) inside the channel is served fully; version 1 is on the lifeline: a
+    // `version` error that does not close the link (ADR 0015, section 5).
+    const prior = await secure(loopUrl, hubKey, desk, { extra: { v: 2 } });
+    expect(prior.verdict).toMatchObject({ t: "welcome", v: 2 });
+    const old = await secure(loopUrl, hubKey, desk, { extra: { v: 1 } });
     expect(old.verdict).toMatchObject({ t: "error", code: "version" });
+    expect((old.verdict as { fatal?: boolean }).fatal).toBeUndefined();
   });
 
   test("a device that knows another hub key gets no answer at all", async () => {

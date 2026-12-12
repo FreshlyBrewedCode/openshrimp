@@ -44,7 +44,7 @@ export interface StateSources {
   asks: OwnerAsks;
 }
 
-type Connected = DeviceIdentity & { profile: string; firmware: string };
+type Connected = DeviceIdentity & { profile: string; firmware: string; lifeline: boolean };
 
 export class OwnerState {
   constructor(private readonly s: StateSources) {}
@@ -53,24 +53,30 @@ export class OwnerState {
     return { id: this.s.hubId, name: this.s.hubName, version: this.s.hub.version, phone };
   }
 
-  /** The connected devices that are shrimps (not phones), by name. */
-  private connected(): Map<string, Connected> {
+  /**
+   * The connected devices that are shrimps (not phones), by name. `online`: only those that
+   * show the scene, its asks and a hand-over; a shrimp on the lifeline (another protocol
+   * version, ADR 0015, section 5) is connected for updates only and shows none of them.
+   */
+  private connected(which: "online" | "all" = "online"): Map<string, Connected> {
     const m = new Map<string, Connected>();
-    for (const d of this.s.hub.connectedDevices()) if (d.name) m.set(d.name, d);
+    for (const d of this.s.hub.connectedDevices())
+      if (d.name && (which === "all" || !d.lifeline)) m.set(d.name, d);
     return m;
   }
 
-  /** The names of the shrimps connected now (an ask shows on them too). */
+  /** The names of the shrimps online now (an ask shows on them too; a hand-over may go there). */
   onlineShrimps(): string[] {
     return [...this.connected().keys()].sort();
   }
 
   shrimps(): ShrimpItem[] {
     const online = this.connected();
+    const all = this.connected("all");
     const { line, brief, asks } = this.screenLine();
     const records = this.s.devices
       ? this.s.devices.list().filter((d) => !isPhone(d))
-      : [...online.values()].map((d) => ({
+      : [...all.values()].map((d) => ({
           name: d.name!,
           firmware: d.firmware,
           lastSeen: null as string | null,
@@ -85,6 +91,7 @@ export class OwnerState {
           name: d.name,
           where: sim ? "A simulator in a browser" : "A shrimp",
           online: on !== undefined,
+          ...(!on && all.get(d.name)?.lifeline ? { updatesOnly: true } : {}),
           showing: on ? line : "",
           brief: on ? brief : "",
           asks: on !== undefined && asks,

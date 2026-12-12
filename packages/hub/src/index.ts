@@ -117,3 +117,5 @@ export { loopbackCaller } from "./update/cli-update.ts";
 export { trustFirmwareCommand } from "./update/cli-trust.ts";
 export { keyFingerprint } from "./update/trust.ts";
 export { firmwareKey } from "./update/firmware-key.ts";
+export { buildTestImage, checkImage } from "./update/image.ts";
+export { manifestFor, signManifest } from "./update/manifest.ts";

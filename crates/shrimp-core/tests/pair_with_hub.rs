@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use shrimp_core::link::shrimp_link::{Kind, Link};
 use shrimp_core::link::store::{self, Pin, Store};
 use shrimp_core::link::{Attempt, Connect, Ending, Pair, PairShow, Plan};
-use shrimp_core::protocol::{Hello, HubMessage};
+use shrimp_core::protocol::{Hello, HubIntro, HubMessage};
 use shrimp_core::sign_in::{decode_exact, from_base64url, to_base64url, Identity};
 
 const SEED: [u8; 32] = [
@@ -181,12 +181,18 @@ fn pair(peer: &mut Peer, typed: Option<&str>) -> (Ending, Option<Pin>) {
     }
 }
 
-fn hello(key: &str, sig: &str) -> String {
+/// The firmware's `hello`: the version the hub's `hub` message asks for, and (to a hub that
+/// announced the lifeline) the running image's hash and order.
+fn hello(key: &str, sig: &str, intro: &HubIntro) -> String {
     let mut h = Hello::new("shrimp-c6", "0.1.0+test");
-    h.v = 3;
+    h.v = shrimp_core::protocol::hello_version(intro.v);
     h.touch = false;
     h.key = Some(key);
     h.sig = Some(sig);
+    if intro.lifeline.is_some() {
+        h.image = Some("5c".repeat(32));
+        h.order = Some(0);
+    }
     h.to_json()
 }
 
@@ -198,6 +204,9 @@ fn connect(peer: &mut Peer, pin: &Pin) -> Result<HubMessage, Ending> {
     let f2 = peer.next().ok_or(Ending::CantVerify)?;
     let mut done = c.finish(&f2, &SEED, hello)?;
     assert_eq!(done.hub_name, "Test hub");
+    // This hub serves N and N−1 and keeps the lifeline: it reads `image` and `order`.
+    assert!(done.lifeline);
+    assert_eq!(shrimp_core::protocol::hello_version(done.hub_v), 3);
     peer.frame(&done.hello);
     let f = peer.next().ok_or(Ending::Lost)?;
     Ok(HubMessage::parse(&open_text(&mut done.link, &f)).unwrap())

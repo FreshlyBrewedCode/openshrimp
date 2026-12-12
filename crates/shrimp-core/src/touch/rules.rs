@@ -160,8 +160,8 @@ pub fn control(
             }
             c.tap(u8::from(x >= 120.0), began, now, st)
         }
-        Page::Confirm | Page::Forget | Page::Trust { .. } => {
-            let Some(w) = control::question_widget(c.page, st.hub.as_deref()) else {
+        Page::Confirm | Page::Forget | Page::Trust { .. } | Page::Older | Page::GoBack => {
+            let Some(w) = c.question(st.hub.as_deref()) else {
                 return Effect::None;
             };
             let frame = control::confirm_frame_of(&w);
@@ -174,8 +174,10 @@ pub fn control(
                 x,
                 y,
             ) {
-                // A tap on Yes on the trust question gives nothing (`control::TRUST_YES_BY_TAP`).
+                // A tap on Yes on a question that matters gives nothing (`control::QUESTION_YES_BY_TAP`).
                 Target::Option { choice, index } => c.tap(choice.options[index].0, began, now, st),
+                // "Your hub is older" has nothing to answer: a tap dismisses it.
+                _ if c.page == Page::Older => c.tap(0, began, now, st),
                 _ => Effect::None,
             }
         }

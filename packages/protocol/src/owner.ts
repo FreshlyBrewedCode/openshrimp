@@ -302,7 +302,13 @@ export interface ShrimpItem {
   name: string;
   /** "A shrimp" or "A simulator in a browser", and where it connects from. */
   where: string;
+  /** It shows the scene, its asks and a hand-over now. */
   online: boolean;
+  /**
+   * Connected, but for updates only: it speaks another protocol version than the hub (the
+   * lifeline, ADR 0015, section 5) and shows none of the hub's screens; `online` is false.
+   */
+  updatesOnly?: boolean;
   /** One line for its screen ("Pasta timer, 12:40 left"); empty when nothing is on it. */
   showing: string;
   /** The same in a few words, for two side by side. */

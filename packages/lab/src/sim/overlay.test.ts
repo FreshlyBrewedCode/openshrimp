@@ -491,3 +491,20 @@ describe("after the spoken playtest (the core's tests of the same names)", () =>
     expect(l.own).toBe(true);
   });
 });
+
+describe("the link drops during a listen and comes back (the spoken playtest)", () => {
+  test("the bubble says so, stays its 5 s over the hub's idle, and a double press listens again", () => {
+    let o = begin(createOverlay(), 0)[0];
+    o = hear(o, true, 1000);
+    o = lost(o, 2000, M);
+    expect(o.talk.text).toBe(LINK_LOST);
+    expect(o.own).toBe(false);
+    o = welcome(o, { t: "talk", state: "idle", mine: false, rev: 9 }, 3000, M);
+    expect(o.talk.text).toBe(LINK_LOST);
+    o = poll(o, 2000 + ERROR_MS)[0];
+    expect(isOpen(o)).toBe(false);
+    const [l, e] = begin(o, 8000);
+    expect(e).toEqual({ kind: "listen-start" });
+    expect(l.own).toBe(true);
+  });
+});

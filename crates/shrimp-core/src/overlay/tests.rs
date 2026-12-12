@@ -1132,3 +1132,21 @@ fn a_listening_shown_after_a_reconnect_listens_here_on_a_press_never_sends_nothi
     );
     assert!(o.own());
 }
+
+#[test]
+fn the_link_lost_while_listening_says_so_and_a_double_press_listens_again_once_it_is_back() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.hear(true, 1000);
+    o.lost(2000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    assert!(!o.own());
+    // Back: the hub says idle; the bubble stays its 5 s, then closes by itself.
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_LOST));
+    assert_eq!(o.poll(2000 + ERROR_MS), None);
+    assert!(!o.open());
+    // The double press opens it again.
+    assert_eq!(o.begin(8000), Event::ListenStart { audio: None });
+    assert!(o.own());
+}

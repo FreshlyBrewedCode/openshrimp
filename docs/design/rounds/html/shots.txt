@@ -85,5 +85,10 @@ R7Splash 920 6274
 R7TouchOptions 920 3916
 R7TouchRules 920 4298
 R7TouchTargets 920 2287
+R9Clear 920 2490
+R9Dismiss 920 3885
+R9Life 920 4331
+R9Pile 920 2522
+R9Shelf 920 2938
 Signal 992 1240
 Terminal 992 1240

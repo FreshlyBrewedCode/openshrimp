@@ -79,7 +79,12 @@
     "R7Splash.dc.html": {"h": 6274, "title": "The splash and boot screen (A chosen)", "w": 920, "x": 3000, "y": 0, "page": "r7"},
     "R7Pair.dc.html": {"h": 5047, "title": "The pairing moment (P2 chosen)", "w": 920, "x": 4000, "y": 0, "page": "r7"},
     "R7Empty.dc.html": {"h": 4969, "title": "The empty state", "w": 920, "x": 5000, "y": 0, "page": "r7"},
-    "R7Build.dc.html": {"h": 6453, "title": "The builders' sheet", "w": 920, "x": 6000, "y": 0, "page": "r7"}
+    "R7Build.dc.html": {"h": 6453, "title": "The builders' sheet", "w": 920, "x": 6000, "y": 0, "page": "r7"},
+    "R9Life.dc.html": {"h": 4331, "title": "A widget's life: one job, one widget, one ending", "w": 920, "x": 0, "y": 0, "page": "r9"},
+    "R9Dismiss.dc.html": {"h": 3885, "title": "Dismissing: hidden or stopped (three options)", "w": 920, "x": 1000, "y": 0, "page": "r9"},
+    "R9Clear.dc.html": {"h": 2490, "title": "Clear the screen", "w": 920, "x": 2000, "y": 0, "page": "r9"},
+    "R9Shelf.dc.html": {"h": 2938, "title": "Where hidden widgets go (three places)", "w": 920, "x": 3000, "y": 0, "page": "r9"},
+    "R9Pile.dc.html": {"h": 2522, "title": "Piling up: limits and ageing", "w": 920, "x": 4000, "y": 0, "page": "r9"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -165,8 +170,13 @@
     "R7Splash.dc.html",
     "R7Pair.dc.html",
     "R7Empty.dc.html",
-    "R7Build.dc.html"
+    "R7Build.dc.html",
+    "R9Life.dc.html",
+    "R9Dismiss.dc.html",
+    "R9Clear.dc.html",
+    "R9Shelf.dc.html",
+    "R9Pile.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r7", "name": "Round 7"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r7", "name": "Round 7"}, {"id": "r9", "name": "Round 9"}],
   "title": "OpenShrimp UI Atlases"
 }

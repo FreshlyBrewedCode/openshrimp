@@ -216,11 +216,17 @@ export class DeviceClient {
    * Answer the overlay: Yes / No to the approval on show, or dismiss it; `rev` names the hub's
    * talk state the overlay showed (#100; none from an older hub).
    */
-  answerTalk(answer: "yes" | "no" | "dismiss" | "shown" | "hold", approval?: string, rev?: number) {
+  answerTalk(
+    answer: "yes" | "no" | "dismiss" | "shown" | "hold" | "unshown",
+    approval?: string,
+    rev?: number,
+    why?: "safe" | "update",
+  ) {
     this.send({
       kind: "talk",
       answer,
       ...(approval ? { approval } : {}),
+      ...(why ? { why } : {}),
       ...(rev !== undefined ? { rev } : {}),
     });
   }

@@ -192,13 +192,18 @@ export const SayEvent = z.strictObject({
  * overlay and cancels what the shrimp is working on. Only to a hub that sends `paced` replies
  * (design round 8): `shown`, the reply's bar ran out (each part shown once; the bubble closes,
  * or one that awaits listens next), and `hold`, the person holds the bubble (a finger on the
- * glass, the middle button): the hub waits longer.
+ * glass, the middle button): the hub waits longer. `unshown` (ADR 0015 with design round 8): the
+ * approval `approval` came while a card above approvals shows (`why`: `safe` mode, an `update`
+ * under way), so this device cannot show it until that goes; the hub lets the phone or the CLI
+ * answer it. Once per approval; an older hub answers a non-fatal `invalid`.
  */
 export const TalkEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("talk"),
-  answer: z.enum(["yes", "no", "dismiss", "shown", "hold"]),
+  answer: z.enum(["yes", "no", "dismiss", "shown", "hold", "unshown"]),
   approval: z.string().min(1).max(32).optional(),
+  /** With `unshown`: what stands above the approval on the device. */
+  why: z.enum(["safe", "update"]).optional(),
   /** The `rev` of the hub's `talk` the device showed (see `Rev`). */
   rev: Rev.optional(),
 });

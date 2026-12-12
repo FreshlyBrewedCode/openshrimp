@@ -26,12 +26,13 @@ import { renderable } from "../device/renderable.ts";
 import { TRUST_ID, TRUST_SCENE, TRUST_YES_BY_TAP, trustDefine } from "../device/trust.ts";
 import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
-  begin,
+  cover as coverOverlay,
   createOverlay,
   hear,
   hubTalk,
   finger,
   isOpen,
+  listen,
   lost,
   poll,
   press,
@@ -46,6 +47,7 @@ import {
   type OverlayState,
 } from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { screenCover, type CardName } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 
 /**
@@ -140,7 +142,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     else if (e.kind === "listen-end") {
       client.listenEnd(sentenceRef.current.trim() || undefined);
       setSentence("");
-    } else client.answerTalk(e.answer, e.approval, e.rev);
+    } else client.answerTalk(e.answer, e.approval, e.rev, "why" in e ? e.why : undefined);
   };
   const step = (f: (o: OverlayState) => [OverlayState, OverlayEvent | null]) => {
     const [next, e] = f(ovRef.current);
@@ -211,7 +213,20 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (large && !(sp.view.kind === "pair" && sp.view.screen.kind === "large")) {
         if (!(sp.view.kind === "pair" && sp.view.screen.kind === "code")) setLarge(false);
       }
-      const [next, e] = poll(ovRef.current, now);
+      // Whether the overlay can be seen (`shrimp_core::screen::cover`): a card or a pairing
+      // screen covers it; a listen ends, nothing reaches it, and its clock waits.
+      const v = sp.view;
+      const [seen, ce] = coverOverlay(
+        ovRef.current,
+        screenCover({
+          card: v.kind === "card" ? (v.card.kind.replaceAll("-", "_") as CardName) : null,
+          pairing: v.kind === "pair",
+          lit: true,
+        }),
+        now,
+      );
+      toHub(ce);
+      const [next, e] = poll(seen, now);
       if (next !== ovRef.current) {
         ovRef.current = next;
         setOv(next);
@@ -230,7 +245,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // The second press of a double press: the overlay opens as it goes down.
     d.first = null;
     d.swallow = true;
-    step((o) => begin(o, performance.now()));
+    step((o) => listen(o, performance.now()));
   };
   const onButton = (button: DeviceButton, kind: Press) => {
     const d = double.current;

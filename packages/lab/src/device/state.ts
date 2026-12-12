@@ -247,8 +247,9 @@ export type Action =
   | { kind: "say"; text: string }
   | {
       kind: "talk";
-      answer: "yes" | "no" | "dismiss" | "shown" | "hold";
+      answer: "yes" | "no" | "dismiss" | "shown" | "hold" | "unshown";
       approval?: string;
+      why?: "safe" | "update";
       rev?: number;
     }
   | { kind: "listen-start" }

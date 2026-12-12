@@ -1603,6 +1603,51 @@ fn main() -> anyhow::Result<()> {
             }
         }};
     }
+    // Whether the overlay can be seen (`shrimp_core::screen::cover`, the one place that decides
+    // it), told to the overlay before each round's input and again after it: covered (a card of
+    // the splash, safe mode, an update, the control centre and its questions, the hold's
+    // screens, a preview, a dark panel) it ends this device's listen (`dismiss`), starts none,
+    // takes no press or touch, holds its clock, and an approval under a card above approvals
+    // says `unshown` to the hub once.
+    let mut talk_cover = shrimp_core::screen::Cover::Seen;
+    macro_rules! cover {
+        ($ms:expr) => {{
+            let ms: i64 = $ms;
+            let v = presses.view(ms);
+            let card = match &moment_now {
+                Some(Moment::Card(c)) => Some(c),
+                _ => None,
+            };
+            let panel = shrimp_core::screen::Panel {
+                card,
+                pairing: matches!(moment_now, Some(Moment::Pair(_))),
+                control: cc.open,
+                hold: power_at.is_some()
+                    || off_until.is_some()
+                    || v.is_some_and(|v| v.off || v.keep.is_some()),
+                preview: preview.is_some(),
+                lit: idle.lit(ms),
+            };
+            let c = shrimp_core::screen::cover(&panel);
+            if c != talk_cover {
+                if talk.open() {
+                    log::info!(
+                        "talk: the overlay is {} (was {})",
+                        c.name(),
+                        talk_cover.name()
+                    );
+                }
+                talk_cover = c;
+            }
+            if let Some(e) = talk.cover(c, ms) {
+                log::info!("NUM|talk|covered|{}|{e:?}", c.name());
+                to_talk!(e, ms);
+                dirty = true;
+            }
+        }};
+    }
+    // Safe mode keeps the overlay closed (#105): an approval there only tells the hub `unshown`.
+    let mut safe_unshown: Option<Option<String>> = None;
 
     loop {
         unsafe { sys::esp_task_wdt_reset() };
@@ -1737,6 +1782,8 @@ fn main() -> anyhow::Result<()> {
                 true
             }
         });
+        // What is on the panel now decides whether this round's input may reach the overlay.
+        cover!(now_us() / 1000);
         let mut touches: Vec<(Touch, i64)> = Vec::new();
         // When the last finger left the glass in this round, if it did.
         let mut lifted: Option<i64> = None;
@@ -2046,14 +2093,18 @@ fn main() -> anyhow::Result<()> {
                         // The second press of a double press opens the overlay, listening, as
                         // it goes down; the rest of this press does nothing.
                         if b == Button::Middle && !woke && audio_on && double.second(ms) {
-                            let e = talk.begin(ms);
-                            log::info!(
-                                "NUM|talk|open|double_press|uptime_ms={}",
-                                ms - t_boot / 1000
-                            );
-                            to_talk!(e, ms);
+                            // Covered (`Overlay::listen`): no listen behind another screen.
+                            if let Some(e) = talk.listen(ms) {
+                                log::info!(
+                                    "NUM|talk|open|double_press|uptime_ms={}",
+                                    ms - t_boot / 1000
+                                );
+                                to_talk!(e, ms);
+                                dirty = true;
+                            } else {
+                                log::info!("talk: no listen: the overlay is covered");
+                            }
                             swallow = Some(b);
-                            dirty = true;
                             continue;
                         }
                         // While the overlay is open a hold on left or right answers nothing.
@@ -2579,8 +2630,20 @@ fn main() -> anyhow::Result<()> {
                                 pending_rx.get_or_insert(t);
                             }
                         }
-                        // Safe mode shows its card only: no overlay (#105).
-                        Effect::Talk(_) if leave.is_some() => {}
+                        // Safe mode shows its card only: no overlay (#105). An approval cannot
+                        // be shown: the hub hears so once (`unshown`), for the phone or the CLI.
+                        Effect::Talk(said) if leave.is_some() => {
+                            let rev = said.rev;
+                            if let Some(e) = ov::unshown(
+                                &said,
+                                shrimp_core::screen::Above::Safe,
+                                rev,
+                                &mut safe_unshown,
+                            ) {
+                                log::info!("talk: an approval in safe mode: unshown");
+                                to_talk!(e, t / 1000);
+                            }
+                        }
                         Effect::Talk(said) => {
                             let ms = t / 1000;
                             let (was, state) = (talk.open(), said.state);
@@ -3457,32 +3520,9 @@ fn main() -> anyhow::Result<()> {
         if talk.open() {
             idle.hold(now_ms);
         }
-        // The microphone streams only while its overlay can be seen (the device review): the
-        // tiles (the middle hold opens them over the overlay; the Sleep tile darkens the panel
-        // from there), the hold's "Keep holding" and "Off", a preview or a dark panel hide it,
-        // so a listen of this device ends there (`dismiss`: what was said is thrown away).
-        {
-            let v = presses.view(now_ms);
-            let hidden = cc.open
-                || power_at.is_some()
-                || off_until.is_some()
-                || v.is_some_and(|v| v.off || v.keep.is_some())
-                || preview.is_some()
-                || !idle.lit(now_ms);
-            if hidden {
-                if let Some(e) = talk.hidden(now_ms) {
-                    log::info!("NUM|talk|hidden|listen_ends|tiles={}", cc.open);
-                    to_talk!(e, now_ms);
-                    dirty = true;
-                }
-            }
-            // An open question not drawn (the above, or a card of the splash such as "Updating"
-            // in its place) counts as on screen only once it shows again: a press or a touch
-            // begun on what covered it never answers it (`Overlay::covered`).
-            if hidden || moment_now.is_some() {
-                talk.covered(now_ms);
-            }
-        }
+        // The microphone streams only while its overlay can be seen (the device review): what
+        // this round's input opened (the tiles, the hold's screens, …) covers it now.
+        cover!(now_ms);
         // Voice: the capture for the hub runs while this device's overlay listens on a live link
         // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
         // took is forgotten (not sent again after a reconnect).

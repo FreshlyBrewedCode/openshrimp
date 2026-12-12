@@ -294,6 +294,18 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   on show; No answers always. (The review of round 8: a hub without round 8's header sends the
   whole question as the bubble's text, and its end is what the Yes rests on.) Past three parts
   the last ends in …; the whole question is then in the detail, and Yes waits for that too.
+- **Who holds the screen, and when the overlay is covered** (one order, written once in
+  `shrimp_core::screen`; the lab's `sim/screen.ts` follows by vectors): safe mode, an update
+  under way ("Updating", "Restarting"), an overlay approval, the rest of the overlay, the
+  widgets. The device's own screens (the splash's cards, pairing, the control centre and its
+  questions, the hold's screens, a preview, a dark panel) also cover the overlay while they
+  show: they are the person's, and close by themselves. **While it is covered nothing listens
+  and nothing reaches it:** a listen ends (`dismiss`), none starts (the double press, a reply
+  that awaits, the listen after a link drop waits), no audio goes out, no press or touch
+  answers, a reply's bar waits and runs at least 1 s more when it shows again, and a question's
+  guard counts from when it is seen. An approval that arrives under safe mode or an update
+  under way cannot be seen: the shrimp tells the hub (`unshown`), which points the person to
+  the phone app or the CLI; the approval keeps its time.
 - **An error** (`R8Errors`, E2 and E3's eye): the shrimp's short sentence (what happened, then
   what to do; no codes, no "error"), led by the system's **warning mark** (`badgeWarning`, 20,
   white ring, black triangle, white "!"; 8 before the words, which wrap in 146), the bar under

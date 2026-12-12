@@ -14,6 +14,9 @@ import type { BrainRole } from "./brain.ts";
  *     "cheap": { "acp": { "agent": "claude-code", "model": "haiku" } }
  *   }
  *
+ * `"agentHeadlines": false` (top level) keeps the cheap role from writing the watched agents'
+ * headlines (`headlines.ts`; on by default when a cheap role is configured).
+ *
  * Per ACP role, `tools` says which of the harness's own tools the session gets: `"default"`
  * (all of them, as the harness ships them; the assistant's default), `"none"` (only the hub's
  * tools; the cheap role's only choice) or a list of the harness's tool names (`["WebSearch",
@@ -140,6 +143,11 @@ const RolesFile = z
   .strictObject({
     assistant: Provider.optional(),
     cheap: Provider.optional(),
+    /**
+     * Short headlines for the watched agents from the cheap role (#185, `headlines.ts`): on
+     * whenever a cheap role is configured; `false` switches them off (the reports' own text shows).
+     */
+    agentHeadlines: z.boolean().optional(),
   })
   .superRefine((r, ctx) => {
     // The cheap role does one-off text jobs: no tools at all, not even the hub's.
@@ -154,7 +162,14 @@ const RolesFile = z
 export type Roles = Partial<Record<BrainRole, ProviderConfig>>;
 
 export type LoadedRoles =
-  | { ok: true; file: string; exists: boolean; roles: Roles }
+  | {
+      ok: true;
+      file: string;
+      exists: boolean;
+      roles: Roles;
+      /** `agentHeadlines` as the file says it (absent: on). */
+      agentHeadlines?: boolean;
+    }
   | { ok: false; file: string; error: string };
 
 /** Field names that would hold a secret. Refused with a message that says where keys go. */
@@ -198,7 +213,14 @@ export function parseRoles(raw: unknown, file = ROLES_FILE): LoadedRoles {
         .map((i) => `${i.path.join(".") || "(top)"}: ${i.message}`)
         .join("; ")}`,
     };
-  return { ok: true, file, exists: true, roles: r.data };
+  const { agentHeadlines, ...roles } = r.data;
+  return {
+    ok: true,
+    file,
+    exists: true,
+    roles,
+    ...(agentHeadlines !== undefined ? { agentHeadlines } : {}),
+  };
 }
 
 /**

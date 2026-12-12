@@ -621,6 +621,11 @@ describe("the owner role: requests", () => {
 
   test("set-role: among the providers and models set up at the hub; brain.json follows", async () => {
     const h = await hub();
+    // The file's other settings stay (#185).
+    writeFileSync(
+      join(h.config, "brain.json"),
+      JSON.stringify({ ...BRAIN, agentHeadlines: false }),
+    );
     const p = await phone(h);
     expect(
       await p.link.request("set-role", {
@@ -634,6 +639,7 @@ describe("the owner role: requests", () => {
     });
     const roles = JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
     expect(roles.assistant.acp).toEqual({ agent: "claude-code", model: "opus" });
+    expect(roles.agentHeadlines).toBe(false);
     const bad = await p.link
       .request("set-role", { role: "assistant", provider: "api", model: "gpt" })
       .catch((e) => e);

@@ -7,6 +7,7 @@ import {
 } from "@openshrimp/schema";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { z } from "zod";
+import type { HeadlineKind, Headlines } from "./headlines.ts";
 import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
 import { TooLargeError, type DocStore } from "./store.ts";
 
@@ -46,6 +47,11 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * the agents API changes only its own widgets, and an assistant (compose grant) may dismiss them.
  * The headline and the question are the user's words: they are shown, never logged.
  *
+ * A headline or question longer than a pane shows whole gets a short one from the cheap model
+ * when one is configured (`headlines.ts`, #185): the report's own text shows at once, the short
+ * one replaces it when it arrives, only while the agent still shows the text it was made for
+ * (`Known.short`, kept in the agent's document).
+ *
  * With a data dir the agents survive a hub restart (#84): each one is a document
  * `agents/agent-<id>.json` (what the hub knows, when it last heard from it, when a finished one
  * leaves), written when it changes. At start the hub puts them back as they were, with their
@@ -83,9 +89,10 @@ export const AgentId = z
  * Control characters become spaces and lone surrogates U+FFFD: the device draws neither, and so
  * every UTF-16 unit costs at most 3 bytes in a document (the 8 KiB cap holds for any report).
  */
-// oxlint-disable-next-line no-control-regex -- matching them is the point
-const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").toWellFormed();
-const Text = (max: number) => z.string().overwrite(clean).trim().max(max);
+export const cleanText = (s: string) =>
+  // oxlint-disable-next-line no-control-regex -- matching them is the point
+  s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").toWellFormed();
+const Text = (max: number) => z.string().overwrite(cleanText).trim().max(max);
 
 /** Bounds of any time the hub keeps (ms): the latest a Date can show. */
 const MAX_MS = 8.64e15;
@@ -185,7 +192,23 @@ export interface AgentView {
   since: number;
   /** The ask's answer, once given on a device. */
   answer?: { label: string };
+  /**
+   * A short headline from the cheap model for the text the widget shows (the question while it
+   * needs you with one, else the headline): only ever set for the current text (`sourceOf`).
+   */
+  short?: string;
 }
+
+/** The text the agent's headline shows (before any short one), and which field it is. */
+export function sourceOf(a: AgentView): { kind: HeadlineKind; text: string } | null {
+  if (a.state === "needs-you" && a.question) return { kind: "question", text: a.question };
+  return a.headline ? { kind: "headline", text: a.headline } : null;
+}
+const sameSource = (a: AgentView | undefined, b: AgentView) => {
+  const x = a && sourceOf(a);
+  const y = sourceOf(b);
+  return !!x && !!y && x.kind === y.kind && x.text === y.text;
+};
 
 /** An ask the user answered: it is settled (calm, dismissible) until the agent reports again. */
 export const isAnswered = (a: AgentView): boolean =>
@@ -208,7 +231,10 @@ export function agentWidget(a: AgentView): WidgetSpec {
   let headline =
     answered && chosen && !isStateWord(chosen)
       ? chosen
-      : cutWords((ask ? a.question : a.headline) || "", HEADLINE_MAX);
+      : cutWords(
+          (a.short && !isStateWord(a.short) ? a.short : ask ? a.question : a.headline) || "",
+          HEADLINE_MAX,
+        );
   if (!headline || isStateWord(headline)) headline = FALLBACK_HEADLINE[a.state];
   const choices = ask && a.choices && !answered ? a.choices : undefined;
   // Answered: the question under the choice (unless the choice stands in for it).
@@ -299,6 +325,8 @@ const Stored = z.object({
   heard: Ms,
   leaveAt: Ms.optional(),
   place: z.number().int().nonnegative().optional(),
+  /** The cheap model's headline for the shown text (#185); older hubs drop it. */
+  short: z.string().max(HEADLINE_MAX).optional(),
 });
 
 const docName = (id: string) => `agent-${id}`;
@@ -333,6 +361,7 @@ function docOf(a: Known): z.input<typeof Stored> {
     heard: a.heard,
     ...(a.leaveAt !== undefined ? { leaveAt: a.leaveAt } : {}),
     place: a.place,
+    ...(a.short !== undefined ? { short: a.short } : {}),
   };
 }
 
@@ -350,6 +379,7 @@ export class Agents {
   private readonly doneAfterMs: number;
   private readonly log: Log;
   private readonly store: DocStore | undefined;
+  private readonly headlines: Headlines | undefined;
   /** Per agent what its document holds (without `heard`) and the `heard` written with it. */
   private readonly saved = new Map<string, { body: string; heard: number }>();
   /** The next stack place (see `Known.place`). */
@@ -360,11 +390,20 @@ export class Agents {
   constructor(
     private readonly hub: Hub,
     private readonly clock: Clock,
-    opts: { doneAfterMs?: number; log?: Log; store?: DocStore } = {},
+    opts: { doneAfterMs?: number; log?: Log; store?: DocStore; headlines?: Headlines } = {},
   ) {
     this.doneAfterMs = opts.doneAfterMs ?? DONE_AFTER_MS;
     this.log = opts.log ?? (() => {});
     this.store = opts.store;
+    this.headlines = opts.headlines;
+    this.headlines?.use({
+      wanted: (id, kind, text) => {
+        const a = this.known.get(id);
+        const s = a && sourceOf(a);
+        return !!s && !a.hidden && s.kind === kind && s.text === text;
+      },
+      apply: (id, kind, text, headline) => this.applyShort(id, kind, text, headline),
+    });
     this.off = hub.onWidgetEvent((e) => {
       if (e.owner !== AGENTS_OWNER || !e.id.startsWith("agent-")) return;
       const id = e.id.slice("agent-".length);
@@ -451,6 +490,11 @@ export class Agents {
       next.answer = prev.answer;
     // It stays away after it left while it says the same: finished, or the same answered ask.
     if (prev && sameState && (finished(next.state) || next.answer)) next.left = prev.left;
+    // The short headline goes with its text: kept while the text stays, else from the cache.
+    const source = sourceOf(next);
+    if (prev?.short && sameSource(prev, next)) next.short = prev.short;
+    else if (source && !old) next.short = this.headlines?.known(source.kind, source.text);
+    if (next.short === undefined) delete next.short;
     // Check the widget before keeping anything: a report the screen can't show is refused, never
     // written to the data dir.
     const spec = showable(next);
@@ -476,15 +520,42 @@ export class Agents {
     this.save(id);
     if (inBeat) return { ok: true, widget };
 
+    const shown = this.showNow(id, next, spec);
+    // A text too long for the pane: ask for a short headline (never waited for; see headlines.ts).
+    if (shown.ok && source && !old && next.short === undefined)
+      this.headlines?.request(id, source.kind, source.text);
+    return shown.ok ? { ok: true, widget } : shown;
+  }
+
+  /** Show an agent's widget unless the screen has exactly this one already. */
+  private showNow(id: string, a: Known, spec: WidgetSpec): Result<object> {
+    const widget = Agents.widgetId(id);
     const current = this.hub.get(widget);
-    if (current && JSON.stringify(current.spec) === JSON.stringify(spec))
-      return { ok: true, widget };
-    const shown = this.hub.show(spec, {
+    if (current && JSON.stringify(current.spec) === JSON.stringify(spec)) return { ok: true };
+    return this.hub.show(spec, {
       id: widget,
       owner: AGENTS_OWNER,
-      ...(isAnswered(next) ? { quiet: true } : {}),
+      ...(isAnswered(a) ? { quiet: true } : {}),
     });
-    return shown.ok ? { ok: true, widget } : shown;
+  }
+
+  /**
+   * The cheap model's headline arrived (`headlines.ts`): it replaces the shown text only while
+   * the agent still shows the text it was made for, and is kept with it in the agent's document.
+   */
+  private applyShort(id: string, kind: HeadlineKind, text: string, headline: string) {
+    const a = this.known.get(id);
+    const s = a && sourceOf(a);
+    if (!a || !s || s.kind !== kind || s.text !== text || a.short === headline) return;
+    const next: Known = { ...a, short: headline };
+    const spec = showable(next);
+    if (typeof spec === "string") return;
+    a.short = headline;
+    this.save(id);
+    // Hidden, or the answered ask's got-it beat (its settled look comes with `settleLater`).
+    if (a.hidden || !this.hub.has(Agents.widgetId(id)) || this.answering.has(id)) return;
+    const shown = this.showNow(id, a, spec);
+    if (!shown.ok) this.log(`agents: ${id}'s short headline not shown: ${shown.error}`);
   }
 
   /** What `GET /api/agents/:id` answers: null for an agent the hub does not know. */
@@ -504,6 +575,7 @@ export class Agents {
 
   remove(id: string): boolean {
     this.known.delete(id);
+    this.headlines?.forget(id);
     this.forget(id);
     this.warnedOld.delete(id);
     this.expiry.get(id)?.();
@@ -666,8 +738,15 @@ export class Agents {
     const parsed = Stored.safeParse(doc);
     if (!AgentId.safeParse(id).success || !parsed.success)
       return aside("is not an agent the hub saved");
-    const { v: _, place, ...rest } = parsed.data;
+    const { v: _, place, short, ...rest } = parsed.data;
     const a: Known = { ...rest, place: place ?? -1 };
+    // A short headline is kept only with the text it was made for (the cache learns it too).
+    const source = sourceOf(a);
+    if (short && source) {
+      a.short = cleanText(short).trim() || undefined;
+      if (a.short) this.headlines?.remember(source.kind, source.text, a.short);
+      else delete a.short;
+    }
     if (a.since > now + FUTURE_SLACK_MS || a.heard > now + FUTURE_SLACK_MS)
       return aside("is dated in the future");
     if (typeof showable(a) === "string") return aside("is not a widget the screen can show");

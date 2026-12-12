@@ -16,7 +16,8 @@ import { redactSecrets } from "../secrets/redact.ts";
  * `<data dir>/brain/log.jsonl` (mode 0600), read with `openshrimp brain log`. It holds the
  * user's sentences, every tool call the brain made with its result, approvals and their answers,
  * the replies (and bubbles the brain said by itself), turns the brain started by itself, the
- * daily rotation with its summary, and how each turn ended. Never a token (the brain's token is
+ * daily rotation with its summary, how each turn ended, and the cheap role's jobs (the text sent
+ * and the result: the agents' headlines, #185). Never a token (the brain's token is
  * in no tool's arguments or results), never a value from the secret store (each line goes
  * through `redactSecrets`), and no usage counts.
  *
@@ -40,6 +41,10 @@ export type BrainLogEntry = { at: string } & (
   | { kind: "dismiss"; by: string }
   | { kind: "unprompted"; capped?: true; what?: string }
   | { kind: "rotate"; from?: string; summary?: string; error?: string }
+  /** A job for the cheap role (#185): what was sent (the text only; the job's instructions are fixed). */
+  | { kind: "cheap"; job: string; text: string }
+  /** How it ended: the cleaned result (`unused`: no shorter than the text), or the error. */
+  | { kind: "cheap-end"; job: string; ms: number; result?: string; error?: string; unused?: true }
 );
 
 /** The last daily rotation's handover: `<data dir>/brain/handover.json` (mode 0600). */
@@ -152,5 +157,9 @@ export function formatEntry(e: BrainLogEntry): string {
         : `${time}  by itself (the brain started a turn)`;
     case "rotate":
       return `${time}  rotate    ${e.from ?? "?"}: ${e.summary ? q(e.summary) : `no summary${e.error ? ` (${e.error})` : ""}`}`;
+    case "cheap":
+      return `${time}  cheap     ${e.job}: ${q(e.text)}`;
+    case "cheap-end":
+      return `${time}  cheap     → ${e.error !== undefined ? `failed: ${e.error}` : `${q(e.result ?? "")}${e.unused ? " (not shorter: unused)" : ""}`} (${(e.ms / 1000).toFixed(1)} s)`;
   }
 }

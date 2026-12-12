@@ -1511,6 +1511,7 @@ export class TalkFlow {
     x.closed = false;
     this.viewOf(x);
     const q = approvalQuestion(tool, e.input, {
+      own: e.tool.startsWith(HUB_PREFIX) || !!this.opts.isAppAction?.(tool),
       now: this.opts.clock.now(),
       ...(this.opts.timeZone ? { timeZone: this.opts.timeZone } : {}),
     });

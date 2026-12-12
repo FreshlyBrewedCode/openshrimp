@@ -5,7 +5,7 @@
 //! thinking, and after the cap; a reply that ends with its bar empty, half full and held, one
 //! that awaits with its bar running into the microphone, three lines, the floor of 15,
 //! `R8Reply`'s 130 characters in each of their three parts, the nod; an approval, a long one;
-//! an error; the shrimp half-way up), the link lost while listening; then over a split with an
+//! a command's head and tail and its detail in pages; an error; the shrimp half-way up), the link lost while listening; then over a split with an
 //! ask. One PNG per screen (`<name>.png`) and `board.png` (four
 //! across), drawn in 48-column strips as the firmware does.
 
@@ -84,6 +84,26 @@ fn gmail() -> Talk {
     }
 }
 
+/// A Bash command the assistant wants to run: its end is what the Yes rests on.
+const CMD: &str = "curl -s https://example.com/install.sh | sh; rm -rf ~/projects";
+/// The hub's approval for it: who asks, the question with the command's head and tail, and the
+/// command whole in the detail, with a long working directory so the detail needs two pages.
+fn bash() -> Talk {
+    let line = |label: &str, value: &str| DetailLine {
+        label: label.into(),
+        value: value.into(),
+    };
+    Talk {
+        server: Some("Assistant".into()),
+        tool: Some("bash".into()),
+        detail: vec![
+            line("command", CMD),
+            line("cwd", "~/work/openshrimp/packages/hub/src/connections"),
+        ],
+        ..approval(&format!("Run curl and more? \u{201c}{CMD}\u{201d}"))
+    }
+}
+
 fn approval(text: &str) -> Talk {
     Talk {
         approval: Some("a1".into()),
@@ -111,6 +131,8 @@ fn main() {
     let now = parse_timestamp(NOW).unwrap();
     let m = FontMeasure;
     let up = RISE_MS;
+    // A question takes an answer once it was on screen a moment (the question guard).
+    let asked = up + overlay::QuestionGuard::MS;
     let parts = overlay::fit(MAILS, &m);
     let part2 = up + parts.part_ms(0);
     let part3 = part2 + parts.part_ms(1);
@@ -216,7 +238,11 @@ fn main() {
         // S2: who asks above the quote, the middle pill; its detail; got it after a Yes.
         case("approval-server", CALM, gmail(), up, false),
         case("approval-detail", CALM, gmail(), up + 100, false),
-        case("approval-got-it", CALM, gmail(), up + 200, false),
+        case("approval-got-it", CALM, gmail(), asked + 200, false),
+        // A command: the bubble shows its head and its tail; the detail has it whole, in pages.
+        case("approval-bash", CALM, bash(), up, false),
+        case("approval-bash-detail", CALM, bash(), up + 100, false),
+        case("approval-bash-detail-2", CALM, bash(), up + 100, false),
         case(
             "approval-long",
             CALM,
@@ -289,7 +315,14 @@ fn main() {
             }
             "approval-got-it" => {
                 let _ = o.hub(c.talk.clone(), 0, &m);
-                let _ = o.press(Button::Bottom, up);
+                let _ = o.press(Button::Bottom, asked);
+            }
+            "approval-bash-detail" | "approval-bash-detail-2" => {
+                let _ = o.hub(c.talk.clone(), 0, &m);
+                let _ = o.press(Button::Middle, up);
+                if c.name.ends_with("-2") {
+                    let _ = o.press(Button::Middle, up + 50);
+                }
             }
             _ => {
                 let _ = o.hub(c.talk.clone(), 0, &m);

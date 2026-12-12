@@ -141,8 +141,16 @@ that." (paced, as any reply), and listens again; a second miss in a row closes.
 **Who asks** (design round 8, `R8Approve` S2): an approval may carry `server` (≤ 32 characters,
 "Gmail", "Assistant" for the harness's own tools, "Hub" for the hub's) and `tool` (≤ 40, the tool
 in plain words, "send mail"). The device shows them as the bubble's header "Gmail · send mail",
-each cut to fit, with the question quoted under it on two lines; its detail view shows up to four
-of `detail`'s lines. Both are additive: older devices ignore them, older hubs never send them.
+each cut to fit (the tool in the middle, so both its ends stay), with the question under it on two
+lines: its start and its end when it is longer. Its detail view shows every one of `detail`'s
+lines whole, then the whole question when the bubble had to cut it, in pages the middle button
+turns: nothing the hub sends is out of reach on the device. Both are additive: older devices
+ignore them, older hubs never send them. `tool` is the tool's own **name** in words (`send_message`
+→ "send message"), never a title or a description the server chose, so the header always names
+the tool the call runs (the review of round 8: a server could list `send_message` as "Read
+inbox"). `server` is the server's name as configured; one whose name starts with `claude_ai_` is
+"claude.ai Gmail", so a project's own server cannot pass for the account's connector; a tool of
+the harness the hub does not know is "Assistant".
 
 **An approval's question** is written by the hub, never by the model (docs/agents/hub.md,
 "Approval questions"). `text` is the bubble's: a short headline in plain words ("Send mail to

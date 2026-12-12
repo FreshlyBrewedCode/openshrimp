@@ -309,8 +309,14 @@ describe("the talk flow", () => {
     await env.api("", { text: "mail robin" });
     await until(() => env.last().state === "approval");
     const asked = env.last();
-    // Design round 8, S2: the device's header "Gmail · send message".
-    expect(asked).toMatchObject({ server: "Gmail", tool: "send message", no: "No", yes: "Yes" });
+    // Design round 8, S2: the device's header "claude.ai Gmail · send message" (the harness's
+    // server name kept whole: a project's own server may be called the same).
+    expect(asked).toMatchObject({
+      server: "claude.ai Gmail",
+      tool: "send message",
+      no: "No",
+      yes: "Yes",
+    });
     // Yes or No for this call only: no "always allow" offer (round 8's I3 is not built).
     const known = [
       ...["t", "state", "text", "approval", "headline", "detail", "server", "tool"],
@@ -333,6 +339,13 @@ describe("the talk flow", () => {
       server: "Hub",
       tool: "app define",
     });
+    // A tool of the assistant's the table does not know is the assistant's, not the hub's; the
+    // hub's own tools say so.
+    expect(approvalQuestion("NotebookEdit", { path: "a.ipynb" })).toMatchObject({
+      server: "Assistant",
+      tool: "notebook edit",
+    });
+    expect(approvalQuestion("reminder_set", {}, { own: true })).toMatchObject({ server: "Hub" });
   });
 
   test("an approval: the question with No / Yes on the device; Yes from the device runs the tool", async () => {

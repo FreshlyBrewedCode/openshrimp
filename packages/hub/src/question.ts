@@ -63,10 +63,14 @@ export const ASSISTANT_SERVER = "Assistant";
 /** The hub's own tools and questions in the header ("Hub · install app"). */
 export const HUB_SERVER = "Hub";
 
-/** A tool in plain words for the header: its usable title, else its name ("send message"). */
+/**
+ * The tool in the header, in plain words: its NAME, the one the call runs ("send_message" →
+ * "send message"), never a title or any other text the server or a model chose (the review of
+ * round 8: a server could title `send_message` "Read inbox"). A long one keeps both ends.
+ */
 export function toolWords(t: ToolFacts): string {
-  const w = words(titleUsable(t.title) ? t.title! : t.name).join(" ");
-  return cut(w || "a tool", TOOL_MAX);
+  const w = words(t.name).join(" ");
+  return ends(w || "a tool", TOOL_MAX);
 }
 
 /** A headline fits one bubble at full size (about 60 characters, #118). */
@@ -91,6 +95,11 @@ export interface QuestionOptions {
   now?: number;
   /** A shorter headline (an app's ask card: 40). */
   headlineMax?: number;
+  /**
+   * The tool is the hub's own (its MCP prefix, an app's action): a tool the questions do not know
+   * is then "Hub · …", else the assistant's ("Assistant · …").
+   */
+  own?: boolean;
   /**
    * What the hub already knows about the thing the call names by id (an event's title and
    * start, a mail's subject), from a result the brain saw earlier (connections/recent.ts). Data
@@ -753,13 +762,17 @@ function textOf(headline: string, extra: DetailLine[]): string {
   return cut(t, TALK_TEXT_MAX);
 }
 
-/** A source's name: the connection's, capitalised; Claude Code's `claude_ai_Gmail` as "Gmail". */
+/**
+ * A source's name: the connection's, capitalised. A harness server named `claude_ai_Gmail` (how
+ * Claude Code names the account's connectors) reads "claude.ai Gmail": the name is kept whole,
+ * since a project's own server may carry the same name (the review of round 8).
+ */
 export function sourceName(name: string): string {
   const s = flat(name)
-    .replace(/^claude_ai_/i, "")
+    .replace(/^claude_ai_/i, "claude.ai ")
     .replace(/[_-]+/g, " ")
     .trim();
-  return cut(cap(s) || "A tool", 24);
+  return cut((s.startsWith("claude.ai ") ? s : cap(s)) || "A tool", SERVER_MAX);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1208,7 +1221,9 @@ export function approvalQuestion(
     headline,
     detail: detailOf(a),
     text: textOf(headline, []),
-    server: HUB_SERVER,
+    // The hub's own tool, or one of the assistant's the table does not know (the review of
+    // round 8: never "Hub" for the assistant's tool).
+    server: o.own ? HUB_SERVER : ASSISTANT_SERVER,
     tool: toolWords({ name: tool }),
   };
 }

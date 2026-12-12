@@ -397,7 +397,8 @@ firmware keeps one `Overlay` and one `DoublePress`:
 ```rust
 if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` from the hub; `listen-start` when it listens again
 if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
-if let Some(e) = overlay.press(button, now) { send(e) }  // a short press while overlay.open()
+if let Some(e) = overlay.press_from(button, presses.began(button), now) { send(e) }  // a short press while overlay.open(), with when it went down
+if let Some(e) = overlay.touch_from(&gesture, finger_down, now) { send(e) }            // a gesture on the overlay, with when the finger landed
 if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; an error's 5 s; a reply's clock (`shown`, `hold`)
 overlay.finger(down, now);                               // a finger came down on the glass / the last one left: it holds a reply
 overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
@@ -442,6 +443,17 @@ overlay.next_at(now)                                     // the next frame: rise
   leaves the link-lost bubble its 5 s when the hub says idle, and closes everything else for an
   older hub (None). The lab's `sim/overlay.ts` mirrors all of it (`welcome`, `stop`), and its
   `overlay.test.ts` has the same cases.
+- **The question guard** (`QuestionGuard`, the review of round 8): an approval takes an answer
+  only from an input that began `QuestionGuard::MS` (400) after the question was on screen (the
+  rise's end when it opens the overlay, else when it cut in). `press_from` and `touch_from` take
+  that start (`Presses::began`, the finger's landing); `None` answers nothing, and `press` /
+  `touch` (the start = now) are for tests and the simulator. The middle button (more) is no
+  answer. While "got it" shows (`GOT_MS`) no press acts. `Presses` cancels a held button when a
+  second goes down before anything acted. The guard is its own small type so the OTA
+  questions' guard can become the same one later.
+- **An approval's words** (`Ask`): the header cut with `cut_mid` (the tool keeps both ends),
+  the question under it cut to its head and tail (`fit_ends`), and the detail's rows: every
+  `detail` value whole and wrapped, then the cut question whole, four rows a page.
 - **The microphone, then the waves:** listening draws the glyph `mic` (`Overlay.mic`, 30 units,
   baked at its one size, centred in the level's bubble at whole pixels) until the first
   speech; `hear(true)` then returns true once (the picture changes) and the level shows from

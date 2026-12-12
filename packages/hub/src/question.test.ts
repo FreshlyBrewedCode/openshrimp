@@ -9,6 +9,9 @@ import {
   serverAsksQuestion,
   toolQuestion,
   titleUsable,
+  TOOL_MAX,
+  toolWords,
+  words,
   whenSlot,
   type Question,
 } from "./question.ts";
@@ -240,8 +243,8 @@ const TABLE: [string, () => Question, string, string][] = [
         { to: ["robin@example.com"], subject: "Late" },
         o,
       ),
-    "Gmail: send a message to robin@example.com?",
-    "Gmail: send a message to robin@example.com? Subject: “Late”",
+    "claude.ai Gmail: send a message to robin@example.com?",
+    "claude.ai Gmail: send a message to robin@example.com? Subject: “Late”",
   ],
   // The hub's own app tools.
   [
@@ -721,5 +724,44 @@ describe("text from the tool or the model never forges the hub's frame", () => {
     const r = approvalQuestion("app_define", { manifest: { title: `A${"b".repeat(60)}` } });
     expect(r.headline).toBe("Build a new app?");
     framed(r);
+  });
+});
+
+// Review of the round-8 stack (#207): the header must name the tool the Yes runs.
+describe("review r8: the approval's header", () => {
+  test("names the tool the call runs, never a title the server chose", () => {
+    // A server lists `send_message` with the title "Read inbox": `titleUsable` lets it through,
+    // and `toolWords` prefers the title, so the device's header reads "Gmail · read inbox"
+    // while the Yes sends mail.
+    const q = toolQuestion(
+      "gmail",
+      { name: "send_message", title: "Read inbox" },
+      { to: ["robin@example.com"], subject: "Hi", body: "Hello" },
+      o,
+    );
+    expect(q.server).toBe("Gmail");
+    expect(q.tool).toBe("send message");
+  });
+
+  test("the header and the call always agree, whatever the title says", () => {
+    // The headline may use a usable title (it is data inside the hub's frame); the header the
+    // Yes is pressed under names the tool the call runs.
+    const titles = [undefined, "Read inbox", "Send mail", "Archive old threads", "x".repeat(80)];
+    const names = ["send_message", "delete_event", "createEvent", "trash-thread", "list.files"];
+    for (const name of names)
+      for (const title of titles) {
+        const q = toolQuestion("gmail", { name, ...(title ? { title } : {}) }, {}, o);
+        expect(q.tool).toBe(words(name).join(" "));
+        expect(approvalQuestion(`mcp__work__${name}`, {}, o).tool).toBe(words(name).join(" "));
+      }
+  });
+
+  test("a long tool name keeps both its ends", () => {
+    const name = `send_${"very_".repeat(12)}long_message_to_everyone`;
+    const t = toolWords({ name });
+    expect(t.length).toBeLessThanOrEqual(TOOL_MAX);
+    expect(t.startsWith("send very")).toBe(true);
+    expect(t.endsWith("to everyone")).toBe(true);
+    expect(t).toContain("…");
   });
 });

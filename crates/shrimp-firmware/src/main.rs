@@ -3242,6 +3242,30 @@ fn main() -> anyhow::Result<()> {
             log::info!("power: dry run over; back to the scene");
             dirty = true;
         }
+        // Who holds the screen, in the core's one order (`shrimp_core::screen::Layer`): safe
+        // mode's card, an update under way, an overlay approval, the trust question. One that an
+        // earlier one outranks now closes unanswered (`Control::give_way`, never a No) and shows
+        // again when its turn comes; an approval waits covered until it does.
+        let first = {
+            use shrimp_core::screen::Layer;
+            let mut wanted = Vec::with_capacity(4);
+            if safe_card.is_some() {
+                wanted.push(Layer::Safe);
+            }
+            if ota.card().is_some() {
+                wanted.push(Layer::Updating);
+            }
+            wanted.extend(talk.layer());
+            if trust.question().is_some() {
+                wanted.push(Layer::Trust);
+            }
+            shrimp_core::screen::first(&wanted)
+        };
+        let page = cc.page;
+        if cc.give_way(first) {
+            log::info!("control: {page:?} gives way to {first:?} (unanswered)");
+            dirty = true;
+        }
         // The trust question (ADR 0015): shown as the control centre's page when nothing else of
         // the OS's is asking. Only the person answers it (`Control`: the right hold says Yes, the
         // left hold, a tap on No, the middle hold or a flick up says No; all reach `effect!` as
@@ -3267,6 +3291,7 @@ fn main() -> anyhow::Result<()> {
                 // A finger down (a touch that never ended counts as gone after 5 s).
                 && touch_t0.is_none_or(|t| now - t > 5_000_000)
                 && !matches!(cc.page, Page::Confirm | Page::Forget)
+                && first == Some(shrimp_core::screen::Layer::Trust)
             {
                 let id = q.key_id();
                 log::info!(

@@ -350,6 +350,26 @@ impl Control {
         self.open && matches!(self.page, Page::Trust { .. })
     }
 
+    /// The layer this control centre's question holds in the order of who holds the screen
+    /// ([`crate::screen::Layer`]), if it shows one: the trust question.
+    pub fn layer(&self) -> Option<crate::screen::Layer> {
+        self.trusting().then_some(crate::screen::Layer::Trust)
+    }
+
+    /// `first` takes the screen ([`crate::screen::first`] of all that want it): a question of
+    /// this control centre that it outranks closes unanswered ([`Control::close`]: never a No),
+    /// and shows again when its turn comes, its guard counting from when it is seen again. True
+    /// when one closed.
+    pub fn give_way(&mut self, first: Option<crate::screen::Layer>) -> bool {
+        match self.layer() {
+            Some(mine) if first != Some(mine) => {
+                self.close();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The ringed tile.
     pub fn tile(&self) -> Tile {
         TILES[self.ring]

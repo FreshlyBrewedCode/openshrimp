@@ -619,6 +619,17 @@ impl Overlay {
         self.talk.state != TalkState::Idle
     }
 
+    /// Where it stands in the order of who holds the screen ([`crate::screen::Layer`]): an
+    /// approval above the trust question, the rest of it under; `None` when closed.
+    pub fn layer(&self) -> Option<crate::screen::Layer> {
+        use crate::screen::Layer;
+        match self.talk.state {
+            TalkState::Idle => None,
+            TalkState::Approval => Some(Layer::Approval),
+            _ => Some(Layer::Talk),
+        }
+    }
+
     /// Anything to draw (open, or the shrimp still sinking).
     pub fn shows(&self, now: Ms) -> bool {
         self.open() || self.rise.linear(now) > 0.0

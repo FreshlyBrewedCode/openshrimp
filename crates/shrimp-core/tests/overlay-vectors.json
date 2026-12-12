@@ -241,7 +241,7 @@
       }
     }
   ],
-  "order": ["safe", "updating", "approval", "talk", "widgets"],
+  "order": ["safe", "updating", "approval", "trust", "talk", "widgets"],
   "scenarios": [
     {
       "name": "a reply in parts on its clock",

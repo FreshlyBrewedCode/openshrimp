@@ -3,11 +3,14 @@
 //! ([`cover`]).
 //!
 //! **The order, highest first:** safe mode's card, an update under way ("Updating", "Restarting"),
-//! an overlay approval (something waits on it, with a time limit), the rest of the overlay
-//! (listening, thinking, a reply, an error), the hub's scene. One higher up takes the screen; the
+//! an overlay approval (something waits on it, with a time limit), the trust question (the
+//! control centre's "Trust firmware key … from <hub>?", which waits for its answer however long),
+//! the rest of the overlay (listening, thinking, a reply, an error), the hub's scene. One higher up takes the screen; the
 //! ones under it wait: the overlay is covered ([`Cover`]: it takes no input, starts no listen,
 //! ends its listen and pauses its clock), a question of the device's own closes unanswered and
-//! comes back.
+//! comes back (`control::Control::give_way`). A question of the device's own opens only while
+//! the overlay is closed, so it never cuts into a conversation; once up it holds the screen
+//! against the rest of the overlay, which waits covered.
 //!
 //! **Not in the order:** the person's own screens (the control centre they opened, the hold's
 //! "Keep holding" and "Off", a preview) and a dark panel cover the overlay while they last, and
@@ -26,6 +29,9 @@ pub enum Layer {
     Updating,
     /// An overlay approval: the brain or the hub waits on its Yes or No, with a time limit.
     Approval,
+    /// The trust question ([`crate::control::Page::Trust`]): it never expires, so it gives way to
+    /// an approval ([`crate::control::Control::give_way`]) and comes back when the overlay closes.
+    Trust,
     /// The rest of the overlay: listening, thinking, a reply, an error.
     Talk,
     /// The hub's scene (its widgets).
@@ -34,10 +40,11 @@ pub enum Layer {
 
 impl Layer {
     /// The order: the first that wants the screen takes it.
-    pub const ORDER: [Layer; 5] = [
+    pub const ORDER: [Layer; 6] = [
         Layer::Safe,
         Layer::Updating,
         Layer::Approval,
+        Layer::Trust,
         Layer::Talk,
         Layer::Widgets,
     ];
@@ -48,6 +55,7 @@ impl Layer {
             Layer::Safe => "safe",
             Layer::Updating => "updating",
             Layer::Approval => "approval",
+            Layer::Trust => "trust",
             Layer::Talk => "talk",
             Layer::Widgets => "widgets",
         }
@@ -157,7 +165,7 @@ mod tests {
     fn the_order_is_written_once() {
         assert_eq!(
             Layer::ORDER.map(Layer::name),
-            ["safe", "updating", "approval", "talk", "widgets"]
+            ["safe", "updating", "approval", "trust", "talk", "widgets"]
         );
         // Each neighbour outranks the next, whatever else wants the screen too.
         for w in Layer::ORDER.windows(2) {

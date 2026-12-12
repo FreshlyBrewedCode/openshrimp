@@ -34,6 +34,7 @@ import {
   isOpen,
   listen,
   lost,
+  overlayLayer,
   poll,
   press,
   shows,
@@ -47,7 +48,7 @@ import {
   type OverlayState,
 } from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
-import { screenCover, type CardName } from "../sim/screen.ts";
+import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 
 /**
@@ -95,6 +96,11 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // "Trust firmware from <hub>?" (ADR 0015; device/trust.ts): the device's own question, full
   // screen over the hub's scene until a press answers it, as on the board.
   const trust = state.trust;
+  // On screen now: it opens only while the overlay is closed, and gives way to an overlay
+  // approval (`shrimp_core::screen::Layer`, `Control::give_way`), coming back once the overlay
+  // has closed with its guard restarted. The tick below decides it.
+  const [trustUp, setTrustUp] = useState(false);
+  const trustUpRef = useRef(false);
   const trustSpec = useMemo(
     () =>
       trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
@@ -119,7 +125,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const handingNow = handing(sp, devNow);
   // The hub's scene only once the splash gives way (so its first pane grows over the card).
   const shownScene =
-    view.kind === "scene" && !handingNow ? (trust ? TRUST_SCENE : state.scene) : EMPTY_SCENE;
+    view.kind === "scene" && !handingNow ? (trustUp ? TRUST_SCENE : state.scene) : EMPTY_SCENE;
   // The overlay (below) for drawing: while the shrimp is up, the scene underneath changes as a
   // cut under the dim (the board's cheap path), and moves again once it has sunk.
   const [ov, setOv] = useState<OverlayState>(createOverlay);
@@ -213,14 +219,31 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (large && !(sp.view.kind === "pair" && sp.view.screen.kind === "large")) {
         if (!(sp.view.kind === "pair" && sp.view.screen.kind === "code")) setLarge(false);
       }
-      // Whether the overlay can be seen (`shrimp_core::screen::cover`): a card or a pairing
-      // screen covers it; a listen ends, nothing reaches it, and its clock waits.
+      // The trust question in the core's order: an approval takes the screen from it (it closes
+      // unanswered), and it opens again only while the overlay is closed.
+      const wanted = [overlayLayer(ovRef.current), trust ? "trust" : null].filter(
+        (l): l is Layer => l !== null,
+      );
+      const first = firstLayer(wanted);
+      let up = trustUpRef.current;
+      if (up && first !== "trust") up = false;
+      else if (!up && first === "trust" && !isOpen(ovRef.current) && sp.view.kind === "scene") {
+        up = true;
+        client.trustSeen(now);
+      }
+      if (up !== trustUpRef.current) {
+        trustUpRef.current = up;
+        setTrustUp(up);
+      }
+      // Whether the overlay can be seen (`shrimp_core::screen::cover`): a card, a pairing screen
+      // or the trust question covers it; a listen ends, nothing reaches it, and its clock waits.
       const v = sp.view;
       const [seen, ce] = coverOverlay(
         ovRef.current,
         screenCover({
           card: v.kind === "card" ? (v.card.kind.replaceAll("-", "_") as CardName) : null,
           pairing: v.kind === "pair",
+          control: up,
           lit: true,
         }),
         now,
@@ -256,7 +279,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // The trust question: a hold answers it (left No, right Yes; a middle hold leaves it, a No),
     // if it began after the question appeared (a long press fires LONG_PRESS_MS after it went
     // down); a short press does nothing. Nothing else reaches the hub meanwhile.
-    if (trust && view.kind === "scene") {
+    if (trustUp && view.kind === "scene") {
       if (kind === "long")
         client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS, "hold");
       return;
@@ -311,7 +334,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
     // The trust question: only a tap on No does something (a tap never says Yes:
     // TRUST_YES_BY_TAP), and it stays on the device.
-    if (trust) {
+    if (trustUp) {
       const tr = motion.transition;
       const live = anim >= tr.start + tr.ms + LIVE_MS;
       const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
@@ -373,7 +396,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   ) : (
     <>
       {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
-      <Overlay overlay={ov} now={wall} />
+      {ov.cover === "seen" && <Overlay overlay={ov} now={wall} />}
     </>
   );
   // Under the panes: the card (the first pane grows over it), or with no widget at all the

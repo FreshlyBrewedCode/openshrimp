@@ -443,7 +443,8 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
   yet."), so its overlay never hangs.
 - **Who holds the device's screen** is one order in the core (`shrimp_core::screen`): safe
-  mode, an update under way, an overlay approval, the rest of the overlay, the widgets. While
+  mode, an update under way, an overlay approval, the trust question (it gives way to an
+  approval and comes back), the rest of the overlay, the widgets. While
   anything covers the overlay (`screen::cover`: those cards, the splash, pairing, the control
   centre and its questions, a dark panel) a listen ends with `dismiss`, none starts, nothing
   streams and no input reaches it; an approval under safe mode or an update says `talk`

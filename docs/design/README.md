@@ -296,8 +296,9 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   the last ends in …; the whole question is then in the detail, and Yes waits for that too.
 - **Who holds the screen, and when the overlay is covered** (one order, written once in
   `shrimp_core::screen`; the lab's `sim/screen.ts` follows by vectors): safe mode, an update
-  under way ("Updating", "Restarting"), an overlay approval, the rest of the overlay, the
-  widgets. The device's own screens (the splash's cards, pairing, the control centre and its
+  under way ("Updating", "Restarting"), an overlay approval, the trust question (it gives way
+  to an approval, unanswered, and comes back once the overlay closes), the rest of the overlay,
+  the widgets. The device's own screens (the splash's cards, pairing, the control centre and its
   questions, the hold's screens, a preview, a dark panel) also cover the overlay while they
   show: they are the person's, and close by themselves. **While it is covered nothing listens
   and nothing reaches it:** a listen ends (`dismiss`), none starts (the double press, a reply

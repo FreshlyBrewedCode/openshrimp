@@ -3,7 +3,7 @@
 // (`overlay-vectors.json`, `covers` and `order`) keep the two the same.
 
 /** What may want the screen, highest first (`shrimp_core::screen::Layer::ORDER`). */
-export const LAYERS = ["safe", "updating", "approval", "talk", "widgets"] as const;
+export const LAYERS = ["safe", "updating", "approval", "trust", "talk", "widgets"] as const;
 export type Layer = (typeof LAYERS)[number];
 
 /** Which of the layers that want the screen takes it: the first in `LAYERS`. */

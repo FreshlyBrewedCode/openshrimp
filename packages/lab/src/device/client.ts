@@ -580,6 +580,13 @@ export class DeviceClient {
    * before the question appeared (plus the guard) does nothing. `by`: a hold or a tap; a tap
    * never says Yes (`TRUST_YES_BY_TAP`). False when it did nothing.
    */
+  /** The trust question is on screen again from `at` (it gave way to an approval and came
+   * back): its guard counts from there, as on the device (`Control::ask_trust`). */
+  trustSeen(at: number) {
+    const q = this.state.trust;
+    if (q && q.shown !== at) this.set({ ...this.state, trust: { ...q, shown: at } });
+  }
+
   answerTrust(yes: boolean, began: number, by: "hold" | "tap"): boolean {
     const q = this.state.trust;
     if (!q || !accepts(q, began)) return false;

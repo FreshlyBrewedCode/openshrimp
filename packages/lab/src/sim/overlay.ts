@@ -3,7 +3,7 @@ import { color } from "@openshrimp/schema";
 import type { Measure } from "../render/measure.ts";
 import { P } from "../render/tokens.ts";
 import { ease } from "./frame.ts";
-import type { Above, Cover } from "./screen.ts";
+import type { Above, Cover, Layer } from "./screen.ts";
 import { pillAreas, type Gesture } from "./touch.ts";
 
 /**
@@ -589,6 +589,12 @@ function waitCovered(o: OverlayState, now: number): OverlayState {
       },
     };
   return n;
+}
+
+/** Where the overlay stands in the order of who holds the screen (`Overlay::layer`). */
+export function overlayLayer(o: OverlayState): Layer | null {
+  if (o.talk.state === "idle") return null;
+  return o.talk.state === "approval" ? "approval" : "talk";
 }
 
 /**

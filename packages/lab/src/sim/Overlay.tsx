@@ -76,7 +76,7 @@ export function Overlay({ overlay, now }: { overlay: OverlayState; now: number }
                   height: d.h,
                   borderRadius: d.r,
                   boxSizing: "border-box",
-                  border: `${d.width}px solid ${W}`,
+                  border: `${d.width}px solid ${d.color}`,
                 }}
               />
             );

@@ -58,6 +58,9 @@ fn reply(text: &str, awaits: bool) -> Talk {
     }
 }
 
+/// A question longer than one bubble, as a hub without round 8's header sends it.
+const LONG_ASK: &str = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+
 fn approval(text: &str) -> Talk {
     Talk {
         approval: Some("a1".into()),
@@ -165,6 +168,19 @@ fn main() {
             CALM,
             approval("Run the command: git push origin main --force-with-lease?"),
             up,
+            false,
+        ),
+        // An older hub's long question (no header): its parts turn by themselves, Yes off…
+        case("approval-parts", CALM, approval(LONG_ASK), up + 1500, false),
+        // …until the last part has shown.
+        case(
+            "approval-parts-last",
+            CALM,
+            approval(LONG_ASK),
+            up + {
+                let f = overlay::fit(LONG_ASK, &FontMeasure);
+                (0..f.parts.len() - 1).map(|i| f.part_ms(i)).sum::<i64>() + 500
+            },
             false,
         ),
         case(

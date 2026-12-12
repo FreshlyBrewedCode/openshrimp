@@ -221,7 +221,13 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
 - **Icons in a bubble** sit centred between the bubble's top edge and the bar's top (its bottom
   edge when it has no bar): one rule for the microphone, the warning mark and the rest.
 - **An approval:** **No** (outlined) under the left button and **Yes** (filled) under the right,
-  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top).
+  pills of 56 × 28 at the top edge (centred at 60 and 180, 6 from the top). **A question longer
+  than one bubble** (laid out like a reply: parts of three lines of 17) turns its parts by
+  itself, each its time on screen and then from the first again, the bar's segments counting
+  them; the middle button (or a tap on the bubble) turns to the next at once. **Yes is off**
+  (black, its border and label in `dimOnWhite`) and answers nothing until the last part has been
+  on show; No answers always. (The review of round 8: a hub without round 8's header sends the
+  whole question as the bubble's text, and its end is what the Yes rests on.)
 - **Buttons while it is open** (they never reach the scene; a hold means nothing there):
 
   | The overlay               | Left          | Middle               | Right                                     |
@@ -230,7 +236,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   | thinks                    | dismisses     | —                    | —                                         |
   | shows a reply that ends   | sends it away | holds it (again: on) | the next part; on the last, sends it away |
   | shows a reply that awaits | dismisses     | listens now          | —                                         |
-  | asks for approval         | No            | —                    | Yes                                       |
+  | asks for approval         | No            | the next part        | Yes (once every part has shown)           |
   | shows an error            | closes        | closes               | closes                                    |
 
   Touch while a reply that ends shows: a tap turns to the next part (on the last it sends it

@@ -422,6 +422,8 @@ struct Clock {
     hold_said: bool,
     /// The hub has been told the reply was shown (`shown`).
     said: bool,
+    /// An approval in parts: its last part has been on show (Yes answers from then on).
+    seen: bool,
 }
 
 /// The overlay as the device shows it: the hub's talk state, or the device's own step ahead of
@@ -649,6 +651,12 @@ impl Overlay {
     /// How far the bar of the part on show has filled at `now` (0…1, in steps of
     /// [`BAR_STEP_MS`]); None: no bar.
     pub fn bar(&self, now: Ms) -> Option<f32> {
+        if self.paged() {
+            let (p, at) = self.page(now);
+            let d = self.fit.as_ref().map_or(0, |f| f.part_ms(p));
+            let e = ((now - at).max(0) / BAR_STEP_MS * BAR_STEP_MS).min(d);
+            return Some(if d > 0 { e as f32 / d as f32 } else { 1.0 });
+        }
         if !self.timed() {
             return None;
         }
@@ -990,7 +998,15 @@ impl Overlay {
                 None
             }
             (TalkState::Reply, _) => self.dismiss(now),
-            (TalkState::Approval, Middle) => None,
+            // An approval in parts: the middle button turns to the next (they turn by
+            // themselves too), and Yes answers only once the last part has been on show.
+            (TalkState::Approval, Middle) => {
+                if self.paged() {
+                    self.turn(now);
+                }
+                None
+            }
+            (TalkState::Approval, Bottom) if !self.seen_all(now) => None,
             (TalkState::Approval, b) => {
                 let approval = self.talk.approval.clone();
                 self.set(Talk::of(TalkState::Thinking), now, None);
@@ -1046,6 +1062,12 @@ impl Overlay {
             }
             TalkState::Error => Some(self.since + ERROR_MS),
             TalkState::Reply if self.timed() => self.tick_at(now),
+            TalkState::Approval if self.paged() => {
+                let (p, at) = self.page(now);
+                let d = self.fit.as_ref().map_or(0, |f| f.part_ms(p));
+                let e = (now - at).max(0);
+                Some((at + (e / BAR_STEP_MS + 1) * BAR_STEP_MS).min(at + d))
+            }
             TalkState::Reply | TalkState::Approval => None,
         }
     }
@@ -1091,7 +1113,7 @@ impl Overlay {
             TalkState::Thinking => (O.dots_w, O.dots_h),
             _ => match &self.fit {
                 // A reply's bar: under the text, as wide as the text (at least `barMinW`).
-                Some(f) if self.timed() => (
+                Some(f) if self.timed() || self.paged() => (
                     f.w.max(O.bar_min_w),
                     f.lines() as f32 * f.line_height + O.bar_gap + O.bar_h,
                 ),
@@ -1136,7 +1158,10 @@ impl Overlay {
             TalkState::Idle => None,
             TalkState::Approval => tap.and_then(|(x, y)| {
                 let [no, yes] = crate::touch::rules::pill_areas();
-                if no.contains(x, y) {
+                // A tap on the bubble of an approval in parts turns to the next part.
+                if self.paged() && self.bubble().1.contains(x, y) {
+                    Some(Middle)
+                } else if no.contains(x, y) {
                     Some(Top)
                 } else if yes.contains(x, y) {
                     Some(Bottom)
@@ -1227,12 +1252,17 @@ impl Overlay {
             TalkState::Thinking => push_dots(l, ix, iy, ((t / DOT_STEP_MS) % 4) as usize),
             _ => {
                 if let Some(f) = &self.fit {
-                    let p = self.clock.part.min(f.parts.len().saturating_sub(1));
+                    let p = if self.paged() {
+                        self.page(now).0
+                    } else {
+                        self.clock.part
+                    };
+                    let p = p.min(f.parts.len().saturating_sub(1));
                     let lines = &f.parts[p];
                     // The text at the top: the bubble keeps its largest part's size, so the bar
                     // stays where it is from part to part. Without a bar a shorter text sits in
                     // the middle.
-                    let bar = self.timed();
+                    let bar = self.timed() || self.paged();
                     let iy = if bar {
                         iy
                     } else {
@@ -1261,13 +1291,19 @@ impl Overlay {
             for (i, (label, tw)) in pills.iter().enumerate() {
                 let pw = O.pill_w.max(round(*tw) + 2.0 * O.pill_pad);
                 let px = O.pill_x[i] - pw / 2.0;
-                let (bg, fg) = if i == 0 { (K, W) } else { (W, K) };
+                // Yes is off until the last part of a question in parts has been on show.
+                let off = i == 1 && !self.seen_all(now);
+                let (bg, fg, line) = match i {
+                    _ if off => (K, color::DIM_ON_WHITE, color::DIM_ON_WHITE),
+                    0 => (K, W, W),
+                    _ => (W, K, W),
+                };
                 fill(l, px, O.pill_top, pw, O.pill_h, O.pill_h / 2.0, bg);
                 l.cmds.push(Cmd::Stroke {
                     rect: PxRect::from_units(px, O.pill_top, pw, O.pill_h),
                     radius: to_fx(O.pill_h / 2.0, SCALE),
                     width: to_fx(O.pill_border, SCALE),
-                    color: W,
+                    color: line,
                     alpha: 255,
                 });
                 let size = O.text_sizes[0];
@@ -1288,6 +1324,61 @@ impl Overlay {
 }
 
 impl Overlay {
+    /// An approval longer than one bubble (an older hub's, without the header; the review of
+    /// round 8): its parts turn by themselves, each its time on screen and then from the first
+    /// again, the bar's segments counting them; the middle button (a tap on the bubble) turns
+    /// to the next at once. Yes answers only once the last part has been on show; No always.
+    fn paged(&self) -> bool {
+        self.talk.state == TalkState::Approval && self.parts() > 1
+    }
+
+    /// The approval's part on show at `now`, and when it began.
+    fn page(&self, now: Ms) -> (usize, Ms) {
+        let (mut p, mut at) = (self.clock.part, self.clock.at);
+        let Some(f) = self.fit.as_ref().filter(|_| self.paged()) else {
+            return (p, at);
+        };
+        let n = f.parts.len();
+        let cycle: Ms = (0..n).map(|i| f.part_ms(i)).sum();
+        if cycle <= 0 {
+            return (p, at);
+        }
+        if now - at >= cycle {
+            at += (now - at) / cycle * cycle;
+        }
+        loop {
+            let d = f.part_ms(p);
+            if now < at + d {
+                return (p, at);
+            }
+            at += d;
+            p = (p + 1) % n;
+        }
+    }
+
+    /// Every part of the approval on show has been on screen by `now` (one part: always).
+    pub fn seen_all(&self, now: Ms) -> bool {
+        let Some(f) = self.fit.as_ref().filter(|_| self.paged()) else {
+            return true;
+        };
+        if self.clock.seen {
+            return true;
+        }
+        let to_last: Ms = (self.clock.part..f.parts.len() - 1)
+            .map(|i| f.part_ms(i))
+            .sum();
+        now >= self.clock.at + to_last
+    }
+
+    /// The person turns the approval to its next part.
+    fn turn(&mut self, now: Ms) {
+        let seen = self.seen_all(now);
+        let n = self.parts();
+        self.clock.part = (self.page(now).0 + 1) % n;
+        self.clock.at = now;
+        self.clock.seen = seen || self.clock.part + 1 == n;
+    }
+
     /// The reply's bar at (`x`, `y`), `w` wide: one segment per part, the earlier ones full,
     /// the one on show filling, the later ones empty (P2: the bar is the count).
     fn push_bar(&self, l: &mut DisplayList, x: f32, y: f32, w: f32, now: Ms) {
@@ -1295,6 +1386,11 @@ impl Overlay {
         let gap = O.part_gap;
         let sw = (w - gap * (n - 1) as f32) / n as f32;
         let frac = self.bar(now).unwrap_or(0.0);
+        let part = if self.paged() {
+            self.page(now).0
+        } else {
+            self.clock.part
+        };
         let r = O.bar_h / 2.0;
         // Whole pixels, so a step of the bar changes one column strip's rows only.
         let snap = |v: f32| round(v * SCALE) / SCALE;
@@ -1302,7 +1398,7 @@ impl Overlay {
             let sx = snap(x + i as f32 * (sw + gap));
             let sw = snap(x + i as f32 * (sw + gap) + sw) - sx;
             fill(l, sx, y, sw, O.bar_h, r, TRACK);
-            let k = match i.cmp(&self.clock.part) {
+            let k = match i.cmp(&part) {
                 core::cmp::Ordering::Less => 1.0,
                 core::cmp::Ordering::Equal => frac,
                 core::cmp::Ordering::Greater => 0.0,

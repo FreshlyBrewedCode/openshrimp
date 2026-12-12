@@ -109,6 +109,7 @@ const W = color("warmWhite");
 const K = color("black");
 const PALE = color("pale");
 const TRACK = color("trackOnWhite");
+const DIM_ON_WHITE = color("dimOnWhite");
 const ORANGE = color("orange");
 const SCREEN = P.canvas.width;
 
@@ -304,6 +305,8 @@ export interface Clock {
   holdSaid: boolean;
   /** The hub was told the reply was shown (`shown`). */
   said: boolean;
+  /** An approval in parts: its last part has been on show (Yes answers from then on). */
+  seen: boolean;
 }
 
 const CLOCK: Clock = {
@@ -314,6 +317,7 @@ const CLOCK: Clock = {
   button: false,
   holdSaid: false,
   said: false,
+  seen: false,
 };
 
 /** What the device sends the hub. */
@@ -417,10 +421,60 @@ const elapsed = (o: OverlayState, now: number) => Math.max(0, (o.clock.held ?? n
 
 /** How far the bar of the part on show has filled at `now` (0…1, in 100 ms steps), or null. */
 export function bar(o: OverlayState, now: number): number | null {
+  if (paged(o)) {
+    const [p, at] = page(o, now);
+    const d = o.fit ? partMs(o.fit, p) : 0;
+    const e = Math.min(d, Math.floor(Math.max(0, now - at) / BAR_STEP_MS) * BAR_STEP_MS);
+    return d > 0 ? e / d : 1;
+  }
   if (!timed(o)) return null;
   const d = partNow(o);
   const e = Math.min(d, Math.floor(elapsed(o, now) / BAR_STEP_MS) * BAR_STEP_MS);
   return d > 0 ? e / d : 1;
+}
+
+/**
+ * An approval longer than one bubble (an older hub's, without the header; the review of round
+ * 8): its parts turn by themselves, each its time on screen and then from the first again; the
+ * middle button (a tap on the bubble) turns at once. Yes answers only once the last part has
+ * been on show; No always (`shrimp_core::overlay::Overlay::paged`).
+ */
+export const paged = (o: OverlayState) => o.talk.state === "approval" && parts(o) > 1;
+
+/** The approval's part on show at `now`, and when it began. */
+export function page(o: OverlayState, now: number): [number, number] {
+  let p = o.clock.part;
+  let at = o.clock.at;
+  const f = o.fit;
+  if (!f || !paged(o)) return [p, at];
+  const n = f.parts.length;
+  let cycle = 0;
+  for (let i = 0; i < n; i++) cycle += partMs(f, i);
+  if (cycle <= 0) return [p, at];
+  if (now - at >= cycle) at += Math.floor((now - at) / cycle) * cycle;
+  for (;;) {
+    const d = partMs(f, p);
+    if (now < at + d) return [p, at];
+    at += d;
+    p = (p + 1) % n;
+  }
+}
+
+/** Every part of the approval on show has been on screen by `now` (one part: always). */
+export function seenAll(o: OverlayState, now: number): boolean {
+  const f = o.fit;
+  if (!f || !paged(o) || o.clock.seen) return true;
+  let toLast = 0;
+  for (let i = o.clock.part; i < f.parts.length - 1; i++) toLast += partMs(f, i);
+  return now >= o.clock.at + toLast;
+}
+
+/** The person turns the approval to its next part. */
+function turn(o: OverlayState, now: number): OverlayState {
+  const seen = seenAll(o, now);
+  const n = parts(o);
+  const part = (page(o, now)[0] + 1) % n;
+  return { ...o, clock: { ...o.clock, part, at: now, seen: seen || part + 1 === n } };
 }
 
 /** An answer only a hub that runs on the device's clock reads (`paced`). */
@@ -697,7 +751,8 @@ export function press(
       if (b === "bottom" && o.clock.part + 1 < parts(o)) return [nextPart(o, now), null];
       return dismiss(o, now);
     case "approval":
-      if (b === "middle") return [o, null];
+      if (b === "middle") return [paged(o) ? turn(o, now) : o, null];
+      if (b === "bottom" && !seenAll(o, now)) return [o, null];
       return [
         { ...set(o, { t: "talk", state: "thinking" }, now), mine: true, last: true },
         {
@@ -741,7 +796,15 @@ export function touch(
       break;
     case "approval": {
       const [no, yes] = pillAreas();
-      b = inside(no) ? "top" : inside(yes) ? "bottom" : null;
+      // A tap on the bubble of an approval in parts turns to the next part.
+      b =
+        paged(o) && inside(bubbleRect(o))
+          ? "middle"
+          : inside(no)
+            ? "top"
+            : inside(yes)
+              ? "bottom"
+              : null;
       break;
     }
     case "listening":
@@ -797,6 +860,12 @@ export function nextAt(o: OverlayState, now: number): number | null {
     case "error":
       return o.since + ERROR_MS;
     default:
+      if (paged(o)) {
+        const [p, at] = page(o, now);
+        const d = o.fit ? partMs(o.fit, p) : 0;
+        const e = Math.max(0, now - at);
+        return Math.min(at + (Math.floor(e / BAR_STEP_MS) + 1) * BAR_STEP_MS, at + d);
+      }
       return timed(o) ? tickAt(o, now) : null;
   }
 }
@@ -807,7 +876,16 @@ export function nextAt(o: OverlayState, now: number): number | null {
 export type OverlayDraw =
   | { kind: "glyph"; glyph: "assistant" | "talkTail" | "mic"; x: number; y: number; size: number }
   | { kind: "rect"; x: number; y: number; w: number; h: number; r: number; fill: string }
-  | { kind: "stroke"; x: number; y: number; w: number; h: number; r: number; width: number }
+  | {
+      kind: "stroke";
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      r: number;
+      width: number;
+      color: string;
+    }
   | {
       kind: "text";
       text: string;
@@ -839,20 +917,10 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
 
   const t = now - o.since;
   const state = o.talk.state;
-  const withBar = timed(o);
-  const [cw, ch] =
-    state === "listening"
-      ? [levelW(), O.levelH]
-      : state === "thinking" || !o.fit
-        ? [O.dotsW, O.dotsH]
-        : withBar
-          ? [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + O.barH]
-          : [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
-  const w = Math.round(cw) + 2 * O.padX;
-  const h = ch + 2 * O.padY;
-  const x = Math.round(SCREEN / 2 - w / 2);
+  const withBar = timed(o) || paged(o);
+  const ch = content(o)[1];
+  const { x, y, w, h } = bubbleRect(o);
   const bottom = SCREEN - O.bubbleBottom;
-  const y = bottom - h;
   const r = Math.min(O.radius, h / 2);
   const ring = O.ring;
   out.push({
@@ -913,7 +981,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
     }
   } else if (o.fit) {
     const f = o.fit;
-    const p = Math.min(o.clock.part, f.parts.length - 1);
+    const p = Math.min(paged(o) ? page(o, now)[0] : o.clock.part, f.parts.length - 1);
     const lines = f.parts[p]!;
     // The text at the top when it has a bar (the bubble keeps its largest part's size, so the
     // bar stays where it is); without one a shorter text sits in the middle.
@@ -941,12 +1009,14 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         const ww = snap(ix + i * (sw + O.partGap) + sw) - sx;
         const r = O.barH / 2;
         out.push({ kind: "rect", x: sx, y: by, w: ww, h: O.barH, r, fill: TRACK });
-        const fw = snap(ww * (i < o.clock.part ? 1 : i === o.clock.part ? k : 0));
+        const fw = snap(ww * (i < p ? 1 : i === p ? k : 0));
         if (fw >= 1) out.push({ kind: "rect", x: sx, y: by, w: fw, h: O.barH, r, fill: K });
       }
     }
   }
   if (state === "approval" && o.pills) {
+    // Yes is off until the last part of a question in parts has been on show.
+    const off = (i: number) => i === 1 && !seenAll(o, now);
     o.pills.forEach(({ label, w: tw }, i) => {
       const pw = Math.max(O.pillW, Math.round(tw) + 2 * O.pillPad);
       const px = O.pillX[i]! - pw / 2;
@@ -957,7 +1027,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         w: pw,
         h: O.pillH,
         r: O.pillH / 2,
-        fill: i === 0 ? K : W,
+        fill: i === 0 || off(i) ? K : W,
       });
       out.push({
         kind: "stroke",
@@ -967,6 +1037,7 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         h: O.pillH,
         r: O.pillH / 2,
         width: O.pillBorder,
+        color: off(i) ? DIM_ON_WHITE : W,
       });
       out.push({
         kind: "text",
@@ -975,11 +1046,29 @@ export function overlayDraws(o: OverlayState, now: number): OverlayDraw[] {
         y: O.pillTop + (O.pillH - O.lineHeights[0]!) / 2,
         size: O.textSizes[0]!,
         lineHeight: O.lineHeights[0]!,
-        color: i === 0 ? W : K,
+        color: off(i) ? DIM_ON_WHITE : i === 0 ? W : K,
       });
     });
   }
   return out;
+}
+
+/** The bubble's content size (`shrimp_core::overlay::Overlay::bubble`). */
+function content(o: OverlayState): [number, number] {
+  const state = o.talk.state;
+  if (state === "listening") return [levelW(), O.levelH];
+  if (state === "thinking" || !o.fit) return [O.dotsW, O.dotsH];
+  if (timed(o) || paged(o))
+    return [Math.max(o.fit.w, O.barMinW), fitLines(o.fit) * o.fit.lineHeight + O.barGap + O.barH];
+  return [o.fit.w, fitLines(o.fit) * o.fit.lineHeight];
+}
+
+/** The bubble's rectangle (without its ring). */
+export function bubbleRect(o: OverlayState) {
+  const [cw, ch] = content(o);
+  const w = Math.round(cw) + 2 * O.padX;
+  const h = ch + 2 * O.padY;
+  return { x: Math.round(SCREEN / 2 - w / 2), y: SCREEN - O.bubbleBottom - h, w, h };
 }
 
 /** The colours the overlay draws with (the dim is the scene's, `dim` of each colour). */

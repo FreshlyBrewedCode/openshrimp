@@ -23,6 +23,8 @@ import {
   OVERLAY_COLORS,
   overlayDraws,
   bar,
+  bubbleRect,
+  seenAll,
   finger,
   HOLD_MS,
   iconY,
@@ -666,5 +668,55 @@ describe("the link drops during a listen and comes back (the spoken playtest)", 
     const [l, e] = begin(o, 8000);
     expect(e).toEqual({ kind: "listen-start" });
     expect(l.own).toBe(true);
+  });
+});
+
+describe("the review of round 8", () => {
+  const LONG =
+    "Calendar asks (maybe for longer than once): \u201cAllow the hub to use createevent?\u201d For: add to Calendar: Dentist, Fri 15:00";
+  const ask: Talk = {
+    t: "talk",
+    state: "approval",
+    text: LONG,
+    approval: "q1",
+    no: "No",
+    yes: "Yes",
+  };
+  const words = (o: OverlayState, now: number) =>
+    overlayDraws(o, now)
+      .flatMap((d) => (d.kind === "text" ? [d.text] : []))
+      .join(" ");
+
+  test("an older hub's long question shows all its words", () => {
+    const o = showing(ask);
+    let seen = "";
+    for (let t = 0; t < 60_000; t += 500) seen += words(o, t);
+    expect(seen).toContain("Fri 15:00");
+  });
+
+  test("an approval in parts takes Yes only once its last part was on show", () => {
+    let o = showing(ask);
+    const n = o.fit!.parts.length;
+    expect(n).toBeGreaterThan(1);
+    expect(bar(o, RISE_MS)).toBe(0);
+    expect(press(o, "bottom", RISE_MS + 100)[1]).toBeNull();
+    let last = RISE_MS;
+    for (let i = 0; i < n - 1; i++) last += partMs(o.fit!, i);
+    expect(seenAll(o, last - 1)).toBe(false);
+    expect(seenAll(o, last)).toBe(true);
+    expect(nextAt(o, last - 1)).toBe(last);
+    expect(press(o, "bottom", last)[1]).toEqual({ kind: "talk", answer: "yes", approval: "q1" });
+    // The middle button turns at once; a tap on the bubble does the same; No always answers.
+    for (let i = 0; i < n - 1; i++) o = press(o, "middle", RISE_MS + 10)[0];
+    expect(seenAll(o, RISE_MS + 10)).toBe(true);
+    expect(press(showing(ask), "top", RISE_MS + 10)[1]).toEqual({
+      kind: "talk",
+      answer: "no",
+      approval: "q1",
+    });
+    const s = showing(ask);
+    const r = bubbleRect(s);
+    const [t] = touch(s, { kind: "tap", x: r.x + r.w / 2, y: r.y + r.h / 2 }, RISE_MS + 10);
+    expect(t.clock.part).toBe(1);
   });
 });

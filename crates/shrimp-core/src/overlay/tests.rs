@@ -1486,3 +1486,73 @@ fn the_bars_go_pale_one_by_one_in_the_last_5_s_before_the_cap() {
     o.begin(0);
     assert_eq!(o.cue(28_000), None, "the microphone, no bars yet");
 }
+
+// ---------- the review of round 8 ----------
+
+#[test]
+fn review_r8_an_older_hubs_long_question_shows_all_its_words() {
+    // An older hub sends no header: the question is laid out by `fit`, which makes parts past
+    // four lines of 15; an approval has no clock, so only the first part ever shows (on main the
+    // pages turned). The hub puts what the call does at the end ("For: …") on purpose.
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    assert!(text.chars().count() <= 140);
+    let o = showing(Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    });
+    let mut seen = alloc::string::String::new();
+    for t in (0..60_000).step_by(500) {
+        seen.push_str(&texts(&drawn(&o, t)).join(" "));
+    }
+    assert!(seen.contains("Fri 15:00"), "never shown: {seen:?}");
+}
+
+#[test]
+fn an_approval_in_parts_takes_yes_only_once_its_last_part_was_on_show() {
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    let ask = || Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    };
+    let mut o = showing(ask());
+    let n = o.parts();
+    assert!(n > 1);
+    let up = RISE_MS;
+    // The first part, with the bar's segments: Yes does nothing yet, No answers.
+    assert_eq!(o.bar(up), Some(0.0));
+    assert_eq!(o.press(Button::Bottom, up + 100), None);
+    assert!(!o.seen_all(up + 100));
+    // The parts turn by themselves; once the last has shown, Yes answers.
+    let f = o.fit().cloned().unwrap();
+    let last = up + (0..n - 1).map(|i| f.part_ms(i)).sum::<Ms>();
+    assert!(!o.seen_all(last - 1));
+    assert!(o.seen_all(last));
+    assert_eq!(o.next_at(last - 1), Some(last));
+    assert!(matches!(
+        o.press(Button::Bottom, last),
+        Some(Event::Talk { answer: "yes", .. })
+    ));
+    // The middle button turns at once (and a tap on the bubble does the same).
+    let mut o = showing(ask());
+    for _ in 0..n - 1 {
+        assert_eq!(o.press(Button::Middle, up + 10), None);
+    }
+    assert!(o.seen_all(up + 10));
+    let mut o = showing(ask());
+    assert!(matches!(
+        o.press(Button::Top, up + 10),
+        Some(Event::Talk { answer: "no", .. })
+    ));
+    let mut o = showing(ask());
+    let r = o.bubble().1;
+    let tap = Gesture::Tap {
+        x: r.x + r.w / 2.0,
+        y: r.y + r.h / 2.0,
+    };
+    assert_eq!(o.touch(&tap, up + 10), None);
+    assert_eq!(o.clock.part, 1);
+}

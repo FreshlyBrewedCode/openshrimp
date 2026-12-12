@@ -118,11 +118,7 @@ fn with<R>(f: impl FnOnce(&mut Record) -> R) -> Option<R> {
 pub fn enter(stage: Stage) {
     unsafe { sys::esp_task_wdt_reset() };
     let fail = with(|r| r.enter(stage)).unwrap_or(false);
-    log::info!(
-        "NUM|boot|stage|{}|t_ms={}",
-        stage.name(),
-        now_us() / 1000
-    );
+    log::info!("NUM|boot|stage|{}|t_ms={}", stage.name(), now_us() / 1000);
     if fail {
         log::warn!(
             "boot: the {} stage fails now (a test failure: `safe-mode fail`)",
@@ -199,8 +195,8 @@ pub fn restart() -> ! {
 /// Nothing can be shown: keep the console, log why, wait the backoff, then one normal try.
 /// Never returns.
 pub fn halt() -> ! {
-    let (suspect, backoff_ms) = with(|r| (r.mode.suspect(), r.backoff_ms()))
-        .unwrap_or((None, core_boot::BACKOFF_MS[0]));
+    let (suspect, backoff_ms) =
+        with(|r| (r.mode.suspect(), r.backoff_ms())).unwrap_or((None, core_boot::BACKOFF_MS[0]));
     let backoff_ms = backoff_ms as i64;
     let t0 = now_us();
     let mut said: Option<i64> = None;

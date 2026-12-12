@@ -35,6 +35,9 @@ const FLOOR = "The pasta timer is set for twelve minutes and I will tell you whe
 const MAILS =
   "Three new mails. The school wrote about Friday’s trip. One is an invoice from the dentist. Sam asks if dinner is still on tonight.";
 const REFUSED = "I can't talk over this link yet.";
+/** A question longer than one bubble, as a hub without round 8's header sends it. */
+const LONG_ASK =
+  "Calendar asks (maybe for longer than once): \u201cAllow the hub to use createevent?\u201d For: add to Calendar: Dentist, Fri 15:00";
 
 const pasta = widget(
   "calm",
@@ -93,6 +96,9 @@ interface Case {
 
 function cases(): Case[] {
   const up = RISE_MS;
+  const ask = fit(LONG_ASK, canvasMeasure);
+  let askLast = 0;
+  for (let i = 0; i < ask.parts.length - 1; i++) askLast += partMs(ask, i);
   const parts = fit(MAILS, canvasMeasure);
   const part2 = up + partMs(parts, 0);
   const part3 = part2 + partMs(parts, 1);
@@ -148,6 +154,18 @@ function cases(): Case[] {
       caption: "A long approval",
       talk: approval("Run the command: git push origin main --force-with-lease?"),
       at: up,
+    },
+    {
+      name: "approval-parts",
+      caption: "An older hub's long question: parts, Yes off",
+      talk: approval(LONG_ASK),
+      at: up + 1500,
+    },
+    {
+      name: "approval-parts-last",
+      caption: "The last part: Yes on",
+      talk: approval(LONG_ASK),
+      at: up + askLast + 500,
     },
     {
       name: "error",

@@ -711,8 +711,7 @@ fn main() -> anyhow::Result<()> {
     if let Err(e) = panel.init() {
         boot::failed(Stage::Panel, &e);
     }
-    let mut screen =
-        screen::Screen::new(panel).unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
+    let mut screen = screen::Screen::new(panel).unwrap_or_else(|e| boot::failed(Stage::Panel, &e));
     log_heap("screen");
     boot::enter(Stage::Splash);
 
@@ -923,7 +922,10 @@ fn main() -> anyhow::Result<()> {
     // The key: drawn after Wi-Fi started, so the RNG has the radio's entropy (without Wi-Fi,
     // `Keys::load` switches the ADC entropy source on for the draw). Without storage, a key for
     // this boot only (it connects to nothing).
-    let mut keys = match nvs.filter(|_| net_on).map(|n| keys::Keys::load(n, net.is_some())) {
+    let mut keys = match nvs
+        .filter(|_| net_on)
+        .map(|n| keys::Keys::load(n, net.is_some()))
+    {
         Some(Ok(k)) => k,
         other => {
             if let Some(Err(e)) = other {
@@ -1495,9 +1497,7 @@ fn main() -> anyhow::Result<()> {
     loop {
         unsafe { sys::esp_task_wdt_reset() };
         let now = now_us();
-        if !healthy
-            && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000)
-        {
+        if !healthy && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000) {
             healthy = true;
             boot::mark_healthy(redraws + os_frames);
         }

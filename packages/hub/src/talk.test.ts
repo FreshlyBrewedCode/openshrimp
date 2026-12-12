@@ -959,11 +959,12 @@ describe("the overlay's events (#118)", () => {
     env.device.send({ t: "event", n: 3, kind: "talk", answer: "shown" });
     expect(env.last().state).toBe("idle");
 
-    // Held: the hub's timer waits 30 s more (the device runs on by itself after that).
+    // Held: the hub's timer waits 30 s more than it was due (the device runs on by itself
+    // after that).
     await ask(4, "and again");
     env.clock.advance(1000);
     env.device.send({ t: "event", n: 6, kind: "talk", answer: "hold" });
-    env.clock.advance(replyEndsMs(text) + HOLD_MS - 1);
+    env.clock.advance(replyEndsMs(text) + HOLD_MS - 1000 - 1);
     expect(env.last().state).toBe("reply");
     env.clock.advance(1);
     expect(env.last().state).toBe("idle");
@@ -1835,5 +1836,46 @@ describe("the line after every sentence: how it came, the local time, the apps (
     // Anything else voice gives keeps its words; the time follows. Never past the limit.
     expect(contextLine(time, "(heard)")).toBe(`(heard) (${time})`);
     expect(contextLine(time, `(spoken; apps: ${"A".repeat(400)})`)).toHaveLength(CONTEXT_MAX);
+  });
+});
+describe("review r8", () => {
+  test("repeated holds do not stack the hub's backstop: it ends 30 s after the last hold", async () => {
+    // The device says `hold` once per hold; `TalkFlow.hold` re-arms with `dueMs + HOLD_MS`,
+    // and `arm` stores that sum as the next `dueMs`, so each hold adds another 30 s on top.
+    const text = "Pasta timer set: 12 minutes.";
+    const env = await start([[reply(text)]]);
+    env.device.send({ t: "event", n: 1, kind: "listen-start" });
+    env.device.send({
+      t: "event",
+      n: 2,
+      kind: "listen-end",
+      text: "set a pasta timer",
+    });
+    await until(() => !env.serving.talk.busy && env.last().state === "reply");
+    for (let i = 0; i < 3; i++) {
+      env.clock.advance(1000);
+      env.device.send({ t: "event", n: 3 + i, kind: "talk", answer: "hold" });
+    }
+    env.clock.advance(replyEndsMs(text) + HOLD_MS);
+    expect(env.last().state).toBe("idle");
+  });
+
+  test("a hold moves the backstop once, by 30 s from where it was due, and only for the words on show", async () => {
+    const text = "Pasta timer set: 12 minutes.";
+    const env = await start([[reply(text)]]);
+    env.device.send({ t: "event", n: 1, kind: "listen-start" });
+    env.device.send({ t: "event", n: 2, kind: "listen-end", text: "set a pasta timer" });
+    await until(() => !env.serving.talk.busy && env.last().state === "reply");
+    const rev = env.device.of("talk").at(-1)!.rev!;
+    // A hold for an earlier bubble moves nothing.
+    env.device.send({ t: "event", n: 3, kind: "talk", answer: "hold", rev: rev - 5 });
+    env.clock.advance(replyEndsMs(text) - 1);
+    // The current one: from now the bubble may stay 30 s past where it was due, no longer.
+    env.device.send({ t: "event", n: 4, kind: "talk", answer: "hold", rev });
+    env.clock.advance(HOLD_MS);
+    expect(env.last().state).toBe("reply");
+    env.device.send({ t: "event", n: 5, kind: "talk", answer: "hold", rev });
+    env.clock.advance(1);
+    expect(env.last().state).toBe("idle");
   });
 });

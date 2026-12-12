@@ -112,7 +112,9 @@ fills, and tells the hub two things as `talk` answers (both name the `rev` they 
   the owner's `shown` counts (anyone's when nobody owns the exchange), and only for the words on
   show (a `rev` from before them is an earlier bubble's).
 - `hold`: the person holds the bubble (a finger resting on the glass, the middle button), sent
-  once per hold after a tap's length (500 ms). The hub's timer waits 30 s longer; the device
+  once per hold after a tap's length (500 ms). The hub's timer waits 30 s longer than it was
+  due, once per reply: later holds do not move it again. Like `shown`, only the owner's `hold`
+  counts (anyone's when nobody owns the exchange), and only for the words on show. The device
   runs on by itself after 30 s held and then says `shown`.
 
 The hub's own timer stays: the backstop for a lost `shown`, and the timing for firmware before

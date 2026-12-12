@@ -459,7 +459,7 @@ export function serve(opts: ServeOptions): Serving {
         talk.tellRefused(party, r, "say");
       });
     else if (input.answer === "shown") talk.shown(by, party, input.rev);
-    else if (input.answer === "hold") talk.hold(by);
+    else if (input.answer === "hold") talk.hold(by, party, input.rev);
     else if (input.answer === "dismiss") {
       talk.dismiss(by, party);
       // The exchange is closed: a listen still open on its owner ends with it (#100).

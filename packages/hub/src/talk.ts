@@ -406,13 +406,18 @@ export class TalkFlow {
   private cancelTimer: (() => void) | null = null;
   /** What the timer does when it runs, and after how long it was set (`shown`, `hold`). */
   private due: (() => void) | null = null;
-  private dueMs: number | null = null;
+  private dueAt: number | null = null;
   /** The reply on show (its words and whether it awaits; "" for none), for its own clock. */
   private replyWords = "";
   /** The talk revision its words first came with: a `shown` from before is an earlier bubble's. */
   private replyFrom: number | null = null;
   /** Held on the device until then (`hold`): the timer waits as long. */
   private heldUntil = 0;
+  /**
+   * The reply's timer as the first `hold` moved it: one extension of `HOLD_MS` from where it
+   * was due, never more (the review of round 8: holds did not stack up).
+   */
+  private holdCap: number | null = null;
   /** A reply that awaits was read before its turn ended: it listens as soon as it does. */
   private shownEarly = false;
   /** Bubbles the brain said by itself while the overlay was taken, in order. */
@@ -1176,16 +1181,26 @@ export class TalkFlow {
   /**
    * The person holds the reply on show (`talk` `hold`: a finger on the glass, the middle
    * button): the hub waits `HOLD_MS` longer than it would (the device runs on by itself after
-   * that long and then says `shown`).
+   * that long and then says `shown`). Once per reply: the timer moves to `HOLD_MS` after
+   * where it was due, and later holds keep it there. Like `shown`, only the device that shows
+   * the reply as its own counts (anyone's when nobody owns it), and only for the words on show.
    */
-  hold(by: string): void {
+  hold(by: string, party?: Party, rev?: number): void {
     if (this.opts.hub.talkState().state !== "reply") return;
-    this.heldUntil = this.opts.clock.now() + HOLD_MS;
-    if (!this.due || this.dueMs === null) return;
-    const [due, ms] = [this.due, this.dueMs];
+    if (party && this.viewOwner !== null && this.viewOwner !== party.who) return;
+    if (rev !== undefined && this.replyFrom !== null && revBefore(rev, this.replyFrom)) return;
+    const now = this.opts.clock.now();
+    if (!this.due || this.dueAt === null) {
+      if (this.heldUntil === 0) this.heldUntil = now + HOLD_MS;
+      return;
+    }
+    this.holdCap ??= this.dueAt + HOLD_MS;
+    this.heldUntil = this.holdCap;
+    if (this.dueAt >= this.holdCap) return;
+    const due = this.due;
     this.clearTimer();
     this.log(`talk: the bubble is held on ${by}`);
-    this.arm(ms + HOLD_MS, due);
+    this.arm(this.holdCap - now, due);
   }
 
   /** The `reply` tool, called by the hub's own brain over MCP. */
@@ -1635,6 +1650,7 @@ export class TalkFlow {
     const fresh = words !== this.replyWords;
     if (fresh) {
       this.heldUntil = 0;
+      this.holdCap = null;
       this.shownEarly = false;
     }
     this.opts.hub.setTalk(talk.state === "reply" ? { ...talk, paced: true } : talk, this.viewOwner);
@@ -1655,11 +1671,11 @@ export class TalkFlow {
   /** The timer: `due` after `ms` (`shown` runs it at once, `hold` puts it off). */
   private arm(ms: number, due: () => void) {
     this.due = due;
-    this.dueMs = ms;
+    this.dueAt = this.opts.clock.now() + ms;
     this.cancelTimer = this.opts.clock.later(ms, () => {
       this.cancelTimer = null;
       this.due = null;
-      this.dueMs = null;
+      this.dueAt = null;
       due();
     });
   }
@@ -1690,7 +1706,7 @@ export class TalkFlow {
     this.cancelTimer?.();
     this.cancelTimer = null;
     this.due = null;
-    this.dueMs = null;
+    this.dueAt = null;
   }
 }
 

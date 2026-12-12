@@ -462,6 +462,29 @@
         "state"
       ],
       "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "firmware-trust"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "t",
+        "key",
+        "state"
+      ],
+      "additionalProperties": {}
     }
   ]
 }

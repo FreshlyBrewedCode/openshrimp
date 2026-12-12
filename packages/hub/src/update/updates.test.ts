@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   decodeImageChunk,
   UPDATE_REASONS,
+  type FirmwareKeyOffer,
   type UpdateCancel,
   type UpdateOffer,
 } from "@openshrimp/protocol";
@@ -29,7 +30,7 @@ function setup() {
   const clock = new ManualClock();
   const log: string[] = [];
   const updates = new Updates(clock, (l) => log.push(l), memoryRecords(), 7);
-  const sent: (UpdateOffer | UpdateCancel)[] = [];
+  const sent: (UpdateOffer | UpdateCancel | FirmwareKeyOffer)[] = [];
   const chunks: { id: number; offset: number; length: number }[] = [];
   const peer = (connection: number): UpdatePeer => ({
     connection,

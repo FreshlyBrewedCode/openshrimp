@@ -143,6 +143,15 @@ fn main() {
         compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
     };
 
+    // "Trust firmware from <hub>?" (ADR 0015, epic #174's task 4): at pairing, and a new key.
+    let trust = |hub: &str, changed: bool| {
+        // An example key: its fingerprint is what the CLI prints for it.
+        let id = shrimp_core::update::manifest::key_id(&[7; 32]);
+        let w = control::trust_widget(hub, changed, &id);
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+
     let cases: Vec<(&str, DisplayList)> = vec![
         ("1-boot", card(Card::Boot)),
         ("2-wifi", card(Card::Wifi)),
@@ -215,6 +224,16 @@ fn main() {
         ("cc-this-shrimp", shrimp),
         ("cc-this-shrimp-cant-verify", shrimp_cant),
         ("cc-forget-confirm", forget),
+        ("cc-trust-firmware", trust(HUB, false)),
+        ("cc-trust-firmware-new-key", trust(HUB, true)),
+        (
+            "cc-trust-firmware-long-name",
+            trust("Den hub on the desk by the window", true),
+        ),
+        (
+            "cc-trust-firmware-release-name",
+            trust("OpenShrimp Releases", false),
+        ),
         ("cc-tiles-name", tiles),
         ("empty-0", empty_at(0)),
         ("empty-48", empty_at(48)),

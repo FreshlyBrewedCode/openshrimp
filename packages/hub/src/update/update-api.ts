@@ -3,6 +3,7 @@ import type { SecretStore } from "../secrets/store.ts";
 import { firmwareKey } from "./firmware-key.ts";
 import { checkImage } from "./image.ts";
 import { checkManifest, mismatch, RELEASE_KEYS } from "./manifest.ts";
+import type { AskState } from "./trust.ts";
 import { shortHash, type Updates } from "./updates.ts";
 
 /**
@@ -16,12 +17,18 @@ import { shortHash, type Updates } from "./updates.ts";
  *   GET    /api/device-update/<id>/events?after=n&wait=ms        what happened since n (long poll)
  *                                                                → {events, phase, over}
  *   DELETE /api/device-update/<id>                               cancel (before the restart)
+ *   POST   /api/device-update/trust?device=<name>                ask the shrimp to trust this
+ *          hub's firmware key (`device trust-firmware`)           → {id, keyId, fingerprint}
+ *   GET    /api/device-update/trust/<id>?after=<state>&wait=ms   the ask's state once it changes
+ *                                                                → {state, over, earlier?}
+ *          (`earlier`: after a No, the fingerprint of the earlier key the shrimp still trusts)
  *
  * The hub offers only what it can vouch for: an image that checks out, with a manifest that is
  * this image's and is signed by a release key or by this hub's own firmware key.
  */
 
 export const UPDATE_PATH = "/api/device-update";
+export const TRUST_PATH = `${UPDATE_PATH}/trust`;
 const MAX_WAIT_MS = 15_000;
 
 const json = (body: unknown, status = 200) =>
@@ -54,6 +61,7 @@ export async function handleUpdate(
     const peer = updates.peerByName(name);
     const r = updates.start(name, checked.image, manifest, {
       allowDowngrade: url.searchParams.get("allowDowngrade") === "1",
+      hubKeyId: hub?.key.id ?? null,
     });
     if (!r.ok) return json({ error: r.error }, r.status);
     return json({
@@ -67,6 +75,28 @@ export async function handleUpdate(
       signer: m.signer,
       keyId: Buffer.from(m.manifest.keyId).toString("hex"),
     });
+  }
+  if (path === TRUST_PATH && req.method === "POST") {
+    const name = url.searchParams.get("device") ?? "";
+    if (!name) return json({ error: "which shrimp? (?device=<name>)" }, 400);
+    const hub = secrets ? await firmwareKey(secrets).catch(() => null) : null;
+    if (!hub)
+      return json(
+        { error: "this hub has no firmware key (openshrimp firmware key --create makes one)" },
+        409,
+      );
+    const r = updates.askTrust(name, hub.key.public);
+    if (!r.ok) return json({ error: r.error }, 409);
+    return json({ id: r.id, keyId: r.keyId, fingerprint: r.fingerprint });
+  }
+  const t = new RegExp(`^${TRUST_PATH}/(\\d+)$`).exec(path);
+  if (t && req.method === "GET") {
+    const ask = updates.trust.get(Number(t[1]));
+    if (!ask) return json({ error: "no such ask" }, 404);
+    const after = url.searchParams.get("after");
+    const wait = Math.min(MAX_WAIT_MS, Math.max(0, Number(url.searchParams.get("wait") ?? 0) || 0));
+    const state = await ask.next((after as AskState | null) ?? null, wait);
+    return json({ state, over: ask.over, ...(ask.earlier ? { earlier: ask.earlier } : {}) });
   }
   const m = new RegExp(`^${UPDATE_PATH}/(\\d+)(/events)?$`).exec(path);
   const s = m ? updates.session(Number(m[1])) : undefined;

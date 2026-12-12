@@ -22,6 +22,9 @@ import { Overlay } from "../sim/Overlay.tsx";
 import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
 import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
 import { EMPTY_SCENE } from "../device/state.ts";
+import { renderable } from "../device/renderable.ts";
+import { TRUST_ID, TRUST_SCENE, TRUST_YES_BY_TAP, trustDefine } from "../device/trust.ts";
+import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
   begin,
   createOverlay,
@@ -86,13 +89,23 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     return () => cancelAnimationFrame(raf);
   }, [speed]);
 
+  // "Trust firmware from <hub>?" (ADR 0015; device/trust.ts): the device's own question, full
+  // screen over the hub's scene until a press answers it, as on the board.
+  const trust = state.trust;
+  const trustSpec = useMemo(
+    () =>
+      trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
+    [trust],
+  );
   // A choice made here shows confirmed (the "got it") until the hub takes the widget away.
   const widgets = useMemo(
-    () =>
-      Object.fromEntries(
+    () => ({
+      ...Object.fromEntries(
         Object.entries(state.widgets).map(([id, w]) => [id, withAnswer(w.spec, w.answered)]),
       ),
-    [state.widgets],
+      ...(trustSpec ? { [TRUST_ID]: trustSpec } : {}),
+    }),
+    [state.widgets, trustSpec],
   );
   // The device's own moments (#147), stepped by the page's timer (`sim/splash.ts`
   // `stepSplash`): the view, the card the first pane grows over, the hand-over and its shrimp.
@@ -102,7 +115,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const devNow = sp.now;
   const handingNow = handing(sp, devNow);
   // The hub's scene only once the splash gives way (so its first pane grows over the card).
-  const shownScene = view.kind === "scene" && !handingNow ? state.scene : EMPTY_SCENE;
+  const shownScene =
+    view.kind === "scene" && !handingNow ? (trust ? TRUST_SCENE : state.scene) : EMPTY_SCENE;
   // The overlay (below) for drawing: while the shrimp is up, the scene underneath changes as a
   // cut under the dim (the board's cheap path), and moves again once it has sunk.
   const [ov, setOv] = useState<OverlayState>(createOverlay);
@@ -223,6 +237,14 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       d.swallow = false;
       return;
     }
+    // The trust question: a hold answers it (left No, right Yes; a middle hold leaves it, a No),
+    // if it began after the question appeared (a long press fires LONG_PRESS_MS after it went
+    // down); a short press does nothing. Nothing else reaches the hub meanwhile.
+    if (trust && view.kind === "scene") {
+      if (kind === "long")
+        client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS, "hold");
+      return;
+    }
     if (isOpen(ovRef.current)) {
       // The overlay takes every press while it is open (a long one too: a hold means nothing
       // there, so its release is a short press on the device).
@@ -241,14 +263,18 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     }
     client.press(button, kind);
   };
+  const touchDown = useRef(0);
   const onTouch = (w: WidgetInput) =>
-    w.event === "choose"
-      ? client.choose(w.widget, w.element, String(w.value))
-      : client.toggle(w.widget, w.element, w.value === true);
+    w.widget === TRUST_ID
+      ? w.event === "choose" && client.answerTrust(w.value === "yes", touchDown.current, "tap")
+      : w.event === "choose"
+        ? client.choose(w.widget, w.element, String(w.value))
+        : client.toggle(w.widget, w.element, w.value === true);
   // Touch (#145): the device's rule set on what is drawn now. Options answer only once the
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
+    if (t.kind === "down") touchDown.current = performance.now();
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
     if (state.pairing?.step === "stopped" && t.kind === "tap") {
@@ -267,6 +293,23 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       return setTouchNote(`${what}: nothing`);
     }
     if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
+    // The trust question: only a tap on No does something (a tap never says Yes:
+    // TRUST_YES_BY_TAP), and it stays on the device.
+    if (trust) {
+      const tr = motion.transition;
+      const live = anim >= tr.start + tr.ms + LIVE_MS;
+      const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
+      if (a.kind !== "answer" || a.widget !== TRUST_ID) return setTouchNote(`${what}: nothing`);
+      const yes = a.value === "yes";
+      const took = client.answerTrust(yes, touchDown.current, "tap");
+      return setTouchNote(
+        took
+          ? `${what}: ${yes ? "Yes" : "No"} to the firmware key`
+          : yes && !TRUST_YES_BY_TAP
+            ? `${what}: nothing (a tap never says Yes here: hold the right button)`
+            : `${what}: nothing (it began before the question)`,
+      );
+    }
     if (isOpen(ovRef.current)) {
       setTouchNote(`${what}: the overlay's`);
       return step((o) => touchOverlay(o, t, performance.now()));
@@ -282,6 +325,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return client.tap(a.widget);
       case "answer":
         setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
+        if (a.widget === TRUST_ID)
+          return void client.answerTrust(a.value === "yes", touchDown.current, "tap");
         return client.choose(a.widget, a.element, a.value);
       case "step":
         setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);

@@ -3,17 +3,26 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "bun:test";
-import { encode, parseHubMessage, type HubMessage, type UpdateState } from "@openshrimp/protocol";
+import {
+  encode,
+  parseHubMessage,
+  toBase64url,
+  type FirmwareTrust,
+  type HubMessage,
+  type UpdateState,
+} from "@openshrimp/protocol";
 import { memoryDirectory } from "../device-auth.ts";
 import { Hub, type DeviceHandle, type DeviceLink } from "../hub.ts";
 import { MemorySecretStore } from "../secrets/memory.ts";
 import { deviceKey, FakeDevice, ManualClock, signedHelloV3, type DeviceKey } from "../test-kit.ts";
+import { trustFirmwareCommand } from "./cli-trust.ts";
 import { updateCommand, type Caller } from "./cli-update.ts";
 import { FakeReceiver, type FakeReceiverOptions } from "./fake-receiver.ts";
-import { firmwareKey } from "./firmware-key.ts";
+import { FIRMWARE_KEY_SECRET, firmwareKey } from "./firmware-key.ts";
 import { buildTestImage, checkImage } from "./image.ts";
 import { manifestFor, signManifest } from "./manifest.ts";
 import { handleUpdate } from "./update-api.ts";
+import { keyFingerprint, REPLY_MS } from "./trust.ts";
 import { ANSWER_MS, memoryRecords, Updates } from "./updates.ts";
 
 // `openshrimp device update` end to end, with no board and no port: the CLI's calls go straight
@@ -37,6 +46,10 @@ class Board {
   chunksSeen = 0;
   /** Do not answer offers (firmware from before updates). */
   deaf = false;
+  /** What the person presses when the panel asks to trust a firmware key (null: nothing). */
+  panel: "yes" | "no" | null = "yes";
+  /** Firmware from before trusting the hub's key: `firmware-key` is an unknown message to it. */
+  deafToTrust = false;
   readonly fromHub: HubMessage[] = [];
 
   constructor(
@@ -57,6 +70,12 @@ class Board {
         if (this.deaf) return;
         if (m.t === "update") later(() => this.rx.offer(m));
         if (m.t === "update-cancel") later(() => this.rx.cancel(m.id));
+        if (m.t === "firmware-key" && !this.deafToTrust)
+          later(() => {
+            this.rx.firmwareKey(m.key);
+            const press = this.panel;
+            if (this.rx.question && press) later(() => this.rx.press(press === "yes"));
+          });
       },
       sendBinary: (bytes) => {
         this.chunksSeen++;
@@ -73,10 +92,16 @@ class Board {
     );
   }
 
-  private say(s: UpdateState) {
+  /** Says something on its link, as the shrimp's own words. */
+  sayRaw(m: UpdateState | FirmwareTrust) {
+    const h = this.handle;
+    later(() => h?.receive(encode(m)));
+  }
+
+  private say(s: UpdateState | FirmwareTrust) {
     const h = this.handle;
     later(() => h?.receive(encode(s)));
-    if (s.state === "done" && this.restartsAfterDone)
+    if (s.t === "update-state" && s.state === "done" && this.restartsAfterDone)
       later(() => {
         this.restart();
         this.connect();
@@ -116,10 +141,9 @@ async function setup(o: FakeReceiverOptions & { trustHub?: boolean; imageBytes?:
   hub.onUpdates(updates);
   const store = new MemorySecretStore();
   const hubKey = (await firmwareKey(store, { create: true }))!.key;
-  const rx = new FakeReceiver({
-    hubKey: o.trustHub === false ? null : hubKey.public,
-    ...o,
-  });
+  // The shrimp trusts no hub key at first; unless the test says otherwise, the owner asks it to
+  // (`device trust-firmware`) and the person says Yes on its panel, as on the board.
+  const rx = new FakeReceiver(o);
   const board = new Board(hub, key, rx);
   board.connect();
   await settle(5);
@@ -150,6 +174,17 @@ async function setup(o: FakeReceiverOptions & { trustHub?: boolean; imageBytes?:
       pollMs: 20,
       ...extra,
     });
+  const trustOut: string[] = [];
+  const trust = () =>
+    trustFirmwareCommand({
+      name: "desk",
+      openStore: async () => store,
+      call,
+      out: (l) => trustOut.push(l),
+      err: (l) => trustOut.push(`ERR ${l}`),
+      pollMs: 20,
+    });
+  if (o.trustHub !== false) expect(await trust()).toBe(0);
   const sha256 = checkImage(image).ok
     ? (checkImage(image) as { image: { sha256: string } }).image.sha256
     : "";
@@ -170,6 +205,8 @@ async function setup(o: FakeReceiverOptions & { trustHub?: boolean; imageBytes?:
     run,
     call,
     key,
+    trust,
+    trustOut,
   };
 }
 
@@ -206,6 +243,8 @@ describe("device update, end to end against the fake receiver", () => {
 
   test("a shrimp that does not trust the hub's key refuses: signature, in words", async () => {
     const e = await setup({ trustHub: false });
+    // The hub's record says it trusts the key (a stale record): the shrimp is the authority.
+    e.updates.trust.records.set(e.key.key, e.hubKey.id);
     expect(await e.run()).toBe(1);
     expect(e.out.at(-1)).toBe(
       "desk refused the update: it does not trust the key that signed the image (it trusts the release keys, and this hub's firmware key once you said Yes to it on the shrimp).",
@@ -422,5 +461,166 @@ describe("never on the old unencrypted link", () => {
     const d = new FakeDevice(hub, { secure: { hash }, sendBinary: () => {} });
     d.send(signedHelloV3(deviceKey(), hub.hubId, hash, { device: "stranger" }));
     expect(updates.peerByName("stranger")).toBeNull();
+  });
+});
+
+describe("trusting the hub's firmware key (epic #174's task 4)", () => {
+  test("before the Yes, a hub-signed update is refused in words; after it, it installs", async () => {
+    const e = await setup({ trustHub: false });
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toBe(
+      `ERR desk does not trust this hub's firmware key (key id ${e.hubKey.id}) yet: run openshrimp device trust-firmware desk and say Yes on the shrimp (release firmware needs no Yes)`,
+    );
+    expect(e.board.fromHub.some((m) => m.t === "update")).toBe(false);
+    // The owner asks; the shrimp asks on its panel; Yes.
+    expect(await e.trust()).toBe(0);
+    const fp = keyFingerprint(e.hubKey.public);
+    expect(e.trustOut).toEqual([
+      `Asking desk to trust this hub's firmware key ${fp} (key id ${e.hubKey.id}).`,
+      `desk asks on its screen about key ${fp}: if that is the key it shows, hold the right button for Yes (the left one for No).`,
+      "desk trusts this hub's firmware key: openshrimp device update desk <image.bin> works now.",
+    ]);
+    expect(e.rx.hubKey).toEqual(e.hubKey.public);
+    expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("yes");
+    expect(await e.run()).toBe(0);
+    expect(e.out.at(-1)).toContain("Done: desk runs 0.3.0-dev");
+    // Asked again: the shrimp keeps it already, answers at once, and asks nothing.
+    e.trustOut.length = 0;
+    expect(await e.trust()).toBe(0);
+    expect(e.trustOut.at(-1)).toContain("desk trusts this hub's firmware key");
+    expect(e.rx.trustSaid.at(-1)).toMatchObject({ state: "trusted" });
+  });
+
+  test("No: nothing is kept, and the update stays refused in words", async () => {
+    const e = await setup({ trustHub: false });
+    e.board.panel = "no";
+    expect(await e.trust()).toBe(1);
+    expect(e.trustOut.at(-1)).toBe(
+      "ERR desk said No: it installs release firmware only. It does not ask again until it restarts (Power off on its screen, then on); then ask again with openshrimp device trust-firmware desk.",
+    );
+    expect(e.rx.hubKey).toBeNull();
+    expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toContain("desk does not trust this hub's firmware key");
+    // Asked again at once: the shrimp holds its No, shows nothing, and says why.
+    e.board.panel = "yes";
+    e.trustOut.length = 0;
+    expect(await e.trust()).toBe(1);
+    expect(e.rx.question).toBeNull();
+    expect(e.trustOut.at(-1)).toBe(
+      "ERR desk did not ask: it was told No earlier and asks again only after a restart (Power off on its screen, then on); then run openshrimp device trust-firmware desk again.",
+    );
+    // A restart of the shrimp; the owner asks again; Yes.
+    e.board.restart();
+    e.board.connect();
+    await settle();
+    expect(await e.trust()).toBe(0);
+    expect(e.rx.hubKey).toEqual(e.hubKey.public);
+  });
+
+  test("firmware too old to know firmware-key: the owner hears so at once, not in ten minutes", async () => {
+    const e = await setup({ trustHub: false });
+    e.board.deafToTrust = true;
+    const asking = e.trust();
+    await settle();
+    e.clock.advance(REPLY_MS);
+    expect(await asking).toBe(1);
+    expect(e.trustOut.at(-1)).toContain("ERR desk did not reply: its firmware is likely older");
+  });
+
+  test("a changed hub key asks again, worded as new; the old one is never replaced silently", async () => {
+    const e = await setup();
+    const old = e.hubKey;
+    // The hub's key changes (moved to another machine, or rotated).
+    await e.store.set(FIRMWARE_KEY_SECRET, toBase64url(new Uint8Array(32).fill(42)));
+    const now = (await firmwareKey(e.store))!.key;
+    expect(now.id).not.toBe(old.id);
+    expect(await e.run()).toBe(1);
+    expect(e.out.at(-1)).toContain("desk trusts another firmware key of this hub");
+    // Asked, with nobody at the panel: the question waits, the old key stays.
+    e.board.panel = null;
+    const asking = e.trust();
+    await settle();
+    expect(e.rx.question).toMatchObject({ key: toBase64url(now.public), changed: true });
+    expect(e.rx.hubKey).toEqual(old.public);
+    // Yes on the panel: the new key in the old one's place.
+    e.rx.press(true);
+    expect(await asking).toBe(0);
+    expect(e.rx.hubKey).toEqual(now.public);
+    expect(await e.run()).toBe(0);
+  });
+
+  test("an unsolicited or replayed trust message does nothing", async () => {
+    const e = await setup({ trustHub: false });
+    const key = toBase64url(e.hubKey.public);
+    // Unsolicited: no ask is open.
+    e.board.sayRaw({ t: "firmware-trust", key, state: "trusted" });
+    await settle();
+    expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
+    expect(e.log.some((l) => l.includes("did not offer it, or answered already; ignored"))).toBe(
+      true,
+    );
+    // Asked, answered No; then a "trusted" for that key comes again (replayed): nothing.
+    e.board.panel = "no";
+    expect(await e.trust()).toBe(1);
+    e.board.sayRaw({ t: "firmware-trust", key, state: "trusted" });
+    await settle();
+    expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
+    // An answer about another key while an ask is open: nothing either (after a restart, so the
+    // shrimp asks again).
+    e.board.restart();
+    e.board.connect();
+    await settle();
+    e.board.panel = null;
+    const asking = e.trust();
+    await settle();
+    e.board.sayRaw({
+      t: "firmware-trust",
+      key: toBase64url(new Uint8Array(32).fill(1)),
+      state: "trusted",
+    });
+    await settle();
+    expect(e.updates.trust.trusts(e.key.key, e.hubKey.id)).toBe("none");
+    e.rx.press(true);
+    expect(await asking).toBe(0);
+  });
+
+  test("a shrimp that is not connected is not asked; the ask ends after ten minutes unanswered", async () => {
+    const e = await setup({ trustHub: false });
+    e.board.drop();
+    expect(await e.trust()).toBe(1);
+    expect(e.trustOut.at(-1)).toContain("desk is not connected on the encrypted link");
+    e.board.connect();
+    await settle();
+    e.board.panel = null;
+    const asking = e.trust();
+    await settle();
+    e.clock.advance(10 * 60_000);
+    expect(await asking).toBe(1);
+    expect(e.trustOut.at(-1)).toBe("ERR desk did not answer within 10 minutes.");
+  });
+});
+
+describe("the firmware key on the old unencrypted link", () => {
+  test("a firmware-trust on version 2 is refused, and the hub never offers its key there", async () => {
+    const clock = new ManualClock();
+    const key = deviceKey();
+    const log: string[] = [];
+    const hub = new Hub({
+      clock,
+      log: (l) => log.push(l),
+      devices: memoryDirectory([{ name: "desk", key: key.key }]),
+    });
+    const updates = new Updates(clock, (l) => log.push(l), memoryRecords(), 7);
+    hub.onUpdates(updates);
+    const d = new FakeDevice(hub, { sendBinary: () => {} });
+    d.signIn(key);
+    const store = new MemorySecretStore();
+    const k = (await firmwareKey(store, { create: true }))!.key;
+    expect(updates.askTrust("desk", k.public)).toMatchObject({ ok: false });
+    d.send({ t: "firmware-trust", key: toBase64url(k.public), state: "trusted" });
+    expect(d.of("error").at(-1)).toMatchObject({ code: "invalid" });
+    expect(updates.trust.trusts(key.key, k.id)).toBe("none");
+    expect(d.of("firmware-key")).toHaveLength(0);
   });
 });

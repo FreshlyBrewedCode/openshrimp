@@ -18,6 +18,10 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
                                  espflash save-image, signed with this hub's firmware key (or its
                                  signed manifest); it must prove itself after the restart, or the
                                  shrimp goes back to the firmware it had
+  device trust-firmware <name>   Ask a paired, connected shrimp to trust this hub's firmware key
+                                 (it asks at pairing by itself): for a shrimp paired before the
+                                 key existed, or after the hub's key changed. Only a Yes on the
+                                 shrimp answers it
   device add <name> <key>        Pair a device by hand: its Ed25519 public key (base64url)
   device list                    List paired devices and phones (name, fingerprint, kind, how,
                                  link, last seen, trust)
@@ -26,7 +30,7 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
   device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--no-wait] | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--no-wait] | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(

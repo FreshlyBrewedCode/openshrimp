@@ -32,6 +32,7 @@ import { parseCli } from "./cli-options.ts";
 import { FIRMWARE_HELP, FIRMWARE_USAGE, firmwareCommand } from "./update/cli-firmware.ts";
 import { FIRMWARE_KEY_LOCK } from "./update/firmware-key.ts";
 import { loopbackCaller, updateCommand } from "./update/cli-update.ts";
+import { trustFirmwareCommand } from "./update/cli-trust.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
@@ -273,6 +274,21 @@ async function main(argv: string[]): Promise<number> {
       ...(values.url !== undefined ? { url: values.url } : {}),
       ...(values.name !== undefined ? { name: values.name } : {}),
       ask: askLine,
+    });
+  }
+
+  if (command === "device" && action === "trust-firmware" && arg && positionals.length === 3) {
+    if (port === 0) throw new Error("device trust-firmware needs the hub's real port (not 0)");
+    const call = loopbackCaller(port, dataDir(values["data-dir"]));
+    if (typeof call === "string") {
+      console.error(call);
+      return 1;
+    }
+    return trustFirmwareCommand({
+      name: arg,
+      openStore: () => openStoreFor(values),
+      keyLock: join(stateDir(), FIRMWARE_KEY_LOCK),
+      call,
     });
   }
 

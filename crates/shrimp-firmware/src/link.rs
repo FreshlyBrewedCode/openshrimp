@@ -152,7 +152,9 @@ fn pair(g: u32, setup: &Setup, rx: &Receiver<Vec<u8>>, events: &Sender<Event>) {
                 "NUM|link|pair_end|{end:?}|session_ms={}",
                 (now_us() - t0) / 1000
             );
-            let _ = events.send(Event::LinkEnd(g, end, step.pin));
+            // With the pin: the hub's firmware key from `paired`, if it sent one (ADR 0015).
+            let fw_key = step.fw_key;
+            let _ = events.send(Event::LinkEnd(g, end, step.pin.map(|p| (p, fw_key))));
             return;
         }
     }

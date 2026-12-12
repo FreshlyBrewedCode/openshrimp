@@ -9,6 +9,7 @@ import {
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   toBase64url,
+  type FirmwareTrust,
   type Hello,
 } from "@openshrimp/protocol";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
@@ -26,6 +27,15 @@ import {
   type PairingView,
 } from "./state.ts";
 import type { Pin, PinStore } from "./secure.ts";
+import {
+  accepts,
+  answerKey,
+  keyFingerprint,
+  offerKey,
+  TRUST_YES_BY_TAP,
+  type TrustBound,
+  type TrustVia,
+} from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
 
 /**
@@ -133,6 +143,11 @@ export class DeviceClient {
   private pairFailures = 0;
   /** Pair-mode tries without a window since the last session. */
   private lookingTries = 0;
+  /** Answers about the hub's firmware key, until the encrypted link to the pinned hub is up. */
+  private trustOutbox: FirmwareTrust[] = [];
+  /** The hub said No to this load (the simulator's boot): not asked again until a reload or a
+   * pairing (`shrimp_core::update::trust`). */
+  private trustDeclined: string | null = null;
 
   constructor(opts: ClientOptions) {
     this.opts = {
@@ -353,10 +368,18 @@ export class DeviceClient {
       const r = parseHubMessage(m.text);
       if (r.ok && r.message.t === "error" && r.message.code === "not-paired" && pin) {
         this.opts.secure!.pins.forget(this.opts.url);
+        this.dropTrust();
         this.ending = { retryMs: 0, pairing: { step: "looking" }, unrefuse: true };
         return socket.close();
       }
+      // The hub's firmware key (ADR 0015): heard only on the NK link to the pinned hub.
+      if (r.ok && r.message.t === "firmware-key") {
+        if (this.socket === socket) this.offerFirmwareKey(pin ? "pinned" : "other", r.message.key);
+        return;
+      }
       this.handle(m.text, socket, true);
+      // Answers about the firmware key go out on this link, to the pinned hub only.
+      if (pin && r.ok && r.message.t === "welcome") this.flushTrust();
     };
     void opened;
   }
@@ -475,6 +498,9 @@ export class DeviceClient {
             name: m.name,
           });
           this.pairFailures = 0;
+          // The hub's firmware key, inside the pairing channel after both confirmations: the
+          // question waits for the person; the answer goes out over the first NK link.
+          if (m.fwkey) this.offerFirmwareKey("pairing", m.fwkey);
           const pairing: PairingView = { step: "paired", hub: session.hub, name: m.name };
           this.ending = { retryMs: secure.pairedMs ?? 1500, pairing, quiet: true };
           show(pairing);
@@ -513,9 +539,75 @@ export class DeviceClient {
     return this.opts.secure?.pins.get(this.opts.url) ?? null;
   }
 
+  /** The pinned hub, as the firmware-key question sees it. */
+  private bound(): TrustBound | null {
+    const p = this.pinned;
+    return p ? { hubId: p.hubId, hub: p.hub, kept: p.fwkey ?? null } : null;
+  }
+
+  /** The hub offers its firmware key (`paired`'s `fwkey`, or `firmware-key` on the NK link). */
+  private offerFirmwareKey(via: TrustVia, key: string) {
+    const r = offerKey(
+      { question: this.state.trust, declined: this.trustDeclined },
+      via,
+      this.bound(),
+      key,
+      performance.now(),
+    );
+    this.trustDeclined = r.declined;
+    if (r.question !== this.state.trust) {
+      this.set({ ...this.state, trust: r.question });
+      // The fingerprint the question shows (the browser's SHA-256 is asynchronous).
+      const q = r.question;
+      if (q)
+        void keyFingerprint(q.key).then((fingerprint) => {
+          if (this.state.trust === q) this.set({ ...this.state, trust: { ...q, fingerprint } });
+        });
+    }
+    if (r.reply) this.queueTrust(r.reply);
+  }
+
+  /**
+   * The person answered "Trust firmware from <hub>?" on the simulator's buttons (or a tap): Yes
+   * keeps the key with the pin. Only the page's input calls this; nothing the hub sends does.
+   * `began`: when the press or the touch began (`performance.now()`'s clock); one that began
+   * before the question appeared (plus the guard) does nothing. `by`: a hold or a tap; a tap
+   * never says Yes (`TRUST_YES_BY_TAP`). False when it did nothing.
+   */
+  answerTrust(yes: boolean, began: number, by: "hold" | "tap"): boolean {
+    const q = this.state.trust;
+    if (!q || !accepts(q, began)) return false;
+    if (by === "tap" && yes && !TRUST_YES_BY_TAP) return false;
+    const r = answerKey({ question: q, declined: this.trustDeclined }, yes, this.bound());
+    this.trustDeclined = r.declined;
+    this.set({ ...this.state, trust: null });
+    const pin = this.pinned;
+    if (r.keep && pin) this.opts.secure!.pins.set(this.opts.url, { ...pin, fwkey: r.keep });
+    if (r.reply) this.queueTrust(r.reply);
+    return true;
+  }
+
+  private queueTrust(m: FirmwareTrust) {
+    this.trustOutbox = [...this.trustOutbox.filter((r) => r.key !== m.key), m].slice(-4);
+    if (this.state.link === "connected" && this.state.encrypted && this.pinned) this.flushTrust();
+  }
+
+  private flushTrust() {
+    if (!this.transmit) return;
+    for (const m of this.trustOutbox.splice(0)) this.transmit(encode(m));
+  }
+
+  /** The binding went: the question closes, the answers for that hub go. */
+  private dropTrust() {
+    this.trustOutbox = [];
+    this.trustDeclined = null;
+    if (this.state.trust) this.set({ ...this.state, trust: null });
+  }
+
   /** Forget the pinned hub (the person's "Forget hub"): pair again. */
   forgetHub() {
     this.opts.secure?.pins.forget(this.opts.url);
+    this.dropTrust();
     this.pairFailures = 0;
     this.restart({ step: "looking" });
   }

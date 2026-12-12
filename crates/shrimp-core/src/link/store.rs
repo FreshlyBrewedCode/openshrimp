@@ -34,8 +34,8 @@ pub const SETUP: &str = "setup";
 /// one pinned ([`load_fw_key`]), so a key left behind by an earlier binding never signs for
 /// another hub, whatever order a forget, a pairing or a torn write leaves the keys in.
 ///
-/// Nothing writes it yet: the message that brings the key and the panel's Yes are epic #174's
-/// task 4 ([`save_fw_key`] is the layout it writes).
+/// Written only after the panel's Yes (`crate::update::trust`, [`save_fw_key`] the layout); the
+/// hub offers the key in `paired` or, over `NK`, in `firmware-key`.
 pub const PIN_FW_KEY: &str = "h0_fwkey";
 
 /// Every key this firmware writes or reads in the namespace (NVS keys are at most 15 bytes).
@@ -87,8 +87,11 @@ pub fn load<S: Store>(s: &S) -> Option<Pin> {
     })
 }
 
-/// Stores the pin: the name and the key first, the id last (it makes the pin count).
+/// Stores the pin: a firmware key left from an earlier binding goes first (a pin is only ever
+/// written by a pairing, which asks about the key again), then the name and the key, the id
+/// last (it makes the pin count).
 pub fn save<S: Store>(s: &mut S, pin: &Pin) -> Result<(), S::Error> {
+    s.remove(PIN_FW_KEY)?;
     let mut end = pin.name.len().min(NAME_MAX);
     while !pin.name.is_char_boundary(end) {
         end -= 1;
@@ -98,15 +101,17 @@ pub fn save<S: Store>(s: &mut S, pin: &Pin) -> Result<(), S::Error> {
     s.set(PIN_ID, &pin.hub_id)
 }
 
-/// Forgets the pinned hub (the id first: from then on the pin does not count) and the firmware
-/// key kept for it: trust in a hub's firmware goes with the binding (ADR 0015, open point 3,
-/// following its recommendation). True if a pin was stored. The other keys stay.
+/// Forgets the firmware key kept for the pinned hub, then the pinned hub (the id first: from
+/// then on the pin does not count): trust in a hub's firmware goes with the binding (ADR 0015,
+/// open point 3, following its recommendation). The key goes first, so a power cut part way
+/// never leaves it behind for the next pairing with the same hub ([`save`] drops it too). True if
+/// a pin was stored. The other keys stay.
 pub fn forget<S: Store>(s: &mut S) -> Result<bool, S::Error> {
     let had = load(s).is_some();
+    s.remove(PIN_FW_KEY)?;
     s.remove(PIN_ID)?;
     s.remove(PIN_KEY)?;
     s.remove(PIN_NAME)?;
-    s.remove(PIN_FW_KEY)?;
     Ok(had)
 }
 
@@ -230,16 +235,17 @@ pub(crate) mod tests {
 
     #[test]
     fn a_torn_write_leaves_no_pin() {
-        for cut in 0..3 {
+        for cut in 0..4 {
             let mut m = desk_board();
             m.fail_after = Some(cut);
             assert!(save(&mut m, &pin()).is_err());
             assert_eq!(load(&m), None, "cut after {cut} writes");
         }
-        // A torn forget: the id went first, so what is left does not count.
+        // A torn forget: the firmware key went first, then the id, so what is left is the whole
+        // pin without its key, or nothing that counts.
         let mut m = desk_board();
         save(&mut m, &pin()).unwrap();
-        m.fail_after = Some(m.writes + 1);
+        m.fail_after = Some(m.writes + 2);
         assert!(forget(&mut m).is_err());
         assert_eq!(load(&m), None);
     }
@@ -294,6 +300,46 @@ pub(crate) mod tests {
             .filter(|k| !before.contains_key(*k))
             .collect();
         assert_eq!(added, ["h0_fwkey"]);
+    }
+
+    // Review of #194: `forget` removed the pin's id first and the firmware key last, and `save`
+    // left `h0_fwkey` alone: a power cut in between left the key bound to the old hub id while the
+    // board booted unpinned, and pairing again with the same hub (the ADR's remedy for a suspected
+    // key compromise) trusted it again without a Yes. Now the key goes first in `forget` and
+    // `save` drops it: whatever the cut, the next pairing starts with no firmware key.
+    #[test]
+    fn a_torn_forget_leaves_no_firmware_key_for_the_next_pairing() {
+        for cut in 0..5 {
+            let mut m = desk_board();
+            save(&mut m, &pin()).unwrap();
+            save_fw_key(&mut m, &pin(), &[5; 32]).unwrap();
+            // The power goes after `cut` of forget's removals.
+            m.fail_after = Some(m.writes + cut);
+            let torn = forget(&mut m).is_err();
+            assert_eq!(torn, cut < 4, "cut after {cut}");
+            // Booted again: once forget removed anything, a pin that still counts has no
+            // firmware key left (cut after 0: nothing changed, and forget said it failed).
+            if let Some(p) = load(&m).filter(|_| cut > 0) {
+                assert_eq!(
+                    load_fw_key(&m, &p),
+                    None,
+                    "cut after {cut}: the key outlived forget"
+                );
+            }
+            // The person pairs again with the same hub.
+            m.fail_after = None;
+            save(&mut m, &pin()).unwrap();
+            assert_eq!(
+                load_fw_key(&m, &pin()),
+                None,
+                "cut after {cut}: a firmware key from the forgotten binding is trusted without a Yes"
+            );
+        }
+        // A key left by older firmware (written before `save` dropped it) goes at the pairing too.
+        let mut m = desk_board();
+        save_fw_key(&mut m, &pin(), &[5; 32]).unwrap();
+        save(&mut m, &pin()).unwrap();
+        assert_eq!(load_fw_key(&m, &pin()), None);
     }
 
     #[test]

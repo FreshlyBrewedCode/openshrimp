@@ -583,7 +583,7 @@ link: on a connect link any of them is fatal):
 | `pake-confirm` | hub → device | `mac` (32 bytes)                                                              | the hub checked the device's mac; the device checks the hub's                                                                   |
 | `pake-fail`    | hub → device | none                                                                          | the device's mac did not check out: a wrong code. The hub closes; the device counts it, shows "Wrong code" 2 s, new code (#147) |
 | `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig`                        | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing`                    |
-| `paired`       | hub → device | `name`                                                                        | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                                   |
+| `paired`       | hub → device | `name`, `fwkey` (optional, 32 bytes)                                          | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`; `fwkey`: see below                               |
 
 - **One attempt per code:** a code typed runs one PAKE. A wrong one gets `pake-fail`; three per
   window close the window on the hub. The shrimp shows "Wrong code" for about 2 s, then its new
@@ -594,6 +594,11 @@ link: on a connect link any of them is fatal):
   A link that drops or a message out of order ends it too, not counted.
 - A good code with a `pair` whose signature does not hold (another `h`, the sign-in separator)
   counts as a failed attempt.
+- **`fwkey`** is the hub's firmware key (Ed25519, not the link key), sent once a firmware key
+  exists on the hub (it is made when a pairing window opens). The shrimp pins the hub, then asks
+  "Trust firmware from <hub>?" on its panel and answers over `NK` (`firmware-trust`, see
+  [Firmware updates](#trusting-the-hubs-firmware-key)). A device that does not know the field
+  ignores it.
 
 **Migrating a device paired the old way** (#132). A board paired by hand (its key in
 `devices.json`, signed in over version 2) has no hub key to pin, so it cannot connect with `NK`.
@@ -715,6 +720,57 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   `approval` (needs a Yes on the panel, not built yet), `write`, `hash`, `image`, `cancelled`,
   `timeout`, `reset`, `gap` (a chunk went missing), `idle` (nothing came for 10 minutes).
 
+### Trusting the hub's firmware key
+
+A shrimp installs firmware its release keys sign, and firmware its **own hub's firmware key**
+signs once a person said Yes to that key on its panel (ADR 0015, section 2; `update.ts`,
+`shrimp_core::update::trust`). The hub offers the key in `paired` (`fwkey`, above) and, for a
+shrimp paired before the key existed or after the hub's key changed, in `firmware-key`, which the
+owner starts (`openshrimp device trust-firmware <name>`).
+
+| `t`              | Direction    | Says                                                                                                                                                                                                                                              |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `firmware-key`   | hub → device | `key` (32 bytes, base64url): "trust this key for firmware?"                                                                                                                                                                                       |
+| `firmware-trust` | device → hub | `key` (the key it is about), `state`: `asking` (the question is on screen), `trusted` (kept, or kept already), `declined` (No, or left), `busy` (another key is being asked), `declined-earlier` (a No this boot holds: not asked, nothing shown) |
+
+- **Only from the pinned hub, only over `NK`:** a `firmware-key` on version 2, during pairing, or
+  with no hub pinned does nothing (no answer). The hub reads `firmware-trust` from a paired device
+  on the encrypted link only, and only about the key it last offered that device, once: an
+  answer that comes after the hub stopped waiting still counts (a late `asking` opens the ask
+  again, a late `trusted` is recorded); anything else (unasked, another key, a repeat after the
+  answer) is logged and ignored.
+- **Only a press begun on the question answers:** there is no hub message that says Yes. The
+  question is a full-screen OS question, "Trust firmware key 5bb8 534e from <hub>?" (the key's
+  short fingerprint: the first 4 bytes of its key id, which the CLI prints too; a hub name that
+  has a character outside plain ASCII letters, digits, space and dash or reads like the
+  project's releases shows as "your hub"), No and Yes under the side buttons. Yes is the right
+  button's whole hold (a tap never says Yes); No is the left hold, a tap on No, the middle hold
+  or a flick up. The device opens it only while no button is down and no finger is on the glass,
+  and a press or a touch that began before its frame was on a lit screen (plus 500 ms) neither
+  answers nor leaves it; a second button during a hold ends that hold with no answer. Closed any
+  other way (the screen going off) it is not answered and shows again. It does not time out on
+  the device.
+- **A No holds for the boot:** after a No, the device does not ask that hub again, whatever key
+  it offers, until it restarts or pairs again; it answers `declined-earlier` and shows nothing.
+  A hub restart or a new link does not reset it; a restart of the device does (a hub can cause
+  one per install of release firmware). After a No to a new key the device still trusts the
+  earlier one.
+- **A key already kept** is answered `trusted` with no question. **Another key** for a hub that
+  has one kept asks again ("Trust the new firmware key … from <hub>?"); the old key stays until
+  that Yes.
+- **The key goes with the binding:** "Forget hub" and `not-paired` drop it, and writing a pin
+  (pairing) drops any key left behind first.
+- **The hub's side:** it stops waiting after 10 minutes; a shrimp that says nothing at all within
+  15 s has firmware too old to know `firmware-key` (`hello` cannot say so: its schema is strict),
+  and the owner is told so. Hub-signed firmware (`device update <name> <image>`) is refused on
+  the hub, in words, until the device trusts the key; release-signed firmware needs no Yes.
+- **Tied to the device:** the core records one exchange (`crates/shrimp-core/src/update/
+trust-exchange.json`); the hub's test double and the simulator play it and must end every step
+  as the core did.
+
+These two messages follow the lifeline rule below (additive, a `state` it does not know is kept
+as text); whether they join the frozen set is ADR 0015's open point 4.
+
 **These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the
 hub refuses for everything else (another protocol version) must still be updatable through
 them, so they change only additively, never in meaning; `fw-v1` stays the manifest's format.
@@ -829,7 +885,8 @@ SHA-256 digest) and the byte lengths. The link itself (handshakes, sealing, the 
 `@openshrimp/link`. The hub's verifier and a reference
 signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`). The update messages
 (`src/update.ts`): `UpdateOffer`, `UpdateState`, `UpdateCancel`, `encodeImageChunk` /
-`decodeImageChunk`, `UPDATE_ORIGINS`, `UPDATE_STATES`, `UPDATE_REASONS`. The firmware manifest
+`decodeImageChunk`, `UPDATE_ORIGINS`, `UPDATE_STATES`, `UPDATE_REASONS`, `FirmwareKeyOffer`,
+`FirmwareTrust`, `FIRMWARE_TRUST_STATES`. The firmware manifest
 (`src/manifest.ts`, ADR 0015, no crypto library): `encodeManifest`, `readManifest` (with the
 reason bytes are not one), `decodeManifest`, `manifestSignedBytes`, the byte lengths, the board,
 layout and chip names; signing and checking it are the hub's (`packages/hub/src/update/manifest.ts`).

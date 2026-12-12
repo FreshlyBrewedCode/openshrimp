@@ -103,6 +103,8 @@ struct Held {
     fired: bool,
     /// Let go (after "Off": the power-off still comes).
     up: bool,
+    /// Cancelled while held ([`Presses::void`]): it does nothing more, and its release nothing.
+    void: bool,
 }
 
 /// The press under way, if any.
@@ -176,13 +178,29 @@ impl Presses {
             stage: Stage::Pressed,
             fired: false,
             up: false,
+            void: false,
         });
         true
+    }
+
+    /// Cancel the press under way: no more acts, nothing on its release, nothing on screen; it
+    /// still counts as down, so other buttons stay ignored until it goes up. A middle hold past
+    /// "Off" is decided and keeps its power-off. For the trust question
+    /// (`crate::control::Control::button_down`): a second button during a hold ends that hold
+    /// with no answer.
+    pub fn void(&mut self) {
+        if let Some(h) = self.held.as_mut().filter(|h| h.stage != Stage::Off) {
+            h.void = true;
+        }
     }
 
     /// A button went up at `at`.
     pub fn up(&mut self, b: Button, at: Ms) -> Option<Act> {
         let h = self.held.as_mut().filter(|h| h.button == b && !h.up)?;
+        if h.void {
+            self.held = None;
+            return None;
+        }
         let held = at - h.at;
         if b == Button::Middle {
             let act = match h.stage {
@@ -213,7 +231,7 @@ impl Presses {
     pub fn poll(&mut self, now: Ms) -> Option<Act> {
         let (tiles_at, keep_at) = (self.tiles_at(), self.keep_at());
         let (off_at, cut_at) = (self.off_at(), self.cut_at());
-        let h = self.held.as_mut()?;
+        let h = self.held.as_mut().filter(|h| !h.void)?;
         let t = now - h.at;
         if h.button != Button::Middle {
             if h.acts && !h.fired && t >= SIDE_MS {
@@ -243,7 +261,7 @@ impl Presses {
     /// When the next step is due, or the next frame while something on screen grows (every
     /// `frame` ms).
     pub fn next_at(&self, now: Ms, frame: Ms) -> Option<Ms> {
-        let h = self.held.as_ref()?;
+        let h = self.held.as_ref().filter(|h| !h.void)?;
         let step = |t: Ms| h.at + t;
         let at = if h.button != Button::Middle {
             if !h.acts || h.fired {
@@ -285,6 +303,9 @@ impl Presses {
             keep: None,
             off: false,
         };
+        if h.void {
+            return Some(v);
+        }
         if h.button != Button::Middle {
             if h.acts && !h.fired && t >= MARK_MS {
                 let p = frac(MARK_MS, SIDE_MS);
@@ -336,6 +357,30 @@ mod tests {
             assert_eq!(p.up(b, 295), Some(Act::Short(b)));
             assert!(!p.busy());
         }
+    }
+
+    // `void` (the trust question's second button): a cancelled hold does nothing more and
+    // keeps the others ignored until it goes up; a middle hold past "Off" keeps its power-off.
+    #[test]
+    fn a_void_hold_does_nothing_more() {
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Bottom, 0, true, false);
+        p.void();
+        assert!(run(&mut p, 0, 2000).is_empty());
+        assert_eq!(p.next_at(500, 16), None);
+        assert!(!p.down(Button::Top, 900, true, false));
+        assert_eq!(p.up(Button::Bottom, 2000), None);
+        assert!(!p.busy());
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Middle, 0, false, false);
+        p.void();
+        assert!(run(&mut p, 0, 6000).is_empty());
+        assert_eq!(p.up(Button::Middle, 6000), None);
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Middle, 0, false, false);
+        assert_eq!(run(&mut p, 0, 4500).last(), Some(&(4500, Act::Off)));
+        p.void();
+        assert_eq!(run(&mut p, 4505, 6000), [(5700, Act::PowerOff)]);
     }
 
     #[test]

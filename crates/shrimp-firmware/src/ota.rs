@@ -38,9 +38,9 @@
 //!
 //! **Trust** ([`trusted`]): the release keys compiled in ([`RELEASE_KEYS`], minus [`REVOKED`])
 //! and the pinned hub's firmware key from NVS (`h0_fwkey`, kept with the hub binding:
-//! `shrimp_core::link::store::load_fw_key`). Nothing writes that key yet: the message that
-//! brings it and the panel's Yes are epic #174's task 4. There is no developer mode and no
-//! unsigned image.
+//! `shrimp_core::link::store::load_fw_key`), which the main loop keeps only after a Yes on the
+//! panel (`shrimp_core::update::trust`, `keys::Keys::keep_fw_key`). There is no developer mode
+//! and no unsigned image.
 //!
 //! The serial console's `firmware` command reports the state ([`command`]); it changes nothing.
 

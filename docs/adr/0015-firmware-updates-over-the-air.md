@@ -372,6 +372,46 @@ SHA-256); `espflash read-flash` of 16 MB fails over the VM's USB passthrough (1 
 12. **The daily check by default** (an outbound call). _Recommendation: on, said at setup, with one
     switch to turn it off (principle 5)._
 
+### Built on the recommendations of 1 to 3, awaiting the decision
+
+Epic #174's task 4 (trusting the hub's firmware key) builds open points 1 to 3 as recommended,
+read the conservative way where they leave room (ask more, trust less), so a decision changes
+one place (`shrimp_core::update::trust` on the device, `packages/hub/src/update/trust.ts` on the
+hub):
+
+- **1:** the same question and Yes over the pinned `NK` link (`firmware-key`), started by the
+  owner only (`openshrimp device trust-firmware <name>`): the hub never asks by itself, not on
+  connect and not when an update is refused.
+- **2:** a key that differs from the one kept asks again, worded "Trust the new firmware key
+  <fingerprint> from <hub>?"; the old key stays until that Yes, and a No keeps it. The question
+  shows the key's short fingerprint, which the CLI prints too: the question rests on that, not
+  on the name. A hub name with a character outside plain ASCII letters, digits, space and dash,
+  or one that reads like the project's releases ("OpenShrimp", "release", …, also in look-alike
+  digits such as "0penShrimp"), shows as "your hub". A suspected compromise still means pairing
+  again. After a No to a new key the shrimp still trusts the earlier key, and the hub says so.
+- **3:** "Forget hub" and `not-paired` drop the key and close an open question (the key goes
+  first, and writing a pin drops any key left, so a power cut cannot keep it for the next
+  pairing); pairing with a hub asks again.
+- Everywhere: only the person on the device answers (no hub message says Yes), and only with a
+  press or a touch that began on the question: it opens while no button is down and no finger
+  is on the glass, and takes nothing that began before its frame was on a lit screen (after the
+  fade up of a dark one) plus 500 ms; a second button during a hold ends that hold with no
+  answer. Yes is the right button's whole hold; No is the left hold, a tap on No, or leaving on
+  purpose (the middle hold, a flick up). Closed any other way (the screen going off, "Forget
+  hub") it is not answered: it shows again on the next lit screen (the screen keeps its normal
+  timers; the question's first showing wakes it like any ask). It does not time out on the
+  device; one question is open at a time (another key is answered `busy`). The hub counts a late
+  answer about the key it last offered that shrimp (after its 15 s or 10 minutes), once.
+- **A tap never says Yes** (the driver's decision on #194, to be put to the user in the design
+  round; one constant, `shrimp_core::control::TRUST_YES_BY_TAP`): a single tap is the gesture of
+  every agent approval, and this is the one question that hands over the firmware.
+- **A No holds for the boot** (after the review of #194): the device does not ask that hub again,
+  whatever key it offers, until it restarts or pairs again (`declined-earlier`, nothing shown),
+  so a hub cannot keep the shrimp on the question until it gets a Yes. Someone who said No by
+  mistake restarts the shrimp and the owner asks again. A restart resets the No, and a hub can
+  cause one: each install of release firmware it offers ends in a restart (once per install),
+  after which it may ask again. That is one more question per install, not a loop.
+
 ## Verified, and to test later
 
 - **Verified:** ESP-IDF v5.5.2's OTA, rollback and partition documentation for the C6; the source

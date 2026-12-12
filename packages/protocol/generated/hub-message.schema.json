@@ -1594,6 +1594,24 @@
         "id"
       ],
       "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "firmware-key"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      },
+      "required": [
+        "t",
+        "key"
+      ],
+      "additionalProperties": {}
     }
   ],
   "$defs": {

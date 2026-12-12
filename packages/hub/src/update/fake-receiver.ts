@@ -7,8 +7,10 @@ import {
   IMAGE_PULL_CREDIT,
   LAYOUT_OTA_7M,
   readManifest,
+  toBase64url,
   updateOrigin,
   type FirmwareManifest,
+  type FirmwareTrust,
   type UpdateOffer,
   type UpdateOrigin,
   type UpdateReason,
@@ -33,6 +35,13 @@ import { keyIdOf, verifyManifest } from "./manifest.ts";
  * (`crates/shrimp-core/src/update/tests.rs`). This one is a test double, not a second authority:
  * it plays the core's recorded exchange (`crates/shrimp-core/src/update/exchange.json`) and must
  * say what the core said (fake-receiver.test.ts).
+ *
+ * Trusting the hub's firmware key (`shrimp_core::update::trust`) is played the same way and
+ * tied to the core the same way: it plays the core's recorded trust exchange
+ * (`crates/shrimp-core/src/update/trust-exchange.json`) and must end every step as the core did
+ * (fake-receiver.test.ts). A `firmware-key` opens the question ({@link FakeReceiver.question}),
+ * and only a press ({@link FakeReceiver.press}) answers it; a No holds until a restart or a
+ * pairing; "Forget hub" ({@link FakeReceiver.forgetHub}) drops the key.
  */
 
 /** The core's `IDLE_MS`. */
@@ -58,7 +67,7 @@ export interface FakeReceiverOptions {
   next?: "proven" | "timeout" | "reset";
 }
 
-type Send = (m: UpdateState) => void;
+type Send = (m: UpdateState | FirmwareTrust) => void;
 
 interface Receiving {
   id: number;
@@ -97,8 +106,19 @@ export class FakeReceiver {
   done: { manifest: FirmwareManifest; id: number; signer: "release" | "hub" } | null = null;
   /** After a restart into a new image: the report to send once connected. */
   report: UpdateState | null = null;
-  /** Every refusal or failure it said, for tests. */
+  /** Everything it said about updates, for tests. */
   readonly said: UpdateState[] = [];
+  /** What it said about the hub's firmware key, for tests. */
+  readonly trustSaid: FirmwareTrust[] = [];
+  /**
+   * The panel's question about the hub's firmware key (`shrimp_core::update::trust`): the key
+   * offered, and whether it differs from the one kept. Answered only by {@link press}.
+   */
+  question: { key: string; changed: boolean } | null = null;
+  /** The person said No this boot: the hub is not asked again until a restart or a pairing. */
+  declined = false;
+  /** A hub is pinned (false after "Forget hub", until a pairing). */
+  pinned = true;
   private send: Send = () => {};
 
   constructor(o: FakeReceiverOptions = {}) {
@@ -119,7 +139,8 @@ export class FakeReceiver {
   /** Connected and welcomed by its hub: from now on it answers there. */
   connected(send: Send) {
     this.send = (m) => {
-      this.said.push(m);
+      if (m.t === "firmware-trust") this.trustSaid.push(m);
+      else this.said.push(m);
       send(m);
     };
     if (this.report) {
@@ -151,6 +172,9 @@ export class FakeReceiver {
   restart() {
     this.send = () => {};
     this.receiving = null;
+    // The trust question and a No live in memory only.
+    this.question = null;
+    this.declined = false;
     if (!this.done) return;
     const { manifest: m, id, signer } = this.done;
     const image = hex(m.sha256);
@@ -169,6 +193,52 @@ export class FakeReceiver {
         image,
         reason: this.next,
       };
+  }
+
+  /**
+   * The hub offers its firmware key (the core's `Trust::offer`): `pinned`, its `firmware-key` on
+   * the encrypted link to the pinned hub; `pairing`, `paired`'s `fwkey` (the pin is written again,
+   * which drops a key kept before); `other`, anywhere else (never heard). A key it keeps already is
+   * `trusted` at once; after a No this boot, `declined-earlier` and nothing shows; another key
+   * opens the question (worded as a new key when it keeps one); while one is open, the same key is
+   * `asking`, another `busy`.
+   */
+  firmwareKey(key: string, via: "pinned" | "pairing" | "other" = "pinned") {
+    if (via === "other") return;
+    if (via === "pairing") {
+      this.pinned = true;
+      this.hubKey = null;
+      this.declined = false;
+    }
+    if (!this.pinned) return;
+    const kept = this.hubKey ? toBase64url(this.hubKey) : null;
+    if (kept === key) return this.say(key, "trusted");
+    if (this.question) return this.say(key, this.question.key === key ? "asking" : "busy");
+    if (this.declined) return this.say(key, "declined-earlier");
+    this.question = { key, changed: kept !== null };
+    this.say(key, "asking");
+  }
+
+  /** A press on the panel: Yes keeps the key (in the old one's place); No changes nothing and holds. */
+  press(yes: boolean) {
+    const q = this.question;
+    if (!q) return;
+    this.question = null;
+    if (yes) this.hubKey = fromBase64url(q.key, 32);
+    else this.declined = true;
+    this.say(q.key, yes ? "trusted" : "declined");
+  }
+
+  /** "Forget hub" or `not-paired`: the key goes with the binding, an open question closes. */
+  forgetHub() {
+    this.hubKey = null;
+    this.question = null;
+    this.declined = false;
+    this.pinned = false;
+  }
+
+  private say(key: string, state: string) {
+    this.send({ t: "firmware-trust", key, state });
   }
 
   /** The core's `on_offer`. */

@@ -173,6 +173,10 @@ export {
 export {
   decodeImageChunk,
   encodeImageChunk,
+  FIRMWARE_TRUST_STATES,
+  FirmwareKeyOffer,
+  FirmwareTrust,
+  type FirmwareTrustState,
   IMAGE_CHUNK,
   IMAGE_CHUNK_BYTES,
   IMAGE_CHUNK_HEADER_BYTES,

@@ -112,6 +112,7 @@ use shrimp_core::touch::rules::{
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
+use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
@@ -219,7 +220,7 @@ pub enum Event {
     /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
     LinkUp(u32, Box<Connected>),
     /// The link thread's connection `.0` ended this way (with the pin after `paired`).
-    LinkEnd(u32, Ending, Option<Pin>),
+    LinkEnd(u32, Ending, Option<(Pin, Option<[u8; 32]>)>),
     /// The pairing screen changes (the code, "Checking").
     PairShow(u32, PairShow),
     /// Serial command `pair-code`.
@@ -524,6 +525,9 @@ struct Locals {
     confirm: Widget,
     /// "Forget <hub>?" for the hub it names.
     forget: (String, Widget),
+    /// "Trust firmware key <fingerprint> from <hub>?" (or "… new firmware key …") for the hub
+    /// and the page (its key) it names.
+    trust: (String, Page, Widget),
 }
 
 impl Locals {
@@ -546,6 +550,33 @@ impl Locals {
         }
         &self.forget.1
     }
+
+    fn trust(&mut self, hub: &str, page: Page) -> &Widget {
+        if let Page::Trust { changed, key } = page {
+            if self.trust.0 != hub || self.trust.1 != page {
+                self.trust = (hub.into(), page, control::trust_widget(hub, changed, &key));
+            }
+        }
+        &self.trust.2
+    }
+
+    /// The OS question `page` asks, made for `hub` if it names one.
+    fn question(&mut self, page: Page, hub: &str) -> &Widget {
+        match page {
+            Page::Forget => self.forget(hub),
+            Page::Trust { .. } => self.trust(hub, page),
+            _ => &self.confirm,
+        }
+    }
+
+    /// The OS question `page` asks, as [`Locals::question`] last made it.
+    fn asked(&self, page: Page) -> &Widget {
+        match page {
+            Page::Forget => &self.forget.1,
+            Page::Trust { .. } => &self.trust.2,
+            _ => &self.confirm,
+        }
+    }
 }
 
 /// What the screen's panes show: the device's own widgets, else the hub's (with the answers
@@ -563,6 +594,7 @@ impl Content for Shown<'_> {
             _ if id == l.link.2.id => Some(&l.link.2),
             _ if id == l.confirm.id => Some(&l.confirm),
             _ if id == l.forget.1.id => Some(&l.forget.1),
+            _ if id == l.trust.2.id => Some(&l.trust.2),
             _ => self.hub.widget(id),
         }
     }
@@ -732,6 +764,11 @@ fn main() -> anyhow::Result<()> {
         link: (Why::Hub, None, screens::link(&Why::Hub, None)),
         confirm: control::confirm_widget(),
         forget: (String::new(), control::forget_widget("")),
+        trust: (
+            String::new(),
+            Page::Tiles,
+            control::trust_widget("", false, &[0; 8]),
+        ),
     };
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
@@ -1113,6 +1150,12 @@ fn main() -> anyhow::Result<()> {
     let mut connected_drawn = false;
     // "Forget" or "Pair" answered in "This shrimp": done once the presses are handled.
     let mut deferred: Option<CcEffect> = None;
+    // Trusting the pinned hub's firmware key (ADR 0015; `shrimp_core::update::trust`): the
+    // question, its answers for the hub, and whether the control centre shows it now.
+    let mut trust = Trust::default();
+    let mut trust_shown = false;
+    // The question's first showing woke the screen (news); a later one does not.
+    let mut trust_told = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = empty_frame();
     let mut on_screen = target.clone();
@@ -1211,11 +1254,36 @@ fn main() -> anyhow::Result<()> {
         }};
     }
 
+    // The pinned hub as the trust question sees it (`b`: None with no hub pinned): its id, its
+    // name and the firmware key kept for it.
+    macro_rules! with_bound {
+        ($b:ident => $e:expr) => {{
+            let kept = keys.fw_key();
+            let $b = keys.pin.as_ref().map(|p| Bound {
+                hub_id: &p.hub_id,
+                hub: &p.name,
+                kept: kept.as_ref(),
+            });
+            $e
+        }};
+    }
+    // The pinned hub is gone ("Forget hub", `not-paired`): its firmware key went with it
+    // (`store::forget`), and a trust question about it closes unanswered (ADR 0015, open point 3).
+    macro_rules! trust_forget {
+        () => {{
+            trust.forget();
+            if cc.trusting() {
+                cc.close();
+            }
+            trust_shown = false;
+        }};
+    }
     // Forget the hub (the serial `forget-hub`, "Forget" in "This shrimp"): the pinned hub's
     // keys and the version 2 binding go, the device key stays; back to version 2 (ADR 0010).
     // The hub's side stays as it is (`device remove` there).
     macro_rules! forget_hub {
         ($how:expr) => {{
+            trust_forget!();
             match keys.forget_hub() {
                 Ok(true) => log::info!(
                     "keys: hub forgotten ({}); version 2, and the next hub that lets us in is ours",
@@ -1510,6 +1578,24 @@ fn main() -> anyhow::Result<()> {
                     log::info!("control: Pair: looking for a pairing window");
                     deferred = Some(CcEffect::Pair);
                 }
+                // Only the person on the device answers (a hold, a tap on No, or leaving on
+                // purpose): keep the key for the hub that asked, if it is still the pinned one.
+                CcEffect::Trust(yes) => {
+                    trust_shown = false;
+                    match with_bound!(b => trust.answer(yes, b)) {
+                        Some(k) => match keys.keep_fw_key(&k.hub_id, &k.key) {
+                            Ok(()) => log::info!(
+                                "trust: Yes: the hub's firmware key {} is kept",
+                                to_base64url(&k.key)
+                            ),
+                            Err(e) => log::warn!("trust: keeping the hub's firmware key failed: {e}"),
+                        },
+                        None => log::info!(
+                            "trust: {}: nothing kept",
+                            if yes { "Yes, but the hub that asked is gone" } else { "No" }
+                        ),
+                    }
+                }
                 CcEffect::None | CcEffect::Close => {}
             }
         }};
@@ -1538,6 +1624,12 @@ fn main() -> anyhow::Result<()> {
             if let Some(r) = ota.report_due(live) {
                 if n.send(&r) {
                     ota.reported(keys.pin.as_ref());
+                }
+            }
+            // The trust question's answers, for the pinned hub only.
+            if live {
+                for r in trust.take_replies() {
+                    n.send(&r.to_json());
                 }
             }
         }
@@ -1937,8 +2029,10 @@ fn main() -> anyhow::Result<()> {
                                 b.name()
                             );
                         }
-                        side = None;
-                        side_at = ms;
+                        // What a hold of this press answers: `side` and `side_at` take it only
+                        // if the press is not ignored (`Control::button_down`), so a second
+                        // button never moves the start of the hold under way.
+                        let mut new_side = None;
                         // The second press of a double press opens the overlay, listening, as
                         // it goes down; the rest of this press does nothing.
                         if b == Button::Middle && !woke && audio_on && double.second(ms) {
@@ -1954,18 +2048,14 @@ fn main() -> anyhow::Result<()> {
                         }
                         // While the overlay is open a hold on left or right answers nothing.
                         if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
-                            side = if cc.open && cc.page == Page::Shrimp {
+                            new_side = if cc.open && cc.page == Page::Shrimp {
                                 Some(Side::Shrimp)
                             } else if cc.open {
                                 let st = cc_status!();
-                                let w = if cc.page == Page::Forget {
-                                    locals
-                                        .forget(st.hub.as_deref().unwrap_or("your hub"))
-                                        .clone()
-                                } else {
-                                    locals.confirm.clone()
-                                };
-                                matches!(cc.page, Page::Confirm | Page::Forget)
+                                let w = locals
+                                    .question(cc.page, st.hub.as_deref().unwrap_or("your hub"))
+                                    .clone();
+                                matches!(cc.page, Page::Confirm | Page::Forget | Page::Trust { .. })
                                     .then(|| {
                                         button_choice(
                                             &control::confirm_frame_of(&w),
@@ -2005,7 +2095,9 @@ fn main() -> anyhow::Result<()> {
                                 None
                             };
                         }
-                        if presses.down(b, ms, side.is_some(), woke) {
+                        if cc.button_down(&mut presses, b, ms, new_side.is_some(), woke) {
+                            side = new_side;
+                            side_at = ms;
                             hold_in_tiles = cc.open;
                             log::info!(
                                 "input: {} down{}",
@@ -2019,6 +2111,14 @@ fn main() -> anyhow::Result<()> {
                                     None => String::new(),
                                 }
                             );
+                        } else if cc.trusting() {
+                            // On the trust question a second button ends the hold under way
+                            // with no answer (`Control::button_down`).
+                            log::info!(
+                                "input: {} ignored (another button is down); the hold under way answers nothing",
+                                b.name()
+                            );
+                            dirty = true;
                         } else {
                             log::info!("input: {} ignored (another button is down)", b.name());
                         }
@@ -2232,17 +2332,28 @@ fn main() -> anyhow::Result<()> {
                     dirty = true;
                     continue;
                 }
-                Event::LinkEnd(g, e, pin) => {
+                Event::LinkEnd(g, e, paired) => {
                     if !n.current(g) {
                         continue;
                     }
                     let mut e = e;
-                    if let Some(pin) = pin {
+                    if let Some((pin, fw_key)) = paired {
                         let name = pin.name.clone();
                         match keys.pin(pin) {
-                            Ok(()) => log::info!(
-                                "keys: paired; hub {name:?} pinned (version 3 from now on)"
-                            ),
+                            Ok(()) => {
+                                log::info!(
+                                    "keys: paired; hub {name:?} pinned (version 3 from now on)"
+                                );
+                                // The hub's firmware key, inside the pairing channel: asked on
+                                // the panel; the answer goes to the hub once the link is up.
+                                if let Some(k) = fw_key {
+                                    if with_bound!(b => trust.offer(Via::Pairing, b, k)) {
+                                        log::info!(
+                                            "trust: the hub offers its firmware key at pairing"
+                                        );
+                                    }
+                                }
+                            }
                             Err(err) => {
                                 log::warn!(
                                     "keys: storing the pinned hub failed ({err}); not paired"
@@ -2409,6 +2520,22 @@ fn main() -> anyhow::Result<()> {
                                 log::warn!("hub: an update offer outside the encrypted link to the pinned hub; ignored");
                             }
                         }
+                        Effect::FirmwareKey(k) => {
+                            // Heard from the pinned hub over the encrypted link (`NK`) only; the
+                            // rest is `Via::Other`, which the trust question never hears.
+                            let via = fw_trust::via(fw_trust::Link {
+                                local: g == LOCAL,
+                                encrypted: n.encrypted(),
+                                to_pin: n.asks == Attempt::Connect,
+                                pinned: keys.pin.is_some(),
+                            });
+                            if via == Via::Other {
+                                log::warn!("trust: a firmware key outside the encrypted link to the pinned hub; ignored");
+                            } else if !with_bound!(b => trust.offer(via, b, k)) {
+                                log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
+                            }
+                            dirty = true;
+                        }
                         Effect::UpdateCancel(id) => {
                             for m in ota.cancel(id, keys.pin.as_ref()) {
                                 n.send(&m);
@@ -2527,6 +2654,7 @@ fn main() -> anyhow::Result<()> {
                             ending = Some(match (n.asks, code.as_str()) {
                                 // The hub removed this device: forget the pinned hub, pair again.
                                 (Attempt::Connect, "not-paired") => {
+                                    trust_forget!();
                                     match keys.unpin() {
                                         Ok(_) => log::warn!("hub: this device was removed on the hub; the pinned hub is forgotten"),
                                         Err(e) => log::warn!("keys: forgetting the pinned hub failed: {e}"),
@@ -2829,6 +2957,7 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 Touch::Cancel => {
+                    touch_t0 = None;
                     if touch_fill.take().is_some() {
                         dirty = true;
                     }
@@ -2838,7 +2967,12 @@ fn main() -> anyhow::Result<()> {
                     if pressed.is_some() {
                         dirty = true;
                     }
-                    let t0 = touch_t0.take().unwrap_or(at);
+                    // A gesture whose finger-down was not seen (it cannot be told from one that
+                    // began before the trust question): nothing at all.
+                    let Some(t0) = touch_t0.take() else {
+                        log::info!("input: touch ignored (its start is unknown)");
+                        continue;
+                    };
                     log::info!(
                         "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
                         (at - t0) / 1000,
@@ -2858,7 +2992,8 @@ fn main() -> anyhow::Result<()> {
                     let what: &'static str;
                     if cc.open {
                         let st = cc_status!();
-                        let eff = touch_rules::control(&mut cc, &g, ms, &st, &FontMeasure);
+                        let eff =
+                            touch_rules::control(&mut cc, &g, t0 / 1000, ms, &st, &FontMeasure);
                         log::info!("control: touch on {:?} -> {eff:?}", cc.page);
                         match eff {
                             CcEffect::Close => leave!(ms),
@@ -3018,6 +3153,54 @@ fn main() -> anyhow::Result<()> {
             log::info!("power: dry run over; back to the scene");
             dirty = true;
         }
+        // The trust question (ADR 0015): shown as the control centre's page when nothing else of
+        // the OS's is asking. Only the person answers it (`Control`: the right hold says Yes, the
+        // left hold, a tap on No, the middle hold or a flick up says No; all reach `effect!` as
+        // `CcEffect::Trust`). Closed any other way (the screen going off, the firmware putting
+        // something else up) it is not answered: it shows again, on a lit screen.
+        // It opens only while no button is down and no finger is on the glass; nothing answers it
+        // before its frame is on a lit panel, and then only a press or a touch begun a guard
+        // after that (`Control::trust_seen`, `Control::accepts`).
+        // The screen: its first showing is news (it wakes the screen like any ask); after that
+        // the normal timers, no hold of its own (a screen gone dark shows it on the next wake).
+        if trust.question().is_none() {
+            trust_told = false;
+        }
+        if let Some(q) = trust.question() {
+            if !trust_shown
+                && (!trust_told || (panel_awake && idle.lit(now_ms)))
+                && handover.is_none()
+                && power_at.is_none()
+                && off_until.is_none()
+                && preview.is_none()
+                && !talk.open()
+                && !presses.busy()
+                // A finger down (a touch that never ended counts as gone after 5 s).
+                && touch_t0.is_none_or(|t| now - t > 5_000_000)
+                && !matches!(cc.page, Page::Confirm | Page::Forget)
+            {
+                let id = q.key_id();
+                log::info!(
+                    "trust: asks about key {} from {:?} (changed key: {})",
+                    fw_trust::fingerprint(&id),
+                    q.hub,
+                    q.changed
+                );
+                cc.ask_trust(q.changed, id, now_ms);
+                if !trust_told {
+                    idle.news(News::Attention, now_ms);
+                    trust_told = true;
+                }
+                trust_shown = true;
+                dirty = true;
+            }
+        }
+        if trust_shown && !cc.trusting() {
+            // Closed without an answer (answers clear `trust_shown` in `effect!`).
+            trust_shown = false;
+            log::info!("trust: the question closed unanswered; it shows again on a lit screen");
+            dirty = true;
+        }
         if cc.expired(now_ms) && !presses.busy() {
             log::info!("control: closes (20 s without a press)");
             leave!(now_ms);
@@ -3126,7 +3309,8 @@ fn main() -> anyhow::Result<()> {
                     Some(Side::Confirm(c)) => {
                         let o = c.options[b.option().unwrap_or(0)].0;
                         let st = cc_status!();
-                        let eff = cc.answer(o, ms, &st);
+                        // A hold that began before the trust question appeared answers nothing.
+                        let eff = cc.answer_from(o, side_at, ms, &st);
                         log::info!("control: confirm answered with option {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
@@ -3134,7 +3318,9 @@ fn main() -> anyhow::Result<()> {
                     Some(Side::Shrimp) => {
                         let o = b.option().unwrap_or(0) as u8;
                         let st = cc_status!();
-                        let eff = cc.answer(o, ms, &st);
+                        // Begun on "This shrimp": if the trust question opened under the hold,
+                        // it answers nothing (`Control::accepts`).
+                        let eff = cc.answer_from(o, side_at, ms, &st);
                         log::info!("control: This shrimp answered with {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
@@ -3143,8 +3329,21 @@ fn main() -> anyhow::Result<()> {
                 },
                 Act::Tiles => {
                     if cc.open {
-                        log::info!("control: closes (hold)");
-                        leave!(ms);
+                        // Leaving on purpose: on the trust question its No (`Control::leave`).
+                        match cc.leave(side_at, ms) {
+                            CcEffect::Close => {
+                                log::info!("control: closes (hold)");
+                                leave!(ms);
+                            }
+                            CcEffect::None => log::info!(
+                                "control: a hold begun before the trust question was seen; nothing"
+                            ),
+                            e => {
+                                log::info!("control: left by the hold -> {e:?}");
+                                effect!(e, ms);
+                                dirty = true;
+                            }
+                        }
                     } else {
                         log::info!("control: opens");
                         cc.open(ms);
@@ -3690,12 +3889,12 @@ fn main() -> anyhow::Result<()> {
                     "keep",
                     control::finish(control::keep_holding(p, &FontMeasure)),
                 )
-            } else if matches!(cc.page, Page::Confirm | Page::Forget) {
-                let confirm_frame = if cc.page == Page::Forget {
-                    let w = locals.forget(st.hub.as_deref().unwrap_or("your hub"));
-                    control::confirm_frame_of(w)
-                } else {
+            } else if matches!(cc.page, Page::Confirm | Page::Forget | Page::Trust { .. }) {
+                let confirm_frame = if cc.page == Page::Confirm {
                     confirm_frame.clone()
+                } else {
+                    let w = locals.question(cc.page, st.hub.as_deref().unwrap_or("your hub"));
+                    control::confirm_frame_of(w)
                 };
                 let shown = Shown {
                     hub: &hub,
@@ -3711,11 +3910,7 @@ fn main() -> anyhow::Result<()> {
                 );
                 if let (Some(Side::Confirm(c)), Some(v)) = (&side, view) {
                     if let (Some(p), Some(i)) = (v.fill, v.button.option()) {
-                        let w = if cc.page == Page::Forget {
-                            &locals.forget.1
-                        } else {
-                            &locals.confirm
-                        };
+                        let w = locals.asked(cc.page);
                         control::push_option_fill(
                             &mut l,
                             &confirm_frame,
@@ -3757,12 +3952,20 @@ fn main() -> anyhow::Result<()> {
             let t1 = now_us();
             let d = screen.show(list, Filter::Bilinear, false, false)?;
             let t2 = now_us();
+            let woke_now = waking;
             if waking {
                 waking = false;
                 if let Err(e) = screen.display_on() {
                     log::warn!("idle: display on failed: {e}");
                 }
                 idle.shown(ms_now());
+            }
+            // The trust question is on the panel: seen now, or once the fade up of a screen
+            // that was dark is over. Its guard counts from there (`Control::trust_seen`).
+            if kind == "confirm" && cc.trusting() && cc.seen.is_none() {
+                let at = ms_now() + if woke_now { idle.settings.fade } else { 0 };
+                cc.trust_seen(at);
+                log::info!("trust: the question is seen from {at} ms");
             }
             os_shown = true;
             dirty = false;

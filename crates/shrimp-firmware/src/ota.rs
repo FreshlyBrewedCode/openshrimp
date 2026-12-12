@@ -300,10 +300,11 @@ impl Drop for Slot {
 // ---------------------------------------------------------------------------------------------
 // The spike's keys
 
-/// Keys the spike (#155) wrote that this firmware does not use, or wrote with another type
-/// under a name it now uses for a blob: removed once at boot. The spike's owner keys and its
-/// developer mode go with them; its floor was an epoch, not an order, so it goes too.
-const SPIKE_KEYS: [&str; 3] = ["fw_keys", "fw_dev", "fw_epoch"];
+/// Keys the spike (#155) wrote that this firmware does not use (its owner keys, its developer
+/// mode, the epoch of the image it tried), or wrote with another type under a name it now uses
+/// for a blob (`ota_try`, `ota_why` as strings, `fw_floor` as a u16: an epoch, not an order):
+/// removed at boot.
+const SPIKE_KEYS: [&str; 3] = ["fw_keys", "fw_dev", "ota_epoch"];
 const BLOB_KEYS: [&str; 5] = [
     update::NVS_RUNNING,
     update::NVS_TRIED,

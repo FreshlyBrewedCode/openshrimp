@@ -1315,7 +1315,7 @@ erases).
 (the image the last update restarted into, until reported), `ota_why` (why the firmware rolled
 it back), `fw_floor` (u32). An image flashed by cable has no manifest: it counts as order 0 and
 shows its hash. At boot the firmware removes what spike #155 left under these names with other
-types and its own keys (`fw_keys`, `fw_dev`, `fw_epoch`): `NUM|ota|tidy|removed=…`. The spike's
+types and its own keys (`fw_keys`, `fw_dev`, `ota_epoch`): `NUM|ota|tidy|removed=…`. The spike's
 floor (an epoch, not an order) goes with them.
 
 **What the image is.** Its app description is `ota.rs`'s: the project `shrimp-firmware`, ESP-IDF's

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
-import { Headlines, JOBS_FILE } from "./headlines.ts";
+import { Headlines, headlineSource, JOBS_FILE } from "./headlines.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
@@ -94,6 +94,7 @@ export const SAY_KEY_FILE = "say.key";
  *   POST /api/say/answer    {yes, approval}: answer its approval; POST /api/say/dismiss. A token
  *                           with the compose grant, or the local key `openshrimp say` reads (a
  *                           yes: the local key only, a token belongs to an agent)
+ *   GET  /api/agents        what of the prompt an integration sends for the headline (#209)
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
@@ -298,6 +299,8 @@ export function serve(opts: ServeOptions): Serving {
   const headlines = new Headlines({
     brain: () => brains.get("cheap"),
     enabled: () => !brains.roles.ok || brains.roles.agentHeadlines !== false,
+    source: () => (brains.roles.ok ? headlineSource(brains.roles) : "prompt"),
+    style: () => (brains.roles.ok ? brains.roles.agentHeadlineStyle : undefined),
     devices: () => hub.connectedDevices().length,
     clock,
     log,
@@ -417,7 +420,13 @@ export function serve(opts: ServeOptions): Serving {
     log(
       brains.roles.ok && brains.roles.agentHeadlines === false
         ? 'brain: agent headlines off ("agentHeadlines": false in brain.json)'
-        : 'brain: the cheap role shortens long agent headlines ("agentHeadlines": false in brain.json turns that off)',
+        : `brain: the cheap role shortens long agent headlines, ${
+            {
+              prompt: "from the whole prompt (used, never kept)",
+              "first-line": "from the prompt's first line",
+              off: "never from the prompt",
+            }[headlines.source()]
+          }${brains.roles.ok && brains.roles.agentHeadlineStyle ? ", in the style brain.json gives" : ""} ("agentHeadlines": false in brain.json turns that off, "agentHeadlineSource" says from what)`,
     );
 
   // The talk flow: sentences in (the API, the CLI, devices), the bubble out (Hub.setTalk).
@@ -955,6 +964,14 @@ export function serve(opts: ServeOptions): Serving {
         }
         if (action === "/dismiss") return answer(talk.dismiss(by));
         return json({ error: "not found" }, 404);
+      }
+
+      // What the integrations send for the headline (#209): asked once per turn by the plugin,
+      // so a prompt leaves the session only when the hub will use it.
+      if (path === AGENTS_PATH.slice(0, -1)) {
+        if (!authenticate(req, "api")) return unauthorized();
+        if (req.method !== "GET") return json({ error: "use GET" }, 405, { Allow: "GET" });
+        return json({ headline: headlines.wanted() });
       }
 
       if (path.startsWith(AGENTS_PATH)) {

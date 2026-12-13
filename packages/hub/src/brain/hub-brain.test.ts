@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -45,7 +45,7 @@ function start(roles: unknown, opts: Partial<ServeOptions> & { noData?: boolean 
     ...opts,
   });
   cleanups.push(() => serving.stop());
-  return { serving, config, lines, made };
+  return { serving, config, data, lines, made };
 }
 
 const health = async (url: string) =>
@@ -199,6 +199,85 @@ describe("the agents' headlines in the hub (#185)", () => {
     expect(lines.filter((l) => l.includes("laterSetting"))).toEqual([
       `brain: ${serving.brains.roles.ok ? serving.brains.roles.file : ""}: ignored the fields this hub does not know: laterSetting`,
     ]);
+  });
+
+  test("GET /api/agents tells the integrations what of the prompt to send (#209)", async () => {
+    const wanted = async (roles: unknown) => {
+      const { serving, config } = start(roles);
+      const { token } = new TokenStore(config).create("plugin");
+      const r = await fetch(`${serving.url}/api/agents`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(r.status).toBe(200);
+      expect(
+        (await fetch(`${serving.url}/api/agents`, { headers: { Authorization: "Bearer x" } }))
+          .status,
+      ).toBe(401);
+      return ((await r.json()) as { headline: { source: string; promptMax: number } }).headline;
+    };
+    const cheap = { cheap: { acp: { agent: "claude-code" } } };
+    expect(await wanted(cheap)).toEqual({ source: "prompt", promptMax: 8000 });
+    expect((await wanted({ ...cheap, agentHeadlineSource: "first-line" })).source).toBe(
+      "first-line",
+    );
+    expect((await wanted({ ...cheap, agentHeadlineSource: "off" })).source).toBe("off");
+    expect((await wanted({ ...cheap, agentHeadlines: false })).source).toBe("first-line");
+    expect((await wanted(undefined)).source).toBe("first-line");
+    expect((await wanted({ agentHeadlineSource: "off" })).source).toBe("off");
+    // A direct API as the cheap role (#210's review): the first line, unless asked by name.
+    const api = { cheap: { api: { baseUrl: "http://127.0.0.1:11434/v1", model: "small" } } };
+    expect((await wanted(api)).source).toBe("first-line");
+    expect((await wanted({ ...api, agentHeadlineSource: "prompt" })).source).toBe("prompt");
+  });
+
+  test("a prompt through the hub: the headline from it, the prompt nowhere in the data dir or the log", async () => {
+    const made: { brain: FakeBrain; role: string }[] = [];
+    const { serving, config, data, lines } = start(
+      { cheap: { acp: { agent: "claude-code" } }, agentHeadlineStyle: "Start with a verb." },
+      {
+        makeBrain: (role) => {
+          const brain = new FakeBrain(() =>
+            role === "cheap"
+              ? [{ text: "Language: English\nopenshrimp: Chase the OTA stall" }]
+              : [],
+          );
+          made.push({ brain, role });
+          return brain;
+        },
+      },
+    );
+    expect(lines.join("\n")).toContain("from the whole prompt (used, never kept)");
+    expect(lines.join("\n")).toContain("in the style brain.json gives");
+    new FakeDevice(serving.hub).send(hello());
+    const { token } = new TokenStore(config).create("plugin");
+    const prompt = `Please find out why the OTA update stalls, zebrafinch. ${"More detail. ".repeat(50)}`;
+    const put = await fetch(`${serving.url}/api/agents/s1`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project: "openshrimp",
+        state: "working",
+        headline: "Please find out why the OTA update…",
+        headlineFrom: "prompt",
+        prompt,
+      }),
+    });
+    expect(put.status).toBe(200);
+    const shown = () =>
+      (serving.hub.get("agent-s1")!.spec.elements as Record<string, { props: { text?: string } }>)
+        .headline!.props.text;
+    await waitFor(() => shown() === "Chase the OTA stall", "the prompt's headline");
+    const sent = made.find((m) => m.role === "cheap")!.brain.sent[0]!;
+    expect(sent).toContain("zebrafinch");
+    expect(sent).toContain("Start with a verb.");
+    expect(sent).toContain('project is called "openshrimp"');
+    const all = (dir: string): string[] =>
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => readFileSync(join(e.parentPath, e.name), "utf8"));
+    expect(all(data).length).toBeGreaterThan(0);
+    for (const text of [...all(data), ...all(config), lines.join("\n")])
+      expect(text).not.toContain("zebrafinch");
   });
 
   test('"agentHeadlines": false: the report\'s own text stays, nothing is sent', async () => {

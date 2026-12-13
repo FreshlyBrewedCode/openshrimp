@@ -5,8 +5,10 @@
 # it into one tiny call to the hub's agents API (docs/agents/claude-code.md has the table):
 #
 #   PUT    /api/agents/<session id>  {"project":"…","state":"working|needs-you|done|failed",
-#                                     "headline":"…","detail":"…","question":"…"}
+#                                     "headline":"…","headlineFrom":"…","prompt":"…",
+#                                     "detail":"…","question":"…"}
 #   DELETE /api/agents/<session id>  (SessionEnd)
+#   GET    /api/agents               (at a prompt: what the hub wants of it, see below)
 #
 # Rules this script keeps, always:
 #   - It exits 0 and prints nothing, whatever happens (hub down, no token, odd input).
@@ -16,9 +18,18 @@
 #   - It sends the project's name, the state, a short safe hint of the tool (its name plus a
 #     program, file or host name) and, unless headline=off, a headline of at most 40 characters:
 #     the session's title, else the first line of the user's prompt; and the question when
-#     Claude asks one. Never file contents, commands' arguments, tool output or the rest of a
-#     prompt. Only to a loopback URL.
-#   - The headline is sent once per user turn (UserPromptSubmit); the hub keeps it until the next.
+#     Claude asks one. Only to a loopback URL. Never file contents, commands' arguments, tool
+#     output or Claude's answers.
+#   - The user's prompt, whole (at most 8,000 characters, the start kept, "…" where it was cut;
+#     one line, " as ', no \ or control characters), only when the hub asks for it: at each
+#     prompt the script first asks the hub (GET /api/agents) what of the prompt it wants for the
+#     headline: "prompt" (its cheap model writes the headline from it; the hub uses it for that
+#     and keeps it nowhere), "first-line" (only the headline above; also what a hub that does
+#     not answer, or has no cheap model, gets) or "off" (not even the first line: the title or
+#     the headline command only). The hub's brain.json says which ("agentHeadlineSource");
+#     headline=off here keeps all of it in the session, whatever the hub says.
+#   - The headline (and the prompt) is sent once per user turn (UserPromptSubmit); the hub
+#     keeps the headline until the next.
 #   - POSIX sh, curl, awk, tr, tail and head: nothing else has to be installed (no node, bun or
 #     jq). awk and tr run with LC_ALL=C, whatever the user's locale: they work on bytes (UTF-8 is
 #     counted by hand where it matters), and gawk in a UTF-8 locale rejects a byte range in a
@@ -72,9 +83,9 @@ if [ -z "$ready" ]; then
 fi
 
 # The head of the input is all we need (PostToolUse can carry megabytes of tool output); the rest
-# is drained.
+# is drained. 32 KB hold a prompt of 8,000 characters in any Latin or Cyrillic script.
 input=$(
-  head -c 16384
+  head -c 32768
   cat >/dev/null
 )
 
@@ -255,18 +266,23 @@ out=$(
   }'
 )
 [ -n "$out" ] || exit 0
-{
-  IFS= read -r method
-  IFS= read -r sid
-  IFS= read -r state
-  IFS= read -r detail
-  IFS= read -r cwd
-  IFS= read -r transcript
-  IFS= read -r what
-  IFS= read -r text
-} <<EOF
-$out
-EOF
+# Line by line, in the shell itself: a here-document would be a temp file in some shells (bash
+# writes one), and the text can be the first line of a prompt.
+NL='
+'
+rest=$out$NL
+take() {
+  field=${rest%%"$NL"*}
+  rest=${rest#*"$NL"}
+}
+take && method=$field
+take && sid=$field
+take && state=$field
+take && detail=$field
+take && cwd=$field
+take && transcript=$field
+take && what=$field
+take && text=$field
 
 # The session's project: the directory's name; in a git worktree the main repository's name.
 # Read straight from .git (no git process). The directory is where Claude Code was started (not
@@ -384,6 +400,70 @@ title() {
   END { if (custom != "") print custom; else if (ai != "") print ai }'
 }
 
+# The user's whole prompt as one line of plain text for the hub's headline job, at most $1
+# characters (UTF-8 aware), "…" where it was cut (also when the input read ended inside it).
+# JSON escapes are decoded: line ends, tabs and control characters become spaces, " becomes '
+# and \ goes (the text goes into JSON as it is). Empty when it says nothing.
+prompt_text() {
+  printf '%s' "$input" | LC_ALL=C awk -v max="$1" '
+  BEGIN {
+    for (i = 128; i < 192; i++) CONT = CONT sprintf("%c", i)
+    for (i = 192; i < 224; i++) LEAD2 = LEAD2 sprintf("%c", i)
+    for (i = 224; i < 240; i++) LEAD3 = LEAD3 sprintf("%c", i)
+    for (i = 240; i < 248; i++) LEAD4 = LEAD4 sprintf("%c", i)
+  }
+  # Without the bytes of a character the read cut in half (its lead byte and what followed it).
+  function whole(s,   n, i, c, need) {
+    n = length(s)
+    for (i = n; i > 0 && i > n - 4; i--) {
+      c = substr(s, i, 1)
+      if (index(CONT, c)) continue
+      need = index(LEAD4, c) ? 4 : index(LEAD3, c) ? 3 : index(LEAD2, c) ? 2 : 1
+      return n - i + 1 < need ? substr(s, 1, i - 1) : s
+    }
+    return s
+  }
+  { J = J $0 "\n" }
+  END {
+    if (!match(J, /"prompt"[ \t]*:[ \t]*"/)) exit
+    s = substr(J, RSTART + RLENGTH)
+    match(s, /^([^"\\]|\\.)*/)
+    raw = substr(s, 1, RLENGTH)
+    cut = substr(s, RLENGTH + 1, 1) != "\""
+    gsub(/\\\\/, " ", raw)
+    gsub(/\\u[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]/, " ", raw)
+    gsub(/\\[nrtbf]/, " ", raw)
+    gsub(/\\"/, "\047", raw)
+    gsub(/\\/, "", raw)
+    gsub(/[[:cntrl:]]/, " ", raw)
+    gsub(/"/, "\047", raw)
+    gsub(/[ ]+/, " ", raw)
+    sub(/^ /, "", raw); sub(/ $/, "", raw)
+    # The read (32 KB) ended inside the prompt: maybe inside a character too (its first bytes
+    # are the last ones here: the line end awk added and a cut escape are gone by now).
+    if (cut) raw = whole(raw)
+    if (raw !~ /[A-Za-z0-9\200-\377]/) exit
+    n = length(raw)
+    if (n > max - 1) {
+      chars = 0
+      for (i = 1; i <= n; i++)
+        if (!index(CONT, substr(raw, i, 1))) { if (chars == max - 1) break; chars++ }
+      if (i <= n) { raw = substr(raw, 1, i - 1); cut = 1 }
+    }
+    if (cut) { sub(/ $/, "", raw); raw = raw "\342\200\246" }
+    print raw
+  }'
+}
+
+# What of the prompt the hub wants for the headline (GET /api/agents): prompt, first-line or
+# off, and the most characters of a prompt (never more than this script reads: 8,000). A hub
+# that does not answer it (an older one) gets the first line, as before.
+PROMPT_MAX=8000
+wanted() {
+  printf '%s\n' "url = \"$url/api/agents\"" "header = \"Authorization: Bearer $token\"" \
+    silent 'noproxy = "*"' 'connect-timeout = 1' 'max-time = 1' | curl -q -K - 2>/dev/null
+}
+
 # The headline (once per turn, at the prompt) or the question (when Claude asks one).
 send_headline=
 question=
@@ -394,21 +474,15 @@ elif [ "$what" = prompt ]; then
   send_headline=1
 fi
 
-# One call to the hub. The config comes on stdin, so the token never shows up in `ps`;
-# -q skips ~/.curlrc and noproxy keeps a configured proxy out of a loopback call.
+# One call to the hub. The config comes on stdin through a pipe from printf (a shell builtin,
+# so no process gets it as arguments, and no here-document: bash writes those to a temp file),
+# so neither the token nor the body (the prompt) shows up in `ps` or on disk; -q skips ~/.curlrc
+# and noproxy keeps a configured proxy out of a loopback call.
 send() {
-  curl -q -K - >/dev/null 2>&1 <<EOF
-url = "$url/api/agents/$sid"
-request = "$method"
-header = "Authorization: Bearer $token"
-header = "Content-Type: application/json"
-$body
-silent
-output = "/dev/null"
-noproxy = "*"
-connect-timeout = 1
-max-time = $maxtime
-EOF
+  printf '%s\n' "url = \"$url/api/agents/$sid\"" "request = \"$method\"" \
+    "header = \"Authorization: Bearer $token\"" 'header = "Content-Type: application/json"' \
+    "$body" silent 'output = "/dev/null"' 'noproxy = "*"' 'connect-timeout = 1' \
+    "max-time = $maxtime" | curl -q -K - >/dev/null 2>&1
 }
 # One JSON field for the curl config: ,\"key\":\"value\" (values hold no " or \).
 field() { [ -n "$2" ] && printf ',\\"%s\\":\\"%s\\"' "$1" "$2"; }
@@ -417,13 +491,37 @@ maxtime=2
 if [ "$method" = PUT ]; then
   (
     hl=
+    from=
+    prompt=
     if [ -n "$send_headline" ]; then
-      [ -n "$headline_cmd" ] &&
+      answer=$(wanted)
+      case $answer in
+        *'"source":"prompt"'*) source=prompt ;;
+        *'"source":"off"'*) source=off ;;
+        *) source=first-line ;;
+      esac
+      max=${answer#*\"promptMax\":}
+      max=${max%%[!0-9]*}
+      case $max in
+        [1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9]) ;;
+        *) max=$PROMPT_MAX ;;
+      esac
+      [ "$max" -le "$PROMPT_MAX" ] || max=$PROMPT_MAX
+      if [ -n "$headline_cmd" ]; then
         hl=$(printf '%s' "$input" | sh -c "$headline_cmd" 2>/dev/null | head -n 1 | clean)
-      [ -n "$hl" ] || hl=$(title | clean)
-      [ -n "$hl" ] || hl=$(printf '%s\n' "$text" | clean)
+        [ -n "$hl" ] && from=command
+      fi
+      if [ -z "$hl" ]; then
+        hl=$(title | clean)
+        [ -n "$hl" ] && from=title
+      fi
+      if [ -z "$hl" ] && [ "$source" != off ]; then
+        hl=$(printf '%s\n' "$text" | clean)
+        [ -n "$hl" ] && from=prompt
+      fi
+      [ "$source" = prompt ] && [ "$from" != command ] && prompt=$(prompt_text "$max")
     fi
-    body="data-binary = \"{\\\"project\\\":\\\"$name\\\",\\\"state\\\":\\\"$state\\\"$(field headline "$hl")$(field question "$question")$(field detail "$detail")}\""
+    body="data-binary = \"{\\\"project\\\":\\\"$name\\\",\\\"state\\\":\\\"$state\\\"$(field headline "$hl")$(field headlineFrom "$from")$(field prompt "$prompt")$(field question "$question")$(field detail "$detail")}\""
     send
   ) </dev/null >/dev/null 2>&1 &
 else

@@ -214,8 +214,41 @@ describe("connect claude-code", () => {
     expect(readFileSync(file, "utf8")).toMatch(/^headline=off$/m);
     r = run(args, {}, withStub(bin)); // no flag: the choice stays
     expect(readFileSync(file, "utf8")).toMatch(/^headline=off$/m);
+    expect(r.out).not.toContain("the prompt:");
     r = run([...args, "--headline", "on"], {}, withStub(bin));
     expect(r.out).toContain("headline on:");
+    // What of the prompt goes on to the cheap model (#209), as brain.json says.
+    expect(r.out).toContain("the prompt: no cheap model writes headlines on this hub");
+    writeFileSync(
+      join(config, "brain.json"),
+      JSON.stringify({ cheap: { acp: { agent: "claude-code" } } }),
+    );
+    r = run(args, {}, withStub(bin));
+    expect(r.out).toContain("writes the headline from your whole prompt (up to 8,000 characters");
+    expect(r.out).toContain("kept nowhere");
+    expect(r.out).toContain("sent to Claude Code on this machine, over its own login");
+    // A direct API as the cheap role (#210's review): only the headline, unless asked by name.
+    const api = { api: { baseUrl: "http://127.0.0.1:11434/v1", model: "small" } };
+    writeFileSync(join(config, "brain.json"), JSON.stringify({ cheap: api }));
+    r = run(args, {}, withStub(bin));
+    expect(r.out).toContain(
+      "the prompt: only the headline goes on, to the cheap role's API at http://127.0.0.1:11434/v1",
+    );
+    expect(r.out).toContain('only when brain.json says "agentHeadlineSource": "prompt"');
+    writeFileSync(
+      join(config, "brain.json"),
+      JSON.stringify({ cheap: api, agentHeadlineSource: "prompt" }),
+    );
+    r = run(args, {}, withStub(bin));
+    expect(r.out).toContain(
+      "from your whole prompt (up to 8,000 characters, sent to the cheap role's API at http://127.0.0.1:11434/v1",
+    );
+    writeFileSync(
+      join(config, "brain.json"),
+      JSON.stringify({ cheap: { acp: { agent: "claude-code" } }, agentHeadlineSource: "off" }),
+    );
+    r = run(args, {}, withStub(bin));
+    expect(r.out).toContain('the prompt: "off" in brain.json: not even its first line goes');
     expect(readFileSync(file, "utf8")).not.toContain("headline=");
     const bad = run([...args, "--headline", "maybe"], {}, withStub(bin));
     expect(bad.code).toBe(1);

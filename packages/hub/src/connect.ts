@@ -8,6 +8,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { loadRoles } from "./brain/roles.ts";
+import { headlineSource } from "./headlines.ts";
 import { ROLE_GRANTS, ROLES, type Role, type TokenStore } from "./tokens.ts";
 
 /**
@@ -174,6 +176,31 @@ const first = (out: string) =>
     .find((l) => l.trim())
     ?.trim() ?? "no output";
 
+/**
+ * What of the prompt goes on to the hub's cheap model for the headline (#209), as `brain.json`
+ * in this config dir says now: the hooks ask the hub at each prompt, so this follows the file.
+ */
+export function promptLine(configDir: string): string {
+  const roles = loadRoles(configDir);
+  const how = 'set "agentHeadlineSource" in brain.json: "prompt", "first-line" or "off"';
+  if (!roles.ok)
+    return `the prompt: brain.json is not readable, so only the headline goes (${how})`;
+  const source = headlineSource(roles);
+  const cheap = roles.roles.cheap;
+  if (source === "off")
+    return `the prompt: "off" in brain.json: not even its first line goes; a session's title still does (${how})`;
+  if (!cheap || roles.agentHeadlines === false)
+    return `the prompt: no cheap model writes headlines on this hub, so only the headline goes; with one, the whole prompt would (up to 8,000 characters, used for the headline and kept nowhere; ${how})`;
+  // Where the text goes, by the cheap role's provider (#210's review).
+  const where =
+    "acp" in cheap
+      ? "to Claude Code on this machine, over its own login (so to that login's provider)"
+      : `to the cheap role's API at ${cheap.api.baseUrl}`;
+  if (source === "first-line")
+    return `the prompt: only the headline goes on, ${where}${"api" in cheap && !roles.agentHeadlineSource ? '; the whole prompt goes to an API only when brain.json says "agentHeadlineSource": "prompt"' : ""} (${how})`;
+  return `the prompt: the hub's cheap model writes the headline from your whole prompt (up to 8,000 characters, sent ${where}; used for the headline and kept nowhere: not in the hub's logs, its data or the phone; ${how})`;
+}
+
 /** Returns the exit code. */
 export function connect(o: ConnectOptions): number {
   const url = `http://127.0.0.1:${o.port}`;
@@ -195,6 +222,7 @@ export function connect(o: ConnectOptions): number {
       ? `${ok}headline on: each prompt sends the session's title or the prompt's first line (40 characters) to the hub's screen (--headline off keeps them in the session)`
       : `${ok}headline off: no title, prompt or question leaves the session; the screen shows plain stand-ins`,
   );
+  if (headline) o.say(`${ok}${promptLine(o.configDir)}`);
 
   const step = (what: string, args: string[], tolerate?: RegExp) => {
     const r = o.claude!.run(args);

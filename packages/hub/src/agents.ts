@@ -7,7 +7,7 @@ import {
 } from "@openshrimp/schema";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { z } from "zod";
-import type { Headlines } from "./headlines.ts";
+import type { Headlines, Job, JobFrom } from "./headlines.ts";
 import type { Actor, Clock, Hub, Log, Result } from "./hub.ts";
 import { TooLargeError, type DocStore } from "./store.ts";
 
@@ -19,9 +19,10 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * integration gets the same look and stays a dumb shell script.
  *
  *   PUT    /api/agents/:id  { project, state: working | needs-you | done | failed, headline?,
- *                             detail?, question?, choices?, startedAt? }
+ *                             headlineFrom?, prompt?, detail?, question?, choices?, startedAt? }
  *   GET    /api/agents/:id  { widget, state, answer? }   (an ask's answer, once given)
  *   DELETE /api/agents/:id
+ *   GET    /api/agents      { headline: { source, promptMax } }   (what to send: headlines.ts)
  *
  * Lenient on purpose (hooks can't fix their input): too-long texts are shortened (the headline at
  * a word boundary), unknown fields are ignored. Idempotent: the same report twice changes nothing.
@@ -52,6 +53,12 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * it when it arrives, only while the agent still shows the text it was made for (`Known.short`,
  * kept in the agent's document). **Never a question:** what the user answers keeps its own words
  * (#188's review: a rewrite above Yes/No turned "Should I NOT push…?" into "Push to main now?").
+ *
+ * **The prompt** (#209): a report may bring the user's whole prompt (`prompt`, once per turn),
+ * which the cheap model writes the headline from. It is used for that job only: never kept in
+ * `Known`, the agent's document or any log; a prompt the hub did not ask for
+ * (`Headlines.wanted`) is dropped at once. The agent keeps only its turn's job key (`Known.turn`,
+ * a digest, in memory), so the short headline belongs to the turn it was made for.
  *
  * With a data dir the agents survive a hub restart (#84): each one is a document
  * `agents/agent-<id>.json` (what the hub knows, when it last heard from it, when a finished one
@@ -126,6 +133,9 @@ export const cleanText = (s: string) =>
   s.toWellFormed().replace(INVISIBLE, "").replace(CONTROL, " ");
 const Text = (max: number) => z.string().overwrite(cleanText).trim().max(max);
 
+/** The most UTF-16 units of a report's prompt looked at (the job takes `PROMPT_MAX` characters). */
+const PROMPT_TAKE = 32_000;
+
 /** Bounds of any time the hub keeps (ms): the latest a Date can show. */
 const MAX_MS = 8.64e15;
 /** A start time or a document's time may be this far ahead of the hub's clock (clock skew). */
@@ -140,6 +150,20 @@ export const AgentReport = z
     state: z.enum(AGENT_STATES),
     /** What the session is doing, in plain words. Kept until a report brings another. */
     headline: Text(400).optional(),
+    /**
+     * Where the headline came from: `"prompt"` (its first line), `"title"`, `"command"`. With
+     * `"agentHeadlineSource": "off"` a headline from the prompt is not taken (#209).
+     */
+    headlineFrom: z.string().max(20).optional(),
+    /**
+     * The user's whole prompt, once per turn, when the hub asked for it (`GET /api/agents`):
+     * only for the headline job, never kept (#209). Cut by the hub at `PROMPT_MAX` characters;
+     * a longer string is cut before it is even cleaned.
+     */
+    prompt: z
+      .string()
+      .transform((p) => p.slice(0, PROMPT_TAKE))
+      .optional(),
     /** The last tool or what it waits for; shown at full screen only. */
     detail: Text(400).optional(),
     /** Needs you: the question, shown as the headline. */
@@ -225,8 +249,8 @@ export interface AgentView {
   /** The ask's answer, once given on a device. */
   answer?: { label: string };
   /**
-   * A short headline from the cheap model for the headline the widget shows: only ever set for
-   * the current headline (`sourceOf`), never while a question is shown.
+   * A short headline from the cheap model for the turn's headline: shown in its place, never
+   * while a question is shown (`agentWidget`).
    */
   short?: string;
 }
@@ -331,6 +355,14 @@ interface Known extends AgentView {
   heard: number;
   /** A finished agent leaves at this time (ms); unset while none is due. */
   leaveAt?: number;
+  /**
+   * The key of the headline job its turn waits for or got (`Headlines.job`: a digest of the job,
+   * never its text), in memory only; the short headline is the one made for it. Unset: no job
+   * (the headline fits, or none was made).
+   */
+  turn?: string;
+  /** The short headline was made from the prompt (kept in the document, see `load`). */
+  shortFrom?: JobFrom;
 }
 
 const Ms = z.number().int().nonnegative().max(MAX_MS);
@@ -358,6 +390,8 @@ const Stored = z.object({
   place: z.number().int().nonnegative().optional(),
   /** The cheap model's headline for the shown text (#185); older hubs drop it. */
   short: z.string().max(HEADLINE_MAX).optional(),
+  /** `"prompt"`: `short` was made from the turn's prompt (#209), which is not kept. */
+  shortFrom: z.enum(["prompt", "headline"]).optional(),
 });
 
 const docName = (id: string) => `agent-${id}`;
@@ -393,6 +427,7 @@ function docOf(a: Known): z.input<typeof Stored> {
     ...(a.leaveAt !== undefined ? { leaveAt: a.leaveAt } : {}),
     place: a.place,
     ...(a.short !== undefined ? { short: a.short } : {}),
+    ...(a.short !== undefined && a.shortFrom === "prompt" ? { shortFrom: a.shortFrom } : {}),
   };
 }
 
@@ -428,11 +463,11 @@ export class Agents {
     this.store = opts.store;
     this.headlines = opts.headlines;
     this.headlines?.use({
-      wanted: (id, text) => {
+      wanted: (id, key) => {
         const a = this.known.get(id);
-        return !!a && !a.hidden && sourceOf(a) === text;
+        return !!a && !a.hidden && a.turn === key;
       },
-      apply: (id, text, headline) => this.applyShort(id, text, headline),
+      apply: (id, key, headline, from) => this.applyShort(id, key, headline, from),
     });
     this.off = hub.onWidgetEvent((e) => {
       if (e.owner !== AGENTS_OWNER || !e.id.startsWith("agent-")) return;
@@ -493,6 +528,12 @@ export class Agents {
     }
     const prev = this.known.get(id);
     const sameState = prev?.state === r.state;
+    // What of the prompt this hub takes (#209): a prompt it did not ask for is dropped here, and
+    // with "off" a headline that is the prompt's first line is not taken either.
+    const wanted = this.headlines?.wanted().source ?? "first-line";
+    const prompt = wanted === "prompt" ? r.prompt : undefined;
+    const fromPrompt = r.headline !== undefined && r.headlineFrom === "prompt";
+    const headlineIn = wanted === "off" && fromPrompt ? "" : r.headline;
     const keep = <K extends "detail" | "question" | "choices">(k: K) =>
       r[k] === undefined && sameState ? prev[k] : r[k] || undefined;
     const next: Known = {
@@ -501,7 +542,9 @@ export class Agents {
       // Before #67 the detail stood in for the headline; it still does for such a report.
       headline: old
         ? r.detail || (sameState ? prev.headline : undefined)
-        : r.headline || prev?.headline,
+        : headlineIn === ""
+          ? undefined
+          : headlineIn || prev?.headline,
       detail: old ? undefined : keep("detail"),
       question: r.state === "needs-you" ? keep("question") : undefined,
       choices: r.state === "needs-you" ? keep("choices") : undefined,
@@ -520,11 +563,37 @@ export class Agents {
       next.answer = prev.answer;
     // It stays away after it left while it says the same: finished, or the same answered ask.
     if (prev && sameState && (finished(next.state) || next.answer)) next.left = prev.left;
-    // The short headline goes with its text: kept while the text stays, else from the cache.
+    // The turn's headline job (#209): from the prompt when it brings one worth it, else from the
+    // headline when a new one came (or the text changed); otherwise the turn goes on. The short
+    // headline goes with its job: kept while the turn stays, else from the cache.
     const source = sourceOf(next);
-    if (prev?.short && source !== null && sourceOf(prev) === source) next.short = prev.short;
-    else if (source && !old) next.short = this.headlines?.known(source);
+    let job: Job | null = null;
+    if (!old && this.headlines) {
+      const fromHere =
+        prompt !== undefined ? this.headlines.job("prompt", prompt, next.project) : null;
+      const newTurn =
+        prev?.turn === undefined ||
+        r.headline !== undefined ||
+        r.prompt !== undefined ||
+        prev.headline !== next.headline ||
+        prev.project !== next.project;
+      if (fromHere) job = fromHere;
+      else if (newTurn && next.headline)
+        job = this.headlines.job("headline", next.headline, next.project);
+      next.turn = job ? job.key : newTurn ? undefined : prev.turn;
+    }
+    if (next.turn !== undefined && next.turn === prev?.turn) {
+      next.short = prev.short;
+      next.shortFrom = prev.shortFrom;
+    } else if (next.turn !== undefined) {
+      next.short = this.headlines?.known(next.turn);
+      if (next.short !== undefined && job) next.shortFrom = job.from;
+    }
     if (next.short === undefined) delete next.short;
+    if (next.short === undefined || next.turn === undefined) {
+      delete next.shortFrom;
+      if (next.turn === undefined) delete next.turn;
+    }
     // Check the widget before keeping anything: a report the screen can't show is refused, never
     // written to the data dir.
     const spec = showable(next);
@@ -552,7 +621,16 @@ export class Agents {
 
     const shown = this.showNow(id, next, spec);
     // A text too long for the pane: ask for a short headline (never waited for; see headlines.ts).
-    if (shown.ok && source && !old && next.short === undefined) this.headlines?.request(id, source);
+    // Not while a question shows; a turn whose prompt job was not made (a cap, no device) keeps
+    // the report's own text, since the prompt is gone. A headline job is asked for again.
+    if (shown.ok && source && !old && next.short === undefined && next.turn !== undefined) {
+      const again =
+        job ??
+        (prev?.turn === next.turn && next.headline
+          ? this.headlines?.job("headline", next.headline, next.project)
+          : null);
+      if (again && again.key === next.turn) this.headlines?.request(id, again);
+    }
     return shown.ok ? { ok: true, widget } : shown;
   }
 
@@ -572,13 +650,14 @@ export class Agents {
    * The cheap model's headline arrived (`headlines.ts`): it replaces the shown text only while
    * the agent still shows the text it was made for, and is kept with it in the agent's document.
    */
-  private applyShort(id: string, text: string, headline: string) {
+  private applyShort(id: string, key: string, headline: string, from: JobFrom) {
     const a = this.known.get(id);
-    if (!a || sourceOf(a) !== text || a.short === headline) return;
-    const next: Known = { ...a, short: headline };
+    if (!a || a.turn !== key || a.short === headline) return;
+    const next: Known = { ...a, short: headline, shortFrom: from };
     const spec = showable(next);
     if (typeof spec === "string") return;
     a.short = headline;
+    a.shortFrom = from;
     this.save(id);
     // Hidden, or the answered ask's got-it beat (its settled look comes with `settleLater`).
     if (a.hidden || !this.hub.has(Agents.widgetId(id)) || this.answering.has(id)) return;
@@ -766,14 +845,24 @@ export class Agents {
     const parsed = Stored.safeParse(doc);
     if (!AgentId.safeParse(id).success || !parsed.success)
       return aside("is not an agent the hub saved");
-    const { v: _, place, short, ...rest } = parsed.data;
+    const { v: _, place, short, shortFrom, ...rest } = parsed.data;
     const a: Known = { ...rest, place: place ?? -1 };
-    // A short headline is kept only with the text it was made for (the cache learns it too).
-    const source = sourceOf(a);
-    if (short && source) {
-      a.short = cleanText(short).trim() || undefined;
-      if (a.short) this.headlines?.remember(source, a.short);
-      else delete a.short;
+    // A short headline comes back with its turn. One made from the headline: its job's key, and
+    // the cache learns it. One made from the prompt (which is not kept): a key of its own, so
+    // the rest of the turn keeps it and the next turn starts afresh.
+    const kept = short ? cleanText(short).trim() : "";
+    if (kept && a.headline) {
+      a.short = kept;
+      if (shortFrom === "prompt") {
+        a.turn = `restored:${id}`;
+        a.shortFrom = "prompt";
+      } else {
+        const job = this.headlines?.job("headline", a.headline, a.project);
+        if (job) {
+          a.turn = job.key;
+          this.headlines?.remember(job.key, kept);
+        } else a.turn = `restored:${id}`;
+      }
     }
     if (a.since > now + FUTURE_SLACK_MS || a.heard > now + FUTURE_SLACK_MS)
       return aside("is dated in the future");

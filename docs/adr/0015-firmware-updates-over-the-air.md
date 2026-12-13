@@ -2,8 +2,11 @@
 
 - Status: **accepted (2026-12-11), the user's decisions** in a decision session on spike
   [#155](https://github.com/FreshlyBrewedCode/openshrimp/issues/155)'s results. Where the
-  decisions leave a point open, it is listed under "Open", each with a recommendation; those are
-  not decided. The work is epic [#174](https://github.com/FreshlyBrewedCode/openshrimp/issues/174);
+  decisions leave a point open, it is listed under "Open", each with a recommendation. **The
+  user decided those points on 2026-12-12/13** (each is marked there: decided or deferred to the
+  releases work), with design round 10's update moments, which add a rule (a tap never says Yes
+  on the questions that hand over the firmware, section 6) and a new open point (13). The work
+  is epic [#174](https://github.com/FreshlyBrewedCode/openshrimp/issues/174);
   the spike's code is on `spike/155-ota-b` and never merges as it is. Builds on
   [ADR 0005](0005-hardware-and-firmware-base.md) (the board, ESP-IDF under Rust, no eFuses),
   [ADR 0009](0009-device-identity-and-pairing.md) and
@@ -245,9 +248,20 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   image. The question is a **forced full-screen moment, not a widget**, shown when the shrimp is
   idle (not during a talk or an ask). "Later" asks again the next day. An update starts only on
   **USB power or above 50 % battery**. "Update at night" without asking is a later opt-in. "Check
-  for updates now" is in the phone app and on the shrimp.
+  for updates now" is in the phone app and on the shrimp. (Automatic updates and the time of the
+  check: open point 13.)
 - **What the shrimp shows** while updating: the percentage and, clearly, the version (from → to),
   then "Restarting". The question, the progress and "Your hub is older" need a design round.
+  _Since: design round 10
+  ([round-10-update-moments.md](../design/rounds/round-10-update-moments.md)), decided
+  2026-12-12/13; built in the next iteration._
+- **A tap never says Yes on the questions that hand over the firmware** (the user's decision,
+  2026-12-12/13, on the driver's choice in #194 and #197): on "Trust firmware key …?" (and its
+  "new key" form) and on `Downgrade to <version>?` a tap may say No, never Yes. Yes is the whole
+  hold of the right button; nothing begun before the question is visible counts; after a No the
+  shrimp does not ask again until it restarts. A single tap is the gesture of every agent
+  approval, and these questions decide what firmware the shrimp will run. The ordinary "Update?"
+  may take a tap (round 10). One constant: `shrimp_core::control::QUESTION_YES_BY_TAP`.
 - **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
   an update under way ("Updating", "Restarting") > an overlay approval > the trust question >
   "Your hub is older" / "Downgrade?" > the rest of the overlay > the widgets. These questions
@@ -321,6 +335,25 @@ affected (50 pages, segment 0 fits). **Also found:** safe mode named an image by
 hash, so a new image did not restart its fault count (fixed in the spike: the image's appended
 SHA-256); `espflash read-flash` of 16 MB fails over the VM's USB passthrough (1 MB pieces work).
 
+## Checked on the board (2026-12-13)
+
+The board run of epic #174's firmware receiver (#191, carried to main by #197) on the desk board
+(C6, 16 MB), with hub-signed images over the encrypted link; the numbers are in #191's
+description ("After the board run").
+
+- **A rollback as the first update after a cable flash:** the image that did not prove itself
+  went back at the two-minute deadline (120 s), which the review of #191 had found could fail
+  after a cable flash; the cable image now adopts itself at its first boot.
+- **Two updates in a row,** each proven about a minute after its boot (about 61 s).
+- **A reset mid-transfer:** the board came back on the image it ran, and the hub's retry carried
+  the update through.
+- **An out-of-memory abort at the start of a transfer** (twice in about ten updates, on a
+  fragmented heap): found and fixed by reserving the receive buffers at the offer, with the new
+  refusal `memory` (section 3, "Memory").
+- **After the fix, four updates in a row after listens,** with no abort and no retry: each
+  proven at about 63 s, 114 to 123 s a transfer, about 45 KB/s for images of about 5.5 MB.
+- Not seen on the board: a refusal `memory`; it is covered by host tests.
+
 ## Consequences
 
 - The protocol gains the update messages and the binary frame `0x02`, as the lifeline; the hub's
@@ -341,55 +374,85 @@ SHA-256); `espflash read-flash` of 16 MB fails over the VM's USB passthrough (1 
 - No eFuse is burnt: the board stays recoverable over USB from anything, and unprotected against
   anyone with a cable.
 
-## Open (not decided), each with a recommendation
+## Open points, each with a recommendation, and the decisions
+
+The recommendations are kept as they were put; the decision follows each. Decided on
+2026-12-12/13: 1 to 4 as built, 8, 9, 11 and 12 as recommended. Deferred to the releases work
+(not asked): 5, 6, 7, 10, the release keys, and the new point 13.
 
 1. **Shrimps paired before the hub's firmware key exists** (the desk board today) never saw the
    question at pairing. _Recommendation: the same message and Yes over the existing pinned link,
    once; the pinned link is as authenticated as pairing. The desk board first takes the first
    lifeline firmware by cable (it already needs it), which then asks._
+   **Decided (2026-12-12/13): as built in #194** (below): the owner starts the question with
+   `openshrimp device trust-firmware <name>`, and the shrimp asks.
 2. **A hub that loses or replaces its firmware key** (moved to another machine: a host-bound
    secret store does not travel, ADR 0013; a rotation; a suspected compromise). _Recommendation:
    the same Yes over the pinned link, worded so a surprise is visible ("Your hub has a new
    firmware key"); a suspected compromise means pairing again. Release updates keep working
    meanwhile._
+   **Decided (2026-12-12/13): as built in #194**: a changed key asks again, worded "new key" and
+   with its fingerprint, never silently; a No keeps the old key.
 3. **The hub's firmware key when a shrimp moves to another hub.** _Recommendation: it belongs to
    the hub binding and goes with it: "Forget hub" or `not-paired` drops it, pairing with the new
    hub asks again. A build the old hub signed keeps running until the new hub replaces it._
+   **Decided (2026-12-12/13): as built in #194**: "Forget hub" and `not-paired` drop the key;
+   pairing with a hub asks again.
 4. **How the lifeline stays authenticated across versions:** it rides inside `NK` and the
    sign-in, which a future protocol might change. _Recommendation: freeze the lifeline core (the
    `NK` handshake to the pinned key, the sign-in, `hello`'s version fields, the update messages,
    `fw-v1`); a new handshake is added beside it, and the hub keeps the old one for the lifeline
    indefinitely. The image's authenticity never depends on the link: the manifest's signature
    carries it; the link only says which hub offers._
+   **Decided (2026-12-12/13): as built in #197**: the frozen set below (the link's and Noise's
+   names, the sign-in, `hello`'s version fields, the update messages, `fw-v1`, `error` with codes
+   that may grow, and `firmware-key` and `firmware-trust`), and the order of the full screens
+   (section 6).
 5. **Pre-releases on every merge vs an approval per signing.** A required approval for every
    merge's pre-release is a click per merge. _Recommendation: pre-releases signed in CI by a
    separate pre-release key without the approval; the hub's pre-release channel is a source like
    any third-party one (the hub checks, re-signs with its key); shrimps never trust the
    pre-release key. Stable releases keep the approval._
+   **Deferred (2026-12-12/13)** to the releases work; not decided.
 6. **Guardrails while agents act with the owner's GitHub account:** CODEOWNERS cannot require a
    review the author gives, and a token that can merge can often approve a deployment.
    _Recommendation: agents get their own GitHub identity (or a token without deployment rights)
    before the first release key exists; until then the environment's approval, given by hand, is
    the real gate._
+   **Deferred (2026-12-12/13)** to the releases work, with the release keys; not decided.
 7. **How the hub checks its own update, and how it goes back** (not designed; "test later").
    _Recommendation: hub releases carry a manifest signed by the release keys under their own
    context (`openshrimp/hub-v1`); the hub installs side by side and a small launcher switches
    back when the new hub is not healthy within a few minutes; data migrations stay readable by
    the version before._
+   **Deferred (2026-12-12/13)** to the releases work (the hub's own update); not decided.
 8. **A hub run from a checkout or under Nix** cannot replace itself. _Recommendation: such a hub
    says "update available: 0.3.0, update it your way", and its shrimps follow once it runs the
    new version; self-update only for an install the hub owns._
+   **Decided (2026-12-12/13): as recommended.**
 9. **Order numbers for builds that are not releases** (a hub-signed development build).
    _Recommendation: the order of the release it is based on; a different image at the same order
    is a sideways install, by the owner's command only._
+   **Decided (2026-12-12/13): as recommended.**
 10. **Third-party approval:** the source once, or each image. _Recommendation: adding the source
     is one approval; each image still needs the system update's Yes._
+    **Deferred (2026-12-12/13)** to the releases work; not decided.
 11. **The power rule for a direct command** (the spike allowed 30 % battery). _Recommendation: one
     rule for all (USB or above 50 %), with a CLI override for the owner at the desk._
+    **Decided (2026-12-12/13): as recommended.**
 12. **The daily check by default** (an outbound call). _Recommendation: on, said at setup, with one
     switch to turn it off (principle 5)._
+    **Decided (2026-12-12/13): as recommended.** The time of the check becomes a setting in the
+    phone app (round 10; open point 13).
+13. **Automatic updates, and when the daily check runs** (new, the user's wish in round 10,
+    2026-12-12/13): the phone app's Updates settings gain an option for automatic updates and a
+    setting for the time of the daily check, so the two combine (the check at an hour the owner
+    knows the shrimps are not in use, then the update without a question). It changes "one Yes
+    per system update" (section 6) for whoever turns it on. _Proposal, not a decision: an opt-in
+    per hub, off by default; release-signed images only; the power rule still applies; a
+    hub-signed or third-party image is never installed automatically._ For the releases work.
 
-### Built on the recommendations of 1 to 3, awaiting the decision
+### Built on the recommendations of 1 to 3 (confirmed 2026-12-12/13)
 
 Epic #174's task 4 (trusting the hub's firmware key) builds open points 1 to 3 as recommended,
 read the conservative way where they leave room (ask more, trust less), so a decision changes
@@ -419,8 +482,8 @@ hub):
   timers; the question's first showing wakes it like any ask). It does not time out on the
   device; one question is open at a time (another key is answered `busy`). The hub counts a late
   answer about the key it last offered that shrimp (after its 15 s or 10 minutes), once.
-- **A tap never says Yes** (the driver's decision on #194, to be put to the user in the design
-  round; one constant, `shrimp_core::control::QUESTION_YES_BY_TAP`): a single tap is the gesture of
+- **A tap never says Yes** (the driver's decision on #194, put to the user with design round 10
+  and confirmed 2026-12-12/13, section 6; one constant, `shrimp_core::control::QUESTION_YES_BY_TAP`): a single tap is the gesture of
   every agent approval, and this is the one question that hands over the firmware.
 - **A No holds for the boot** (after the review of #194): the device does not ask that hub again,
   whatever key it offers, until it restarts or pairs again (`declined-earlier`, nothing shown),
@@ -429,7 +492,7 @@ hub):
   cause one: each install of release firmware it offers ends in a restart (once per install),
   after which it may ask again. That is one more question per install, not a loop.
 
-### Built on the recommendation of 4, awaiting the decision
+### Built on the recommendation of 4 (confirmed 2026-12-12/13)
 
 Epic #174's task 5 (versions and the lifeline) builds open point 4 as recommended. The frozen
 set lives in one place, `LIFELINE_MESSAGES` in `packages/protocol/src/lifeline.ts`, and is
@@ -466,7 +529,7 @@ field, a requirement or a constant changes. A decision changes that one place. D
   trust answer the board kept back on the lifeline fails the gate.
 - **Who may say Yes to going back** (after #197's review): "Downgrade to <version>?" is a
   question that matters, guarded like the trust question (`Page::matters`). A tap may say No but
-  never Yes (`QUESTION_YES_BY_TAP`: **the driver's choice, awaiting the user's**). The hub takes
+  never Yes (`QUESTION_YES_BY_TAP`: the driver's choice, **confirmed by the user 2026-12-12/13**). The hub takes
   `update-request` only on the lifeline of a shrimp newer than it. It lists only images that
   shrimp will take, and turns any other request down in words that the shrimp shows.
 - **The message version** (`PROTOCOL_VERSION`, in `hello.v`) moves on while the link's stays 3:

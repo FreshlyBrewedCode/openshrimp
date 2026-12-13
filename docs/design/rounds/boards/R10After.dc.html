@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Restarting, updated, went back</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+table.t td{vertical-align:top}
+code{font:500 12px/18px ui-monospace,Menlo,monospace;color:#111}
+.cell .tag{min-height:32px;display:flex;align-items:flex-end}
+.keys{display:grid;grid-template-columns:90px 60px 90px;width:240px;margin:-8px 0 -6px;text-align:center;font:600 11px/13px Inter,sans-serif;color:#161616}
+.keys i{display:block;width:26px;height:5px;border-radius:3px;background:#161616;margin:0 auto 4px}
+.keys .n{color:#a6a6a3;font-weight:500}
+.keys .n i{background:#c4c4c2}
+.pairs{display:grid;grid-template-columns:1fr 1fr;gap:36px 32px;padding:0 20px;align-items:start}
+.hf h3{font:600 18px/24px 'Space Grotesk',sans-serif;color:#111;margin:26px 0 6px}
+table.rt-t{width:100%}
+.hf table.rt-t td:first-child{width:84px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.two table.t{width:100%}
+.tl{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+.tlr{display:flex;align-items:center;gap:14px}
+.tll{width:132px;flex:none;font:600 12px/16px Inter,sans-serif;color:#111}
+.tlb{flex:1;display:flex;gap:2px;min-width:0}
+.tls{height:40px;min-width:0;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden;font:600 11px/13px Inter,sans-serif;background:#111;color:#F4EFE8;padding:0 4px}
+.tls.o{background:#FF6A3D;color:#000}
+.tls.w{background:#F4EFE8;color:#111;box-shadow:inset 0 0 0 1px #bdbdbd}
+.tls.g{background:#c9c9c6;color:#111}
+.tls.x{background:transparent;color:#5a5a5a;box-shadow:inset 0 0 0 1px #c4c4c2}
+.ph{width:390px;height:844px;border-radius:50px;overflow:hidden;position:relative;flex:none;box-shadow:0 0 0 8px #0a0a0b,0 0 0 9px #bdbdbd;-webkit-font-smoothing:antialiased;text-align:left}
+.phz{zoom:.62;width:390px;height:844px;margin:6px 0 0 0}
+.p-s{position:absolute;inset:0;font-family:'Space Grotesk',sans-serif;color:var(--fg);background:var(--bg);display:flex;flex-direction:column}
+.p-top{padding:66px 28px 0;flex:none}
+.p-by{display:flex;align-items:center;gap:10px;height:26px}
+.p-by b{font-size:17px;line-height:22px;font-weight:600;flex:1;white-space:nowrap}
+.p-by span{font-size:15px;line-height:22px;font-weight:500;color:var(--dim);white-space:nowrap}
+.p-h{font-size:44px;line-height:46px;font-weight:700;letter-spacing:-0.035em;margin:14px 0 0;white-space:nowrap}
+.p-body{flex:1;display:flex;flex-direction:column;margin-top:22px;min-height:0;overflow:hidden}
+.p-pane{box-sizing:border-box;padding:0 28px;display:flex;align-items:center;gap:16px;background:var(--bg);color:var(--fg);flex:none}
+.p-pane.alt{background:var(--bg2)}
+.p-need{--bg:#FF6A3D;--bg2:#C9502C;--fg:#000;--dim:#000;--off:#C9502C;--inv:#000;--oninv:#FF6A3D;background:#FF6A3D;color:#000}
+.p-n{font-size:26px;line-height:30px;font-weight:700;letter-spacing:-0.025em;white-space:nowrap}
+.p-d{font-size:16px;line-height:21px;font-weight:500;color:var(--dim)}
+.p-lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:.08em;color:var(--dim)}
+.p-t{font-size:18px;line-height:24px;font-weight:600;letter-spacing:-0.01em}
+.p-strip{flex:none;display:flex;align-items:center;gap:10px;padding:12px 24px 30px}
+.p-key{height:56px;min-width:56px;border-radius:28px;border:2px solid var(--fg);display:flex;align-items:center;justify-content:center;gap:8px;font-size:18px;font-weight:600;white-space:nowrap;flex:none}
+.p-key.fill{background:var(--inv);color:var(--oninv);border-color:var(--inv);padding:0 26px}
+.p-key.line{padding:0 22px}
+.p-sp{flex:1}
+.p-seg{display:flex;height:34px;border-radius:17px;border:2px solid var(--fg);padding:2px;flex:none;font-size:15px;line-height:20px;font-weight:600}
+.p-seg span{width:52px;display:flex;align-items:center;justify-content:center;border-radius:13px}
+.p-seg span.on{background:var(--inv);color:var(--oninv)}
+.p-disc{display:flex;align-items:center;justify-content:center;flex:none}
+.p-disc.fill{background:#000}
+</style>
+</helmet>
+<div style="width: 920px; height: 4091px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 10 · THE UPDATE MOMENTS · 3 AND 4 · AFTERWARDS</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">It restarts, and says how it went</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">The image is written and checked. The shrimp restarts into it, and the new firmware has to prove itself: a frame drawn, a minute up, and a welcome from its own hub, all within two minutes, or the shrimp goes back by itself (ADR 0015). What the person sees of that, how "Updated to 0.3.0" is said and goes away, and what the shrimp says when it went back.</p>
+</div>
+<h2 class="h2">Restarting, and the boot</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">1 · RESTARTING · 1 s</div><div class="keys"><div class="n"><i></i>nothing</div><div class="n"><i></i>nothing</div><div class="n"><i></i>nothing</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">Restarting</div><div style="height:4px"></div><div style="display:flex;align-items:center;gap:7px;height:22px;font:600 17px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">0.2.0<svg viewBox="0 0 20 12" width="18" height="10.799999999999999" style="display:block;flex:none" fill="none" stroke="#F4EFE8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h15M12 1.5l5 4.5-5 4.5"/></svg>0.3.0</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">Back in a moment</div></div></div><div class="cap">Restarting <span>· the last frame of the old firmware: the shrimp whole, the versions, one calm line. A second, then the panel goes dark for about one more</span></div></div>
+<div class="cell"><div class="tag">2 · THE SPLASH</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">ShrimpOS</div><div style="height:4px"></div></div></div><div class="cap">The new firmware's first frame <span>· the splash of every boot. It is the same card on the same grid: the shrimp has not moved since the question</span></div></div>
+<div class="cell"><div class="tag">3 · CONNECTED</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">ShrimpOS</div><div style="height:4px"></div><div style="font:500 16px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">Connected · 0.3.0</div><div style="display:flex;gap:8px;margin-top:10px"><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div></div></div></div><div class="cap">Connected, and what runs <span>· on the first boot of a new image the line carries the version: a fact, said where the eye already is. The welcome came about 6 s after the restart (measured)</span></div></div></div>
+<h2 class="h2">The first minute: nothing to see</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">4 · THE SCENE</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">ShrimpOS</div><div style="height:4px"></div><div style="font:500 16px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">Connected · 0.3.0</div><div style="display:flex;gap:8px;margin-top:10px"><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div></div></div><div style="position:absolute;left:0;right:0;bottom:0;height:112px;background:#2A2826;box-sizing:border-box;padding:0 30px 6px;display:flex;flex-direction:column;justify-content:center"><div style="opacity:0.45"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Fixing the<br>login redirect</div></div></div></div><div class="cap">The scene arrives <span>· as after any boot: its first pane grows over the card (960 ms)</span></div></div>
+<div class="cell"><div class="tag">5 · PROVING ITSELF · TO 60 s</div><div class="dev" style="background:#2A2826;color:#F4EFE8;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:10px"></div><div class="v" style="font-size:44px;line-height:46px;white-space:nowrap;">Fixing<br>the login<br>redirect</div></div></div><div class="cap">It is just your shrimp <span>· buttons, touch and talking work. Behind the glass the new firmware is on trial until it has been up for a minute. Nothing on the screen says so</span></div></div>
+<div class="cell"><div class="tag">6 · UPDATED · 6 s</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#2A2826;color:#F4EFE8;height:204px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Fixing the<br>login redirect</div></div><div class="r" style="background:#000;color:#F4EFE8;height:34px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="device"><rect x="6.2" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="10.4" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="14.6" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="2.4" y="4.6" width="19.2" height="18" rx="5" fill="#F4EFE8"/><rect x="6.2" y="8.4" width="11.6" height="10.4" rx="2.6" fill="#000"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#F4EFE8"/><path d="M14 25l7 7 13-15" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm">Updated to 0.3.0</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em"></div></div></div></div><div class="cap">Updated <span>· the proof is in: a strip rises at the bottom edge, the device's icon with a check and "Updated to 0.3.0". 6 s, then it sinks. No press is needed and none is taken</span></div></div></div>
+<div class="tl"><div class="tlr"><div class="tll">The shrimp</div><div class="tlb"><div class="tls k" style="flex:6 1 0">restarts</div><div class="tls k" style="flex:6 1 0">splash</div><div class="tls x" style="flex:38 1 0">the scene · everything works</div><div class="tls w" style="flex:12 1 0">"Updated" · 6 s</div><div class="tls x" style="flex:12 1 0">the scene</div></div></div><div class="tlr"><div class="tll">Behind the glass</div><div class="tlb"><div class="tls x" style="flex:6 1 0"></div><div class="tls g" style="flex:8 1 0">welcome at 6 s</div><div class="tls g" style="flex:36 1 0">up for a minute: healthy at 60 s</div><div class="tls g" style="flex:24 1 0">proven: the image is kept</div></div></div></div>
+<div class="rules"><p class="q"><b>Does the person see the trial? No.</b> A minute of "checking myself" would be a minute of a device you cannot use, for a proof that almost always passes; and a line that says "on trial" asks you to worry about something you can do nothing about. The shrimp works from the moment it is connected. If the trial fails it restarts once more and says so (below).</p><p class="q"><b>"Updated" is said after the proof, not before:</b> the splash's "Connected · 0.3.0" is a fact about what is running. "Updated to 0.3.0" is the promise that it stays, so it waits for the minute.</p></div>
+<h2 class="h2">Three ways to say "Updated" · the strip recommended</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">U1 · THE STRIP · RECOMMENDED</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#2A2826;color:#F4EFE8;height:204px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Fixing the<br>login redirect</div></div><div class="r" style="background:#000;color:#F4EFE8;height:34px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="device"><rect x="6.2" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="10.4" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="14.6" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="2.4" y="4.6" width="19.2" height="18" rx="5" fill="#F4EFE8"/><rect x="6.2" y="8.4" width="11.6" height="10.4" rx="2.6" fill="#000"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#000"/><circle cx="24" cy="24" r="24" fill="#F4EFE8"/><path d="M14 25l7 7 13-15" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm">Updated to 0.3.0</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em"></div></div></div></div><div class="cap">A strip at the bottom edge <span>· where the device already says "Reconnecting": its own line over the scene, which stays. Rises, 6 s, sinks</span></div></div>
+<div class="cell"><div class="tag">U2 · A FULL SCREEN</div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;left:0;right:0;top:52px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 48 48" width="64" height="64" style="display:block" role="img" aria-label="Success"><circle cx="24" cy="24" r="24" fill="#F4EFE8"/><path d="M14 25l7 7 13-15" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="v" style="font-size:36px;line-height:38px;margin-top:10px">Updated</div><div class="det" style="color:#8A8580">to 0.3.0</div></div></div><div class="cap">A card with a check <span>· the form of "Paired", without confetti, for 3 s. It takes the whole screen a minute after you went back to work</span></div></div>
+<div class="cell"><div class="tag">U3 · A NOTICE</div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#2A2826;color:#F4EFE8;height:119px;position:relative;padding-top:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Fixing the<br>login redirect</div></div><div class="pane" style="background:#1A1816;color:#F4EFE8;height:119px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="device"><rect x="6.2" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="10.4" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="14.6" y="1.2" width="3.2" height="2.6" rx="1" fill="#F4EFE8"/><rect x="2.4" y="4.6" width="19.2" height="18" rx="5" fill="#F4EFE8"/><rect x="6.2" y="8.4" width="11.6" height="10.4" rx="2.6" fill="#1A1816"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#1A1816"/><circle cx="24" cy="24" r="24" fill="#F4EFE8"/><path d="M14 25l7 7 13-15" fill="none" stroke="#1A1816" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="nm" style="flex:1">ShrimpOS</div><div class="tm" style="color:#8A8580">now</div></div><div style="height:5px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Now on 0.3.0</div></div></div></div><div class="cap">A calm notice in the stack <span>· a widget of the OS with a check, quiet from the start, which leaves after five minutes or by a flick. It changes your layout to say it</span></div></div></div>
+<div class="rules"><p class="q"><b>Recommended: U1 · the strip.</b> An update that worked is the least important news of the day: it gets the smallest thing the device has. It covers nothing you were reading, wants no answer and is gone in six seconds.</p><p class="q"><b>How it goes away, and if nobody was there:</b> it sinks by itself. If the screen was dark when the minute was up, it shows once at the next wake, for the same 6 s. After that the version stands in the control centre (R10Control); nothing else remembers the update.</p><p class="q"><b>No confetti:</b> confetti ends a flow you were in (pairing). This one mostly ends while you look elsewhere.</p></div>
+<h2 class="h2">It went back: said once, calmly, with the reason</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">1 · BACK ON THE OLD ONE</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">ShrimpOS</div><div style="height:4px"></div><div style="font:500 16px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">Connected · 0.2.0</div><div style="display:flex;gap:8px;margin-top:10px"><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div><div style="width:8px;height:8px;border-radius:4px;background:#F4EFE8"></div></div></div></div><div class="cap">The old firmware boots <span>· 0.3.0 did not prove itself, and the shrimp restarted into the firmware it had. Its splash says what runs</span></div></div>
+<div class="cell"><div class="tag">2 · WENT BACK</div><div class="keys"><div><i></i>seen</div><div><i></i>seen</div><div><i></i>seen</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:88px;height:88px;flex:none"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-19px;bottom:-3px"><svg viewBox="-6 -6 60 60" width="48.75" height="48.75" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">Went back</div><div style="height:4px"></div><div style="font:600 17px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">0.3.0 lost the hub</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">Still on 0.2.0</div></div></div><div class="cap">Went back <span>· the title card with the warning badge, as "Hub too old" and safe mode wear it: what happened, the reason in words, and where it stands now. No orange surface: nothing is asked of you</span></div></div>
+<div class="cell"><div class="tag">3 · SEEN</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#2A2826;color:#F4EFE8;"><div class="full"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#F4EFE8" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#F4EFE8" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#2A2826" stroke="none"/></svg></div><div class="nm" style="flex:1">api</div><div class="tm" style="color:#A39E98">2m 14s</div></div><div style="height:10px"></div><div class="v" style="font-size:44px;line-height:46px;white-space:nowrap;">Fixing<br>the login<br>redirect</div></div></div><div class="cap">Any press, or a tap <span>· and it is the scene again. The card is never shown a second time. Until someone presses, it stays: it dims and sleeps with the screen and is there at the next wake</span></div></div></div>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">THE REASON: RESET</div><div class="keys"><div><i></i>seen</div><div><i></i>seen</div><div><i></i>seen</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:88px;height:88px;flex:none"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-19px;bottom:-3px"><svg viewBox="-6 -6 60 60" width="48.75" height="48.75" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">Went back</div><div style="height:4px"></div><div style="font:600 17px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">0.3.0 did not start</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">Still on 0.2.0</div></div></div><div class="cap">It did not start <span>· a crash, a hang or a power cut before the proof: the bootloader took the old firmware by itself</span></div></div>
+<div class="cell"><div class="tag">THE REASON: THE CHECK</div><div class="keys"><div><i></i>seen</div><div><i></i>seen</div><div><i></i>seen</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:88px;height:88px;flex:none"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-19px;bottom:-3px"><svg viewBox="-6 -6 60 60" width="48.75" height="48.75" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">Stopped</div><div style="height:4px"></div><div style="font:600 17px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">Damaged on the way</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">Still on 0.2.0</div></div></div><div class="cap">Stopped before the restart <span>· the image did not pass its check. Nothing was switched, so the word is "Stopped": the shrimp never left its firmware</span></div></div>
+<div class="cell"><div class="tag">THE REASON: REFUSED</div><div class="keys"><div><i></i>seen</div><div><i></i>seen</div><div><i></i>seen</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div style="position:absolute;inset:0;box-sizing:border-box;padding-top:32px;display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:88px;height:88px;flex:none"><svg viewBox="0 0 100 100" width="88" height="88" fill="none" stroke="{{accent}}" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="34 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="32 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="{{accent}}" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg><div style="position:absolute;right:-19px;bottom:-3px"><svg viewBox="-6 -6 60 60" width="48.75" height="48.75" style="flex:none;display:block" role="img" aria-label="warn"><path d="M24 5L45 42H3Z" fill="#000" stroke="#000" stroke-width="19" stroke-linejoin="round"/><path d="M24 5L45 42H3Z" fill="#F4EFE8" stroke="#F4EFE8" stroke-width="8" stroke-linejoin="round"/><path d="M24 15v13M24 36.5v.01" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="height:6px"></div><div class="v" style="font-size:36px;line-height:38px;color:#F4EFE8;white-space:nowrap">Stopped</div><div style="height:4px"></div><div style="font:600 17px/22px 'Space Grotesk',sans-serif;color:#F4EFE8;white-space:nowrap">No signature I trust</div><div style="font:500 14px/18px 'Space Grotesk',sans-serif;color:#8A8580;white-space:nowrap">Still on 0.2.0</div></div></div><div class="cap">Refused <span>· refused before a byte was written. With a hub that checks first this is rare; it is drawn so that it has words</span></div></div></div>
+<table class="t" style="width:100%"><tr><th style="width:92px">Reported</th><th style="width:170px">Its reason</th><th>Means</th><th style="width:92px">The word</th><th style="width:170px">The line</th></tr>
+<tr><td>rolled-back</td><td><code>timeout</code></td><td>the new firmware started, but did not prove itself within two minutes: no welcome from its hub</td><td><b>Went back</b></td><td><b>0.3.0 lost the hub</b></td></tr><tr><td>rolled-back</td><td><code>reset</code></td><td>the new firmware restarted before it had proved itself: a crash, the watchdog, a power cut</td><td><b>Went back</b></td><td><b>0.3.0 did not start</b></td></tr><tr><td>refused</td><td><code>signature · approval</code></td><td>no key this shrimp trusts signed the image, or the hub's key has no Yes yet (R10Trust)</td><td><b>Stopped</b></td><td><b>No signature I trust</b></td></tr><tr><td>refused</td><td><code>board · chip · layout</code></td><td>the image was built for another device</td><td><b>Stopped</b></td><td><b>Not for this shrimp</b></td></tr><tr><td>refused</td><td><code>floor</code></td><td>the image is older than this shrimp may ever go back to</td><td><b>Stopped</b></td><td><b>Too old to install</b></td></tr><tr><td>failed</td><td><code>header · manifest · hash · image</code></td><td>what arrived is not what was signed</td><td><b>Stopped</b></td><td><b>Damaged on the way</b></td></tr><tr><td>failed</td><td><code>size · write</code></td><td>the image does not fit the slot, or the flash could not be written</td><td><b>Stopped</b></td><td><b>Could not write it</b></td></tr><tr><td>failed</td><td><code>gap · idle</code></td><td>a piece went missing, or the hub stayed quiet for ten minutes</td><td><b>Stopped</b></td><td><b>The hub went away</b></td></tr></table>
+<div class="rules"><p class="q"><b>Calm:</b> black, the orange shrimp with the warning badge, three short lines. Nothing broke: the shrimp did what it is built to do, and it works. "Went back" is the ADR's own wording: "the shrimp goes back to the firmware it had, and says so".</p><p class="q"><b>Said once:</b> the card needs one press from anyone, then it is over on this shrimp. The hub stops the rollout, so the other shrimps are not touched, and it does not offer 0.3.0 again by itself; the next release asks as usual. What failed where, and the way to try again, is the phone app's and the CLI's (R10Phone).</p><p class="q"><b>The second line is the state,</b> "Still on 0.2.0": the sentence you need if you read nothing else. The reason is one line of 17 in white, never a code.</p><p class="q"><b>The reasons are the protocol's own</b> (<code>UPDATE_REASONS</code>), grouped into eight lines. A card shows only when the update has ended for now. What the hub sorts out by itself never reaches the screen: <code>busy</code>, <code>pending</code>, <code>same</code>, <code>battery</code> (it waits, R10Question), <code>cancelled</code>, <code>slot</code>, <code>replaces</code>, <code>downgrade</code>, <code>sideways</code>.</p></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":920,"height":4091}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#FF6A3D' };
+}
+}
+</script>
+</body>
+</html>

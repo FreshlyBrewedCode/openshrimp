@@ -107,7 +107,15 @@
     "R9Dismiss.dc.html": {"h": 3885, "title": "Dismissing: hidden or stopped (three options)", "w": 920, "x": 1000, "y": 0, "page": "r9"},
     "R9Clear.dc.html": {"h": 2490, "title": "Clear the screen", "w": 920, "x": 2000, "y": 0, "page": "r9"},
     "R9Shelf.dc.html": {"h": 2938, "title": "Where hidden widgets go (three places)", "w": 920, "x": 3000, "y": 0, "page": "r9"},
-    "R9Pile.dc.html": {"h": 2522, "title": "Piling up: limits and ageing", "w": 920, "x": 4000, "y": 0, "page": "r9"}
+    "R9Pile.dc.html": {"h": 2522, "title": "Piling up: limits and ageing", "w": 920, "x": 4000, "y": 0, "page": "r9"},
+    "R10Question.dc.html": {"h": 4852, "title": "The update question", "w": 920, "x": 0, "y": 0, "page": "r10"},
+    "R10Progress.dc.html": {"h": 3530, "title": "Progress", "w": 920, "x": 1000, "y": 0, "page": "r10"},
+    "R10After.dc.html": {"h": 4091, "title": "Restarting, updated, went back", "w": 920, "x": 2000, "y": 0, "page": "r10"},
+    "R10Hub.dc.html": {"h": 3107, "title": "The hub is older than this shrimp", "w": 920, "x": 3000, "y": 0, "page": "r10"},
+    "R10Trust.dc.html": {"h": 2898, "title": "Trusting the hub's firmware", "w": 920, "x": 4000, "y": 0, "page": "r10"},
+    "R10Control.dc.html": {"h": 2760, "title": "The control centre: version and check", "w": 920, "x": 5000, "y": 0, "page": "r10"},
+    "R10Phone.dc.html": {"h": 2300, "title": "The phone app's side", "w": 920, "x": 6000, "y": 0, "page": "r10"},
+    "R10Build.dc.html": {"h": 3610, "title": "The builders' sheet", "w": 920, "x": 7000, "y": 0, "page": "r10"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -222,8 +230,16 @@
     "R9Dismiss.dc.html",
     "R9Clear.dc.html",
     "R9Shelf.dc.html",
-    "R9Pile.dc.html"
+    "R9Pile.dc.html",
+    "R10Question.dc.html",
+    "R10Progress.dc.html",
+    "R10After.dc.html",
+    "R10Hub.dc.html",
+    "R10Trust.dc.html",
+    "R10Control.dc.html",
+    "R10Phone.dc.html",
+    "R10Build.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}, {"id": "r10", "name": "Round 10"}],
   "title": "OpenShrimp UI Atlases"
 }

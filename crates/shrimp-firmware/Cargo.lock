@@ -1561,6 +1561,7 @@ version = "0.0.0"
 dependencies = [
  "ed25519-dalek",
  "fontdue",
+ "log",
  "qrcodegen-no-heap",
  "serde",
  "serde_json",

@@ -59,8 +59,9 @@ fn main() {
             }
             Ok(HubMessage::Patch { id, rev, set }) => {
                 if let Some(w) = widgets.get_mut(&id) {
-                    w.patch(rev, &set)
-                        .unwrap_or_else(|e| eprintln!("patch {id}: {e}"));
+                    if let Err(e) = w.patch(rev, &set) {
+                        eprintln!("patch {id}: {e}");
+                    }
                 }
             }
             Ok(HubMessage::Scene(s)) => scene = Some(s),

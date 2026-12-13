@@ -26,7 +26,7 @@ use super::byline::{glyph_colors, kind_glyph};
 use super::column::{place, Block};
 use super::text::{Run, Str};
 use super::{key, Arranged, Arrangement, Ctx, Draw, El, Keyed, Part, Shown, BYLINE};
-use crate::num::round;
+use crate::num::{floor, round};
 use crate::tokens::{metrics, type_scale, Color, ColorRole, Form, GlyphId, Status, Step};
 use crate::widget::{Badge, EntityItem, WidgetKind};
 
@@ -158,16 +158,20 @@ fn count_words(kind: WidgetKind, n: usize) -> String {
 pub(crate) fn entities(ctx: &Ctx, el: &El, items: &[EntityItem], pointer: usize) -> Arranged {
     let n = items.len();
     let pointer = pointer.min(n.saturating_sub(1));
-    let draws = match el.form {
-        Form::Roster => {
-            let up_to = M.text_up_to.get(ctx.step) as usize;
-            if n <= up_to {
-                text_rows(ctx, el.index, items)
-            } else {
-                roster_form(ctx, el.index, items, pointer)
+    let draws = if let Some(cols) = column_cols(ctx) {
+        column_roster(ctx, el.index, items, cols)
+    } else {
+        match el.form {
+            Form::Roster => {
+                let up_to = M.text_up_to.get(ctx.step) as usize;
+                if n <= up_to {
+                    text_rows(ctx, el.index, items)
+                } else {
+                    roster_form(ctx, el.index, items, pointer)
+                }
             }
+            _ => count(ctx, el.index, items),
         }
-        _ => count(ctx, el.index, items),
     };
     Arranged {
         arrangement: Arrangement::Entities,
@@ -507,23 +511,33 @@ fn hero(
     out
 }
 
-/// The roster: up to `places` cells of six, an icon per item, "+N" in the last place when more
-/// items come; the pointer bar under the pointed item's cell (under "+N" for an item without
-/// an icon). Its height: whole rows of icon, bar gap and bar.
-fn roster(ctx: &Ctx, el: u8, items: &[EntityItem], pointer: usize, places: usize) -> Block {
+/// The roster: up to `places` cells, `per_row` to a row from `x0`, an icon per item, "+N" in
+/// the last place when more items come; with a `pointer`, the bar under the pointed item's
+/// cell (under "+N" for an item without an icon). Its height: whole rows of icon, bar gap and
+/// bar; without a pointer, rows of icons a column apart (square cells).
+fn roster(
+    ctx: &Ctx,
+    el: u8,
+    items: &[EntityItem],
+    pointer: Option<usize>,
+    places: usize,
+    per_row: usize,
+    x0: f32,
+) -> Block {
     let n = items.len();
-    let per_row = M.per_row as usize;
     let more = n > places;
     let icons = if more { places - 1 } else { n };
     let cells = if more { places } else { n };
     let rows = cells.div_ceil(per_row);
-    let row_h = M.icon + M.pointer_gap + M.pointer_height;
-    let h = rows as f32 * row_h + (rows.saturating_sub(1)) as f32 * M.row_gap;
-    let x0 = ctx.pad_x;
+    let (row_h, row_gap) = match pointer {
+        Some(_) => (M.icon + M.pointer_gap + M.pointer_height, M.row_gap),
+        None => (M.icon, M.column - M.icon),
+    };
+    let h = rows as f32 * row_h + (rows.saturating_sub(1)) as f32 * row_gap;
     let cell = |c: usize| -> (f32, f32) {
         (
             x0 + (c % per_row) as f32 * M.column,
-            (c / per_row) as f32 * (row_h + M.row_gap),
+            (c / per_row) as f32 * (row_h + row_gap),
         )
     };
     let mut draws = Vec::new();
@@ -556,20 +570,24 @@ fn roster(ctx: &Ctx, el: u8, items: &[EntityItem], pointer: usize, places: usize
             draw: ctx.line(&r, cx, cy + (M.icon - lh) / 2.0, M.column, lh, 0.5),
         });
     }
-    let (cx, cy) = cell(pointer.min(cells - 1));
-    draws.push(Keyed {
-        key: key(el, Part::Pointer),
-        draw: Draw::Rect {
-            x: cx + (M.column - M.pointer_width) / 2.0,
-            y: cy + M.icon + M.pointer_gap,
-            w: M.pointer_width,
-            h: M.pointer_height,
-            r: M.pointer_radius,
-            fill: Some(ctx.color(ColorRole::Text)),
-            stroke: None,
-        },
-    });
-    Block::new(h, M.roster_gap.get(ctx.step), 0.0, draws)
+    if let Some(pointer) = pointer {
+        let (cx, cy) = cell(pointer.min(cells - 1));
+        draws.push(Keyed {
+            key: key(el, Part::Pointer),
+            draw: Draw::Rect {
+                x: cx + (M.column - M.pointer_width) / 2.0,
+                y: cy + M.icon + M.pointer_gap,
+                w: M.pointer_width,
+                h: M.pointer_height,
+                r: M.pointer_radius,
+                fill: Some(ctx.color(ColorRole::Text)),
+                stroke: None,
+            },
+        });
+    }
+    // Under the hero; the column form has none.
+    let above = pointer.map_or(0.0, |_| M.roster_gap.get(ctx.step));
+    Block::new(h, above, 0.0, draws)
 }
 
 fn roster_form(ctx: &Ctx, el: u8, items: &[EntityItem], pointer: usize) -> Vec<Keyed> {
@@ -616,8 +634,55 @@ fn roster_form(ctx: &Ctx, el: u8, items: &[EntityItem], pointer: usize) -> Vec<K
         let h = M.hero_strip_height;
         Block::new(h, 0.0, 0.0, hero_byline(ctx, el, item, 0.0, h, true))
     };
-    let r = roster(ctx, el, items, pointer, places);
+    let r = roster(
+        ctx,
+        el,
+        items,
+        Some(pointer),
+        places,
+        M.per_row as usize,
+        ctx.pad_x,
+    );
     place(ctx, alloc::vec![head, r]).0
+}
+
+// --- a column of a horizontal stack ---------------------------------------------------------
+
+/// How many roster cells a row has in a column (a pane taller than wide that a row of six
+/// does not fit): as many as fit beside each other (the last cell's trailing gap may reach
+/// into the padding), at least one. None for any other pane.
+pub(crate) fn column_cols(ctx: &Ctx) -> Option<usize> {
+    column_cols_in(ctx.size.w, ctx.size.h)
+}
+
+fn column_cols_in(w: f32, h: f32) -> Option<usize> {
+    let inner = w - 2.0 * crate::tokens::profile::PADDING_X;
+    let cols = (floor((inner + M.column - M.icon) / M.column) as usize).max(1);
+    (w < h && cols < M.per_row as usize).then_some(cols)
+}
+
+/// Whether a grid of `n` items draws a time in a pane of `w` × `h`: only the hero's byline does
+/// (the roster form; the half's strip may show the headline there instead). The text rows, the
+/// count line and a column draw none, so the pointed item's time ticks nothing there.
+pub(crate) fn draws_time(n: usize, w: f32, h: f32) -> bool {
+    if column_cols_in(w, h).is_some() {
+        return false;
+    }
+    let step = Step::for_size(w, h);
+    crate::tokens::drop_form("Entities", step) == Some(Form::Roster)
+        && n > M.text_up_to.get(step) as usize
+}
+
+/// A grid in a column: no room for a hero or for words, so the roster alone, `cols` to a row,
+/// centred, in as many rows as the column holds, "+N" in the last place; no bar (nothing is
+/// pointed at outside full screen).
+fn column_roster(ctx: &Ctx, el: u8, items: &[EntityItem], cols: usize) -> Vec<Keyed> {
+    let inner_h = ctx.size.h - 2.0 * ctx.pad_y;
+    let rows = floor((inner_h - M.icon) / M.column).max(0.0) as usize + 1;
+    let inner_w = ctx.size.w - 2.0 * ctx.pad_x;
+    let x0 = ctx.pad_x + (inner_w - cols as f32 * M.column) / 2.0;
+    let r = roster(ctx, el, items, None, rows * cols, cols, x0);
+    place(ctx, alloc::vec![r]).0
 }
 
 // --- below a half: the count ---------------------------------------------------------------

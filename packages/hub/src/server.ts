@@ -458,6 +458,8 @@ export function serve(opts: ServeOptions): Serving {
         if (!r.ok) log(`talk: what ${by} said was refused: ${r.error}`);
         talk.tellRefused(party, r, "say");
       });
+    else if (input.answer === "shown" && input.approval !== undefined)
+      talk.shownAgain(by, input.approval, input.name ?? null);
     else if (input.answer === "shown") talk.shown(by, party, input.rev);
     else if (input.answer === "hold") talk.hold(by, party, input.rev);
     else if (input.answer === "unshown")

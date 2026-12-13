@@ -8172,7 +8172,12 @@
           "yes": true
         },
         {
-          "event": null,
+          "event": {
+            "answer": "shown",
+            "approval": "q1",
+            "kind": "talk",
+            "rev": 5
+          },
           "open": true,
           "state": "approval",
           "text": "Send it to the list?",
@@ -8323,6 +8328,2126 @@
           "at": 2200,
           "began": 2100,
           "press": "top"
+        }
+      ]
+    },
+    {
+      "name": "covered: a question in parts counts no part while covered",
+      "out": [
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "cover": "hidden"
+        },
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 0,
+          "cover": "hidden"
+        },
+        {
+          "at": 1000,
+          "cover": "hidden"
+        },
+        {
+          "at": 2000,
+          "cover": "hidden"
+        },
+        {
+          "at": 3000,
+          "cover": "hidden"
+        },
+        {
+          "at": 4000,
+          "cover": "hidden"
+        },
+        {
+          "at": 5000,
+          "cover": "hidden"
+        },
+        {
+          "at": 6000,
+          "cover": "hidden"
+        },
+        {
+          "at": 7000,
+          "cover": "hidden"
+        },
+        {
+          "at": 8000,
+          "cover": "hidden"
+        },
+        {
+          "at": 9000,
+          "cover": "hidden"
+        },
+        {
+          "at": 10000,
+          "cover": "hidden"
+        },
+        {
+          "at": 11000,
+          "cover": "hidden"
+        },
+        {
+          "at": 12000,
+          "cover": "hidden"
+        },
+        {
+          "at": 13000,
+          "cover": "hidden"
+        },
+        {
+          "at": 14000,
+          "cover": "hidden"
+        },
+        {
+          "at": 15000,
+          "cover": "hidden"
+        },
+        {
+          "at": 16000,
+          "cover": "hidden"
+        },
+        {
+          "at": 17000,
+          "cover": "hidden"
+        },
+        {
+          "at": 18000,
+          "cover": "hidden"
+        },
+        {
+          "at": 19000,
+          "cover": "hidden"
+        },
+        {
+          "at": 20000,
+          "cover": "seen"
+        },
+        {
+          "at": 20450,
+          "began": 20400,
+          "press": "bottom"
+        },
+        {
+          "at": 20500,
+          "poll": true
+        },
+        {
+          "at": 20750,
+          "poll": true
+        },
+        {
+          "at": 21000,
+          "poll": true
+        },
+        {
+          "at": 21250,
+          "poll": true
+        },
+        {
+          "at": 21500,
+          "poll": true
+        },
+        {
+          "at": 21750,
+          "poll": true
+        },
+        {
+          "at": 22000,
+          "poll": true
+        },
+        {
+          "at": 22250,
+          "poll": true
+        },
+        {
+          "at": 22500,
+          "poll": true
+        },
+        {
+          "at": 22750,
+          "poll": true
+        },
+        {
+          "at": 23000,
+          "poll": true
+        },
+        {
+          "at": 23250,
+          "poll": true
+        },
+        {
+          "at": 23500,
+          "poll": true
+        },
+        {
+          "at": 23750,
+          "poll": true
+        },
+        {
+          "at": 24000,
+          "poll": true
+        },
+        {
+          "at": 24250,
+          "poll": true
+        },
+        {
+          "at": 24500,
+          "poll": true
+        },
+        {
+          "at": 24750,
+          "poll": true
+        },
+        {
+          "at": 25000,
+          "poll": true
+        },
+        {
+          "at": 25250,
+          "poll": true
+        },
+        {
+          "at": 25500,
+          "poll": true
+        },
+        {
+          "at": 25750,
+          "poll": true
+        },
+        {
+          "at": 26000,
+          "poll": true
+        },
+        {
+          "at": 26250,
+          "poll": true
+        },
+        {
+          "at": 26500,
+          "poll": true
+        },
+        {
+          "at": 26750,
+          "poll": true
+        },
+        {
+          "at": 27000,
+          "poll": true
+        },
+        {
+          "at": 27250,
+          "poll": true
+        },
+        {
+          "at": 27500,
+          "poll": true
+        },
+        {
+          "at": 27750,
+          "poll": true
+        },
+        {
+          "at": 28000,
+          "poll": true
+        },
+        {
+          "at": 28250,
+          "poll": true
+        },
+        {
+          "at": 28500,
+          "poll": true
+        },
+        {
+          "at": 28750,
+          "poll": true
+        },
+        {
+          "at": 29000,
+          "poll": true
+        },
+        {
+          "at": 29250,
+          "poll": true
+        },
+        {
+          "at": 29500,
+          "poll": true
+        },
+        {
+          "at": 29750,
+          "poll": true
+        },
+        {
+          "at": 30000,
+          "poll": true
+        },
+        {
+          "at": 30250,
+          "poll": true
+        },
+        {
+          "at": 30500,
+          "poll": true
+        },
+        {
+          "at": 30750,
+          "poll": true
+        },
+        {
+          "at": 31000,
+          "poll": true
+        },
+        {
+          "at": 31250,
+          "poll": true
+        },
+        {
+          "at": 31500,
+          "poll": true
+        },
+        {
+          "at": 31750,
+          "poll": true
+        },
+        {
+          "at": 32000,
+          "poll": true
+        },
+        {
+          "at": 32250,
+          "poll": true
+        },
+        {
+          "at": 32500,
+          "poll": true
+        },
+        {
+          "at": 32750,
+          "poll": true
+        },
+        {
+          "at": 33000,
+          "poll": true
+        },
+        {
+          "at": 33250,
+          "poll": true
+        },
+        {
+          "at": 33500,
+          "poll": true
+        },
+        {
+          "at": 33750,
+          "poll": true
+        },
+        {
+          "at": 34000,
+          "poll": true
+        },
+        {
+          "at": 34250,
+          "poll": true
+        },
+        {
+          "at": 34500,
+          "poll": true
+        },
+        {
+          "at": 34750,
+          "poll": true
+        },
+        {
+          "at": 35000,
+          "poll": true
+        },
+        {
+          "at": 35250,
+          "poll": true
+        },
+        {
+          "at": 35500,
+          "poll": true
+        },
+        {
+          "at": 35750,
+          "poll": true
+        },
+        {
+          "at": 36000,
+          "poll": true
+        },
+        {
+          "at": 36250,
+          "poll": true
+        },
+        {
+          "at": 36500,
+          "poll": true
+        },
+        {
+          "at": 36750,
+          "poll": true
+        },
+        {
+          "at": 37000,
+          "poll": true
+        },
+        {
+          "at": 37250,
+          "poll": true
+        },
+        {
+          "at": 37500,
+          "poll": true
+        },
+        {
+          "at": 37750,
+          "poll": true
+        },
+        {
+          "at": 38000,
+          "poll": true
+        },
+        {
+          "at": 38250,
+          "poll": true
+        },
+        {
+          "at": 38500,
+          "poll": true
+        },
+        {
+          "at": 38750,
+          "poll": true
+        },
+        {
+          "at": 39000,
+          "poll": true
+        },
+        {
+          "at": 39250,
+          "poll": true
+        },
+        {
+          "at": 39500,
+          "poll": true
+        },
+        {
+          "at": 39750,
+          "poll": true
+        },
+        {
+          "at": 40000,
+          "began": 39900,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "covered: I'm back not seen in time waits for a press",
+      "out": [
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "begin": true
+        },
+        {
+          "at": 1000,
+          "lost": true
+        },
+        {
+          "at": 2000,
+          "cover": "hidden"
+        },
+        {
+          "at": 3000,
+          "welcome": {
+            "mine": false,
+            "rev": 9,
+            "state": "idle",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 3000,
+          "cover": "hidden"
+        },
+        {
+          "at": 4000,
+          "cover": "hidden"
+        },
+        {
+          "at": 5000,
+          "cover": "hidden"
+        },
+        {
+          "at": 6000,
+          "cover": "hidden"
+        },
+        {
+          "at": 7000,
+          "cover": "hidden"
+        },
+        {
+          "at": 8000,
+          "cover": "hidden"
+        },
+        {
+          "at": 9000,
+          "cover": "hidden"
+        },
+        {
+          "at": 10000,
+          "cover": "hidden"
+        },
+        {
+          "at": 11000,
+          "cover": "hidden"
+        },
+        {
+          "at": 12000,
+          "cover": "hidden"
+        },
+        {
+          "at": 13000,
+          "cover": "hidden"
+        },
+        {
+          "at": 14000,
+          "cover": "hidden"
+        },
+        {
+          "at": 15000,
+          "cover": "hidden"
+        },
+        {
+          "at": 16000,
+          "cover": "hidden"
+        },
+        {
+          "at": 17000,
+          "cover": "hidden"
+        },
+        {
+          "at": 18000,
+          "cover": "hidden"
+        },
+        {
+          "at": 19000,
+          "cover": "hidden"
+        },
+        {
+          "at": 20000,
+          "cover": "seen"
+        },
+        {
+          "at": 20000,
+          "poll": true
+        },
+        {
+          "at": 20250,
+          "poll": true
+        },
+        {
+          "at": 20500,
+          "poll": true
+        },
+        {
+          "at": 20750,
+          "poll": true
+        },
+        {
+          "at": 21000,
+          "poll": true
+        },
+        {
+          "at": 21250,
+          "poll": true
+        },
+        {
+          "at": 21500,
+          "poll": true
+        },
+        {
+          "at": 21750,
+          "poll": true
+        },
+        {
+          "at": 22000,
+          "poll": true
+        },
+        {
+          "at": 22250,
+          "poll": true
+        },
+        {
+          "at": 22500,
+          "poll": true
+        },
+        {
+          "at": 22750,
+          "poll": true
+        },
+        {
+          "at": 23000,
+          "poll": true
+        },
+        {
+          "at": 23250,
+          "poll": true
+        },
+        {
+          "at": 23500,
+          "poll": true
+        },
+        {
+          "at": 23750,
+          "poll": true
+        },
+        {
+          "at": 24000,
+          "poll": true
+        },
+        {
+          "at": 24250,
+          "poll": true
+        },
+        {
+          "at": 24500,
+          "poll": true
+        },
+        {
+          "at": 24750,
+          "poll": true
+        },
+        {
+          "at": 25000,
+          "poll": true
+        },
+        {
+          "at": 25250,
+          "poll": true
+        },
+        {
+          "at": 25500,
+          "poll": true
+        },
+        {
+          "at": 25750,
+          "poll": true
+        },
+        {
+          "at": 26000,
+          "poll": true
+        },
+        {
+          "at": 26250,
+          "poll": true
+        },
+        {
+          "at": 26500,
+          "poll": true
+        },
+        {
+          "at": 26750,
+          "poll": true
+        },
+        {
+          "at": 27000,
+          "poll": true
+        },
+        {
+          "at": 27250,
+          "poll": true
+        },
+        {
+          "at": 27500,
+          "poll": true
+        },
+        {
+          "at": 27750,
+          "poll": true
+        },
+        {
+          "at": 28000,
+          "poll": true
+        },
+        {
+          "at": 28250,
+          "poll": true
+        },
+        {
+          "at": 28500,
+          "poll": true
+        },
+        {
+          "at": 28750,
+          "poll": true
+        },
+        {
+          "at": 29000,
+          "poll": true
+        },
+        {
+          "at": 29250,
+          "poll": true
+        },
+        {
+          "at": 29500,
+          "poll": true
+        },
+        {
+          "at": 29750,
+          "poll": true
+        },
+        {
+          "at": 30000,
+          "press": "middle"
+        }
+      ]
+    },
+    {
+      "name": "covered: after a dark panel, from the end of the fade up",
+      "out": [
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "cover": "hidden"
+        },
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it to the list?",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 5000,
+          "cover": "seen"
+        },
+        {
+          "at": 5000,
+          "visible": 5300
+        },
+        {
+          "at": 5500,
+          "began": 5400,
+          "press": "bottom"
+        },
+        {
+          "at": 5800,
+          "began": 5700,
+          "press": "bottom"
         }
       ]
     },

@@ -3272,6 +3272,12 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        // What this round's input and actions opened (the tiles, the hold's screens, …) covers
+        // the overlay now, before anything of it goes out: a listen the hub opened (`talk_out`)
+        // or "I'm back"'s own (`talk.poll`) never starts under a cover (the review of the OTA
+        // stack), and the microphone streams only while its overlay can be seen.
+        cover!(now_ms);
+
         // The double press's window has passed: the single middle press acts now.
         if double.poll(now_ms) {
             if capture.sink() == Some(audio::Sink::Null) {
@@ -3321,9 +3327,6 @@ fn main() -> anyhow::Result<()> {
         if talk.open() {
             idle.hold(now_ms);
         }
-        // The microphone streams only while its overlay can be seen (the device review): what
-        // this round's input opened (the tiles, the hold's screens, …) covers it now.
-        cover!(now_ms);
         // Voice: the capture for the hub runs while this device's overlay listens on a live link
         // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
         // took is forgotten (not sent again after a reconnect).
@@ -4046,8 +4049,10 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = screen.display_on() {
                     log::warn!("idle: display on failed: {e}");
                 }
-                // The fade up starts now that the scene is on the panel (not at the press).
+                // The fade up starts now that the scene is on the panel (not at the press); the
+                // overlay counts as on screen once it is over (`Idle::visible_from`).
                 idle.shown(ms_now());
+                talk.visible_from(idle.visible_from(ms_now()));
                 log::info!("NUM|idle|shown|draw_us={}", t2 - t0);
             }
             if let Some(v) = view.filter(|_| !in_motion) {

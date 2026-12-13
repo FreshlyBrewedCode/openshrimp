@@ -567,6 +567,10 @@ pub struct Overlay {
     armed: bool,
     /// The link dropped while armed: back within the wait, the device asks and listens.
     back: bool,
+    /// [`LINK_BACK`]'s automatic listen holds until then: the bubble must be on screen by
+    /// [`LINK_WAIT_MS`] after the link's return and stay so. Covered at or after it, the
+    /// permission lapses, and the bubble's words wait for a press (`None`: lapsed, or none).
+    listen_by: Option<Ms>,
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
@@ -1017,8 +1021,13 @@ impl Overlay {
             self.close(now);
             return None;
         }
-        // The device's own "I'm back": the microphone opens by itself, once (it arms nothing).
+        // The device's own "I'm back": the microphone opens by itself, once (it arms nothing),
+        // unless the bubble was not on screen in time: then its words wait for a press.
         if self.local {
+            if self.listen_by.take().is_none() {
+                self.clock.said = true;
+                return None;
+            }
             let e = self.begin(now);
             self.armed = false;
             return Some(e);
@@ -1130,6 +1139,7 @@ impl Overlay {
             self.set(back, now, Some(m));
             self.local = true;
             self.mine = true;
+            self.listen_by = Some(now + LINK_WAIT_MS);
             return;
         }
         match t {
@@ -1189,14 +1199,38 @@ impl Overlay {
     /// Returns what goes to the hub: `dismiss`, `unshown`, or nothing.
     pub fn cover(&mut self, c: Cover, now: Ms) -> Option<Event> {
         let was = self.cover;
+        // "I'm back" not on screen by its time: the automatic listen lapses (the review of the
+        // OTA stack: no microphone opens on a press made long before).
+        if self.listen_by.is_some_and(|by| now >= by) && (c.covered() || was.covered()) {
+            self.listen_by = None;
+        }
+        // What of an approval in parts was on screen stays seen; nothing counts while covered.
+        if c.covered() && !was.covered() && self.paged() && self.parts_seen(now) {
+            self.clock.seen = true;
+        }
         self.cover = c;
         if !c.covered() {
             if was.covered() {
                 self.seen_from = self.seen_from.max(now);
+                // Seen again: an approval in parts not yet seen whole starts its cycle afresh.
+                if self.paged() && !self.clock.seen {
+                    self.clock.part = 0;
+                    self.clock.at = self.clock.at.max(now);
+                }
             }
             if was.covered() && self.clock.covered {
                 self.clock.covered = false;
                 self.hold_off(now);
+            }
+            // The hub was told this approval could not show (`unshown`): it shows now.
+            if was.covered() && self.talk.state == TalkState::Approval {
+                if let Some(id) = self.unshown.take_if(|id| *id == self.talk.approval) {
+                    return Some(Event::Talk {
+                        answer: "shown",
+                        approval: id,
+                        rev: self.hub_rev,
+                    });
+                }
             }
             return None;
         }
@@ -1207,6 +1241,22 @@ impl Overlay {
         match c {
             Cover::Above(why) => unshown(&self.talk, why, self.hub_rev, &mut self.unshown),
             _ => None,
+        }
+    }
+
+    /// The panel fades up from dark: what the overlay shows counts as on screen from `at` (the
+    /// fade's end, [`crate::idle::Idle::visible_from`]), as the control centre's questions do. A
+    /// question's guard, an approval's parts and any input count from there.
+    pub fn visible_from(&mut self, at: Ms) {
+        if !self.open() {
+            return;
+        }
+        self.seen_from = self.seen_from.max(at);
+        if self.talk.state == TalkState::Approval {
+            self.guard.covered(at);
+            if self.paged() && !self.clock.seen {
+                self.clock.at = self.clock.at.max(at);
+            }
         }
     }
 
@@ -2103,6 +2153,9 @@ impl Overlay {
         };
         if self.clock.seen {
             return true;
+        }
+        if self.cover.covered() {
+            return false;
         }
         let to_last: Ms = (self.clock.part..f.parts.len() - 1)
             .map(|i| f.part_ms(i))

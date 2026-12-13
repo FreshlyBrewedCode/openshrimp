@@ -16,6 +16,14 @@
 //! order of Noise's nonces is the order on the wire. Sealing and opening use buffers kept here
 //! (no allocation per message once they have grown).
 //!
+//! **Received frames** come from the client in pieces of its 1 KB buffer and are gathered into
+//! one buffer per frame. Growing it never aborts: a frame no memory can be found for is dropped
+//! and said ([`Event::NoMemory`]; the main loop ends an update under way `memory` and closes the
+//! link, whose nonces that frame broke). While an update transfers, its image chunks are
+//! gathered into the [`frames`] pool, reserved before the offer was accepted and given back
+//! after each chunk is written (the board run of #191: a buffer per chunk, grown by doubling to
+//! 8 KB, eight of them in flight, ran a fragmented heap out and the failed allocation aborted).
+//!
 //! **A send that fails** (the playtest's dropped links, #102): ESP-IDF's WebSocket client
 //! aborts the connection itself when a write does not finish within the send's timeout (the
 //! socket's buffer stayed full: a Wi-Fi stall, a TCP retransmission), and returns without
@@ -79,6 +87,96 @@ pub const SCAN_MAX: usize = 20;
 /// frame used to be gathered whatever its length, and a frame larger than the heap ended the
 /// firmware in an allocation failure and a reboot, at every connect for as long as it came).
 pub const MAX_FRAME: usize = shrimp_core::link::shrimp_link::MAX_NOISE_MESSAGE;
+
+/// The largest sealed image chunk: the kind byte and tag of the link around the chunk's header
+/// and its 4 KB of image (ADR 0015). Every buffer of [`frames`] holds one.
+pub const CHUNK_FRAME_BYTES: usize = 1
+    + shrimp_core::update::CHUNK_HEADER
+    + shrimp_core::update::CHUNK_MAX as usize
+    + shrimp_core::link::shrimp_link::TAG_LEN;
+
+/// The frame buffers of an update (`shrimp_core::update::TRANSFER_FRAMES` of
+/// [`CHUNK_FRAME_BYTES`]): reserved before an offer is accepted ([`frames::reserve`]), taken by
+/// the WebSocket callback for each frame, given back by the main loop once the chunk is written
+/// ([`frames::give_back`]), released when the transfer is over. Outside an update it is empty and
+/// frames are gathered into buffers of their own size.
+pub mod frames {
+    use super::CHUNK_FRAME_BYTES;
+    use shrimp_core::update::TRANSFER_FRAMES;
+    use std::sync::Mutex;
+
+    struct Pool {
+        on: bool,
+        idle: Vec<Vec<u8>>,
+    }
+
+    static POOL: Mutex<Pool> = Mutex::new(Pool {
+        on: false,
+        idle: Vec::new(),
+    });
+
+    /// Reserves the buffers (nothing if they are reserved already). False if the memory is not
+    /// there: nothing is kept then, and the offer is refused `memory`.
+    pub fn reserve() -> bool {
+        let mut p = POOL.lock().unwrap();
+        if p.on {
+            return true;
+        }
+        let mut idle: Vec<Vec<u8>> = Vec::new();
+        if idle.try_reserve_exact(TRANSFER_FRAMES).is_err() {
+            return false;
+        }
+        for _ in 0..TRANSFER_FRAMES {
+            let mut b: Vec<u8> = Vec::new();
+            if b.try_reserve_exact(CHUNK_FRAME_BYTES).is_err() {
+                return false; // `idle` and what it holds go back to the heap
+            }
+            idle.push(b);
+        }
+        p.idle = idle;
+        p.on = true;
+        true
+    }
+
+    /// The transfer is over: the buffers go back to the heap.
+    pub fn release() {
+        let mut p = POOL.lock().unwrap();
+        p.on = false;
+        p.idle = Vec::new();
+    }
+
+    pub fn reserved() -> bool {
+        POOL.lock().unwrap().on
+    }
+
+    /// A buffer for the next frame, if the pool has one.
+    pub(super) fn take() -> Option<Vec<u8>> {
+        POOL.lock().unwrap().idle.pop()
+    }
+
+    /// A frame's buffer after its chunk was written: back into the pool while an update runs
+    /// (a buffer of the pool's size only; the pool never grows past its reservation).
+    pub fn give_back(mut b: Vec<u8>) {
+        let mut p = POOL.lock().unwrap();
+        if p.on && b.capacity() >= CHUNK_FRAME_BYTES && p.idle.len() < p.idle.capacity() {
+            b.clear();
+            p.idle.push(b);
+        }
+    }
+}
+
+/// Frees and largest free block of the heap (8-bit capable memory), and the lowest free since
+/// boot: what `NUM|heap|…` says.
+pub fn heap() -> (u32, u32, u32) {
+    use esp_idf_svc::sys;
+    unsafe {
+        (
+            sys::esp_get_free_heap_size(),
+            sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_8BIT) as u32,
+            sys::esp_get_minimum_free_heap_size(),
+        )
+    }
+}
 
 /// The socket of this generation was found broken by a sender (a frame sealed and not sent):
 /// the main loop closes it ([`broken`]). 0: none.
@@ -620,26 +718,57 @@ impl Net {
         self.generation = self.generation.wrapping_add(1);
         let g = self.generation;
         let tx = self.tx.clone();
-        let mut partial = Vec::new();
-        // A frame over `MAX_FRAME` is being skipped (until its last chunk).
+        let mut partial: Vec<u8> = Vec::new();
+        // A frame over `MAX_FRAME`, or one no memory could be found for, is being skipped (until
+        // its last chunk).
         let mut skipping = false;
         let cb = move |ev: &Result<WebSocketEvent, EspIOError>| {
             let t = now_us();
             // Gathers a chunk of a frame; Some(frame) on its last one. A frame over `MAX_FRAME`
-            // is dropped and said once (the main loop closes the link).
+            // is dropped and said once (the main loop closes the link); so is one the heap has
+            // no room for (never an abort: `Event::NoMemory`).
             let mut gather = |first: bool, last: bool, data: &[u8]| -> Option<Vec<u8>> {
                 if first {
-                    partial.clear();
+                    // A frame of several pieces (an image chunk is one, 4 KB in 1 KB pieces)
+                    // goes into a buffer of the update's pool when one is free.
+                    partial = if last {
+                        Vec::new()
+                    } else {
+                        frames::take().unwrap_or_default()
+                    };
                     skipping = false;
                 }
-                if !skipping && partial.len() + data.len() > MAX_FRAME {
+                if skipping {
+                    return None;
+                }
+                let need = partial.len() + data.len();
+                if need > MAX_FRAME {
                     skipping = true;
                     partial = Vec::new();
                     log::warn!("NUM|ws|frame_too_large|g={g}|over={MAX_FRAME}");
                     drop(tx.send(Event::TooLarge(g, t)));
-                }
-                if skipping {
                     return None;
+                }
+                if need > partial.capacity() {
+                    // One piece: its own size. Several: an image chunk's size first, then double
+                    // (a large scene), never past `MAX_FRAME`; fallible either way.
+                    let want = if first && last {
+                        need
+                    } else {
+                        need.max(CHUNK_FRAME_BYTES)
+                            .max(partial.capacity() * 2)
+                            .min(MAX_FRAME)
+                    };
+                    if partial.try_reserve_exact(want - partial.len()).is_err() {
+                        skipping = true;
+                        partial = Vec::new();
+                        let (free, largest, min) = heap();
+                        log::warn!(
+                            "NUM|ws|no_memory|g={g}|want={want}|free={free}|largest={largest}|min_free={min}"
+                        );
+                        drop(tx.send(Event::NoMemory(g, t)));
+                        return None;
+                    }
                 }
                 partial.extend_from_slice(data);
                 last.then(|| std::mem::take(&mut partial))
@@ -655,7 +784,9 @@ impl Net {
                 }
                 Ok(WebSocketEventType::Text(m)) => {
                     if let Some(f) = gather(m.is_first(), m.is_last(), m.data()) {
-                        let s = String::from_utf8_lossy(&f).into_owned();
+                        // Valid UTF-8 (every hub's) becomes the text without a copy.
+                        let s = String::from_utf8(f)
+                            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
                         drop(tx.send(Event::Text(g, t, s)));
                     }
                 }

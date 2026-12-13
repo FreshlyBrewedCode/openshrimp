@@ -45,6 +45,11 @@ pub const CHUNK_MAX: u32 = 4096;
 pub const WINDOW: u32 = 8;
 /// Pull again after this many chunks are written.
 pub const PULL_EVERY: u32 = WINDOW / 2;
+/// Frames of a transfer the device keeps buffers for, reserved before it accepts an offer and
+/// reused for every chunk (the board run of #191: a frame buffer allocated per chunk, grown by
+/// doubling to 8 KB, ran the heap out mid-transfer and the allocation failure aborted): the
+/// window in flight, one being received and one being written.
+pub const TRANSFER_FRAMES: usize = WINDOW as usize + 2;
 /// No chunk (nor the same offer again) for this long while receiving: the device gives the
 /// transfer up (`idle`), so a hub that went away (restarted, or the owner cancelled while the
 /// device was offline) never leaves it `busy` until a reboot. As long as the hub waits for a
@@ -199,6 +204,10 @@ reasons! {
     Gap = "gap",
     /// No chunk came for [`IDLE_MS`]: the hub went away; the transfer is given up.
     Idle = "idle",
+    /// The memory a transfer needs ([`TRANSFER_FRAMES`] frame buffers) could not be had: the
+    /// offer is refused before anything is written, or a transfer under way ends; the firmware
+    /// that runs keeps running.
+    Memory = "memory",
 }
 
 impl Reason {
@@ -429,6 +438,10 @@ pub struct Ctx<'a> {
     /// waits for idle (ADR 0015). A new offer meanwhile is refused `busy`; the hub's system
     /// update (a later task) also waits for idle before it offers.
     pub idle: bool,
+    /// The memory a transfer needs is there: the firmware reserved its [`TRANSFER_FRAMES`]
+    /// frame buffers before it asked. Without it the offer is refused `memory` (never an abort
+    /// mid-transfer).
+    pub room: bool,
 }
 
 /// What the device takes from a manifest that passed: what it needs while writing and after.
@@ -497,6 +510,9 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
             .is_some_and(|p| p <= BATTERY_ABOVE_PERCENT)
     {
         return Err(Reason::Battery);
+    }
+    if !ctx.room {
+        return Err(Reason::Memory);
     }
     let direction = match m.order.cmp(&ctx.running.order) {
         Ordering::Greater => Direction::Newer,
@@ -789,9 +805,12 @@ impl<F: Flash> Receiver<F> {
         Out::Done { id }
     }
 
-    /// After [`Out::Verifying`], before [`Receiver::verify`]: the firmware could not keep what
-    /// the next boot reports on (an NVS write failed). The transfer ends `failed` with `reason`
-    /// and the slot is never chosen: an update the device cannot report on does not happen.
+    /// The firmware ends the transfer under way `failed` with `reason`; the slot is never chosen
+    /// and the firmware that runs keeps running. After [`Out::Verifying`], before
+    /// [`Receiver::verify`]: it could not keep what the next boot reports on (an NVS write
+    /// failed, `write`): an update the device cannot report on does not happen. While receiving:
+    /// no buffer for the next frame could be had (`memory`): the frame is lost, so the link
+    /// closes too, and the hub may offer again once the device is back.
     pub fn abandon(&mut self, reason: Reason) -> Out {
         if self.phase != Phase::Receiving {
             return Out::None;

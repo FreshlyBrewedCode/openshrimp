@@ -113,6 +113,8 @@ enum Cmd {
     /// The hub took the listen: frames go out.
     Go,
     Stop(&'static str),
+    /// Close at once if nothing is captured (an update needs the room): no linger.
+    Close,
 }
 
 /// The main loop's handle on the audio task.
@@ -209,6 +211,13 @@ impl Capture {
         }
     }
 
+    /// A capture that lingers after a listen closes now (the codec, the I2S channel's DMA ring,
+    /// the task and its stack go back to the heap): an update offer needs the room. False if no
+    /// task runs, or it captures.
+    pub fn release(&mut self) -> bool {
+        self.sink.is_none() && self.send(Cmd::Close)
+    }
+
     /// Capture `id` ended (by itself, or it could not start; a stopped one too).
     pub fn ended(&mut self, id: u32) {
         if self.sink.is_some_and(|(_, i)| i == id) {
@@ -221,6 +230,11 @@ impl Capture {
         let alive = ALIVE.lock().unwrap();
         *alive && self.tx.as_ref().is_some_and(|tx| tx.send(c).is_ok())
     }
+}
+
+/// The audio task runs (capturing, or lingering after a capture).
+pub fn alive() -> bool {
+    *ALIVE.lock().unwrap()
 }
 
 // ---- the task ----
@@ -254,6 +268,22 @@ fn task(rx: Receiver<Cmd>, events: Sender<Event>) {
                 }
             },
         };
+        if matches!(cmd, Cmd::Close) {
+            let mut alive = ALIVE.lock().unwrap();
+            // A listen asked for after the release wins.
+            if let Ok(c) = rx.try_recv() {
+                next = Some(c);
+                continue;
+            }
+            *alive = false;
+            drop(alive);
+            if let Some(d) = dev.take() {
+                d.close();
+            }
+            log::info!("NUM|capture|released");
+            log_stack("released");
+            return;
+        }
         let Cmd::Start { id, sink, secs } = cmd else {
             continue; // a Go or Stop for a capture that already ended
         };
@@ -454,7 +484,7 @@ fn run(
                     seq = seq.wrapping_add(1);
                 }
             }
-            Ok(Cmd::Go) => {}
+            Ok(Cmd::Go) | Ok(Cmd::Close) => {}
             // A first press's warm capture (the null sink) becomes the listen: the codec is
             // settled, so the next block is the listen's first (#102).
             Ok(Cmd::Start {
@@ -589,6 +619,8 @@ fn run(
         STACK - left,
         unsafe { sys::esp_get_free_heap_size() }
     );
+    let (free, largest, min) = crate::net::heap();
+    log::info!("NUM|heap|capture_end|free={free}|largest={largest}|min_free={min}");
     next
 }
 
@@ -851,10 +883,11 @@ impl Device {
             sys::i2s_channel_disable(self.rx);
             sys::i2s_del_channel(self.rx);
         }
+        let (free, largest, min) = crate::net::heap();
         log::info!(
-            "NUM|capture|close|codec_ok={}|heap_back={}",
+            "NUM|capture|close|codec_ok={}|heap_back={}|free={free}|largest={largest}|min_free={min}",
             codec.is_ok(),
-            unsafe { sys::esp_get_free_heap_size() } as i64 - before as i64
+            free as i64 - before as i64
         );
     }
 }

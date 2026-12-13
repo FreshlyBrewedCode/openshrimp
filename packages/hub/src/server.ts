@@ -294,8 +294,20 @@ export function serve(opts: ServeOptions): Serving {
     : null;
   // What was sent to the brain (both roles) and what came back (brain/log.ts).
   const brainLog = opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null;
-  // The agents' short headlines from the cheap role (#185); `brains` is made below, and asked
-  // only when a report comes.
+  // The brains start on first use; they reach the hub's MCP server on the port we listen on
+  // (`mcpUrl`, set once listening). Made before anything that asks them: the headlines read
+  // brain.json's settings as soon as the agents come back (a short headline's job key needs the
+  // style), and a closure over a `const` made later throws while it is not made yet (#210 did:
+  // "Cannot access 'brains' before initialization" at start).
+  let mcpUrl = "";
+  const brains = new Brains({
+    configDir: opts.tokens.dir,
+    dataDir: opts.dataDir ?? null,
+    mcpUrl: () => mcpUrl,
+    log,
+    make: opts.makeBrain,
+  });
+  // The agents' short headlines from the cheap role (#185).
   const headlines = new Headlines({
     brain: () => brains.get("cheap"),
     enabled: () => !brains.roles.ok || brains.roles.agentHeadlines !== false,
@@ -407,15 +419,6 @@ export function serve(opts: ServeOptions): Serving {
   const hubName = opts.name ?? "OpenShrimp hub";
   const labDir = opts.labDir && hasLab(opts.labDir) ? opts.labDir : null;
   const appDir = opts.appDir && hasApp(opts.appDir) ? opts.appDir : null;
-  // The brains start on first use; they reach the hub's MCP server on the port we listen on.
-  let mcpUrl = "";
-  const brains = new Brains({
-    configDir: opts.tokens.dir,
-    dataDir: opts.dataDir ?? null,
-    mcpUrl: () => mcpUrl,
-    log,
-    make: opts.makeBrain,
-  });
   if (brains.get("cheap"))
     log(
       brains.roles.ok && brains.roles.agentHeadlines === false

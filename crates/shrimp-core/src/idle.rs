@@ -422,6 +422,18 @@ impl Idle {
         crate::num::round(from as f32 + (to as f32 - from as f32) * k) as u8
     }
 
+    /// From when what the panel shows can be read: the end of a fade up under way (a question's
+    /// guard counts from there: the overlay's approval, the control centre's questions), else
+    /// `now`. The firmware asks right after [`Idle::shown`].
+    pub fn visible_from(&self, now: Ms) -> Ms {
+        let (from, to, t0) = self.fade;
+        if to > from && now - t0 < self.settings.fade {
+            t0 + self.settings.fade
+        } else {
+            now
+        }
+    }
+
     /// Whether the panel is lit: false once off and its fade to dark is over (then the panel
     /// sleeps and nothing is drawn).
     pub fn lit(&self, now: Ms) -> bool {
@@ -615,6 +627,11 @@ mod tests {
         assert_eq!(i.brightness(12 * MIN + 550), 128);
         assert_eq!(i.brightness(12 * MIN + 700), 255);
         assert_eq!(i.next_at(12 * MIN + 400, 20), Some(12 * MIN + 420));
+        // What it shows can be read once the fade up is over (a question's guard counts from
+        // there); a fade down or a lit panel: now.
+        assert_eq!(i.visible_from(12 * MIN + 400), 12 * MIN + 700);
+        assert_eq!(i.visible_from(12 * MIN + 550), 12 * MIN + 700);
+        assert_eq!(i.visible_from(12 * MIN + 900), 12 * MIN + 900);
     }
 
     #[test]

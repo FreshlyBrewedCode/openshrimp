@@ -13,24 +13,24 @@ Version 3 carries the same messages, and the audio chunks, inside an encrypted l
 Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in (`challenge`,
 `key` and `sig` in `hello`, error codes `sign-in` and `not-paired`); version 1 was wave 1.
 
-| `t`         | Direction    | Says                                                                                                                                                                                                                                                     |
-| ----------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`; to a hub that announced the lifeline, `image` and `order` ([Versions](#versions-and-the-lifeline)) |
-| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                   |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `unshown` with `why`; `rev?`)                                      |
-| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                              |
-| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                          |
-| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                   |
-| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147), the talk state now (`talk`; optional, #100). Drop every widget you hold.  |
-| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                                                                           |
-| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                                                                   |
-| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                                                              |
-| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                        |
-| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                   |
-| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection); `version` is not fatal on the encrypted link ([Versions](#versions-and-the-lifeline))                                                                                                  |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, `paced?` (a reply on the device's clock), for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                             |
-| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                           |
-| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                        |
+| `t`         | Direction    | Says                                                                                                                                                                                                                                                                  |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`; to a hub that announced the lifeline, `image` and `order` ([Versions](#versions-and-the-lifeline))              |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                                |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `unshown` with `why`, then `shown` naming the `approval` once it shows; `rev?`) |
+| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                                           |
+| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                                       |
+| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                                |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147), the talk state now (`talk`; optional, #100). Drop every widget you hold.               |
+| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                                                                                        |
+| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                                                                                |
+| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                                                                           |
+| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                                     |
+| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                                |
+| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection); `version` is not fatal on the encrypted link ([Versions](#versions-and-the-lifeline))                                                                                                               |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, `paced?` (a reply on the device's clock), for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                                          |
+| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                                        |
+| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                                     |
 
 Version 3 adds the firmware update messages (`update`, `update-state`, `update-cancel`, the
 image chunk): see [Firmware updates](#firmware-updates-version-3-the-lifeline).
@@ -97,9 +97,12 @@ the control centre and its questions, a dark panel), nothing is heard and nothin
 
 - a listen it holds ends (`talk` `dismiss`, as a flick would) and no listen starts: not its own
   double press, not the one a reply that awaits opens, not the one after a link drop (it waits
-  until the overlay is seen again); no audio is streamed;
+  until the overlay is seen again, and lapses unless that is within 10 s of the link's return:
+  "I'm back. Say it again?" then waits for a press); no audio is streamed;
 - no press and no touch reaches the overlay, nor one begun while it was covered (or before it
-  opened) and let go after; an approval's guard counts from when it is seen;
+  opened) and let go after; an approval's guard counts from when it is seen
+  (after a dark panel, from the end of the fade up), and an approval in parts counts no part as
+  seen while covered (its parts start again once it is seen);
 - a `paced` reply waits: the device says `hold` once (the hub's backstop bounds it, as for a held
   bubble), does not run on by itself after 30 s, and shows the rest of its time (at least 1 s)
   when the overlay is seen again;
@@ -107,7 +110,9 @@ the control centre and its questions, a dark panel), nothing is heard and nothin
   answered `talk` `unshown` with `why` (`safe` or `update`) and the `approval` id, once per
   approval: the hub tells the person to answer it on the phone or with the CLI before its time
   runs out (the approval stays open; the phone app no longer lists that device as showing it),
-  and a time-out after it says why. Under the other screens the approval waits for them to go:
+  and a time-out after it says why. Once it does show (the update failed or ended without a
+  restart), the device says `talk` `shown` with the `approval` id: the hub lists the device again
+  and a time-out is a plain one. Under the other screens the approval waits for them to go:
   they are the person's own and close by themselves.
 
 The

@@ -221,7 +221,7 @@ describe("device update, end to end against the fake receiver", () => {
     expect(text).toContain("desk checks the image");
     expect(text).toContain("restarts into the new firmware");
     expect(e.out.at(-1)).toBe(
-      `Done: desk runs 0.3.0-dev · firmware ${e.sha256.slice(0, 7)} (proved itself 0 s after the restart).`,
+      `Done: desk runs 0.3.0-dev+${e.sha256.slice(0, 7)} (proved itself 0 s after the restart).`,
     );
     expect(e.rx.running.sha256).toBe(e.sha256);
     expect(e.updates.records.get(e.key.key)).toEqual({
@@ -396,6 +396,7 @@ describe("device update, end to end against the fake receiver", () => {
     expect(e.out.join("\n")).toContain(
       "desk restarted, so the image goes over again from the start (attempt 2 of 3).",
     );
+    expect(e.out.join("\n")).toMatch(/Sent in \d+ s, after 1 retry\./);
     expect(e.board.chunksSeen).toBe(Math.ceil(e.image.length / 4096));
     expect(e.rx.running.sha256).toBe(e.sha256);
   });

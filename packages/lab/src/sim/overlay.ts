@@ -348,6 +348,9 @@ export interface OverlayState {
   back: boolean;
   /** The device's own reply that awaits (`LINK_BACK`): at its end it listens by itself. */
   local: boolean;
+  /** `LINK_BACK`'s automatic listen holds until then (`Overlay::listen_by`): covered at or
+   * after it, it lapses and the words wait for a press; undefined: lapsed, or none. */
+  listenBy?: number;
   /** An error's dim line, laid out. */
   note: [string, number] | null;
   /** `LINK_DOWN` laid out when the link dropped. */
@@ -602,6 +605,19 @@ export function overlayLayer(o: OverlayState): Layer | null {
 }
 
 /**
+ * The panel fades up from dark: what the overlay shows counts as on screen from `at`, the fade's
+ * end (`Overlay::visible_from`): a question's guard, an approval's parts and any input.
+ */
+export function visibleFrom(o: OverlayState, at: number): OverlayState {
+  if (!isOpen(o)) return o;
+  o = { ...o, seenFrom: Math.max(o.seenFrom ?? 0, at) };
+  if (o.talk.state !== "approval") return o;
+  o = { ...o, askedAt: Math.max(o.askedAt, at) };
+  if (paged(o) && !o.clock.seen) o = { ...o, clock: { ...o.clock, at: Math.max(o.clock.at, at) } };
+  return o;
+}
+
+/**
  * Whether the overlay can be seen this round (`shrimp_core::overlay::Overlay::cover`; the
  * decision is `screenCover`'s): covered, a listen of this device ends (`dismiss`), none starts,
  * no press or touch reaches it, a timed bubble holds (`hold` once to a paced hub), a question
@@ -609,11 +625,38 @@ export function overlayLayer(o: OverlayState): Layer | null {
  */
 export function cover(o: OverlayState, c: Cover, now: number): [OverlayState, OverlayEvent | null] {
   const was = o.cover;
+  // "I'm back" not on show by its time: the automatic listen lapses.
+  if (o.listenBy !== undefined && now >= o.listenBy && (c !== "seen" || was !== "seen"))
+    o = { ...o, listenBy: undefined };
+  // What of an approval in parts was on screen stays seen; nothing counts while covered.
+  if (c !== "seen" && was === "seen" && paged(o) && partsSeen(o, now))
+    o = { ...o, clock: { ...o.clock, seen: true } };
   o = { ...o, cover: c };
   if (c === "seen") {
     if (was !== "seen") o = { ...o, seenFrom: Math.max(o.seenFrom ?? 0, now) };
+    // Seen again: an approval in parts not yet seen whole starts its cycle afresh.
+    if (was !== "seen" && paged(o) && !o.clock.seen)
+      o = { ...o, clock: { ...o.clock, part: 0, at: Math.max(o.clock.at, now) } };
     if (was !== "seen" && o.clock.covered)
-      return [holdOff({ ...o, clock: { ...o.clock, covered: false } }, now), null];
+      o = holdOff({ ...o, clock: { ...o.clock, covered: false } }, now);
+    // The hub was told this approval could not show (`unshown`): it shows now.
+    if (
+      was !== "seen" &&
+      o.talk.state === "approval" &&
+      o.unshown !== undefined &&
+      o.unshown === (o.talk.approval ?? null)
+    ) {
+      const approval = o.talk.approval;
+      return [
+        { ...o, unshown: undefined },
+        {
+          kind: "talk",
+          answer: "shown",
+          ...(approval !== undefined ? { approval } : {}),
+          ...named(o),
+        },
+      ];
+    }
     return [o, null];
   }
   if (o.talk.state === "listening" && o.mine) return dismiss(o, now);
@@ -712,6 +755,7 @@ export const isCut = (o: OverlayState) => o.ask?.cut ?? false;
 function partsSeen(o: OverlayState, now: number): boolean {
   const f = o.fit;
   if (!f || !paged(o) || o.clock.seen) return true;
+  if (o.cover !== "seen") return false;
   let toLast = 0;
   for (let i = o.clock.part; i < f.parts.length - 1; i++) toLast += partMs(f, i);
   return now >= o.clock.at + toLast;
@@ -783,8 +827,10 @@ function tick(o: OverlayState, now: number): [OverlayState, OverlayEvent | null]
   // An error goes, saying nothing; the device's own "I'm back" opens the microphone itself.
   if (o.talk.state === "error") return [set(o, IDLE, now), null];
   if (o.local) {
+    // Not on show in time: the words wait for a press.
+    if (o.listenBy === undefined) return [{ ...o, clock: { ...o.clock, said: true } }, null];
     // Once: the automatic listen arms nothing.
-    const [b, e] = begin(o, now);
+    const [b, e] = begin({ ...o, listenBy: undefined }, now);
     return [{ ...b, armed: false }, e];
   }
   if (o.talk.awaits) {
@@ -898,6 +944,7 @@ export function welcome(o: OverlayState, t: Talk | null, now: number, m: Measure
       ...set(base, { t: "talk", state: "reply", text: LINK_BACK, awaits: true }, now, m),
       local: true,
       mine: true,
+      listenBy: now + LINK_WAIT_MS,
     };
   if (t && !(lost && t.state === "idle")) return hubTalk(base, t, now, m)[0];
   if (t || lost) return base;

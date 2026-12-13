@@ -515,6 +515,15 @@ describe("the talk flow", () => {
       why: "safe",
     });
     await until(() => env.lines.some((l) => l.includes("it is in safe mode")));
+    // The shrimp shows it again (safe mode over, the update failed): it is on it again, and a
+    // time-out is a plain one; another `unshown` marks it again.
+    const shown = env.last().approval!;
+    env.device.send({ t: "event", kind: "talk", answer: "shown", approval: shown });
+    await until(() => env.lines.some((l) => l.includes("shows the question about")));
+    expect(env.serving.talk.openApproval()?.unshownOn).toBeUndefined();
+    expect(env.serving.hub.talkState().state).toBe("approval");
+    env.device.send({ t: "event", kind: "talk", answer: "unshown", approval: shown, why: "safe" });
+    await until(() => env.serving.talk.openApproval()?.unshownOn?.length === 1);
     env.clock.advance(APPROVAL_TIMEOUT_MS);
     await until(() => !env.serving.talk.busy);
     expect(env.brain().approvals.at(-1)).toMatchObject({ tool: "app_keep", allowed: false });

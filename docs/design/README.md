@@ -302,9 +302,11 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   questions, the hold's screens, a preview, a dark panel) also cover the overlay while they
   show: they are the person's, and close by themselves. **While it is covered nothing listens
   and nothing reaches it:** a listen ends (`dismiss`), none starts (the double press, a reply
-  that awaits, the listen after a link drop waits), no audio goes out, no press or touch
+  that awaits; the listen after a link drop waits, and lapses unless "I'm back" is seen within
+  10 s of the link's return: then it waits for a press), no audio goes out, no press or touch
   answers (nor one begun under the cover and let go after), a reply's bar waits and runs at least 1 s more when it shows again, and a question's
-  guard counts from when it is seen. An approval that arrives under safe mode or an update
+  guard and its parts count from when it is seen (after a dark panel, from the end of the fade
+  up, as the control centre's questions do). An approval that arrives under safe mode or an update
   under way cannot be seen: the shrimp tells the hub (`unshown`), which points the person to
   the phone app or the CLI; the approval keeps its time.
 - **An error** (`R8Errors`, E2 and E3's eye): the shrimp's short sentence (what happened, then

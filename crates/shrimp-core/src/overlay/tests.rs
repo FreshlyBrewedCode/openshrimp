@@ -2253,28 +2253,47 @@ fn a_listen_never_runs_while_the_overlay_is_covered() {
             })
         );
         // The automatic listen after a link drop: the device's own "I'm back" waits while
-        // covered and listens only once it has been on show.
+        // covered, and listens once it has been on show, if that is within `LINK_WAIT_MS` of
+        // the link's return.
+        let back = |o: &mut Overlay| {
+            o.begin(0);
+            o.lost(1000, &M);
+            o.welcome(Some(owned(Talk::idle(), false, 9)), 2000, &M);
+            assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+        };
+        let first = |o: &mut Overlay, from: Ms| {
+            (from..from + 30_000)
+                .step_by(50)
+                .find_map(|t| o.poll(t).map(|e| (t, e)))
+        };
         let mut o = Overlay::default();
-        o.begin(0);
-        o.lost(1000, &M);
-        o.welcome(Some(owned(Talk::idle(), false, 9)), 2000, &M);
-        assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+        back(&mut o);
         o.cover(c, 2100);
-        for t in (2100..60_000).step_by(100) {
+        let seen = 2000 + LINK_WAIT_MS - 100;
+        for t in (2100..seen).step_by(100) {
             assert_eq!(o.poll(t), None, "{c:?} at {t}");
         }
-        assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
-        o.cover(Cover::Seen, 60_000);
-        let mut started = None;
-        for t in (60_000..70_000).step_by(50) {
-            if let Some(e) = o.poll(t) {
-                started = Some((t, e));
-                break;
-            }
-        }
-        let (t, e) = started.expect("it listens once it has shown");
+        o.cover(Cover::Seen, seen);
+        let (t, e) = first(&mut o, seen).expect("it listens once it has shown");
         assert_eq!(e, Event::ListenStart { audio: None });
-        assert!(t >= 60_000 + HOLD_LEFT_MS);
+        assert!(t >= seen + HOLD_LEFT_MS);
+        // Not on show in time (the review of the OTA stack): the words wait for a press, and
+        // only the person's press listens.
+        let mut o = Overlay::default();
+        back(&mut o);
+        o.cover(c, 2100);
+        for t in (2100..60_000).step_by(100) {
+            o.cover(c, t);
+            assert_eq!(o.poll(t), None, "{c:?} at {t}");
+        }
+        o.cover(Cover::Seen, 60_000);
+        assert_eq!(first(&mut o, 60_000), None, "{c:?}");
+        assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+        assert_eq!(o.next_at(90_000), None, "no busy wait");
+        assert_eq!(
+            o.press_from(Button::Middle, Some(90_000), 90_050),
+            Some(Event::ListenStart { audio: None })
+        );
     }
     // Another device's listening that this one only shows: nothing to end here.
     let mut o = Overlay::default();
@@ -2322,6 +2341,34 @@ fn an_input_begun_before_the_overlay_was_on_screen_never_reaches_it() {
     assert_eq!(o.press_from(Button::Top, Some(500), 700), None);
     assert_eq!(o.touch_from(&tap, Some(599), 2000), None);
     assert_eq!(o.press_from(Button::Top, Some(600), 2000), dismiss());
+}
+
+// After a dark panel the approval counts as on screen once the fade up is over (the review of
+// the OTA stack: one "visible since" with the control centre's questions).
+#[test]
+fn an_approval_after_a_dark_panel_counts_from_the_end_of_the_fade_up() {
+    let mut o = Overlay::default();
+    o.cover(Cover::Hidden, 0);
+    o.hub(
+        Talk {
+            approval: Some("q1".into()),
+            no: Some("No".into()),
+            yes: Some("Yes".into()),
+            ..Talk::with_text(TalkState::Approval, "Send it?")
+        },
+        0,
+        &M,
+    );
+    // Lit at 5000 (the fade up starts), readable from 5300.
+    o.cover(Cover::Seen, 5000);
+    o.visible_from(5300);
+    let early = 5000 + QuestionGuard::MS;
+    assert_eq!(o.press_from(Button::Bottom, Some(early), early + 100), None);
+    assert_eq!(o.press_from(Button::Top, Some(5200), 5800), None);
+    let after = 5300 + QuestionGuard::MS;
+    assert!(o
+        .press_from(Button::Bottom, Some(after), after + 100)
+        .is_some());
 }
 
 // A reply covered for its whole time waits, held as a finger holds it (`hold` once to a paced
@@ -2427,7 +2474,17 @@ fn an_approval_under_a_card_above_approvals_says_unshown_once() {
     o.hub(approval(), 0, &M);
     o.cover(Cover::Above(Above::Update), 10);
     o.cover(Cover::Above(Above::Update), 9000);
-    o.cover(Cover::Seen, 9000);
+    // Shown at last: the hub hears it (`shown` naming it), once; covered again, it says
+    // `unshown` again.
+    assert_eq!(
+        o.cover(Cover::Seen, 9000),
+        Some(Event::Talk {
+            answer: "shown",
+            approval: Some("q1".into()),
+            rev: None
+        })
+    );
+    assert_eq!(o.cover(Cover::Seen, 9000), None);
     assert_eq!(o.press_from(Button::Bottom, Some(9000), 9100), None);
     assert!(matches!(
         o.press_from(Button::Bottom, Some(9000 + QuestionGuard::MS), 9500),
@@ -2592,6 +2649,9 @@ fn vector_step(o: &mut Overlay, s: &serde_json::Value) -> Option<Event> {
         Some(o.begin(at))
     } else if s.get("listen").is_some() {
         o.listen(at)
+    } else if let Some(v) = s.get("visible") {
+        o.visible_from(v.as_i64().unwrap());
+        None
     } else if let Some(c) = s.get("cover") {
         let c = match c.as_str().unwrap() {
             "seen" => Cover::Seen,
@@ -2802,6 +2862,36 @@ fn overlay_vectors() {
             {"at": 2000, "cover": "seen"},
             {"at": 2100, "press": "top", "began": 1500},
             {"at": 2200, "press": "top", "began": 2100},
+        ]}),
+        // An older hub's question in parts under a cover from its arrival: no part counts as
+        // seen while covered, so Yes waits for the parts' cycle after the cover goes.
+        json!({"name": "covered: a question in parts counts no part while covered", "steps": (
+            [vec![json!({"at": 0, "cover": "hidden"}),
+                  json!({"at": 0, "hub": ask(json!({"text": "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00"}))})],
+             (0..20_000).step_by(1000).map(|t| json!({"at": t, "cover": "hidden"})).collect(),
+             vec![json!({"at": 20_000, "cover": "seen"}),
+                  json!({"at": 20_450, "press": "bottom", "began": 20_000 + QuestionGuard::MS})],
+             polls(20_500, 40_000),
+             vec![json!({"at": 40_000, "press": "bottom", "began": 39_900})]].concat())}),
+        // "I'm back" not on show within `LINK_WAIT_MS` of the link's return: no microphone by
+        // itself; the words wait for the person's press.
+        json!({"name": "covered: I'm back not seen in time waits for a press", "steps": (
+            [vec![json!({"at": 0, "begin": true}),
+                  json!({"at": 1000, "lost": true}),
+                  json!({"at": 2000, "cover": "hidden"}),
+                  json!({"at": 3000, "welcome": idle})],
+             (3000..20_000).step_by(1000).map(|t| json!({"at": t, "cover": "hidden"})).collect(),
+             vec![json!({"at": 20_000, "cover": "seen"})],
+             polls(20_000, 30_000),
+             vec![json!({"at": 30_000, "press": "middle"})]].concat())}),
+        // After a dark panel an approval counts from the end of the fade up.
+        json!({"name": "covered: after a dark panel, from the end of the fade up", "steps": [
+            {"at": 0, "cover": "hidden"},
+            {"at": 0, "hub": ask(json!({}))},
+            {"at": 5000, "cover": "seen"},
+            {"at": 5000, "visible": 5300},
+            {"at": 5500, "press": "bottom", "began": 5000 + QuestionGuard::MS},
+            {"at": 5800, "press": "bottom", "began": 5300 + QuestionGuard::MS},
         ]}),
         // The link back waits while covered, and listens only after it has shown.
         json!({"name": "covered: the link back waits", "steps": (
@@ -3095,4 +3185,67 @@ fn an_older_hubs_question_past_three_parts_is_whole_in_the_detail() {
     assert!(seen.contains("tell Sam about it"), "{seen}");
     // Every part shown, the detail too: Yes.
     assert!(o.press(Button::Bottom, 60_000).is_some());
+}
+
+// ---------- the review of the OTA stack's combination with round 8 (failing on purpose) ----------
+
+// An older hub's question in parts that came while something covered it (the control centre,
+// "Updating", a dark panel): its parts turned by the clock, not on screen, so none of them was
+// seen. The rule ("Yes answers only once the last part has been on show") must hold across a
+// cover: once the cover goes and the guard has passed, the person has seen one part at most.
+#[test]
+fn review_ota_a_question_in_parts_covered_from_its_arrival_counts_no_part_as_seen() {
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    let ask = Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    };
+    let mut o = Overlay::default();
+    o.cover(Cover::Hidden, 0);
+    o.hub(ask, 0, &M);
+    assert!(o.parts() > 1);
+    for t in (0..=60_000).step_by(100) {
+        o.cover(Cover::Hidden, t);
+    }
+    o.cover(Cover::Seen, 60_000);
+    let after_guard = 60_000 + QuestionGuard::MS;
+    assert!(
+        !o.seen_all(after_guard),
+        "its parts turned while nobody could see them"
+    );
+    assert_eq!(
+        o.press_from(Button::Bottom, Some(after_guard), after_guard + 50),
+        None,
+        "Yes on a question in parts whose last part was never on screen"
+    );
+}
+
+// The automatic listen after a link drop (`LINK_BACK`) waits while covered, with no bound: a
+// press, the link drops, the person puts the shrimp to sleep (the Sleep tile: a dark panel), the
+// link is back within the wait. The bubble waits in the dark all night; the morning's wake shows
+// it and, a second later, the microphone opens by itself on a press made hours before.
+#[test]
+fn review_ota_the_automatic_listen_does_not_outlive_the_night() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(1000, &M);
+    o.cover(Cover::Hidden, 2000);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+    const NIGHT: Ms = 8 * 3600 * 1000;
+    for t in (3000..NIGHT).step_by(1000) {
+        o.cover(Cover::Hidden, t);
+        assert_eq!(o.poll(t), None);
+    }
+    o.cover(Cover::Seen, NIGHT);
+    for t in (NIGHT..NIGHT + 30_000).step_by(50) {
+        assert_ne!(
+            o.poll(t),
+            Some(Event::ListenStart { audio: None }),
+            "the microphone opened by itself {} h after the press that armed it",
+            t / 3_600_000
+        );
+    }
 }

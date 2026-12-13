@@ -1294,6 +1294,22 @@ export class TalkFlow {
     );
   }
 
+  /**
+   * A shrimp that said `unshown` shows the approval now (`talk` `shown` naming it: the update
+   * failed or ended without a restart, safe mode is over): it is on that shrimp again, in the
+   * phone's list and for a time-out's words. Only for the approval on show.
+   */
+  shownAgain(by: string, approval: string, name: string | null): void {
+    const x = this.turn;
+    const a = x && !x.dismissed ? x.approval : null;
+    if (!a || approval !== a.id || !a.unshown) return;
+    const who = name ?? by;
+    if (!a.unshown.names.includes(who)) return;
+    const names = a.unshown.names.filter((n) => n !== who);
+    a.unshown = names.length > 0 ? { ...a.unshown, names } : undefined;
+    this.log(`talk: ${by} shows the question about ${a.tool} again`);
+  }
+
   /** The `reply` tool, called by the hub's own brain over MCP. */
   reply(rawText: unknown, done: unknown): CallToolResult {
     return this.speak(rawText, done, "reply");

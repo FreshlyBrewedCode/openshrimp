@@ -29,6 +29,7 @@ import {
   seenAll,
   showMs,
   welcome,
+  visibleFrom,
   type OverlayEvent,
   type OverlayState,
 } from "./overlay.ts";
@@ -43,6 +44,7 @@ interface Step {
   begin?: true;
   listen?: true;
   cover?: Cover;
+  visible?: number;
   hear?: boolean;
   lost?: true;
   welcome?: Talk | null;
@@ -75,6 +77,7 @@ function step(o: OverlayState, s: Step): [OverlayState, OverlayEvent | null] {
   if (s.begin) return begin(o, s.at);
   if (s.listen) return listen(o, s.at);
   if (s.cover) return cover(o, s.cover, s.at);
+  if (s.visible !== undefined) return [visibleFrom(o, s.visible), null];
   if (s.hear !== undefined) return [hear(o, s.hear, s.at), null];
   if (s.lost) return [lost(o, s.at, M), null];
   if (s.welcome !== undefined) return [welcome(o, s.welcome, s.at, M), null];

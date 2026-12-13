@@ -206,7 +206,7 @@ ${rules(
   )}
 ${h2('When it shows, and what gets past it')}
 ${tl([
-    ['Monday', [['the hub finds ' + TO, 5, 'g'], ['dark: nothing', 4, 'x'], ['a press: the card', 5, 'o'], ['"Later"', 3], ['the scene, all day', 8, 'x']]],
+    ['Monday', [['the hub finds ' + TO, 5, 'g'], ['dark: the card wakes it', 9, 'o'], ['"Later"', 3], ['the scene, all day', 8, 'x']]],
     ['Tuesday', [['the scene', 6, 'x'], ['idle a minute: the card', 6, 'o'], ['"Update"', 3], ['counts · 2 min', 5], ['restarts', 3], ['the scene', 3, 'x']]],
   ])}
 <table class="t" style="width:100%"><tr><th style="width:240px">While the card shows</th><th>What happens</th></tr>
@@ -217,7 +217,7 @@ ${tl([
 <tr><td><b>an ask arrives, or news</b></td><td>the card steps back: what an agent needs comes first. It returns when the shrimp is idle again</td></tr>
 <tr><td><b>nobody answers</b></td><td>the screen dims and sleeps on its timers, as on any screen. The card is there at the next wake, until it is answered</td></tr></table>
 ${rules(
-    q('Idle', 'means: the screen is on, no ask is open, no talk is running, and nothing was pressed for a minute. A dark screen stays dark: the card never lights it (a bedside shrimp at 3 a.m.); the first press that wakes the screen wakes it to the card.'),
+    q('Idle', 'means: no ask is open, no talk is running, and nothing was pressed for a minute. The card may light a dark screen (the user\'s decision): it wakes the screen as an ask does, and the screen then dims and sleeps on its timers.'),
     q('A guest shrimp approves separately', '(ADR 0015): it is asked for itself, by the same card. Not drawn.'),
   )}`,
 };
@@ -372,7 +372,7 @@ const older = (o = {}) => card({ mark: mWarn(), word: 'Older hub', lines: [l1('U
 // H2 · two columns: the hub and this shrimp, a button under each.
 const colOf = (icon, name, ver) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px">${icon}<div class="nm" style="margin-top:3px">${fits(name, 15, 600, 85)}</div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap">${fits(ver, 28, 700, 85, -0.03)}</div></div>`;
 const olderCols = dev(`<div class="full"><div class="v" style="font-size:22px;line-height:23px;white-space:nowrap">${fits('Your hub is older', 22, 700, 180, -0.03)}</div><div style="height:12px"></div><div style="display:flex;gap:10px">${colOf(iconB('home', 22, 'calm', 'warn'), HUB, FROM)}${colOf(kicon('device', 22, W, K), NAME, TO)}</div><div style="height:12px"></div>${choice('calm', ['Update', 'Go back'], { h: 40, fill: -1 })}</div>`);
-const backAsk = (answered) => osAsk({ head: `Back to ${FROM}?`, opts: [[36, 2]], labels: ['Cancel', 'Go back'], answered, grow: [4, 5], check: true });
+const backAsk = (answered) => osAsk({ head: `Downgrade to ${FROM}?`, opts: [[36, 2], [28, 3]], labels: ['Cancel', 'Go back'], answered, grow: [4, 5], check: true });
 const hubOlder = {
   file: 'R10Hub', title: 'The hub is older than this shrimp', over: 'ROUND 10 · THE UPDATE MOMENTS · 5 · THE HUB IS OLDER', h1: 'Your hub is older than this shrimp',
   sub: `A shrimp can end up newer than its hub: the hub was moved back, restored or reinstalled, or the shrimp was updated elsewhere. One protocol version apart just works. Further apart, the hub refuses normal use and keeps only the update messages (the lifeline), and the shrimp says so on its whole screen, with two ways out: update the hub, which is the normal one, or put this shrimp back on the hub's firmware, which needs an explicit Yes and never goes below the floor (ADR 0015). Today's card says "Hub too old · Update your hub" and offers nothing.`,
@@ -397,7 +397,7 @@ ${rules(
 ${h2('Going back: one press, then an explicit Yes')}
 ${rows3([
     cell(older(), 'The standing card', 'a short press of right, or a tap on the pill, asks. It only opens the question, so it needs no hold', '1 · OLDER HUB', ['', '', 'Go back']),
-    cell(backAsk(), 'The question', `an ask in place, as "Forget ${HUB}?": you went looking for it. Hold right, or tap "Go back": that is the Yes. "Cancel", a short middle, or 20 s without a press: the card again`, '2 · THE EXPLICIT YES', ['hold: Cancel', 'Cancel', 'hold: Go back']),
+    cell(backAsk(), 'The question', `an ask in place, as "Forget ${HUB}?": you went looking for it. Only the whole hold of right is the Yes; a tap may say Cancel, never Go back. "Cancel", a short middle, or 20 s without a press: the card again`, '2 · THE EXPLICIT YES', ['hold: Cancel', 'Cancel', 'hold: Go back']),
     cell(backAsk(1), 'Got it', 'for a second, as after every answer', '3 · GOT IT · 1 s', K_NONE),
     cell(pCard(42, { from: TO, to: FROM }), 'The same progress', `the hub sends its own firmware over the lifeline. The numbers run the other way: ${TO} → ${FROM}`, '4 · IT GOES BACK', K_NONE),
     cell(splashCard({ line: `Connected · ${FROM}`, lineC: W, dots: 3 }), 'Restarted, connected', 'now the hub can use it, and the scene arrives', '5 · CONNECTED'),
@@ -412,7 +412,7 @@ ${rows3([
 ${rules(
     q('The words:', `"Older hub", "Update your hub", "hub ${FROM} · shrimp ${TO}". The sentence of the ADR, "Your hub is older (${FROM}) than this shrimp (${TO})", is 44 characters; the card says the same in three lines that fit.`),
     q('How to update the hub is not on this screen:', 'it depends on how the hub is installed, and it is the hub\'s and the phone app\'s to say (R10Phone: the app shows "Update your hub" as its first pane). A command would be wrong for half the people.'),
-    q('Why two steps:', 'going back puts older firmware on the device. The pill only asks; the Yes is a hold or a tap on a button that says "Go back", on an orange screen that says to which version.'),
+    q('Why two steps:', 'going back puts older firmware on the device. The pill only asks; the Yes is the whole hold of the button that says "Go back" (a tap never says Yes), on an orange screen that says to which version.'),
   )}`,
 };
 
@@ -670,16 +670,17 @@ ${h2('2 · Every card')}
 ${h2('3 · Buttons and touch')}
 <table class="t" style="width:100%"><tr><th style="width:170px">Screen</th><th>Left</th><th>Middle</th><th>Right</th><th>Touch</th></tr>
 <tr><td><b>a card with two pills</b></td><td>hold 0.8 s: the left pill</td><td>short: nothing · hold: the control centre · double: the shrimp listens, the card steps back</td><td>hold 0.8 s: the right pill</td><td>tap a pill: answers · the top edge: the tiles</td></tr>
+<tr><td><b>trust, the key changed</b></td><td>hold: No</td><td>as above</td><td>the whole hold: Yes / Trust</td><td>a tap may say No, never Yes</td></tr>
 <tr><td><b>progress, checking, restarting, hub first</b></td><td>—</td><td>— (no control centre, no listening)</td><td>—</td><td>— ; a press or a tap gets the line "Buttons pause for now"</td></tr>
 <tr><td><b>went back, stopped, plug me in</b></td><td>seen</td><td>seen</td><td>seen</td><td>a tap: seen</td></tr>
-<tr><td><b>older hub</b></td><td>—</td><td>hold: the control centre</td><td>short: the question "Back to <i>x</i>?"</td><td>tap the pill: the question</td></tr>
-<tr><td><b>"Back to <i>x</i>?"</b> (an ask in place)</td><td>hold: Cancel</td><td>short: Cancel</td><td>hold: Go back</td><td>tap a button: answers</td></tr>
+<tr><td><b>older hub</b></td><td>—</td><td>hold: the control centre</td><td>short: the question "Downgrade to <i>x</i>?"</td><td>tap the pill: the question</td></tr>
+<tr><td><b>"Downgrade to <i>x</i>?"</b> (an ask in place)</td><td>hold: Cancel</td><td>short: Cancel</td><td>the whole hold: Go back</td><td>tap Cancel: answers · a tap never says Go back</td></tr>
 <tr><td><b>the "Updated" strip</b></td><td colspan="4">takes nothing: every press and touch goes to the scene under it</td></tr>
 <tr><td><b>"This shrimp"</b></td><td>hold: Back</td><td>short: the version's page</td><td>hold: Forget</td><td>tap a button; tap the version row: its page</td></tr>
 <tr><td><b>the version's page</b></td><td>hold: Back</td><td>short: Back</td><td>hold: Check, or Update when one waits</td><td>tap a button</td></tr></table>
 ${h2('4 · Times, and what changes hands')}
 <div class="two"><table class="t"><tr><th>Time</th><th>ms</th></tr>
-<tr><td><b>idle before the question shows</b></td><td>60,000 without a press, no ask, no talk, the screen on</td></tr>
+<tr><td><b>idle before the question shows</b></td><td>60,000 without a press, no ask, no talk; it may wake a dark screen</td></tr>
 <tr><td><b>pills live after the card stands</b></td><td>400</td></tr>
 <tr><td><b>a hold shows · is chosen</b></td><td>300 · 800</td></tr>
 <tr><td><b>got it</b></td><td>1,000</td></tr>
@@ -690,7 +691,7 @@ ${h2('4 · Times, and what changes hands')}
 <tr><td><b>link down mid-way, until it gives up</b></td><td>600,000 (the core's <code>IDLE_MS</code>)</td></tr>
 <tr><td><b>"Restarting"</b></td><td>1,000</td></tr>
 <tr><td><b>the "Updated" strip</b></td><td>rises as a peek; 6,000; sinks. At the proof, or at the next wake</td></tr>
-<tr><td><b>"Back to <i>x</i>?" unanswered</b></td><td>20,000, then the card</td></tr></table>
+<tr><td><b>"Downgrade to <i>x</i>?" unanswered</b></td><td>20,000, then the card</td></tr></table>
 <table class="t"><tr><th>Who</th><th>Knows and does</th></tr>
 <tr><td><b>the hub</b></td><td>finds the release, counts what the Yes covers, decides when a shrimp is idle and whose turn it is, asks again the next day, stops the rollout</td></tr>
 <tr><td><b>the shrimp</b></td><td>draws every card itself, from numbers and names: the question and the trust card must not depend on text the hub composes. It checks the power rule, counts the bytes, and says "Went back" by itself, also with no hub</td></tr>
@@ -755,7 +756,7 @@ table.rt-t{width:100%}
 .p-seg span.on{background:var(--inv);color:var(--oninv)}
 .p-disc{display:flex;align-items:center;justify-content:center;flex:none}
 .p-disc.fill{background:#000}`;
-const HEIGHTS = { R10Question: 4852, R10Progress: 3530, R10After: 4091, R10Hub: 3107, R10Trust: 2898, R10Control: 2760, R10Phone: 2300, R10Build: 3560 };
+const HEIGHTS = { R10Question: 4852, R10Progress: 3530, R10After: 4091, R10Hub: 3107, R10Trust: 2898, R10Control: 2760, R10Phone: 2300, R10Build: 3610 };
 if (process.env.R10_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.R10_HEIGHTS));
 const all = [question, progress, after, hubOlder, trusting, control, phoneBoard, build];
 if (require.main === module) {

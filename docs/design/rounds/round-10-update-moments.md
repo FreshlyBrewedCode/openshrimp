@@ -7,9 +7,91 @@
 > need a design round." Eight moments, each with what it is, the choice where there is one, and a
 > recommendation.
 >
-> **Nothing is decided and nothing is implemented.** The design README, the catalog, the tokens
-> and the code are untouched; task 7 builds what the user picks. The rendered boards win over
-> this text.
+> **Decided on 2026-12-12 and 2026-12-13: see [What the user decided](#what-the-user-decided)**,
+> which wins over the recommendations further down where they differ. The update moments are
+> not built yet: the design README, the catalog and the tokens are untouched, and the build is
+> planned for the next iteration (task 7 of epic #174). Three boards are redrawn for the
+> decisions; where a board still differs, the decisions win (listed under
+> [Boards not yet redrawn](#boards-not-yet-redrawn)). The rendered boards win over this text on
+> how things look; the decisions win over the boards.
+
+## What the user decided
+
+2026-12-12 and 2026-12-13. Every recommendation the round put to the user stands except one;
+two answers add to it, and a rule from the trust question's build is confirmed for the round.
+The moments without a question (after the restart, rolled back) stand as recommended.
+
+| Moment                    | Pick                                                           | Changes against the recommendation                                                                        |
+| ------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 1 · the question          | **B**, the title card with pills, as recommended               | none                                                                                                      |
+| 1 · answering it          | **a hold of 0.8 s or a tap**, as recommended                   | none: the ordinary "Update?" may take a tap (not so the trust and the downgrade questions, below)         |
+| 1 · a dark screen         | **the question may wake the screen**                           | **against the recommendation** ("no, it waits for the next wake"): it lights a dark screen as an ask does |
+| 2 · progress              | **P2**, the shrimp fills, as recommended                       | none                                                                                                      |
+| 5 · the hub is older      | **H1**, the card with one "Go back" pill, as recommended       | the question reads **`Downgrade to <version>?`**, not "Back to …?"; and Yes is the hold only (below)      |
+| 7 · the version and Check | **U2**, a page of its own behind "This shrimp", as recommended | none                                                                                                      |
+| 8 · the phone app         | **as drawn**                                                   | **two settings more** under Updates: automatic updates, and when the daily check runs (below)             |
+
+**A tap never says Yes on the questions that hand over the firmware.** On "Trust firmware key
+…?" (and its "new key" form) and on `Downgrade to <version>?` a tap may say No, never Yes; Yes is
+the whole hold of the right button; nothing begun before the question is visible counts; after a
+No the shrimp does not ask again until it restarts. So on board 5 "tap Go back" becomes the hold
+only. The ordinary "Update?" keeps the tap (answering it is a hold or a tap, above). Recorded in
+[ADR 0015](../../adr/0015-firmware-updates-over-the-air.md), section 6.
+
+**The phone app's settings, added.** Settings → Updates gains an option for **automatic updates**
+and a setting for **when to check** (the time of the daily check), so the two combine: the
+check at an hour the owner knows the shrimps are not in use, and the update without a question.
+Automatic updates change ADR 0015's "one Yes per system update", so they are an open point there
+for the releases work, with a proposal (off by default, release-signed images only, the power
+rule still applies, never for a hub-signed or third-party image); the time of the check belongs
+to the ADR's open points 12 and 13.
+
+**What follows for the build** (the next iteration):
+
+- The title card with pills for "Update?" (and the "Plug me in" card), answered by a hold of
+  0.8 s or a tap; the question wakes a dark screen as an ask does; the rest of moment 1 as drawn.
+- Progress as the shrimp that fills, the "Updated" strip, "Went back" and "Stopped" as drawn.
+- "Your hub is older" as H1, with `Downgrade to <version>?` behind its pill, Yes by the whole hold.
+- The version's page behind "This shrimp", with "Check".
+- The phone app's "Updates" as drawn, plus automatic updates and the check time, once the
+  releases work settles the first.
+
+**Already built differently from the boards** (epic #174's tasks 4 and 5, on main): where they
+differ, the build stands until the next iteration's work changes it on purpose.
+
+- **The trust question is the control centre's plain question,** `Trust firmware key <fingerprint>
+  from <hub>?` (`Trust the new firmware key … from <hub>?` when the key changed),
+  not the "Trust?" title card of board 6: the question rests on the key's short fingerprint,
+  which the CLI prints too, not on the hub's name. Whatever form the build gives it, the
+  fingerprint stays on the screen. Defined in `crates/shrimp-core/src/control.rs` (`Page::Trust`)
+  and `docs/agents/firmware.md` (the trust question).
+- **`Downgrade to <version>?`** is built as the control centre's `Page::GoBack` after
+  `Page::Older` ("Your hub is older (x) than this shrimp (y)"), with No and Yes, guarded like
+  the trust question (`Page::matters`, `QUESTION_YES_BY_TAP` in `control.rs`); see
+  `docs/agents/firmware.md`, "Versions and the lifeline".
+- **Which full screen wins** is one order, `Layer::ORDER` in `crates/shrimp-core/src/screen.rs`:
+  safe mode > an update under way > an overlay approval > the trust question > "Your hub is
+  older" / "Downgrade to …?" > the rest of the overlay > the widgets. A question that is
+  outranked closes unanswered and returns (ADR 0015, section 6). The boards do not draw it.
+
+### Boards not yet redrawn
+
+Redrawn for the decisions (text in `r10-boards.cjs` only): **`R10Question`** (the card wakes a
+dark screen: the timeline and the "Idle" rule), **`R10Hub`** ("Downgrade to 0.2.0?", its Yes the
+whole hold, a tap only Cancel) and **`R10Build`** (the same in the buttons table, a row for the
+trust card, the idle time). Still as drawn, where the decisions win:
+
+- **`R10Trust`:** the "Trust?" card and its key-changed form say nothing of the key's
+  fingerprint, and the builders' sheet's "tap a pill: answers" read for it too; the build asks
+  `Trust firmware key <fingerprint> from <hub>?` and takes a tap only as No (above).
+- **`R10Hub`, the standing card:** drawn as "Older hub" with the pill; the build shows "Your hub
+  is older (x) than this shrimp (y)" in the control centre, and its question's buttons are No and
+  Yes, not Cancel and Go back.
+- **`R10Phone`:** Settings → Updates has no automatic updates and no check time yet.
+- **This document's sections 1 to 8** below keep the round's text as it was put to the user
+  ("Back to 0.2.0?", "a hold or a tap on Go back", "it does not light a dark screen").
+
+What follows is the round as drawn and recommended, kept as the record.
 
 ## The boards
 
@@ -18,16 +100,16 @@ every frame is the language as it is today: no new colour, no new type size. Thr
 to a row, 920 wide. Above a frame, where it matters, a strip says what the left, the middle and
 the right button do there. **Blue is the boards' annotation colour and never on the device.**
 
-| Board                                  | Shows                                                                               |
-| -------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`R10Question.png`](png/R10Question.png) | the question in three forms, then the recommended one in every variant              |
-| [`R10Progress.png`](png/R10Progress.png) | progress in three forms, 0 % to "Checking", a press, a lost link, the rollout       |
-| [`R10After.png`](png/R10After.png)       | "Restarting", the boot, the first minute, "Updated" in three forms, "Went back"     |
-| [`R10Hub.png`](png/R10Hub.png)           | "your hub is older" in two forms, and going back with an explicit Yes               |
-| [`R10Trust.png`](png/R10Trust.png)       | "Trust firmware from …?" in pairing, on its own, and when the key changed           |
-| [`R10Control.png`](png/R10Control.png)   | the version in the control centre and "Check for updates"                           |
-| [`R10Phone.png`](png/R10Phone.png)       | the phone app's side: six screens in round 6's language                             |
-| [`R10Build.png`](png/R10Build.png)       | the builders' sheet: units, type, tokens, buttons, times                            |
+| Board                                    | Shows                                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| [`R10Question.png`](png/R10Question.png) | the question in three forms, then the recommended one in every variant          |
+| [`R10Progress.png`](png/R10Progress.png) | progress in three forms, 0 % to "Checking", a press, a lost link, the rollout   |
+| [`R10After.png`](png/R10After.png)       | "Restarting", the boot, the first minute, "Updated" in three forms, "Went back" |
+| [`R10Hub.png`](png/R10Hub.png)           | "your hub is older" in two forms, and going back with an explicit Yes           |
+| [`R10Trust.png`](png/R10Trust.png)       | "Trust firmware from …?" in pairing, on its own, and when the key changed       |
+| [`R10Control.png`](png/R10Control.png)   | the version in the control centre and "Check for updates"                       |
+| [`R10Phone.png`](png/R10Phone.png)       | the phone app's side: six screens in round 6's language                         |
+| [`R10Build.png`](png/R10Build.png)       | the builders' sheet: units, type, tokens, buttons, times                        |
 
 The placeholders: the hub is "studio", the shrimp "kitchen", the update goes from 0.2.0 to 0.3.0;
 on the phone the hub is "Home hub" with the shrimps "Desk" and "Bedside".
@@ -86,13 +168,13 @@ counts up, the shrimp restarts into the splash you know. A is the fallback and c
 **The variants** (all drawn in B). One line says what the Yes covers, in five forms and never
 two at once:
 
-| Situation                                       | The second line          |
-| ----------------------------------------------- | ------------------------ |
-| the hub and one shrimp                          | `hub + this shrimp`      |
-| the hub and several                             | `hub + 3 shrimps`        |
-| only the hub changed (this firmware is the same)| `the hub only`           |
+| Situation                                               | The second line            |
+| ------------------------------------------------------- | -------------------------- |
+| the hub and one shrimp                                  | `hub + this shrimp`        |
+| the hub and several                                     | `hub + 3 shrimps`          |
+| only the hub changed (this firmware is the same)        | `the hub only`             |
 | only shrimps (the hub runs it, or cannot update itself) | `2 shrimps`, `this shrimp` |
-| alone, on battery at 50 % or below              | `starts once plugged in` |
+| alone, on battery at 50 % or below                      | `starts once plugged in`   |
 
 - **Below the power rule** it still asks. After "Update" a card with the battery in the mark's
   place says "Plug me in · to update to 0.3.0 · 34 % · it starts above 50 %", for 5 s and again
@@ -178,16 +260,16 @@ instead: the shrimp never left its firmware.
 
 The reasons are the protocol's own (`UPDATE_REASONS`), grouped into eight lines:
 
-| Reported      | Reason                             | The word  | The line             |
-| ------------- | ---------------------------------- | --------- | -------------------- |
-| `rolled-back` | `timeout`                          | Went back | 0.3.0 lost the hub   |
-| `rolled-back` | `reset`                            | Went back | 0.3.0 did not start  |
-| `refused`     | `signature`, `approval`            | Stopped   | No signature I trust |
-| `refused`     | `board`, `chip`, `layout`          | Stopped   | Not for this shrimp  |
-| `refused`     | `floor`                            | Stopped   | Too old to install   |
-| `failed`      | `header`, `manifest`, `hash`, `image` | Stopped | Damaged on the way  |
-| `failed`      | `size`, `write`                    | Stopped   | Could not write it   |
-| `failed`      | `gap`, `idle`                      | Stopped   | The hub went away    |
+| Reported      | Reason                                | The word  | The line             |
+| ------------- | ------------------------------------- | --------- | -------------------- |
+| `rolled-back` | `timeout`                             | Went back | 0.3.0 lost the hub   |
+| `rolled-back` | `reset`                               | Went back | 0.3.0 did not start  |
+| `refused`     | `signature`, `approval`               | Stopped   | No signature I trust |
+| `refused`     | `board`, `chip`, `layout`             | Stopped   | Not for this shrimp  |
+| `refused`     | `floor`                               | Stopped   | Too old to install   |
+| `failed`      | `header`, `manifest`, `hash`, `image` | Stopped   | Damaged on the way   |
+| `failed`      | `size`, `write`                       | Stopped   | Could not write it   |
+| `failed`      | `gap`, `idle`                         | Stopped   | The hub went away    |
 
 What the hub sorts out by itself never reaches the screen (`busy`, `pending`, `same`, `battery`,
 `cancelled`, `slot`, `replaces`, `downgrade`, `sideways`). The hub stops the rollout and does
@@ -304,8 +386,3 @@ never given on the phone.
 - "Update at night" without asking: a later opt-in in the ADR.
 - The hub's own update failing: the ADR leaves how the hub checks itself open.
 - Dark phone screens: they follow round 6's dark mode.
-
-## Merging
-
-`render.sh` and `boards/canvas.json` gain one line and one block each; the draft rounds 8
-(#189) and 9 (#187) touch the same places, so whichever merges later has a small conflict there.

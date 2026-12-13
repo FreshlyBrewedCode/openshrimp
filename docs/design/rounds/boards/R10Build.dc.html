@@ -104,7 +104,7 @@ table.rt-t{width:100%}
 .p-disc.fill{background:#000}
 </style>
 </helmet>
-<div style="width: 920px; height: 3560px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="width: 920px; height: 3610px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
 <div style="display: flex; flex-direction: column; gap: 6px">
 <div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 10 · FOR THE FIRMWARE, THE HUB AND THE SIMULATOR · THE BUILD SHEET</div>
 <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">What to build, in units</h1>
@@ -144,16 +144,17 @@ table.rt-t{width:100%}
 <h2 class="h2">3 · Buttons and touch</h2>
 <table class="t" style="width:100%"><tr><th style="width:170px">Screen</th><th>Left</th><th>Middle</th><th>Right</th><th>Touch</th></tr>
 <tr><td><b>a card with two pills</b></td><td>hold 0.8 s: the left pill</td><td>short: nothing · hold: the control centre · double: the shrimp listens, the card steps back</td><td>hold 0.8 s: the right pill</td><td>tap a pill: answers · the top edge: the tiles</td></tr>
+<tr><td><b>trust, the key changed</b></td><td>hold: No</td><td>as above</td><td>the whole hold: Yes / Trust</td><td>a tap may say No, never Yes</td></tr>
 <tr><td><b>progress, checking, restarting, hub first</b></td><td>—</td><td>— (no control centre, no listening)</td><td>—</td><td>— ; a press or a tap gets the line "Buttons pause for now"</td></tr>
 <tr><td><b>went back, stopped, plug me in</b></td><td>seen</td><td>seen</td><td>seen</td><td>a tap: seen</td></tr>
-<tr><td><b>older hub</b></td><td>—</td><td>hold: the control centre</td><td>short: the question "Back to <i>x</i>?"</td><td>tap the pill: the question</td></tr>
-<tr><td><b>"Back to <i>x</i>?"</b> (an ask in place)</td><td>hold: Cancel</td><td>short: Cancel</td><td>hold: Go back</td><td>tap a button: answers</td></tr>
+<tr><td><b>older hub</b></td><td>—</td><td>hold: the control centre</td><td>short: the question "Downgrade to <i>x</i>?"</td><td>tap the pill: the question</td></tr>
+<tr><td><b>"Downgrade to <i>x</i>?"</b> (an ask in place)</td><td>hold: Cancel</td><td>short: Cancel</td><td>the whole hold: Go back</td><td>tap Cancel: answers · a tap never says Go back</td></tr>
 <tr><td><b>the "Updated" strip</b></td><td colspan="4">takes nothing: every press and touch goes to the scene under it</td></tr>
 <tr><td><b>"This shrimp"</b></td><td>hold: Back</td><td>short: the version's page</td><td>hold: Forget</td><td>tap a button; tap the version row: its page</td></tr>
 <tr><td><b>the version's page</b></td><td>hold: Back</td><td>short: Back</td><td>hold: Check, or Update when one waits</td><td>tap a button</td></tr></table>
 <h2 class="h2">4 · Times, and what changes hands</h2>
 <div class="two"><table class="t"><tr><th>Time</th><th>ms</th></tr>
-<tr><td><b>idle before the question shows</b></td><td>60,000 without a press, no ask, no talk, the screen on</td></tr>
+<tr><td><b>idle before the question shows</b></td><td>60,000 without a press, no ask, no talk; it may wake a dark screen</td></tr>
 <tr><td><b>pills live after the card stands</b></td><td>400</td></tr>
 <tr><td><b>a hold shows · is chosen</b></td><td>300 · 800</td></tr>
 <tr><td><b>got it</b></td><td>1,000</td></tr>
@@ -164,7 +165,7 @@ table.rt-t{width:100%}
 <tr><td><b>link down mid-way, until it gives up</b></td><td>600,000 (the core's <code>IDLE_MS</code>)</td></tr>
 <tr><td><b>"Restarting"</b></td><td>1,000</td></tr>
 <tr><td><b>the "Updated" strip</b></td><td>rises as a peek; 6,000; sinks. At the proof, or at the next wake</td></tr>
-<tr><td><b>"Back to <i>x</i>?" unanswered</b></td><td>20,000, then the card</td></tr></table>
+<tr><td><b>"Downgrade to <i>x</i>?" unanswered</b></td><td>20,000, then the card</td></tr></table>
 <table class="t"><tr><th>Who</th><th>Knows and does</th></tr>
 <tr><td><b>the hub</b></td><td>finds the release, counts what the Yes covers, decides when a shrimp is idle and whose turn it is, asks again the next day, stops the rollout</td></tr>
 <tr><td><b>the shrimp</b></td><td>draws every card itself, from numbers and names: the question and the trust card must not depend on text the hub composes. It checks the power rule, counts the bytes, and says "Went back" by itself, also with no hub</td></tr>
@@ -173,7 +174,7 @@ table.rt-t{width:100%}
 <div class="rules"><p class="q"><b>Fonts and glyphs:</b> no new size: 36 / 700, 17 / 600, 16 / 500, 14 / 500 and 15 / 500 are baked. New shapes: the arrow, the check in a pill, the shrimp glyph in two colours (the same paths, a colour per part).</p><p class="q"><b>Colours:</b> all tokens that exist: <code>black</code>, <code>orange</code>, <code>warmWhite</code>, <code>dim</code>, <code>orangeHalf</code> (the gauge's unlit parts), <code>trackOnOrange</code> (the pill not chosen, on orange), <code>dimOnWhite</code> (the dots not lit, the pill not chosen on black).</p><p class="q"><b>On the C6:</b> nothing here moves. A percent redraws the word's box (184 × 38); a new part redraws the mark's box (88 × 88); the strip rises as the "Reconnecting" strip does. The transfer and the flash set the pace, so the screen is drawn between chunks.</p></div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":920,"height":3560}}'>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D","#FF8FA3","#FFD23F","#7CE0C3"]},"$preview":{"width":920,"height":3610}}'>
 class Component extends DCLogic {
 renderVals() {
 return { accent: this.props.accent ?? '#FF6A3D' };

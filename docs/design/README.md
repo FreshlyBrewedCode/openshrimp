@@ -1085,7 +1085,10 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
 ## Board index
 
 Most relevant first. Decided, not built yet (the round documents say what the user decided,
-which wins over their boards): round 9, widgets (`R9Life`, `R9Dismiss`, `R9Clear`, `R9Shelf`,
+which wins over their boards): round 10, the update moments (`R10Question`, `R10Progress`,
+`R10After`, `R10Hub`, `R10Trust`, `R10Control`, `R10Phone`, `R10Build`;
+[round-10-update-moments.md](rounds/round-10-update-moments.md); built in the next iteration,
+some boards not yet redrawn for the decisions), round 9, widgets (`R9Life`, `R9Dismiss`, `R9Clear`, `R9Shelf`,
 `R9Pile`; [round-9-widgets.md](rounds/round-9-widgets.md); the boards are not yet reworked for
 the user's changes), round 8, the overlay (`R8Listen`, `R8Behind`, `R8Reply`, `R8Approve`,
 `R8Errors`, `R8Done`, `R8Build`; [round-8-overlay.md](rounds/round-8-overlay.md)). In this

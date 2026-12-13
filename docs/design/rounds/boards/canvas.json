@@ -115,7 +115,7 @@
     "R10Trust.dc.html": {"h": 2898, "title": "Trusting the hub's firmware", "w": 920, "x": 4000, "y": 0, "page": "r10"},
     "R10Control.dc.html": {"h": 2760, "title": "The control centre: version and check", "w": 920, "x": 5000, "y": 0, "page": "r10"},
     "R10Phone.dc.html": {"h": 2300, "title": "The phone app's side", "w": 920, "x": 6000, "y": 0, "page": "r10"},
-    "R10Build.dc.html": {"h": 3560, "title": "The builders' sheet", "w": 920, "x": 7000, "y": 0, "page": "r10"}
+    "R10Build.dc.html": {"h": 3610, "title": "The builders' sheet", "w": 920, "x": 7000, "y": 0, "page": "r10"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],

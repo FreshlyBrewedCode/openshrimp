@@ -1289,13 +1289,18 @@ the one-slot table (`factory`) refuses every offer (`slot`) and needs **one USB 
 `flash.sh` (bootloader, table, app, `otadata` erased); NVS is not touched by it (it lies outside every region `flash.sh` writes or
 erases).
 
-**A cable image is adopted at its first boot** (`NUM|ota|adopt|…`): with `otadata` erased the
-bootloader boots `ota_0` with no entry for it, so the firmware writes one
-(`esp_ota_set_boot_partition`) and marks it valid. Both `otadata` sectors are then sane before any
-update: the first update writes the other sector, and its rollback has a slot to go back to.
-Without it, ESP-IDF would refuse that rollback (`ESP_ERR_OTA_ROLLBACK_FAILED`; found in the review
-of #191). The same happens for an image the bootloader started with nothing valid in `otadata`
-(below). A power cut between the two calls leaves the entry `new`: the next boot runs the image
+**A cable image has a valid entry before any update.** On the board (the run of #191, ESP-IDF
+5.5.2 with rollback on) **the bootloader writes it itself**: with `otadata` erased it logs "No
+factory image, trying OTA 0", loads `ota_0` and then "Set actual ota_seq=1 in otadata[0]"; the
+app's first boot finds that entry valid (`NUM|ota|boot|slot=ota_0|state=valid|pending=false`)
+and **no `NUM|ota|adopt` line comes**. The firmware's own adoption (`NUM|ota|adopt|…`:
+`esp_ota_set_boot_partition`, then marked valid) is the fallback for an image that runs with
+no entry or nothing valid in `otadata` (a bootloader that did not write one; the fallback after a
+failed proof, below). Either way both sectors are sane before the first update: it writes the
+other sector, and its rollback has a slot to go back to (shown on the board: the first update
+after a cable flash, kept from its proof, went back to the cable image at 120 s). Without it,
+ESP-IDF would refuse that rollback (`ESP_ERR_OTA_ROLLBACK_FAILED`; found in the review of #191).
+A power cut between the adoption's two calls leaves the entry `new`: the next boot runs the image
 pending and it proves itself like an update.
 
 **An update, step by step** (`NUM|ota|…` in the log):
@@ -1312,7 +1317,20 @@ pending and it proves itself like an update.
    go (7 MB: more than a minute, past the task watchdog and the link's patience). Between two
    writes the Wi-Fi, lwIP and WebSocket tasks (all of higher priority than the main loop) run:
    the socket is read and pings are answered; at most 8 chunks wait in the main loop's channel.
-   `NUM|ota|progress` says the slowest write since the line before (`max_write_us`).
+   `NUM|ota|progress` says the slowest write since the line before (`max_write_us`) and the
+   heap (`heap`, `largest`: the largest free block, `min_heap`).
+   **Memory:** before the offer is checked the firmware reserves the transfer's frame buffers
+   (`net::frames`: `shrimp_core::update::TRANSFER_FRAMES`, 10, of one sealed chunk each, 4122
+   bytes, about 41 KB), and gives them back when the transfer is over (`NUM|heap|offer`,
+   `reserved`, `released`). Short of it, a capture lingering after a listen closes at once
+   (`NUM|capture|released`) and it tries again; then the offer is refused `memory`
+   (`NUM|heap|no_room`). The WebSocket callback gathers each chunk into a pool buffer and the
+   main loop gives it back after the write: no allocation per chunk. Any frame's buffer grows
+   fallibly: one no memory is found for is dropped (`NUM|ws|no_memory|…`), the transfer ends
+   `failed` `memory` and the link closes; never an abort. Before this (the board run of #191) each
+   chunk's buffer grew by doubling to 8 KB, eight waited in the channel (64 KB), and on a heap
+   fragmented by an hour's uptime or two listens the allocation failed and the firmware aborted
+   twice; only the hub's retry finished those updates.
 3. The screen wakes and shows "Updating 42 %" with from → to ("0.2.4 to 0.3.0", short hashes
    where there is no release to name), a plain card (the design round restyles it, epic #174's
    task 6). Safe mode keeps its own card.

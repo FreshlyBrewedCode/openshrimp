@@ -122,6 +122,7 @@ export const UPDATE_REASONS = [
   "reset",
   "gap",
   "idle",
+  "memory",
 ] as const;
 export type UpdateReason = (typeof UPDATE_REASONS)[number];
 

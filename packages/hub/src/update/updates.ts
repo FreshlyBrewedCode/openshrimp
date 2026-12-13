@@ -157,7 +157,9 @@ export type UpdateEvent =
   | { kind: "away"; at: number }
   | { kind: "resumed"; offset: number }
   | { kind: "verifying" }
-  | { kind: "restarting"; seconds: number }
+  /** `seconds` from the first offer, `retries` (offers again after the device went away or
+   * missed a chunk) included in them. */
+  | { kind: "restarting"; seconds: number; retries: number }
   | { kind: "back" }
   | { kind: "proven"; version: string; image: string; seconds: number }
   | { kind: "rolled-back"; version: string; reason?: DeviceReason }
@@ -233,6 +235,8 @@ const REASONS: Record<UpdateReason | HubReason, string> = {
   reset: "the new firmware restarted before it proved itself",
   gap: "a piece of the image went missing on its way",
   idle: "it heard nothing from this hub for 10 minutes and gave the update up",
+  memory:
+    "it did not have the memory for the transfer free (nothing was written; its firmware runs on); try again in a minute",
   "no-answer":
     "it did not answer the offer: its firmware is older than updates over the air (flash it once by USB)",
   gone: "it did not come back",
@@ -632,9 +636,10 @@ export class Updates {
         s.phase = "restarting";
         s.doneAt = this.clock.now();
         const seconds = Math.round((s.doneAt - s.startedAt) / 1000);
-        s.report({ kind: "restarting", seconds });
+        const retries = s.events.filter((e) => e.kind === "offered" && e.again).length;
+        s.report({ kind: "restarting", seconds, retries });
         this.log(
-          `update #${s.id}: ${s.name} has the image (${s.image.size} bytes in ${seconds} s) and restarts into it`,
+          `update #${s.id}: ${s.name} has the image (${s.image.size} bytes in ${seconds} s${retries ? `, after ${retries} ${retries === 1 ? "retry" : "retries"}` : ""}) and restarts into it`,
         );
         this.waitProof(s);
         return;
@@ -646,7 +651,9 @@ export class Updates {
       }
       case "failed":
         s.cancelTimer();
-        if (m.reason === "gap") return this.again(s);
+        // A chunk that went missing, or one the device had no memory for (it closes the link
+        // and reserves afresh when it is back): offer again from byte 0.
+        if (m.reason === "gap" || m.reason === "memory") return this.again(s, m.reason);
         return this.fail(s, m.reason ?? "write");
       default:
         // A state a newer shrimp says and this hub does not know (the lifeline grows only
@@ -690,15 +697,18 @@ export class Updates {
     });
   }
 
-  /** A chunk went missing on the device (`gap`): offer again, and it starts at 0. */
-  private again(s: Session) {
+  /** A chunk went missing on the device (`gap`), or it had no memory for one (`memory`):
+   * offer again, and it starts at 0. */
+  private again(s: Session, why: "gap" | "memory") {
     s.attempt++;
-    if (s.attempt > MAX_ATTEMPTS) return this.fail(s, "gap");
+    if (s.attempt > MAX_ATTEMPTS) return this.fail(s, why);
     s.have = 0;
     s.sentTo = 0;
     s.lastPercent = -PROGRESS_STEP;
     s.report({ kind: "from-start", attempt: s.attempt });
-    this.log(`update #${s.id}: ${s.name} missed a chunk: offering again from byte 0`);
+    this.log(
+      `update #${s.id}: ${s.name} ${why === "gap" ? "missed a chunk" : "had no memory for a chunk"}: offering again from byte 0`,
+    );
     this.offer(s);
   }
 

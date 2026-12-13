@@ -207,8 +207,34 @@ fn watch_main() {
 }
 
 fn log_heap(tag: &str) {
-    let (free, min) = heap();
-    log::info!("NUM|heap|{tag}|free={free}|min_free={min}");
+    let (free, largest, min) = net::heap();
+    log::info!("NUM|heap|{tag}|free={free}|largest={largest}|min_free={min}");
+}
+
+/// Before an offer is taken: the transfer's frame buffers (`net::frames`), reserved now so a
+/// chunk never waits for memory mid-transfer. Short of it, a capture lingering after a listen
+/// gives its buffers back first; then the offer is refused `memory` (ADR 0015: never an abort).
+fn room_for_update(capture: &mut audio::Capture) -> bool {
+    log_heap("offer");
+    if net::frames::reserve() {
+        log_heap("reserved");
+        return true;
+    }
+    if capture.release() {
+        // The audio task closes the codec and its channel and ends: give it a moment.
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !audio::alive() {
+                break;
+            }
+        }
+        if net::frames::reserve() {
+            log_heap("reserved_after_audio");
+            return true;
+        }
+    }
+    log_heap("no_room");
+    false
 }
 
 /// What happens, as the main loop sees it (times in µs since boot).
@@ -224,6 +250,8 @@ pub enum Event {
     Binary(u32, i64, Vec<u8>),
     /// Client `.0` received a frame larger than any the hub sends (`net::MAX_FRAME`).
     TooLarge(u32, i64),
+    /// Client `.0` received a frame the heap had no room for (dropped, never an abort).
+    NoMemory(u32, i64),
     /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
     LinkUp(u32, Box<Connected>),
     /// The link thread's connection `.0` ended this way (with the pin after `paired`).
@@ -1682,10 +1710,15 @@ fn main() -> anyhow::Result<()> {
                     trust_shown = false;
                     match with_bound!(b => trust.answer(yes, b)) {
                         Some(k) => match keys.keep_fw_key(&k.hub_id, &k.key) {
-                            Ok(()) => log::info!(
-                                "trust: Yes: the hub's firmware key {} is kept",
-                                to_base64url(&k.key)
-                            ),
+                            Ok(()) => {
+                                log::info!(
+                                    "trust: Yes: the hub's firmware key {} is kept",
+                                    to_base64url(&k.key)
+                                );
+                                // The console's `firmware` line shows the kept key now, not at
+                                // the next boot.
+                                ota.publish(keys.pin.as_ref());
+                            }
                             Err(e) => log::warn!("trust: keeping the hub's firmware key failed: {e}"),
                         },
                         None => log::info!(
@@ -2195,6 +2228,7 @@ fn main() -> anyhow::Result<()> {
                                     "NUM|talk|open|double_press|uptime_ms={}",
                                     ms - t_boot / 1000
                                 );
+                                log_heap("listen_start");
                                 to_talk!(e, ms);
                                 dirty = true;
                             } else {
@@ -2425,6 +2459,8 @@ fn main() -> anyhow::Result<()> {
                                         n.send(&m);
                                     }
                                 }
+                                // The buffer goes back to the update's pool (`net::frames`).
+                                net::frames::give_back(frame);
                                 if ota.take_started() {
                                     idle.news(News::Attention, now_us() / 1000);
                                 }
@@ -2452,6 +2488,28 @@ fn main() -> anyhow::Result<()> {
                 Event::TooLarge(g, t) => {
                     if n.current(g) {
                         n.abandon(now_us(), "frame-too-large");
+                        link_ended!(n, t, Ending::Lost);
+                    }
+                    continue;
+                }
+                // A frame was lost for want of memory: an update under way ends `memory` (the
+                // hub offers again), and the link closes (the lost frame broke its nonces).
+                Event::NoMemory(g, t) => {
+                    if n.current(g) {
+                        let out = may_send(
+                            link,
+                            on_lifeline,
+                            n,
+                            keys.pin.is_some(),
+                            Outgoing::UpdateState,
+                        );
+                        for m in ota.out_of_memory(keys.pin.as_ref()) {
+                            if out {
+                                n.send(&m);
+                            }
+                        }
+                        log_heap("no_memory");
+                        n.abandon(now_us(), "no-memory");
                         link_ended!(n, t, Ending::Lost);
                     }
                     continue;
@@ -2704,7 +2762,10 @@ fn main() -> anyhow::Result<()> {
                                     keys.pin.is_some(),
                                     Outgoing::UpdateState,
                                 );
-                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle) {
+                                // The transfer's buffers, reserved before it is accepted (or
+                                // already, for the same offer again after a dropped link).
+                                let room = idle && room_for_update(&mut capture);
+                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle, room) {
                                     if out {
                                         n.send(&m);
                                     }
@@ -2766,7 +2827,11 @@ fn main() -> anyhow::Result<()> {
                             if via == Via::Other {
                                 log::warn!("trust: a firmware key outside the encrypted link to the pinned hub; ignored");
                             } else if !with_bound!(b => trust.offer(via, b, k)) {
-                                log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
+                                if trust.question().is_some_and(|q| q.key == k) {
+                                    log::info!("trust: the hub's firmware key: its question is open still (it shows on a lit screen); said asking");
+                                } else {
+                                    log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
+                                }
                             }
                             dirty = true;
                         }

@@ -366,8 +366,10 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   `-dev`); `firmware sign` also takes `--order` (the order of the release the build is based on, 0
   until there are releases) and `--min-order`. A build has no floor: only a release raises a
   shrimp's floor, so `--floor` is refused (and a hub-signed manifest's floor counts for nothing).
-- **When things go wrong:** a chunk the shrimp missed makes it fail `gap`, and the hub offers again
-  from byte 0 (three times at most); a cancel while the shrimp is away goes out when it is back;
+- **When things go wrong:** a chunk the shrimp missed makes it fail `gap` (or one it had no memory
+  for, `memory`), and the hub offers again from byte 0 (three times at most); a shrimp short of
+  memory before the transfer refuses the offer `memory` (try again in a minute); "Sent in 129 s,
+  after 1 retry" counts the offers again in its seconds; a cancel while the shrimp is away goes out when it is back;
   back after `verifying`, the hub waits for its report rather than offering again (a lost `done`);
   a hub restarted mid-transfer simply offers again (the shrimp lets the new offer take over).
 - **Trusting the hub's firmware key** (task 4 of epic #174): a shrimp takes a hub-signed image
@@ -379,7 +381,8 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   the answer in words (Yes: "desk trusts this hub's firmware key"; No; another question open; not
   connected; no reply within 15 s, which means firmware too old to know the message; or 10
   minutes without an answer; the question stays on the shrimp, and an answer it gives later still
-  makes the hub's record). **Yes is the right button's whole hold** (a tap never says Yes). **A
+  makes the hub's record; asked again meanwhile, the command says the question from before is
+  still open rather than that it asks anew). **Yes is the right button's whole hold** (a tap never says Yes). **A
   No holds until the shrimp restarts** (or pairs again): asked again before that, it answers "it
   was told No earlier" and shows nothing; so after a No by mistake, restart the shrimp (Power off
   on its screen, then on) and ask again. A new key asks "Trust the new firmware key … from

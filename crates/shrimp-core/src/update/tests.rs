@@ -163,6 +163,7 @@ fn ctx<'a>(keys: &'a TrustedKeys<'a>) -> Ctx<'a> {
         hub: HubRole::Own,
         keys,
         idle: true,
+        room: true,
     }
 }
 
@@ -539,6 +540,12 @@ fn the_rest_of_the_offers_checks() {
         ..ctx(&k)
     };
     assert_eq!(refused(&o, &talking), Some(Reason::Busy));
+    // The transfer's frame buffers could not be reserved: refused before anything is written.
+    let short = Ctx {
+        room: false,
+        ..ctx(&k)
+    };
+    assert_eq!(refused(&o, &short), Some(Reason::Memory));
     // The power rule: USB, or the battery above 50 %.
     let on = |usb, battery_percent| Ctx {
         usb,
@@ -1554,4 +1561,36 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
     }
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(kept, now);
+}
+
+#[test]
+fn a_transfer_that_runs_out_of_memory_ends_failed_memory_and_the_slot_is_never_chosen() {
+    // The board run of #191: a frame the device could not find memory for aborted the firmware.
+    // Now the firmware ends the transfer instead: `failed`, `memory`, the slot given up.
+    let img = image(4 * 4096);
+    let o = offer(manifest(&img, m(), Some(&hub_key())));
+    let k = keys();
+    let mut f = flash();
+    {
+        let (mut r, _) = Receiver::start(&o, &ctx(&k), &mut f).unwrap();
+        r.chunk(&frame(7, 0, &img[..4096]), CHIP_C6);
+        assert_eq!(
+            r.abandon(Reason::Memory),
+            Out::Failed {
+                id: 7,
+                reason: Reason::Memory
+            }
+        );
+        assert!(r.over());
+        assert_eq!(
+            r.chunk(&frame(7, 4096, &img[4096..8192]), CHIP_C6),
+            Out::None,
+            "nothing more is written after it ended"
+        );
+    }
+    assert!(
+        f.aborted && !f.finished,
+        "the slot is aborted, never chosen"
+    );
+    assert_eq!(Reason::from_name("memory"), Some(Reason::Memory));
 }

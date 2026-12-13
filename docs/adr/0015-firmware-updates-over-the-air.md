@@ -186,6 +186,11 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   frame `0x02` · `id` · `offset` · up to 4096 bytes. **The device pulls** 8 chunks and asks again
   after every 4 written (at most 32 KB in memory). After a dropped link the hub offers again with
   the same `id` and the device continues; after a restart it starts at 0.
+- **Memory (added after the board run of #191):** the device reserves the buffers for its frames
+  in flight before it accepts an offer and reuses them for every chunk; short of that memory it
+  refuses the offer `memory`, and a frame it still finds no memory for ends the transfer `failed`
+  `memory` (the hub offers again from 0). Running short never aborts the firmware: the board run
+  saw two aborts on a fragmented heap when each chunk took a fresh, doubling buffer.
 - **Checks:** the manifest before the first byte; the SHA-256 of every byte, which must be the
   manifest's **before** ESP-IDF's own image check and before `otadata` points at the slot.
 - **The device keeps the manifest of the image it runs** (in NVS): that is how it knows its

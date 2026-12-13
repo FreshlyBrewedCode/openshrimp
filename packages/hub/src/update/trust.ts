@@ -126,6 +126,12 @@ class Ask {
   /** On a No: the fingerprint of the other key of this hub the shrimp still trusts (as the hub
    * knows it), if any. */
   earlier?: string;
+  /** The shrimp showed a question for this key before this ask (an earlier ask of the same key
+   * reached `asking` and the shrimp never answered): its `asking` now means the question from
+   * before is still open, not a new one. */
+  still = false;
+  /** This ask reached `asking`. */
+  asked = false;
   private waiters: (() => void)[] = [];
   cancelTimer: () => void = () => {};
   constructor(
@@ -144,6 +150,7 @@ class Ask {
 
   set(state: AskState) {
     this.state = state;
+    if (state === "asking") this.asked = true;
     for (const w of this.waiters.splice(0)) w();
   }
 
@@ -304,6 +311,15 @@ export class FirmwareTrustAsks {
   private start(deviceKey: string, name: string, key: Uint8Array, via: Ask["via"]): Ask {
     this.close(deviceKey);
     const a = new Ask(this.nextId++, deviceKey, name, toBase64url(key), keyIdHex(key), via);
+    // The shrimp keeps its question open (on a lit screen) until a press answers it, through
+    // the hub's own time-outs: asked again for the same key, it says `asking` for that one.
+    const before = this.last.get(deviceKey);
+    a.still =
+      via === "owner" &&
+      !!before &&
+      before.key === a.key &&
+      before.asked &&
+      (before.state === "timeout" || before.state === "asking");
     this.open.set(deviceKey, a);
     this.last.set(deviceKey, a);
     this.byId.set(a.id, a);
@@ -346,12 +362,20 @@ function still(fingerprint: string, earlier?: string): string {
 
 /** The words for an ask's state, for the owner. `fingerprint`: the key's, as the question shows
  * it; `earlier`: after a No, the fingerprint of the earlier key of this hub the shrimp still
- * trusts. */
-export function askText(state: AskState, name: string, fingerprint = "", earlier?: string): string {
+ * trusts; `open`: its `asking` is the question from an earlier ask, still open. */
+export function askText(
+  state: AskState,
+  name: string,
+  fingerprint = "",
+  earlier?: string,
+  open = false,
+): string {
   switch (state) {
     case "sent":
       return `Sent; waiting for ${name}…`;
     case "asking":
+      if (open)
+        return `${name} still has the question from before open (it shows on its lit screen)${fingerprint ? `, about key ${fingerprint}` : ""}: if that is the key it shows, hold the right button for Yes (the left one for No).`;
       return `${name} asks on its screen${fingerprint ? ` about key ${fingerprint}` : ""}: if that is the key it shows, hold the right button for Yes (the left one for No).`;
     case "trusted":
       return `${name} trusts this hub's firmware key: openshrimp device update ${name} <image.bin> works now.`;

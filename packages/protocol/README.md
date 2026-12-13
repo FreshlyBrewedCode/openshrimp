@@ -805,6 +805,12 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   asked for, each chunk at most once per connection, every chunk 4096 bytes but the last. The
   link keeps order, so a chunk past the first byte missing means the device dropped one: the
   transfer ends `failed` (`gap`), and the hub offers again (the device starts at 0).
+- **Memory:** before it accepts an offer the device reserves the buffers for the frames in flight
+  (the window, one being received, one being written); short of it, the offer is refused
+  `memory` before anything is written. Should a frame still find no memory mid-transfer, the
+  transfer ends `failed` (`memory`) and the device closes the link (the lost frame broke the
+  link's nonces); the hub offers again from byte 0 once it is back, like `gap`. A device never
+  aborts for want of memory on the update path; the image that runs keeps running.
 - **A dropped link** (the same boot): the hub offers again with the same `id` and manifest, and
   the device continues where it stopped. **A restart:** the device starts again at 0.
 - **A hub that went away** never leaves a device `busy`: after the link dropped, another offer
@@ -821,7 +827,9 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   below), `slot` (no second slot: a USB flash first), `header`, `manifest`, `signature`, `board`,
   `chip`, `layout`, `floor`, `replaces`, `downgrade` and `sideways` (only by the owner's command),
   `approval` (needs a Yes on the panel, not built yet), `write`, `hash`, `image`, `cancelled`,
-  `timeout`, `reset`, `gap` (a chunk went missing), `idle` (nothing came for 10 minutes).
+  `timeout`, `reset`, `gap` (a chunk went missing), `idle` (nothing came for 10 minutes),
+  `memory` (added after the board run of #191: no memory for the transfer's frame buffers; a hub
+  that does not know it shows it as said, `it said "memory"`).
 
 ### Trusting the hub's firmware key
 

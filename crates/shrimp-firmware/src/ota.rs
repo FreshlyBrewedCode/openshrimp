@@ -635,6 +635,8 @@ impl Ota {
     }
 
     /// The hub's offer (over the encrypted link to the pinned hub). Returns the messages to send.
+    /// `room`: the transfer's frame buffers are reserved (`net::frames`); they are released
+    /// again unless a transfer is under way afterwards.
     pub fn offer(
         &mut self,
         offer: Offer,
@@ -642,6 +644,7 @@ impl Ota {
         usb: bool,
         battery: Option<u8>,
         idle: bool,
+        room: bool,
     ) -> Vec<String> {
         log::info!(
             "NUM|ota|offer|id={}|manifest_bytes={}|origin={}|usb={usb}|battery={battery:?}|idle={idle}",
@@ -662,6 +665,7 @@ impl Ota {
             hub: HubRole::Own,
             keys: &keys,
             idle,
+            room,
         };
         let was = self.rx.as_ref().map(|r| r.id);
         let out = on_offer(&mut self.rx, &offer, &ctx, Slot::next);
@@ -671,8 +675,9 @@ impl Ota {
                 self.from_to = to.map_or_else(String::new, |m| {
                     dev::from_to(self.release.as_deref(), &self.running.sha256, &m)
                 });
+                let (free, largest, min) = crate::net::heap();
                 log::info!(
-                    "NUM|ota|accepted|id={}|signer={:?}|order={}|size={}|image={}|{}",
+                    "NUM|ota|accepted|id={}|signer={:?}|order={}|size={}|image={}|{}|free={free}|largest={largest}|min_free={min}",
                     r.id,
                     r.accepted.signer,
                     r.accepted.order,
@@ -712,14 +717,13 @@ impl Ota {
         let out = rx.chunk(frame, update::CHIP_C6);
         let step = rx.percent() / 10 != before / 10;
         if step {
+            let (free, largest, min) = crate::net::heap();
             log::info!(
-                "NUM|ota|progress|percent={}|bytes={}|ms={}|max_write_us={}|heap={}|min_heap={}",
+                "NUM|ota|progress|percent={}|bytes={}|ms={}|max_write_us={}|heap={free}|largest={largest}|min_heap={min}",
                 rx.percent(),
                 rx.written(),
                 (now_us() - self.t_start) / 1000,
                 take_max_write(),
-                unsafe { sys::esp_get_free_heap_size() },
-                unsafe { sys::esp_get_minimum_free_heap_size() }
             );
         }
         let mut msgs: Vec<String> = out.to_json().into_iter().collect();
@@ -762,6 +766,21 @@ impl Ota {
             self.publish(pin);
         }
         msgs
+    }
+
+    /// A frame was lost for want of memory (`net`): a transfer under way ends `failed`,
+    /// `memory` (the old image keeps running; the hub may offer again). Returns the messages.
+    pub fn out_of_memory(&mut self, pin: Option<&Pin>) -> Vec<String> {
+        let out = self
+            .rx
+            .as_mut()
+            .map_or(Out::None, |r| r.abandon(Reason::Memory));
+        if out != Out::None {
+            log::warn!("NUM|ota|failed|reason=memory");
+        }
+        self.drop_over();
+        self.publish(pin);
+        out.to_json().into_iter().collect()
     }
 
     /// The hub withdrew offer `id`.
@@ -894,9 +913,16 @@ impl Ota {
         }
     }
 
+    /// Drops a transfer that is over; with none under way, its frame buffers go back to the
+    /// heap (`net::frames`, reserved at the offer).
     fn drop_over(&mut self) {
         if self.rx.as_ref().is_some_and(|r| r.over()) {
             self.rx = None;
+        }
+        if self.rx.is_none() && crate::net::frames::reserved() {
+            crate::net::frames::release();
+            let (free, largest, min) = crate::net::heap();
+            log::info!("NUM|heap|released|free={free}|largest={largest}|min_free={min}");
         }
     }
 }

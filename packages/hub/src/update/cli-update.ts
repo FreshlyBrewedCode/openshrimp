@@ -133,7 +133,7 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
   const id = Number(started.body.id);
   const signer = started.body.signer === "release" ? "release" : "hub";
   out(
-    `Updating ${o.name} to ${String(started.body.version)} (firmware ${shortHash(image.sha256)}, ${mb(image.size)}, signed by ${signer === "release" ? "a release key" : "this hub's firmware key"}); it runs ${String(started.body.from)} now.`,
+    `Updating ${o.name} to ${String(started.body.version)}+${shortHash(image.sha256)} (${mb(image.size)}, signed by ${signer === "release" ? "a release key" : "this hub's firmware key"}); it runs ${String(started.body.from)} now.`,
   );
   if (o.noWait) {
     out(`Offered (update #${id}). The hub's log follows it.`);
@@ -184,11 +184,11 @@ export function describe(e: NumberedUpdateEvent, name: string): string | null {
     case "verifying":
       return `Every byte is there; ${name} checks the image…`;
     case "restarting":
-      return `Sent in ${e.seconds} s. ${name} restarts into the new firmware, which has two minutes to prove itself…`;
+      return `Sent in ${e.seconds} s${e.retries ? `, after ${e.retries} ${e.retries === 1 ? "retry" : "retries"}` : ""}. ${name} restarts into the new firmware, which has two minutes to prove itself…`;
     case "back":
       return `${name} is back.`;
     case "proven":
-      return `Done: ${name} runs ${e.version} · firmware ${e.image} (proved itself ${e.seconds} s after the restart).`;
+      return `Done: ${name} runs ${e.version}+${e.image} (proved itself ${e.seconds} s after the restart).`;
     case "rolled-back":
       return `${name} went back to the firmware it had: ${e.version} did not prove itself${e.reason ? ` (${reasonText(e.reason)})` : ""}.`;
     case "refused":

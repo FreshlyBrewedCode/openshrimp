@@ -149,6 +149,37 @@ describe("the hub's asks about its firmware key", () => {
   });
 });
 
+describe("the board run of #191: asked again while its question is open", () => {
+  test("the shrimp's `asking` for the open question is worded as the question from before", () => {
+    const r = rig();
+    const asking = { t: "firmware-trust", key: toBase64url(K1), state: "asking" } as const;
+    r.t.ask(r.peer, K1);
+    r.t.answer(desk, asking);
+    expect(r.t.get(1)!.still).toBe(false);
+    // Unanswered for ten minutes: the hub stops waiting, the question stays on the shrimp.
+    r.clock.advance(ASK_MS);
+    r.t.ask(r.peer, K1);
+    r.t.answer(desk, asking);
+    const a = r.t.get(2)!;
+    expect(a.state).toBe("asking");
+    expect(a.still).toBe(true);
+    expect(askText("asking", "desk", keyFingerprint(K1), undefined, a.still)).toContain(
+      "still has the question from before open",
+    );
+    // Asked while the first ask still waits: the same.
+    r.t.ask(r.peer, K1);
+    expect(r.t.get(3)!.still).toBe(true);
+    // Another key, or a first ask the shrimp never answered `asking` to: a new question.
+    r.t.ask(r.peer, K2);
+    expect(r.t.get(4)!.still).toBe(false);
+    const r2 = rig();
+    r2.t.ask(r2.peer, K1);
+    r2.clock.advance(REPLY_MS);
+    r2.t.ask(r2.peer, K1);
+    expect(r2.t.get(2)!.still).toBe(false);
+  });
+});
+
 describe("review 2 of #194: late answers, the words after a No, one fingerprint", () => {
   const msg = (key: Uint8Array, state: string) =>
     ({ t: "firmware-trust", key: toBase64url(key), state }) as const;

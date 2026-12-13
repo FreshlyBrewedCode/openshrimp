@@ -177,20 +177,23 @@ setInterval(() => {}, 1000);`,
     const stat = readFileSync(`/proc/${me}/stat`, "utf8");
     expect(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2])).toBe(me);
     await t.close();
-    // It may exit between the two reads (ESRCH): that is gone too.
+    // It may exit between the two reads (ENOENT, ESRCH): that is gone too. Any other error
+    // says nothing about the process, so it is not gone (a living process once passed as gone
+    // here, and the check after the loop then failed: the review of the OTA stack).
     const gone = (pid: number) => {
       try {
         return (
           !existsSync(`/proc/${pid}`) || readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ")
         );
-      } catch {
-        return true;
+      } catch (e) {
+        const c = (e as NodeJS.ErrnoException).code;
+        return c === "ENOENT" || c === "ESRCH";
       }
     };
     const until = Date.now() + 5000;
-    while (!(gone(me) && gone(child)) && Date.now() < until) await Bun.sleep(20);
-    expect(gone(me)).toBe(true);
-    expect(gone(child)).toBe(true);
+    let done = false;
+    while (!(done = gone(me) && gone(child)) && Date.now() < until) await Bun.sleep(20);
+    expect(done).toBe(true);
   });
 });
 

@@ -1615,10 +1615,15 @@ fn main() -> anyhow::Result<()> {
                     trust_shown = false;
                     match with_bound!(b => trust.answer(yes, b)) {
                         Some(k) => match keys.keep_fw_key(&k.hub_id, &k.key) {
-                            Ok(()) => log::info!(
-                                "trust: Yes: the hub's firmware key {} is kept",
-                                to_base64url(&k.key)
-                            ),
+                            Ok(()) => {
+                                log::info!(
+                                    "trust: Yes: the hub's firmware key {} is kept",
+                                    to_base64url(&k.key)
+                                );
+                                // The console's `firmware` line shows the kept key now, not at
+                                // the next boot.
+                                ota.publish(keys.pin.as_ref());
+                            }
                             Err(e) => log::warn!("trust: keeping the hub's firmware key failed: {e}"),
                         },
                         None => log::info!(
@@ -2647,7 +2652,11 @@ fn main() -> anyhow::Result<()> {
                             if via == Via::Other {
                                 log::warn!("trust: a firmware key outside the encrypted link to the pinned hub; ignored");
                             } else if !with_bound!(b => trust.offer(via, b, k)) {
-                                log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
+                                if trust.question().is_some_and(|q| q.key == k) {
+                                    log::info!("trust: the hub's firmware key: its question is open still (it shows on a lit screen); said asking");
+                                } else {
+                                    log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
+                                }
                             }
                             dirty = true;
                         }

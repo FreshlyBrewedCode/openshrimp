@@ -376,7 +376,8 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   the answer in words (Yes: "desk trusts this hub's firmware key"; No; another question open; not
   connected; no reply within 15 s, which means firmware too old to know the message; or 10
   minutes without an answer; the question stays on the shrimp, and an answer it gives later still
-  makes the hub's record). **Yes is the right button's whole hold** (a tap never says Yes). **A
+  makes the hub's record; asked again meanwhile, the command says the question from before is
+  still open rather than that it asks anew). **Yes is the right button's whole hold** (a tap never says Yes). **A
   No holds until the shrimp restarts** (or pairs again): asked again before that, it answers "it
   was told No earlier" and shows nothing; so after a No by mistake, restart the shrimp (Power off
   on its screen, then on) and ask again. A new key asks "Trust the new firmware key … from

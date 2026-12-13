@@ -20,8 +20,9 @@ import { shortHash, type Updates } from "./updates.ts";
  *   POST   /api/device-update/trust?device=<name>                ask the shrimp to trust this
  *          hub's firmware key (`device trust-firmware`)           → {id, keyId, fingerprint}
  *   GET    /api/device-update/trust/<id>?after=<state>&wait=ms   the ask's state once it changes
- *                                                                → {state, over, earlier?}
- *          (`earlier`: after a No, the fingerprint of the earlier key the shrimp still trusts)
+ *                                                                → {state, over, earlier?, still?}
+ *          (`earlier`: after a No, the fingerprint of the earlier key the shrimp still trusts;
+ *          `still`: its `asking` is a question from an earlier ask, still open)
  *
  * The hub offers only what it can vouch for: an image that checks out, with a manifest that is
  * this image's and is signed by a release key or by this hub's own firmware key.
@@ -96,7 +97,12 @@ export async function handleUpdate(
     const after = url.searchParams.get("after");
     const wait = Math.min(MAX_WAIT_MS, Math.max(0, Number(url.searchParams.get("wait") ?? 0) || 0));
     const state = await ask.next((after as AskState | null) ?? null, wait);
-    return json({ state, over: ask.over, ...(ask.earlier ? { earlier: ask.earlier } : {}) });
+    return json({
+      state,
+      over: ask.over,
+      ...(ask.earlier ? { earlier: ask.earlier } : {}),
+      ...(ask.still ? { still: true } : {}),
+    });
   }
   const m = new RegExp(`^${UPDATE_PATH}/(\\d+)(/events)?$`).exec(path);
   const s = m ? updates.session(Number(m[1])) : undefined;

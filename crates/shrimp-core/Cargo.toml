@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 # no_std + alloc: the core runs on the ESP32-C6 and, later, as WebAssembly.
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
-serde_json = { version = "1", default-features = false, features = ["alloc"] }
+# `raw_value`: an element's props stay JSON text until its type says how to read them (a grid's
+# items straight into typed fields, no `Value` tree: the device's heap, #215).
+serde_json = { version = "1", default-features = false, features = ["alloc", "raw_value"] }
 # The device's sign-in (src/sign_in.rs): Ed25519 in pure Rust, no_std, with the precomputed
 # base-point tables (`fast`, about 30 KB of flash, several times faster signing).
 ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "zeroize"] }
@@ -20,6 +22,8 @@ shrimp-manifest = { path = "../shrimp-manifest" }
 # MIT (fits Apache-2.0 and FSL). Pinned: the simulator's `uqr` (the same generator ported to
 # TypeScript) must draw the same modules (packages/lab's QR test).
 qrcodegen-no-heap = "=1.8.1"
+# The hub state (src/hub.rs) logs what it ignores; the firmware installs the logger. no_std.
+log = { version = "0.4", default-features = false }
 # The device's side of the encrypted link and pairing (feature `link`, src/link): the firmware's.
 shrimp-link = { path = "../shrimp-link", optional = true }
 

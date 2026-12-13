@@ -925,7 +925,7 @@ and 3), plus the root.
 > Built in #215 (the core's `layout/entities.rs`, the lab's `layoutEntities`; the pointer on the
 > device). The pick and its boards: [round-5-grid-overlay.md](rounds/round-5-grid-overlay.md)
 > ("What holds now", `R5cGrid2Hero.png`, `R5dGridOverflow.png`). Scenarios: `entities-counts`,
-> `entities-ask`, `entities-forms`.
+> `entities-ask`, `entities-forms`, `entities-columns`.
 
 - **Props:** `items`, 1 to 32 of `{ id, name, headline, status, mark?, since?, kind? }`. Each item
   is a widget folded to its fields, in the root's words: `name` (≤ 24, as a Label), `headline`
@@ -983,7 +983,14 @@ and 3), plus the root.
   - **below a half** (`count`): one row: the kind icon, "6 agents" (`label`), and right-aligned
     a badge of 14 with a number of 15 (`headlineSmall`) per state that matters (asks, failed,
     done; 1 between badge and number, 6 between pairs). Where "6 agents" does not fit beside the
-    badges the number alone stands ("6"), and is cut only after that.
+    badges the number alone stands ("6"), and is cut only after that;
+  - **in a column** (a pane taller than wide that a roster row of six does not fit: the
+    columns of a horizontal stack, whatever their step; `entities-columns`): no room for a hero
+    or words, so the roster alone, as many cells to a row as fit (the last cell's trailing gap
+    may reach into the padding: two in a column of two, one in a column of three), centred, in
+    as many rows as the column holds, rows a column apart (square cells, no bar), "+N" in the
+    last place. No round drew this pane; it replaces a half's roster cut off at the column's
+    edge.
   - The colours are the base's on the calm surface: asks `accent` with the question on the
     accent disc, failed `dim` with the cross on the accent disc, done and warning the text colour
     with their badge, at work the text colour, quiet `muted` (#5A5652).
@@ -992,16 +999,28 @@ and 3), plus the root.
   status, mark, name, headline or kind (a time that ticks is no change); of several the first
   in the order. Nothing changed: it stays on its item by `id` (a re-sort does not move it to
   another one); that item gone: the first. A first version starts on the first (the most
-  urgent). Only the pointed item's time ticks a redraw.
+  urgent). Only the pointed item's time ticks a redraw, and only in a pane whose form draws it
+  (the hero's byline: not the text rows, the count line or a column).
 - **Buttons** (a grid alone full screen, focused or the only widget): left and right step the
   pointer along the order, on the device, without the hub; at the first and the last item, and
   while the grid shows text rows, the press goes to the hub as before and pages to the previous
   or next widget. In a split or a stack the buttons move between panes as always. Middle is
   unchanged for now (it focuses and goes back); opening the pointed item full screen as the
   ordinary single-entity widget, and touch on the roster, are not built yet.
+  Accepted for now: the steps the device keeps never reach the hub, so they do not refresh the
+  OS's order hold (`orderHold`, 60 s after the last press the hub saw). After a minute of
+  stepping only through the roster the stack may reorder behind the focused grid, and the
+  press past its end then pages to whatever is next by then; the grid stays in focus and
+  nothing is lost. The fix is an additive event that tells the hub "touched" without a meaning
+  (protocol, hub and OS together), proposed on #215 for the hub's layer.
 - **Motion:** the roster's draws are keyed by place (`item3/icon`), not by `id`: a re-sort or a
   new count is a cut of the icons that changed place, the hero and the bar morph (the bar
-  slides when the pointer steps).
+  slides when the pointer steps). The device keeps of the version before only what that move
+  needs (`Widget::before`: every item's state, the words of the pointed one), so a grid of 32
+  costs its heap a few KB, not a second copy (`tests/memory.rs` holds the budget).
+- **Not built yet:** middle opening the pointed item, touch on the roster, a morph of re-sorted
+  icons by `id`. In focus, leaving a grid of many agents takes one press per agent to its end
+  (the press past the last item pages on); holding left dismisses the whole grid.
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and
 **result** (it is the root's `mark`, with warning and info added).

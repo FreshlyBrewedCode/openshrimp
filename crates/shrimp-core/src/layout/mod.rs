@@ -21,7 +21,7 @@
 mod ask;
 mod byline;
 mod column;
-mod entities;
+pub(crate) mod entities;
 mod parts;
 mod row;
 mod text;

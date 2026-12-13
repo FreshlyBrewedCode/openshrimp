@@ -6,8 +6,14 @@
 //! Adding an element: a variant of [`Kind`], its props in [`Kind::parse`], its type in
 //! [`DRAWN`], and its place in the layout (`layout/`).
 
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
+
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::time::{parse_timestamp, Ms, Progress, TimeFormat, TimeText};
@@ -122,6 +128,190 @@ impl EntityItem {
             since: text_of(v.get("since")),
             kind: s("kind").and_then(WidgetKind::from_name),
         })
+    }
+}
+
+// --- reading the wire without a `Value` tree (#215: the device's heap) ------------------------
+//
+// A grid's items are most of a large message. Read through `serde_json::Value` every item is a
+// map of seven entries (on the C6 a B-tree node of about 300 bytes, and a string per key); read
+// here they go straight into their typed fields. As lenient as `EntityItem::parse`: a field of
+// another type reads as missing, and an item without a field it needs is dropped, not the widget.
+
+/// Visits what a lenient reader does not take: any other JSON value reads as `default`.
+macro_rules! otherwise {
+    ($t:ty, $default:expr) => {
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<$t, E> {
+            Ok($default)
+        }
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<$t, E> {
+            Ok($default)
+        }
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<$t, E> {
+            Ok($default)
+        }
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<$t, E> {
+            Ok($default)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<$t, E> {
+            Ok($default)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<$t, A::Error> {
+            while a.next_element::<IgnoredAny>()?.is_some() {}
+            Ok($default)
+        }
+    };
+}
+
+/// A string, or None for any other value.
+struct WireStr(Option<String>);
+
+impl<'de> Deserialize<'de> for WireStr {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireStr;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any value")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<WireStr, E> {
+                Ok(WireStr(Some(v.to_string())))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<WireStr, E> {
+                Ok(WireStr(Some(v)))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<WireStr, A::Error> {
+                while a.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(WireStr(None))
+            }
+            otherwise!(WireStr, WireStr(None));
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// A text prop as [`text_of`] reads it (a string, a number, `$countdown` or `$elapsed`), or None.
+struct WireText(Option<Text>);
+
+impl<'de> Deserialize<'de> for WireText {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireText;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a text")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<WireText, E> {
+                Ok(WireText(Some(Text::Plain(v.to_string()))))
+            }
+            fn visit_string<E: de::Error>(self, v: String) -> Result<WireText, E> {
+                Ok(WireText(Some(Text::Plain(v))))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<WireText, E> {
+                Ok(WireText(Some(Text::Plain(number_text(v as f64)))))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<WireText, E> {
+                Ok(WireText(Some(Text::Plain(number_text(v as f64)))))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<WireText, E> {
+                Ok(WireText(Some(Text::Plain(number_text(v)))))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<WireText, E> {
+                Ok(WireText(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<WireText, E> {
+                Ok(WireText(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<WireText, A::Error> {
+                while a.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(WireText(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<WireText, A::Error> {
+                let (mut countdown, mut elapsed, mut format) = (None, None, None);
+                while let Some(k) = a.next_key::<WireStr>()? {
+                    match k.0.as_deref() {
+                        Some("$countdown") => countdown = a.next_value::<WireStr>()?.0,
+                        Some("$elapsed") => elapsed = a.next_value::<WireStr>()?.0,
+                        Some("format") => format = a.next_value::<WireStr>()?.0,
+                        _ => {
+                            a.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(WireText(time_text(
+                    countdown.as_deref(),
+                    elapsed.as_deref(),
+                    format.as_deref(),
+                )))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// One item of a grid as the wire has it: the item, or None when it does not read.
+struct WireItem(Option<EntityItem>);
+
+impl<'de> Deserialize<'de> for WireItem {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireItem;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an item")
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<WireItem, E> {
+                Ok(WireItem(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<WireItem, A::Error> {
+                let (mut id, mut name, mut headline, mut status, mut mark, mut kind) =
+                    (None, None, None, None, None, None);
+                let mut since = None;
+                while let Some(k) = a.next_key::<WireStr>()? {
+                    let s = |w: WireStr| w.0;
+                    match k.0.as_deref() {
+                        Some("id") => id = s(a.next_value()?),
+                        Some("name") => name = s(a.next_value()?),
+                        Some("headline") => headline = s(a.next_value()?),
+                        Some("status") => status = s(a.next_value()?),
+                        Some("mark") => mark = s(a.next_value()?),
+                        Some("kind") => kind = s(a.next_value()?),
+                        Some("since") => since = a.next_value::<WireText>()?.0,
+                        _ => {
+                            a.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                let item = (|| {
+                    Some(EntityItem {
+                        id: id?,
+                        name: name?,
+                        headline: headline?,
+                        status: Status::from_name(status.as_deref()?)?,
+                        mark: mark.as_deref().and_then(Badge::from_mark),
+                        since,
+                        kind: kind.as_deref().and_then(WidgetKind::from_name),
+                    })
+                })();
+                Ok(WireItem(item))
+            }
+            otherwise!(WireItem, WireItem(None));
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// A grid's props as the wire has them: its items, those that read.
+#[derive(serde::Deserialize)]
+struct WireEntities {
+    #[serde(default)]
+    items: Option<Vec<WireItem>>,
+}
+
+impl WireEntities {
+    fn read(props: &RawValue) -> Result<Option<Vec<EntityItem>>, String> {
+        let w: WireEntities = serde_json::from_str(props.get()).map_err(|e| e.to_string())?;
+        Ok(w.items.map(|v| v.into_iter().filter_map(|i| i.0).collect()))
     }
 }
 
@@ -333,6 +523,100 @@ impl Kind {
     }
 }
 
+impl Kind {
+    /// An element of type `ty` from its props as the wire has them (JSON text): a grid's
+    /// items straight into their fields, any other element through [`Kind::parse`].
+    pub fn from_wire(ty: &str, props: &RawValue) -> Result<Kind, String> {
+        if ty == "Entities" {
+            let items = WireEntities::read(props)?.unwrap_or_default();
+            if items.is_empty() {
+                return Err("Entities needs items".into());
+            }
+            return Ok(Kind::Entities { items, pointer: 0 });
+        }
+        let props: Map<String, Value> =
+            serde_json::from_str(props.get()).map_err(|e| e.to_string())?;
+        Kind::parse(ty, &props)
+    }
+
+    /// The element after a `patch` that sets `props` (whole values by prop name), or None when
+    /// the patch sets none of its props. The props the patch leaves out keep their values (a
+    /// Choice's `primary` when only its `options` change). A grid's pointer is carried to the
+    /// item that changed last ([`Widget::carry_pointer`]).
+    pub fn patched(&self, props: &RawValue) -> Result<Option<Kind>, String> {
+        if let Kind::Entities { items, pointer } = self {
+            let Some(new) = WireEntities::read(props)? else {
+                return Ok(None);
+            };
+            if new.is_empty() {
+                return Err("Entities needs items".into());
+            }
+            let pointer = carried(items, *pointer, &new);
+            return Ok(Some(Kind::Entities {
+                items: new,
+                pointer,
+            }));
+        }
+        let names: &[&str] = match self {
+            Kind::Other(_) | Kind::Entities { .. } => return Ok(None),
+            Kind::Bar { .. } => &["value"],
+            Kind::List { .. } => &["rows"],
+            Kind::Choice { .. } => &["options", "primary"],
+            Kind::Label { .. }
+            | Kind::Headline { .. }
+            | Kind::Value { .. }
+            | Kind::Detail { .. } => &["text"],
+        };
+        let mut set: Map<String, Value> =
+            serde_json::from_str(props.get()).map_err(|e| e.to_string())?;
+        if !names.iter().any(|n| set.contains_key(*n)) {
+            return Ok(None);
+        }
+        if let Kind::Choice { options, primary } = self {
+            if !set.contains_key("options") {
+                let o = options
+                    .iter()
+                    .map(|o| serde_json::json!({ "label": o.label, "value": o.value }))
+                    .collect();
+                set.insert("options".into(), Value::Array(o));
+            }
+            if !set.contains_key("primary") {
+                set.insert("primary".into(), Value::from(*primary as u64));
+            }
+        }
+        Kind::parse(self.type_name(), &set).map(Some)
+    }
+}
+
+/// Where a grid's pointer goes when items `was` (pointed at `at`) became `items`: the item that
+/// changed last (see [`Widget::carry_pointer`]).
+fn carried(was: &[EntityItem], at: usize, items: &[EntityItem]) -> usize {
+    let changed = items.iter().position(|i| {
+        was.iter().find(|w| w.id == i.id).is_none_or(|w| {
+            (w.status, w.mark, &w.name, &w.headline, w.kind)
+                != (i.status, i.mark, &i.name, &i.headline, i.kind)
+        })
+    });
+    let to = changed
+        .or_else(|| {
+            let id = &was.get(at)?.id;
+            items.iter().position(|i| &i.id == id)
+        })
+        .unwrap_or(0);
+    to.min(items.len().saturating_sub(1))
+}
+
+/// The most items any pane shows as text rows (`Entities.textUpTo`): up to this many, every
+/// item's text may be on screen.
+fn text_rows_up_to() -> usize {
+    let t = crate::tokens::metrics::ENTITIES.text_up_to;
+    crate::tokens::Step::ALL
+        .iter()
+        .map(|s| t.get(*s) as usize)
+        .max()
+        .unwrap_or(0)
+}
+
 /// A plain value as JavaScript's `String()` writes it (whole numbers without a fraction).
 fn number_text(n: f64) -> String {
     if n.abs() < 1e15 && (n as i64) as f64 == n {
@@ -347,26 +631,32 @@ pub(crate) fn text_of(v: Option<&Value>) -> Option<Text> {
         Value::String(s) => Some(Text::Plain(s.clone())),
         Value::Number(n) => Some(Text::Plain(number_text(n.as_f64()?))),
         Value::Object(o) => {
-            let format = |default| match o.get("format").and_then(Value::as_str) {
-                Some("clock") => TimeFormat::Clock,
-                Some("short") => TimeFormat::Short,
-                _ => default,
-            };
-            if let Some(at) = o.get("$countdown").and_then(Value::as_str) {
-                Some(Text::Time(TimeText::Countdown {
-                    at: parse_timestamp(at)?,
-                    format: format(TimeFormat::Clock),
-                }))
-            } else if let Some(since) = o.get("$elapsed").and_then(Value::as_str) {
-                Some(Text::Time(TimeText::Elapsed {
-                    since: parse_timestamp(since)?,
-                    format: format(TimeFormat::Short),
-                }))
-            } else {
-                None
-            }
+            let s = |k: &str| o.get(k).and_then(Value::as_str);
+            time_text(s("$countdown"), s("$elapsed"), s("format"))
         }
         _ => None,
+    }
+}
+
+/// A `$countdown` or `$elapsed` text (the countdown first), in its `format`.
+fn time_text(countdown: Option<&str>, elapsed: Option<&str>, format: Option<&str>) -> Option<Text> {
+    let format = |default| match format {
+        Some("clock") => TimeFormat::Clock,
+        Some("short") => TimeFormat::Short,
+        _ => default,
+    };
+    if let Some(at) = countdown {
+        Some(Text::Time(TimeText::Countdown {
+            at: parse_timestamp(at)?,
+            format: format(TimeFormat::Clock),
+        }))
+    } else if let Some(since) = elapsed {
+        Some(Text::Time(TimeText::Elapsed {
+            since: parse_timestamp(since)?,
+            format: format(TimeFormat::Short),
+        }))
+    } else {
+        None
     }
 }
 
@@ -382,13 +672,12 @@ fn fraction_of(v: Option<&Value>) -> Option<Fraction> {
     }
 }
 
-/// One element of a widget.
+/// One element of a widget: its typed props only (the JSON is not kept: a patch replaces whole
+/// prop values, [`Kind::patched`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Element {
     pub key: String,
     pub kind: Kind,
-    /// The props as sent, so a patch can replace single values.
-    props: Map<String, Value>,
 }
 
 impl Element {
@@ -396,10 +685,45 @@ impl Element {
         Ok(Element {
             key: key.to_string(),
             kind: Kind::parse(ty, &props)?,
-            props,
+        })
+    }
+
+    /// An element from its props as the wire has them (JSON text, [`Kind::from_wire`]).
+    pub fn from_wire(key: String, ty: &str, props: &RawValue) -> Result<Element, String> {
+        Ok(Element {
+            key,
+            kind: Kind::from_wire(ty, props)?,
         })
     }
 }
+
+/// An element's props as the wire has them: JSON text, read once the element's type is known.
+#[derive(Clone, Debug)]
+pub struct WireProps(pub Box<RawValue>);
+
+impl WireProps {
+    /// Props from JSON text (tests and tools).
+    pub fn from_json(json: &str) -> Result<WireProps, String> {
+        RawValue::from_string(json.to_string())
+            .map(WireProps)
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl PartialEq for WireProps {
+    fn eq(&self, other: &WireProps) -> bool {
+        self.0.get() == other.0.get()
+    }
+}
+
+impl<'de> Deserialize<'de> for WireProps {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Box::<RawValue>::deserialize(d).map(WireProps)
+    }
+}
+
+/// A `patch`'s `set`: element key → its props to replace.
+pub type PatchSet = BTreeMap<String, WireProps>;
 
 /// A defined widget: the protocol's `define`.
 #[derive(Clone, Debug, PartialEq)]
@@ -482,24 +806,53 @@ impl Widget {
         let Some((items, pointer)) = self.pointer_mut() else {
             return;
         };
-        let to = match before {
+        *pointer = match before {
             None => 0,
-            Some((was, at)) => {
-                let changed = items.iter().position(|i| {
-                    was.iter().find(|w| w.id == i.id).is_none_or(|w| {
-                        (w.status, w.mark, &w.name, &w.headline, w.kind)
-                            != (i.status, i.mark, &i.name, &i.headline, i.kind)
-                    })
-                });
-                changed
-                    .or_else(|| {
-                        let id = &was.get(at)?.id;
-                        items.iter().position(|i| &i.id == id)
-                    })
-                    .unwrap_or(0)
-            }
+            Some((was, at)) => carried(was, at, items),
         };
-        *pointer = to.min(items.len().saturating_sub(1));
+    }
+
+    /// What the content morph needs of this version (its "before", kept until the next frame):
+    /// the widget as it is, but a grid of more items than text rows show keeps the words of the
+    /// pointed item only (the hero's); the roster draws the others' state, never their words.
+    /// It lays out exactly as this version does, at a fraction of the heap.
+    pub fn before(&self) -> Widget {
+        let lean = |e: &Element| match &e.kind {
+            Kind::Entities { items, pointer } if items.len() > text_rows_up_to() => Element {
+                key: e.key.clone(),
+                kind: Kind::Entities {
+                    items: items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, it)| {
+                            if i == *pointer {
+                                it.clone()
+                            } else {
+                                EntityItem {
+                                    id: String::new(),
+                                    name: String::new(),
+                                    headline: String::new(),
+                                    since: None,
+                                    ..*it
+                                }
+                            }
+                        })
+                        .collect(),
+                    pointer: *pointer,
+                },
+            },
+            _ => e.clone(),
+        };
+        Widget {
+            id: self.id.clone(),
+            rev: self.rev,
+            status: self.status,
+            surface: self.surface,
+            kind: self.kind,
+            mark: self.mark,
+            since: self.since.clone(),
+            elements: self.elements.iter().map(lean).collect(),
+        }
     }
 
     /// Left (`forward` false) or right steps the grid's pointer along the items, past the last
@@ -532,32 +885,46 @@ impl Widget {
         true
     }
 
-    /// Applies a `patch` (`set[elementKey][prop]` = new whole value). A patch for another rev
-    /// is ignored (a define follows). Values that do not read leave the element as it was.
-    pub fn patch(&mut self, rev: u32, set: &Map<String, Value>) -> Result<(), String> {
+    /// Applies a `patch` (`set[elementKey][prop]` = new whole value) in place: true when the
+    /// widget changed. A patch for another rev is ignored (a define follows). Values that do not
+    /// read leave the element as it was.
+    pub fn patch(&mut self, rev: u32, set: &PatchSet) -> Result<bool, String> {
         if rev != self.rev {
-            return Ok(());
+            return Ok(false);
         }
+        let mut changed = false;
         for (key, props) in set {
             let Some(el) = self.elements.iter_mut().find(|e| &e.key == key) else {
                 continue;
             };
-            let Some(props) = props.as_object() else {
-                continue;
-            };
-            let mut next = el.props.clone();
-            for (k, v) in props {
-                next.insert(k.clone(), v.clone());
+            if let Some(kind) = el.kind.patched(&props.0)? {
+                if kind != el.kind {
+                    el.kind = kind;
+                    changed = true;
+                }
             }
-            el.kind = Kind::parse(el.kind.type_name(), &next)?;
-            el.props = next;
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// When the next time value of the widget changes after `now`, if any ticks: a time text's
     /// next second, a moving bar's next pixel ([`crate::time::Progress::next_change`]).
+    /// A grid's pointed item ticks only when some pane can draw its time (more items than text
+    /// rows hold); [`Widget::next_change_in`] knows the pane.
     pub fn next_change(&self, now: Ms) -> Option<Ms> {
+        self.next_change_where(now, |n| n > text_rows_up_to())
+    }
+
+    /// When the next time value changes that the widget draws in a pane of `size`: as
+    /// [`Widget::next_change`], but a grid's pointed item ticks only where its form draws a time
+    /// (the hero's byline; not the text rows, the count line or a column).
+    pub fn next_change_in(&self, now: Ms, size: crate::layout::Size) -> Option<Ms> {
+        self.next_change_where(now, |n| {
+            crate::layout::entities::draws_time(n, size.w, size.h)
+        })
+    }
+
+    fn next_change_where(&self, now: Ms, grid_time: impl Fn(usize) -> bool) -> Option<Ms> {
         let mut next: Option<Ms> = None;
         let mut at = |n: Ms| next = Some(next.map_or(n, |m: Ms| m.min(n)));
         if let Some(Text::Time(tt)) = &self.since {
@@ -578,8 +945,8 @@ impl Widget {
                         }
                     }
                 }
-                // Only the pointed item's time is on screen (the hero's byline).
-                Kind::Entities { items, pointer } => {
+                // Only the pointed item's time is on screen (the hero's byline), where drawn.
+                Kind::Entities { items, pointer } if grid_time(items.len()) => {
                     if let Some(Text::Time(tt)) = items.get(*pointer).and_then(|i| i.since.as_ref())
                     {
                         at(tt.next_change(now));
@@ -716,6 +1083,208 @@ mod tests {
         // Three or fewer are text rows: nothing to point at, every press goes on.
         let mut few = grid(&FIVE[..3]);
         assert!(!few.step_pointer(true) && !few.step_pointer(false));
+    }
+
+    /// The pointer lands on the item that changed even when it is neither first nor where it was.
+    #[test]
+    fn the_pointer_goes_to_a_changed_item_at_its_new_place() {
+        let mut w = grid(&FIVE);
+        // d (index 3) starts to ask, nothing is re-sorted: the pointer goes to 3.
+        let mut asks = grid(&[
+            ("a", "notice", Some("check")),
+            ("b", "working", None),
+            ("c", "working", None),
+            ("d", "needs-you", None),
+            ("e", "calm", None),
+        ]);
+        asks.carry_pointer(&w);
+        assert_eq!(asks.entities().unwrap().1, 3);
+        assert_eq!(pointed(&asks), "d");
+        // The hub sorts d up to index 1: the pointer follows it there, not to the first.
+        let mut sorted = grid(&[
+            ("a", "notice", Some("check")),
+            ("d", "needs-you", None),
+            ("b", "working", None),
+            ("c", "working", None),
+            ("e", "calm", None),
+        ]);
+        sorted.carry_pointer(&w);
+        assert_eq!(sorted.entities().unwrap().1, 1);
+        assert_eq!(pointed(&sorted), "d");
+        // A first version is no change of an item: the first.
+        w.carry_pointer(&grid(&FIVE).clone_without_grid());
+        assert_eq!(w.entities().unwrap().1, 0);
+    }
+
+    /// Without a change the pointer keeps its item, from a place that is not the first to
+    /// another that is not the first, through a re-sort and through a removal before it.
+    #[test]
+    fn a_re_sort_or_a_removal_moves_the_pointer_with_its_item() {
+        let mut w = grid(&FIVE);
+        assert!(w.step_pointer(true) && w.step_pointer(true));
+        assert_eq!(w.entities().unwrap().1, 2, "on c");
+        // The same items, c sorted from index 2 to index 4.
+        let mut resorted = grid(&[
+            ("a", "notice", Some("check")),
+            ("b", "working", None),
+            ("d", "working", None),
+            ("e", "calm", None),
+            ("c", "working", None),
+        ]);
+        resorted.carry_pointer(&w);
+        assert_eq!(resorted.entities().unwrap().1, 4);
+        assert_eq!(pointed(&resorted), "c");
+        // b (before c) goes: c moves up from 4 to 3, the pointer with it.
+        let mut fewer = grid(&[
+            ("a", "notice", Some("check")),
+            ("d", "working", None),
+            ("e", "calm", None),
+            ("c", "working", None),
+        ]);
+        fewer.carry_pointer(&resorted);
+        assert_eq!(fewer.entities().unwrap().1, 3);
+        assert_eq!(pointed(&fewer), "c");
+    }
+
+    /// A patch of a grid's items carries the pointer in place, as a define does.
+    #[test]
+    fn a_patch_carries_the_pointer_in_place() {
+        let mut w = grid(&FIVE);
+        assert!(w.step_pointer(true) && w.step_pointer(true));
+        let patch = |json: &str| {
+            let mut set = PatchSet::new();
+            set.insert("g".into(), WireProps::from_json(json).unwrap());
+            set
+        };
+        let item = |id: &str, status: &str, mark: &str| {
+            alloc::format!(
+                r#"{{"id":"{id}","name":"{id}","headline":"On it","status":"{status}"{mark}}}"#
+            )
+        };
+        // Re-sorted, nothing changed: still on c, now at index 3.
+        let order = ["a", "b", "d", "c", "e"].map(|id| match id {
+            "a" => item("a", "notice", r#","mark":"check""#),
+            "e" => item("e", "calm", ""),
+            id => item(id, "working", ""),
+        });
+        let json = alloc::format!(r#"{{"items":[{}]}}"#, order.join(","));
+        assert!(w.patch(1, &patch(&json)).unwrap());
+        assert_eq!(w.entities().unwrap().1, 3);
+        assert_eq!(pointed(&w), "c");
+        // e starts to work (index 4): the pointer goes there.
+        let json = json.replace(
+            r#""e","name":"e","headline":"On it","status":"calm""#,
+            r#""e","name":"e","headline":"On it","status":"working""#,
+        );
+        assert!(w.patch(1, &patch(&json)).unwrap());
+        assert_eq!(w.entities().unwrap().1, 4);
+        // The same patch again changes nothing.
+        assert!(!w.patch(1, &patch(&json)).unwrap());
+        // A patch that sets no items leaves the grid; one for another rev is ignored.
+        assert!(!w.patch(1, &patch(r#"{"other":1}"#)).unwrap());
+        assert!(!w.patch(2, &patch(r#"{"items":[]}"#)).unwrap());
+        assert!(w.patch(1, &patch(r#"{"items":[]}"#)).is_err());
+    }
+
+    /// The morph's "before" of a grid keeps the words of the pointed item only, and lays out
+    /// exactly as the whole version does, in every pane a grid gets.
+    #[test]
+    fn a_grids_before_lays_out_as_the_grid_does() {
+        use crate::font::EstimateMeasure;
+        use crate::layout::{layout, Corners, Pane, Size};
+        let many: Vec<(String, &str, Option<&str>)> = (0..25)
+            .map(|i| {
+                let (st, m) = match i % 5 {
+                    0 => ("needs-you", None),
+                    1 => ("notice", Some("cross")),
+                    2 => ("notice", Some("check")),
+                    3 => ("working", None),
+                    _ => ("calm", None),
+                };
+                (alloc::format!("item-{i}"), st, m)
+            })
+            .collect();
+        for n in [1, 2, 3, 4, 7, 12, 18, 25] {
+            let items: Vec<(&str, &str, Option<&str>)> = many[..n]
+                .iter()
+                .map(|(i, s, m)| (i.as_str(), *s, *m))
+                .collect();
+            let mut w = grid(&items);
+            for _ in 0..(n / 2) {
+                w.step_pointer(true);
+            }
+            let lean = w.before();
+            if n > 3 {
+                let (li, p) = lean.entities().unwrap();
+                assert!(li
+                    .iter()
+                    .enumerate()
+                    .all(|(i, it)| (i == p) != it.name.is_empty()));
+            } else {
+                assert_eq!(lean, w, "text rows keep every word");
+            }
+            for (wd, h) in [
+                (240.0, 240.0),
+                (240.0, 119.0),
+                (240.0, 78.0),
+                (240.0, 58.0),
+                (119.0, 240.0),
+                (78.0, 240.0),
+            ] {
+                let pane = Pane {
+                    size: Size { w: wd, h },
+                    corners: Corners::all(12.0),
+                    surface: None,
+                    step: None,
+                    answer: None,
+                };
+                let a = layout(&w, &pane, 0, &EstimateMeasure);
+                let b = layout(&lean, &pane, 0, &EstimateMeasure);
+                assert_eq!(a.draws, b.draws, "{n} items in {wd}x{h}");
+            }
+        }
+    }
+
+    /// The pointed item's time ticks only in a pane whose form draws it: the hero's byline.
+    #[test]
+    fn a_grids_time_ticks_only_where_it_is_drawn() {
+        use crate::layout::Size;
+        let with_time = |n: usize| {
+            let mut w = grid(&FIVE[..n]);
+            if let Kind::Entities { items, .. } = &mut w.elements[0].kind {
+                items[0].since = Some(Text::Time(TimeText::Elapsed {
+                    since: 0,
+                    format: TimeFormat::Short,
+                }));
+            }
+            w
+        };
+        let size = |w: f32, h: f32| Size { w, h };
+        let five = with_time(5);
+        assert!(five.next_change(0).is_some());
+        assert!(
+            five.next_change_in(0, size(240.0, 240.0)).is_some(),
+            "the hero, full"
+        );
+        assert!(
+            five.next_change_in(0, size(240.0, 119.0)).is_some(),
+            "the hero, a half"
+        );
+        assert!(
+            five.next_change_in(0, size(240.0, 78.0)).is_none(),
+            "the count line"
+        );
+        assert!(
+            five.next_change_in(0, size(240.0, 58.0)).is_none(),
+            "the count line"
+        );
+        assert!(
+            five.next_change_in(0, size(113.0, 240.0)).is_none(),
+            "a column"
+        );
+        let three = with_time(3);
+        assert!(three.next_change(0).is_none(), "text rows everywhere");
+        assert!(three.next_change_in(0, size(240.0, 240.0)).is_none());
     }
 
     impl Widget {

@@ -1,5 +1,6 @@
 //! What the hub told us: the widgets it defined, the scene, and the answers given on this
-//! device. Plain state, no I/O: the main loop feeds it parsed messages and draws what it holds.
+//! device. Plain state, no I/O: the firmware's main loop feeds it parsed messages and draws what
+//! it holds (here in the core so the host tests it).
 //!
 //! The rules are the lab's (`packages/lab/src/device/state.ts`):
 //! - `welcome` drops every widget: the hub resends them all and the scene. Until that scene
@@ -15,13 +16,16 @@
 //!   `kept` until the main loop takes them for the content morph (the move's "before") or
 //!   draws the change without one.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
-use shrimp_core::frame::{frame_of, Frame};
-use shrimp_core::layout::Answer;
-use shrimp_core::protocol::{HubMessage, Scene, StopReason, Talk};
-use shrimp_core::time::Ms;
-use shrimp_core::widget::Widget;
+use crate::buttons::Button;
+use crate::frame::{frame_of, Frame};
+use crate::layout::Answer;
+use crate::protocol::{HubMessage, Scene, StopReason, Talk};
+use crate::time::Ms;
+use crate::widget::Widget;
 
 /// What a message asks of the main loop.
 #[derive(Debug, PartialEq)]
@@ -53,15 +57,15 @@ pub enum Effect {
     /// A pairing window opened (true) or closed on the hub (#132; sent on version 2 only).
     Pairing(bool),
     /// A firmware update offered (ADR 0015): the main loop hands it to `ota.rs`.
-    Update(shrimp_core::update::Offer),
+    Update(crate::update::Offer),
     /// The hub withdrew update `id`.
     UpdateCancel(u32),
     /// The hub offers its firmware key (ADR 0015): the main loop hands it to the trust question
-    /// (`shrimp_core::update::trust`), from the pinned hub's encrypted link only.
+    /// (`crate::update::trust`), from the pinned hub's encrypted link only.
     FirmwareKey([u8; 32]),
     /// The hub keeps this shrimp on the lifeline (ADR 0015, section 5): updates only, and the
     /// firmware it can offer. The main loop shows "Your hub is older …".
-    Lifeline(shrimp_core::update::lifeline::Lifeline),
+    Lifeline(crate::update::lifeline::Lifeline),
     /// The hub turned the owner's Yes to going back to its firmware down (a non-fatal `error`
     /// `update`, after `update-request`): its words, for "Your hub is older …".
     UpdateRefused(String),
@@ -133,12 +137,12 @@ impl Hub {
 
     /// The widgets that changed since the last call, as they were before (with their answers).
     pub fn take_kept(&mut self) -> BTreeMap<String, (Widget, Option<Answer>)> {
-        std::mem::take(&mut self.kept)
+        core::mem::take(&mut self.kept)
     }
 
     /// The widgets changed since the last call (see `changed`).
     pub fn take_changed(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.changed)
+        core::mem::take(&mut self.changed)
     }
 
     /// Whether a widget changed since the last [`Hub::take_kept`].
@@ -178,7 +182,7 @@ impl Hub {
                     "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?})",
                     talk.as_ref().map(|t| t.state.name())
                 );
-                self.stale = std::mem::take(&mut self.widgets);
+                self.stale = core::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;
                 Effect::Welcome(now, utc_offset, name, talk)
@@ -191,9 +195,18 @@ impl Hub {
                 if let Some(old) = self.widget(&w.id) {
                     w.carry_pointer(old);
                 }
-                if let Some(old) = self.widget(&w.id).filter(|old| **old != w).cloned() {
-                    let answer = self.answer(&w.id);
-                    self.keep(&w.id, old, answer);
+                let answer = self.answer(&w.id);
+                // The old version leaves the map: no third copy of a large grid while the new
+                // one is in hand (#215). Kept for the morph as what it needs of it.
+                let before = match self.widgets.remove(&w.id) {
+                    Some(old) => (old != w).then(|| old.before()),
+                    None => self
+                        .widget(&w.id)
+                        .filter(|old| **old != w)
+                        .map(Widget::before),
+                };
+                if let Some(before) = before {
+                    self.keep(&w.id, before, answer);
                 }
                 if self.answers.get(&w.id).is_some_and(|a| a.rev != w.rev) {
                     self.answers.remove(&w.id);
@@ -211,14 +224,16 @@ impl Hub {
                 let Some(w) = self.widgets.get_mut(&id) else {
                     return Effect::None;
                 };
-                let old = w.clone();
-                if let Err(e) = w.patch(rev, &set) {
-                    log::warn!("hub: patch for {id} ignored: {e}");
-                    return Effect::None;
-                }
-                w.carry_pointer(&old);
-                if *w != old {
-                    self.keep(&id, old, answer);
+                // What the morph needs of the version on screen (a grid's: lean), then the
+                // patch in place (a grid's pointer carried inside, #215).
+                let before = w.before();
+                match w.patch(rev, &set) {
+                    Err(e) => {
+                        log::warn!("hub: patch for {id} ignored: {e}");
+                        return Effect::None;
+                    }
+                    Ok(true) => self.keep(&id, before, answer),
+                    Ok(false) => {}
                 }
                 // A patch to the answered Choice itself is a new question.
                 if self
@@ -288,6 +303,18 @@ impl Hub {
         }
     }
 
+    /// A short press on the hub's scene (not the middle's double press): true when this device
+    /// took it itself, the press then goes nowhere else. Top (left) and bottom (right) step the
+    /// pointer of a grid shown alone full screen ([`Hub::step_pointer`]); every other press, and
+    /// these at the grid's ends, goes to the hub as before.
+    pub fn press(&mut self, b: Button) -> bool {
+        match b {
+            Button::Top => self.step_pointer(false),
+            Button::Bottom => self.step_pointer(true),
+            Button::Middle => false,
+        }
+    }
+
     /// Left (`forward` false) or right on a grid shown alone full screen: steps its pointer on
     /// this device (#215), the version before kept for the content morph (the bar slides, the
     /// hero changes). False when nothing stepped (no such grid, or at its first or last item, or
@@ -305,11 +332,11 @@ impl Hub {
         let Some(w) = self.widgets.get_mut(&id) else {
             return false;
         };
-        let old = w.clone();
+        let before = w.before();
         if !w.step_pointer(forward) {
             return false;
         }
-        self.keep(&id, old, answer);
+        self.keep(&id, before, answer);
         true
     }
 
@@ -326,15 +353,130 @@ impl Hub {
         );
     }
 
-    /// When the picture changes next by itself (a ticking time value on screen), epoch ms.
+    /// When the picture changes next by itself (a ticking time value on screen), epoch ms: each
+    /// pane's widget as laid out at the pane's size (a grid ticks only where it draws a time).
     pub fn next_change(&self, now: Ms) -> Option<Ms> {
-        let scene = self.scene.as_ref()?;
-        scene
+        let frame = self.frame.as_ref()?;
+        frame
             .panes
             .iter()
-            .map(|p| p.widget.as_str())
-            .chain(scene.peek.as_ref().map(|p| p.widget.as_str()))
-            .filter_map(|id| self.widget(id)?.next_change(now))
+            .filter_map(|p| self.widget(&p.widget)?.next_change_in(now, p.layout_size()))
             .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+
+    fn grid(n: usize) -> String {
+        let items: Vec<String> = (0..n)
+            .map(|i| {
+                format!(r#"{{"id":"s{i}","name":"s{i}","headline":"On it","status":"working"}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"t":"define","id":"g","rev":1,"status":"working","kind":"agent","elements":[{{"key":"g","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+            items.join(",")
+        )
+    }
+
+    const TIMER: &str = r#"{"t":"define","id":"t","rev":1,"status":"calm","kind":"timer","elements":[{"key":"v","type":"Value","props":{"text":"3"}}]}"#;
+
+    fn scene(panes: &[(&str, &str)]) -> String {
+        let panes: Vec<String> = panes
+            .iter()
+            .map(|(w, size)| {
+                format!(r#"{{"widget":"{w}","size":"{size}","length":119,"surface":"black"}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"t":"scene","scene":{{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{}]}}}}"#,
+            panes.join(",")
+        )
+    }
+
+    fn hub(messages: &[&str]) -> Hub {
+        let mut h = Hub::default();
+        for m in messages {
+            h.apply(HubMessage::parse(m).unwrap());
+        }
+        let _ = (h.take_kept(), h.take_changed());
+        h
+    }
+
+    fn pointer(h: &Hub) -> usize {
+        h.widget("g").unwrap().entities().unwrap().1
+    }
+
+    /// The firmware's branch: a short press on the hub's scene goes to `Hub::press` first, and
+    /// to the hub only when that is false.
+    #[test]
+    fn left_and_right_step_a_grid_alone_full_screen_and_fall_through_at_its_ends() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        assert!(!h.press(Button::Top), "left of the first item: to the hub");
+        assert!(
+            !h.press(Button::Middle),
+            "the middle always goes to the hub"
+        );
+        assert!(!h.changed());
+        for to in 1..5 {
+            assert!(h.press(Button::Bottom), "right steps");
+            assert_eq!(pointer(&h), to);
+            // The version before is kept for the morph (lean: a grid of five).
+            let kept = h.take_kept();
+            let (before, _) = &kept["g"];
+            assert_eq!(before.entities().unwrap().1, to - 1);
+            assert_eq!(h.take_changed(), ["g"]);
+        }
+        assert!(
+            !h.press(Button::Bottom),
+            "right of the last item: to the hub"
+        );
+        assert!(h.press(Button::Top));
+        assert_eq!(pointer(&h), 3);
+    }
+
+    #[test]
+    fn a_grid_in_a_stack_or_of_text_rows_leaves_every_press_to_the_hub() {
+        // In a stack the grid is one widget: the presses page as they always did.
+        let mut h = hub(&[&grid(5), TIMER, &scene(&[("g", "half"), ("t", "half")])]);
+        assert!(!h.press(Button::Bottom) && !h.press(Button::Top));
+        assert_eq!(pointer(&h), 0);
+        // Full screen with a peek over it: not alone.
+        let peek = r#"{"t":"scene","scene":{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{"widget":"g","size":"full","length":240,"surface":"black"}],"peek":{"widget":"t","edge":"bottom","size":"strip","length":58,"surface":"orange"}}}"#;
+        let mut h = hub(&[&grid(5), TIMER, peek]);
+        assert!(!h.press(Button::Bottom));
+        // Three or fewer items are text rows: nothing to point at.
+        let mut h = hub(&[&grid(3), &scene(&[("g", "full")])]);
+        assert!(!h.press(Button::Bottom));
+        // Not a grid at all.
+        let mut h = hub(&[TIMER, &scene(&[("t", "full")])]);
+        assert!(!h.press(Button::Bottom) && !h.press(Button::Top));
+    }
+
+    /// A patch and a define keep what the morph needs of the version on screen, once.
+    #[test]
+    fn a_change_keeps_the_version_on_screen_for_the_morph() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        let patch = r#"{"t":"patch","id":"g","rev":1,"set":{"g":{"items":[{"id":"s0","name":"s0","headline":"On it","status":"working"},{"id":"s1","name":"s1","headline":"Done","status":"notice","mark":"check"}]}}}"#;
+        assert_eq!(h.apply(HubMessage::parse(patch).unwrap()), Effect::Redraw);
+        assert_eq!(pointer(&h), 1, "s1 changed");
+        let kept = h.take_kept();
+        assert_eq!(kept["g"].0.entities().unwrap().0.len(), 5);
+        // The same patch again: no change, nothing kept.
+        h.apply(HubMessage::parse(patch).unwrap());
+        assert!(!h.changed());
+        // A define of a new rev replaces it and keeps the old one.
+        let define = grid(6).replace(r#""rev":1"#, r#""rev":2"#);
+        h.apply(HubMessage::parse(&define).unwrap());
+        let kept = h.take_kept();
+        assert_eq!(kept["g"].0.entities().unwrap().0.len(), 2);
+        assert_eq!(
+            pointer(&h),
+            1,
+            "s1 changed back to work: the first change in the order"
+        );
     }
 }

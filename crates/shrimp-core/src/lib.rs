@@ -4,6 +4,8 @@
 //! The way through it:
 //! - [`protocol`] parses the hub's messages: a `define` becomes a [`widget::Widget`], a `scene`
 //!   a [`protocol::Scene`].
+//! - [`hub`] holds what the hub sent: the widgets, the scene, the answers given on the device,
+//!   and the versions a change replaced (the content morph's "before").
 //! - [`frame`] turns a scene into pane rectangles ([`frame::frame_of`]) and moves between two
 //!   ([`frame::interpolate`]), timed by the motion tokens.
 //! - [`layout`] lays a widget out in a pane: which elements keep a place and where (collapse).
@@ -60,6 +62,7 @@ pub mod display;
 pub mod dots;
 pub mod font;
 pub mod frame;
+pub mod hub;
 pub mod idle;
 pub mod input;
 pub mod layout;

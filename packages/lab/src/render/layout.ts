@@ -2035,7 +2035,9 @@ function layoutEntities(ctx: Ctx, el: El, pointer: number) {
     );
   }
   let draws: Draw[];
-  if (el.form === "roster") {
+  const cols = entityColumnCols(ctx);
+  if (cols !== undefined) draws = entityColumnRoster(ctx, el.key, items, cols);
+  else if (el.form === "roster") {
     draws =
       n <= E("textUpTo", ctx.step)
         ? entityRows(ctx, el.key, items)
@@ -2338,22 +2340,43 @@ function entityRoster(ctx: Ctx, key: string, items: EntityItem[], pointer: numbe
     const h = E("heroStripHeight");
     head = { h, above: 0, below: 0, render: (y) => entityByline(ctx, key, item, y, h, true) };
   }
-  // The roster: an icon per item, "+N" in the last place when more come; the bar under the
-  // pointed one (under "+N" for an item without an icon).
+  const roster = entityRosterBlock(ctx, key, items, pointer, places, perRow, ctx.padX);
+  return place(ctx, [head, roster]);
+}
+
+/**
+ * The roster: up to `places` cells, `perRow` to a row from `x0`, an icon per item, "+N" in the
+ * last place when more come; with a `pointer`, the bar under the pointed one (under "+N" for an
+ * item without an icon). Without a pointer the rows are a column apart (square cells).
+ */
+function entityRosterBlock(
+  ctx: Ctx,
+  key: string,
+  items: EntityItem[],
+  pointer: number | undefined,
+  places: number,
+  perRow: number,
+  x0: number,
+): Block {
+  const n = items.length;
   const more = n > places;
   const icons = more ? places - 1 : n;
   const cells = more ? places : n;
   const rows = Math.ceil(cells / perRow);
   const icon = E("icon");
   const col = E("column");
-  const rowH = icon + E("pointerGap") + E("pointerHeight");
+  const [rowH, rowGap] =
+    pointer === undefined
+      ? [icon, col - icon]
+      : [icon + E("pointerGap") + E("pointerHeight"), E("rowGap")];
   const cell = (i: number, y: number) => ({
-    x: ctx.padX + (i % perRow) * col,
-    y: y + Math.floor(i / perRow) * (rowH + E("rowGap")),
+    x: x0 + (i % perRow) * col,
+    y: y + Math.floor(i / perRow) * (rowH + rowGap),
   });
-  const roster: Block = {
-    h: rows * rowH + Math.max(0, rows - 1) * E("rowGap"),
-    above: E("rosterGap", ctx.step),
+  return {
+    h: rows * rowH + Math.max(0, rows - 1) * rowGap,
+    // Under the hero; the column form has none.
+    above: pointer === undefined ? 0 : E("rosterGap", ctx.step),
     below: 0,
     render: (y) => {
       const out: Draw[] = [];
@@ -2375,21 +2398,45 @@ function entityRoster(ctx: Ctx, key: string, items: EntityItem[], pointer: numbe
           key: `${key}/more`,
         });
       }
-      const c = cell(Math.min(pointer, cells - 1), y);
-      out.push({
-        kind: "rect",
-        key: `${key}/pointer`,
-        x: c.x + (col - E("pointerWidth")) / 2,
-        y: c.y + icon + E("pointerGap"),
-        w: E("pointerWidth"),
-        h: E("pointerHeight"),
-        r: E("pointerRadius"),
-        fill: ctx.colors.text,
-      });
+      if (pointer !== undefined) {
+        const c = cell(Math.min(pointer, cells - 1), y);
+        out.push({
+          kind: "rect",
+          key: `${key}/pointer`,
+          x: c.x + (col - E("pointerWidth")) / 2,
+          y: c.y + icon + E("pointerGap"),
+          w: E("pointerWidth"),
+          h: E("pointerHeight"),
+          r: E("pointerRadius"),
+          fill: ctx.colors.text,
+        });
+      }
       return out;
     },
   };
-  return place(ctx, [head, roster]);
+}
+
+/**
+ * How many roster cells a row has in a column (a pane taller than wide that a row of six does
+ * not fit): as many as fit (the last cell's trailing gap may reach into the padding), at least
+ * one. Undefined for any other pane.
+ */
+function entityColumnCols(ctx: Ctx): number | undefined {
+  const inner = ctx.size.w - 2 * ctx.padX;
+  const cols = Math.max(1, Math.floor((inner + E("column") - E("icon")) / E("column")));
+  return ctx.size.w < ctx.size.h && cols < E("perRow") ? cols : undefined;
+}
+
+/**
+ * A grid in a column of a horizontal stack: the roster alone, `cols` to a row, centred, as many
+ * rows as the column holds, "+N" in the last place; no hero, no words, no bar.
+ */
+function entityColumnRoster(ctx: Ctx, key: string, items: EntityItem[], cols: number): Draw[] {
+  const innerH = ctx.size.h - 2 * ctx.padY;
+  const rows = Math.max(1, Math.floor(Math.max(0, innerH - E("icon")) / E("column")) + 1);
+  const innerW = ctx.size.w - 2 * ctx.padX;
+  const x0 = ctx.padX + (innerW - cols * E("column")) / 2;
+  return place(ctx, [entityRosterBlock(ctx, key, items, undefined, rows * cols, cols, x0)]);
 }
 
 /** Below a half: the kind icon, "N agents", a badge with a number per state that matters. */

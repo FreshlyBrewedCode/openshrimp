@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::tokens::{Status, Step, Surface};
-use crate::widget::{text_of, Badge, Element, Widget, WidgetKind};
+use crate::widget::{text_of, Badge, Element, PatchSet, Widget, WidgetKind, WireProps};
 
 /// The protocol version this core speaks (`PROTOCOL_VERSION`).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -144,8 +144,42 @@ struct RawElement {
     key: String,
     #[serde(rename = "type")]
     ty: String,
+    /// JSON text until the type says how to read it ([`Element::from_wire`]).
     #[serde(default)]
-    props: Map<String, Value>,
+    props: Option<WireProps>,
+}
+
+/// A `define` as the wire has it. `define` and `patch` (the large messages) are read as plain
+/// structs: through the tagged [`Raw`] serde would first copy the whole message into a buffer
+/// of its own (the device's heap, #215).
+#[derive(Deserialize)]
+struct RawDefine {
+    id: String,
+    rev: u32,
+    status: Status,
+    #[serde(default)]
+    surface: Option<Surface>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    mark: Option<String>,
+    #[serde(default)]
+    since: Option<Value>,
+    elements: Vec<RawElement>,
+}
+
+#[derive(Deserialize)]
+struct RawPatch {
+    id: String,
+    rev: u32,
+    set: PatchSet,
+}
+
+/// Only the message's type, read first (nothing else is kept).
+#[derive(Deserialize)]
+struct Tag<'a> {
+    #[serde(borrow)]
+    t: alloc::borrow::Cow<'a, str>,
 }
 
 #[derive(Deserialize)]
@@ -167,25 +201,6 @@ enum Raw {
         name: Option<String>,
         #[serde(default, deserialize_with = "lenient_talk")]
         talk: Option<Talk>,
-    },
-    Define {
-        id: String,
-        rev: u32,
-        status: Status,
-        #[serde(default)]
-        surface: Option<Surface>,
-        #[serde(default)]
-        kind: Option<String>,
-        #[serde(default)]
-        mark: Option<String>,
-        #[serde(default)]
-        since: Option<Value>,
-        elements: Vec<RawElement>,
-    },
-    Patch {
-        id: String,
-        rev: u32,
-        set: Map<String, Value>,
     },
     Scene {
         scene: Scene,
@@ -465,7 +480,7 @@ pub enum HubMessage {
     Patch {
         id: String,
         rev: u32,
-        set: Map<String, Value>,
+        set: PatchSet,
     },
     Scene(Scene),
     Forget {
@@ -510,8 +525,64 @@ pub enum HubMessage {
 }
 
 impl HubMessage {
+    /// A `define` from the wire: each element read for its type ([`Element::from_wire`]).
+    fn define(d: RawDefine) -> Result<HubMessage, String> {
+        let RawDefine {
+            id,
+            rev,
+            status,
+            surface,
+            kind,
+            mark,
+            since,
+            elements,
+        } = d;
+        let mut els = Vec::with_capacity(elements.len());
+        for e in elements {
+            let empty;
+            let props = match &e.props {
+                Some(p) => &*p.0,
+                None => {
+                    empty = WireProps::from_json("{}")?;
+                    &*empty.0
+                }
+            };
+            els.push(Element::from_wire(e.key, &e.ty, props)?);
+        }
+        Ok(HubMessage::Define(Widget {
+            id,
+            rev,
+            status,
+            surface,
+            // A kind or mark this core does not know (a newer catalog) draws as the default.
+            kind: kind
+                .as_deref()
+                .and_then(WidgetKind::from_name)
+                .unwrap_or_default(),
+            mark: mark.as_deref().and_then(Badge::from_mark),
+            since: since
+                .as_ref()
+                .map(|v| text_of(Some(v)).ok_or("since is not a text"))
+                .transpose()?,
+            elements: els,
+        }))
+    }
+
     /// Parses one frame from the hub.
     pub fn parse(json: &str) -> Result<HubMessage, String> {
+        let tag: Tag = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        match &*tag.t {
+            "define" => {
+                let d: RawDefine = serde_json::from_str(json).map_err(|e| e.to_string())?;
+                return HubMessage::define(d);
+            }
+            "patch" => {
+                let RawPatch { id, rev, set } =
+                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                return Ok(HubMessage::Patch { id, rev, set });
+            }
+            _ => {}
+        }
         let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
         Ok(match raw {
             Raw::Challenge { v, hub_id, nonce } => HubMessage::Challenge { v, hub_id, nonce },
@@ -532,36 +603,6 @@ impl HubMessage {
                 name: name.filter(|n| !n.trim().is_empty() && n.chars().count() <= 64),
                 talk,
             },
-            Raw::Define {
-                id,
-                rev,
-                status,
-                surface,
-                kind,
-                mark,
-                since,
-                elements,
-            } => HubMessage::Define(Widget {
-                id,
-                rev,
-                status,
-                surface,
-                // A kind or mark this core does not know (a newer catalog) draws as the default.
-                kind: kind
-                    .as_deref()
-                    .and_then(WidgetKind::from_name)
-                    .unwrap_or_default(),
-                mark: mark.as_deref().and_then(Badge::from_mark),
-                since: since
-                    .as_ref()
-                    .map(|v| text_of(Some(v)).ok_or("since is not a text"))
-                    .transpose()?,
-                elements: elements
-                    .into_iter()
-                    .map(|e| Element::new(&e.key, &e.ty, e.props))
-                    .collect::<Result<_, _>>()?,
-            }),
-            Raw::Patch { id, rev, set } => HubMessage::Patch { id, rev, set },
             Raw::Scene { scene } => HubMessage::Scene(scene),
             Raw::Forget { id } => HubMessage::Forget { id },
             Raw::Ack { n } => HubMessage::Ack { n },
@@ -1238,7 +1279,10 @@ mod tests {
         if let Kind::Entities { pointer, .. } = &mut w.elements[0].kind {
             *pointer = 1;
         }
-        assert!(w.next_change(0).is_some(), "the pointed item's time ticks");
+        assert!(
+            w.next_change(0).is_none(),
+            "two items are text rows: no time is drawn (`Widget::next_change_in`)"
+        );
         assert!(HubMessage::parse(
             r#"{"t":"define","id":"a","rev":1,"status":"calm","elements":[{"key":"a","type":"Entities","props":{"items":[]}}]}"#
         )
@@ -1267,7 +1311,10 @@ mod tests {
             }
         );
         let mut other = set.clone();
-        other.insert("v".into(), serde_json::json!({"text": "old"}));
+        other.insert(
+            "v".into(),
+            WireProps::from_json(r#"{"text":"old"}"#).unwrap(),
+        );
         w.patch(0, &other).unwrap();
         assert_eq!(w.elements[0].kind.type_name(), "Value");
         assert!(

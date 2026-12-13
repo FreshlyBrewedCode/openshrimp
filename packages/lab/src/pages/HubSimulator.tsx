@@ -22,14 +22,20 @@ import { Overlay } from "../sim/Overlay.tsx";
 import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
 import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
 import { EMPTY_SCENE } from "../device/state.ts";
+import { renderable } from "../device/renderable.ts";
+import { GO_BACK_ID, goBackDefine, OLDER_ID, olderDefine, olderScene } from "../device/lifeline.ts";
+import { TRUST_ID, TRUST_SCENE, QUESTION_YES_BY_TAP, trustDefine } from "../device/trust.ts";
+import { LONG_PRESS_MS } from "../sim/Device.tsx";
 import {
-  begin,
+  cover as coverOverlay,
   createOverlay,
   hear,
   hubTalk,
   finger,
   isOpen,
+  listen,
   lost,
+  overlayLayer,
   poll,
   press,
   shows,
@@ -43,6 +49,7 @@ import {
   type OverlayState,
 } from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
+import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 
 /**
@@ -65,7 +72,13 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       }),
     [],
   );
-  const { client, state } = useDevice(url);
+  // `?protocol=5`: pretend to speak another message version (a shrimp newer or older than the
+  // hub), to see the lifeline and "Your hub is older …" (device/lifeline.ts).
+  const protocol = useMemo(() => {
+    const p = Number(new URLSearchParams(location.search).get("protocol"));
+    return Number.isInteger(p) && p > 0 ? p : undefined;
+  }, []);
+  const { client, state } = useDevice(url, protocol);
   const reduced = useReducedMotion();
 
   const [contentMotion, setContentMotion] = useContentMotion();
@@ -87,13 +100,41 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     return () => cancelAnimationFrame(raf);
   }, [speed]);
 
+  // "Trust firmware from <hub>?" (ADR 0015; device/trust.ts): the device's own question, full
+  // screen over the hub's scene until a press answers it, as on the board.
+  const trust = state.trust;
+  // The device's own question on screen now (the trust question, or "Your hub is older" and
+  // "Downgrade?"), in the core's one order (`shrimp_core::screen::Layer`): one opens only while
+  // the overlay is closed and nothing above it wants the screen, and gives way (unanswered) to
+  // what outranks it, an overlay approval included (`Control::give_way`), coming back with its
+  // guard restarted. The tick below decides it.
+  const [up, setUp] = useState<"trust" | "older" | null>(null);
+  const upRef = useRef<"trust" | "older" | null>(null);
+  const trustUp = up === "trust";
+  const trustSpec = useMemo(
+    () =>
+      trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
+    [trust],
+  );
+  // "Your hub is older …", then "Downgrade to <version>?" (ADR 0015, section 5;
+  // device/lifeline.ts): the device's own screens, full screen until dismissed or answered, when
+  // the order gives them the screen (`up`, above): the trust question and an approval go first.
+  const older = up === "older" ? state.older : null;
+  const olderSpec = useMemo(() => {
+    if (!older) return null;
+    const d = older.page === "older" ? olderDefine(older.view) : goBackDefine(older.view);
+    return d ? { id: d.id, spec: renderable(d) } : null;
+  }, [older]);
   // A choice made here shows confirmed (the "got it") until the hub takes the widget away.
   const widgets = useMemo(
-    () =>
-      Object.fromEntries(
+    () => ({
+      ...Object.fromEntries(
         Object.entries(state.widgets).map(([id, w]) => [id, withAnswer(w.spec, w.answered)]),
       ),
-    [state.widgets],
+      ...(trustSpec ? { [TRUST_ID]: trustSpec } : {}),
+      ...(olderSpec ? { [olderSpec.id]: olderSpec.spec } : {}),
+    }),
+    [state.widgets, trustSpec, olderSpec],
   );
   // The device's own moments (#147), stepped by the page's timer (`sim/splash.ts`
   // `stepSplash`): the view, the card the first pane grows over, the hand-over and its shrimp.
@@ -103,7 +144,13 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const devNow = sp.now;
   const handingNow = handing(sp, devNow);
   // The hub's scene only once the splash gives way (so its first pane grows over the card).
-  const shownScene = view.kind === "scene" && !handingNow ? state.scene : EMPTY_SCENE;
+  const shownScene = olderSpec
+    ? olderScene(olderSpec.id)
+    : view.kind === "scene" && !handingNow
+      ? trustUp
+        ? TRUST_SCENE
+        : state.scene
+      : EMPTY_SCENE;
   // The overlay (below) for drawing: while the shrimp is up, the scene underneath changes as a
   // cut under the dim (the board's cheap path), and moves again once it has sunk.
   const [ov, setOv] = useState<OverlayState>(createOverlay);
@@ -126,7 +173,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     else if (e.kind === "listen-end") {
       client.listenEnd(sentenceRef.current.trim() || undefined);
       setSentence("");
-    } else client.answerTalk(e.answer, e.approval, e.rev);
+    } else client.answerTalk(e.answer, e.approval, e.rev, "why" in e ? e.why : undefined);
   };
   const step = (f: (o: OverlayState) => [OverlayState, OverlayEvent | null]) => {
     const [next, e] = f(ovRef.current);
@@ -197,7 +244,45 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (large && !(sp.view.kind === "pair" && sp.view.screen.kind === "large")) {
         if (!(sp.view.kind === "pair" && sp.view.screen.kind === "code")) setLarge(false);
       }
-      const [next, e] = poll(ovRef.current, now);
+      // The device's own questions in the core's order: what outranks one takes the screen
+      // from it (it closes unanswered), and one opens only while the overlay is closed.
+      const wanted = [
+        overlayLayer(ovRef.current),
+        state.trust ? "trust" : null,
+        state.older ? "older" : null,
+      ].filter((l): l is Layer => l !== null);
+      const first = firstLayer(wanted);
+      let mine = upRef.current;
+      if (mine && first !== mine) mine = null;
+      if (
+        !mine &&
+        (first === "trust" || first === "older") &&
+        !isOpen(ovRef.current) &&
+        (first === "older" || sp.view.kind === "scene")
+      ) {
+        mine = first;
+        if (first === "trust") client.trustSeen(now);
+        else client.olderSeen(now);
+      }
+      if (mine !== upRef.current) {
+        upRef.current = mine;
+        setUp(mine);
+      }
+      // Whether the overlay can be seen (`shrimp_core::screen::cover`): a card, a pairing screen
+      // or the trust question covers it; a listen ends, nothing reaches it, and its clock waits.
+      const v = sp.view;
+      const [seen, ce] = coverOverlay(
+        ovRef.current,
+        screenCover({
+          card: v.kind === "card" ? (v.card.kind.replaceAll("-", "_") as CardName) : null,
+          pairing: v.kind === "pair",
+          control: mine !== null,
+          lit: true,
+        }),
+        now,
+      );
+      toHub(ce);
+      const [next, e] = poll(seen, now);
       if (next !== ovRef.current) {
         ovRef.current = next;
         setOv(next);
@@ -216,12 +301,31 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // The second press of a double press: the overlay opens as it goes down.
     d.first = null;
     d.swallow = true;
-    step((o) => begin(o, performance.now()));
+    step((o) => listen(o, performance.now()));
   };
   const onButton = (button: DeviceButton, kind: Press) => {
     const d = double.current;
     if (button === "middle" && d.swallow) {
       d.swallow = false;
+      return;
+    }
+    // "Your hub is older": a short middle dismisses it. "Downgrade to <version>?" as the
+    // trust question: a whole hold begun a guard after it appeared answers (left No, right Yes,
+    // a middle hold leaves it: No); a short press does nothing. Nothing else reaches the hub.
+    if (older) {
+      const began = performance.now() - (kind === "long" ? LONG_PRESS_MS : 0);
+      if (kind === "short") {
+        if (button === "middle") client.answerOlder(false, began, "press");
+      } else if (button === "middle") client.answerOlder(false, began, "leave");
+      else client.answerOlder(button === "bottom", began, "hold");
+      return;
+    }
+    // The trust question: a hold answers it (left No, right Yes; a middle hold leaves it, a No),
+    // if it began after the question appeared (a long press fires LONG_PRESS_MS after it went
+    // down); a short press does nothing. Nothing else reaches the hub meanwhile.
+    if (trustUp && view.kind === "scene") {
+      if (kind === "long")
+        client.answerTrust(button === "bottom", performance.now() - LONG_PRESS_MS, "hold");
       return;
     }
     if (isOpen(ovRef.current)) {
@@ -242,16 +346,51 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     }
     client.press(button, kind);
   };
+  const touchDown = useRef(Number.NEGATIVE_INFINITY);
   const onTouch = (w: WidgetInput) =>
-    w.event === "choose"
-      ? client.choose(w.widget, w.element, String(w.value))
-      : client.toggle(w.widget, w.element, w.value === true);
+    w.widget === OLDER_ID || w.widget === GO_BACK_ID
+      ? w.event === "choose" && client.answerOlder(w.value === "yes", touchDown.current, "tap")
+      : w.widget === TRUST_ID
+        ? w.event === "choose" && client.answerTrust(w.value === "yes", touchDown.current, "tap")
+        : w.event === "choose"
+          ? client.choose(w.widget, w.element, String(w.value))
+          : client.toggle(w.widget, w.element, w.value === true);
   // Touch (#145): the device's rule set on what is drawn now. Options answer only once the
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
+    if (t.kind === "down") touchDown.current = performance.now();
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
+    // "Your hub is older": a tap dismisses it (a flick up leaves it); on the question only a tap
+    // on No does something (a tap never says Yes), and nothing begun before it appeared.
+    if (older && olderSpec) {
+      const began = touchDown.current;
+      // A gesture whose start was not seen fails closed.
+      touchDown.current = Number.NEGATIVE_INFINITY;
+      if (t.kind === "flick" && t.dir === "up") {
+        const took = client.answerOlder(false, began, "leave");
+        return setTouchNote(`${what}: ${took ? "leaves it" : "nothing"}`);
+      }
+      if (t.kind !== "tap") return setTouchNote(`${what}: nothing`);
+      if (older.page === "older") {
+        setTouchNote(`${what}: dismisses "Your hub is older"`);
+        return void client.answerOlder(false, began, "tap");
+      }
+      const tr = motion.transition;
+      const live = anim >= tr.start + tr.ms + LIVE_MS;
+      const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
+      if (a.kind !== "answer" || a.widget !== GO_BACK_ID) return setTouchNote(`${what}: nothing`);
+      const yes = a.value === "yes";
+      const took = client.answerOlder(yes, began, "tap");
+      return setTouchNote(
+        took
+          ? `${what}: No to the hub's firmware`
+          : yes
+            ? `${what}: nothing (a tap never says Yes here: hold the right button)`
+            : `${what}: nothing (it began before the question)`,
+      );
+    }
     if (state.pairing?.step === "stopped" && t.kind === "tap") {
       setTouchNote(`${what}: asks to pair again`);
       return client.press("middle", "short");
@@ -268,6 +407,23 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       return setTouchNote(`${what}: nothing`);
     }
     if (view.kind === "card") return setTouchNote(`${what}: nothing (the splash takes no tap)`);
+    // The trust question: only a tap on No does something (a tap never says Yes:
+    // QUESTION_YES_BY_TAP), and it stays on the device.
+    if (trustUp) {
+      const tr = motion.transition;
+      const live = anim >= tr.start + tr.ms + LIVE_MS;
+      const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
+      if (a.kind !== "answer" || a.widget !== TRUST_ID) return setTouchNote(`${what}: nothing`);
+      const yes = a.value === "yes";
+      const took = client.answerTrust(yes, touchDown.current, "tap");
+      return setTouchNote(
+        took
+          ? `${what}: ${yes ? "Yes" : "No"} to the firmware key`
+          : yes && !QUESTION_YES_BY_TAP
+            ? `${what}: nothing (a tap never says Yes here: hold the right button)`
+            : `${what}: nothing (it began before the question)`,
+      );
+    }
     if (isOpen(ovRef.current)) {
       setTouchNote(`${what}: the overlay's`);
       return step((o) => touchOverlay(o, t, performance.now()));
@@ -283,6 +439,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return client.tap(a.widget);
       case "answer":
         setTouchNote(`${what}: answers ${a.widget} with ${a.value}`);
+        if (a.widget === TRUST_ID)
+          return void client.answerTrust(a.value === "yes", touchDown.current, "tap");
         return client.choose(a.widget, a.element, a.value);
       case "step":
         setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);
@@ -303,7 +461,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const fromEmpty =
     moving && frameAt(motion.transition, motion.transition.start).panes.length === 0;
   // Over the screen: a pairing screen, the hand-over, the strip, or the hub's overlay.
-  const overlay = handingNow ? (
+  const overlay = olderSpec ? null : handingNow ? (
     <>
       <PairView screen={{ kind: "paired", hub: sp.pairedWith }} />
       <Overlay overlay={sp.hello} now={wall} />
@@ -313,19 +471,18 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   ) : (
     <>
       {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
-      <Overlay overlay={ov} now={wall} />
+      {ov.cover === "seen" && <Overlay overlay={ov} now={wall} />}
     </>
   );
   // Under the panes: the card (the first pane grows over it), or with no widget at all the
   // empty state's shrimp, stepping by the device's clock.
-  const under =
-    view.kind === "card" ? (
-      <CardView card={view.card} />
-    ) : view.kind === "scene" && moving && sp.lastCard && frame.panes.length > 0 ? (
-      <CardView card={sp.lastCard} />
-    ) : view.kind === "scene" && !view.strip && (frame.panes.length === 0 || fromEmpty) ? (
-      <EmptyMark step={emptyStep(devNow - sp.start)} />
-    ) : null;
+  const under = olderSpec ? null : view.kind === "card" ? (
+    <CardView card={view.card} />
+  ) : view.kind === "scene" && moving && sp.lastCard && frame.panes.length > 0 ? (
+    <CardView card={sp.lastCard} />
+  ) : view.kind === "scene" && !view.strip && (frame.panes.length === 0 || fromEmpty) ? (
+    <EmptyMark step={emptyStep(devNow - sp.start)} />
+  ) : null;
   const screens = (
     <Screens
       frame={frame}

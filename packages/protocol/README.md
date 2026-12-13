@@ -13,24 +13,24 @@ Version 3 carries the same messages, and the audio chunks, inside an encrypted l
 Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in (`challenge`,
 `key` and `sig` in `hello`, error codes `sign-in` and `not-paired`); version 1 was wave 1.
 
-| `t`         | Direction    | Says                                                                                                                                                                                                                                                    |
-| ----------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`                                                                                                    |
-| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                  |
-| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `rev?`)                                                           |
-| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                             |
-| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                         |
-| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                  |
-| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147), the talk state now (`talk`; optional, #100). Drop every widget you hold. |
-| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                                                                          |
-| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                                                                  |
-| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                                                             |
-| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                       |
-| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                  |
-| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection)                                                                                                                                                                                        |
-| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, `paced?` (a reply on the device's clock), for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                            |
-| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                          |
-| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                       |
+| `t`         | Direction    | Says                                                                                                                                                                                                                                                                  |
+| ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`; to a hub that announced the lifeline, `image` and `order` ([Versions](#versions-and-the-lifeline))              |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                                |
+| `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `unshown` with `why`, then `shown` naming the `approval` once it shows; `rev?`) |
+| `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                                           |
+| (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                                       |
+| `challenge` | hub → device | `v`, `hubId`, `nonce`: the first message on every connection (see [Sign-in](#sign-in))                                                                                                                                                                                |
+| `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147), the talk state now (`talk`; optional, #100). Drop every widget you hold.               |
+| `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                                                                                        |
+| `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                                                                                |
+| `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                                                                           |
+| `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                                     |
+| `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                                |
+| `error`     | hub → device | `code`, `message`, `fatal?` (then the hub closes the connection); `version` is not fatal on the encrypted link ([Versions](#versions-and-the-lifeline))                                                                                                               |
+| `talk`      | hub → device | what the shrimp overlay shows: `state`, `text?`, `awaits?`, `paced?` (a reply on the device's clock), for an approval `approval` (its id), `no` and `yes`; `mine?` and `rev?` per device (see [Talk](#talk))                                                          |
+| `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                                        |
+| `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                                     |
 
 Version 3 adds the firmware update messages (`update`, `update-state`, `update-cancel`, the
 image chunk): see [Firmware updates](#firmware-updates-version-3-the-lifeline).
@@ -60,8 +60,10 @@ after every `hello`, no resume.
   `define.elements[].props` and `scene.panes[]`, so a Rust firmware maps them onto plain enums.
 
 Compatibility: a new optional field or message type stays inside a version (a peer ignores what
-it doesn't know); a changed meaning bumps `PROTOCOL_VERSION`, and the hub refuses a `hello` with
-another version (`error` code `version`).
+it doesn't know); a changed meaning bumps `PROTOCOL_VERSION`. On the encrypted link the hub
+serves `PROTOCOL_VERSION` and the one before fully, and keeps any other on the lifeline
+([Versions](#versions-and-the-lifeline)); on the clear-text version 2 link another version is
+refused (`error` code `version`, fatal).
 
 ## Talk
 
@@ -87,8 +89,33 @@ own (#118): it closes a listening overlay it opened after 8 s without speech (an
 `dismiss`) and an error bubble after its time on screen (since round 8 the reply's rule, at
 least 3 s, with the bar; before, 5 s; it says nothing), and it pages a long text. A listen
 it holds ends 35 s after its `listen-start` whatever it hears (`listen-end`, as the press): the
-backstop behind the hub's 30 s cap. A listen it holds also ends (`dismiss`) when its overlay
-cannot be seen (the device's own screens over it, a dark panel). The
+backstop behind the hub's 30 s cap.
+
+**While the overlay cannot be seen** (one decision in the core, `shrimp_core::screen::cover`:
+any full-screen card of the device's own, the splash, pairing, safe mode, an update under way,
+the control centre and its questions, a dark panel), nothing is heard and nothing answers:
+
+- a listen it holds ends (`talk` `dismiss`, as a flick would) and no listen starts: not its own
+  double press, not the one a reply that awaits opens, not the one after a link drop (it waits
+  until the overlay is seen again, and lapses unless that is within 10 s of the link's return:
+  "I'm back. Say it again?" then waits for a press); no audio is streamed;
+- no press and no touch reaches the overlay, nor one begun while it was covered (or before it
+  opened) and let go after; an approval's guard counts from when it is seen
+  (after a dark panel, from the end of the fade up), and an approval in parts counts no part as
+  seen while covered (its parts start again once it is seen);
+- a `paced` reply waits: the device says `hold` once (the hub's backstop bounds it, as for a held
+  bubble), does not run on by itself after 30 s, and shows the rest of its time (at least 1 s)
+  when the overlay is seen again;
+- an approval under safe mode or an update under way (cards that rank above approvals) is
+  answered `talk` `unshown` with `why` (`safe` or `update`) and the `approval` id, once per
+  approval: the hub tells the person to answer it on the phone or with the CLI before its time
+  runs out (the approval stays open; the phone app no longer lists that device as showing it),
+  and a time-out after it says why. Once it does show (the update failed or ended without a
+  restart), the device says `talk` `shown` with the `approval` id: the hub lists the device again
+  and a time-out is a plain one. Under the other screens the approval waits for them to go:
+  they are the person's own and close by themselves.
+
+The
 device answers with events: `listen-start` (the overlay opened listening: the double press;
 the hub shows `listening`), `listen-end` (the middle button sent what was said: `text` is the
 typed stand-in for speech; after audio the hub transcribes it; with neither nothing was said and
@@ -127,7 +154,8 @@ round 8 (which never sees `paced` and says neither), at least as long as either 
 | firmware with round 8   | no `paced`: the bar runs, the device says nothing new | the rules above                                                                   |
 
 A hub before round 8 would refuse `shown` and `hold` (its schema is strict), so a device says
-them only on a reply that carries `paced`. From a device that may not talk they are dropped
+them only on a reply that carries `paced`. `unshown` is additive the same way: a hub that does not know it
+refuses the event (`error`) and the approval times out as before. From a device that may not talk they are dropped
 without a word (it shows the bubble too).
 
 **A reply with no text is a nod** (design round 8, `R8Done`): a `reply` without `text` (never
@@ -439,7 +467,8 @@ exactly this. What each part stops:
 
 **The hub's checks,** in order, on a `hello`:
 
-1. `v` is the hub's version, else `error` `version` (fatal).
+1. `v` is the hub's version, else `error` `version` (fatal; on the encrypted link a version the
+   hub does not serve fully goes on the lifeline instead, [Versions](#versions-and-the-lifeline)).
 2. `key` and `sig` both or neither, else `sign-in`. With both: the signature must verify over
    the payload built from this connection's challenge, else `sign-in` ("bad signature"). A key
    that is a small-order point (such as all zeros) never verifies, because anyone can make
@@ -510,8 +539,11 @@ signs.
   byte. 21 bytes.
 - **`h`:** the handshake hash after message 2 (32 bytes), the same on both sides.
 - **The `hub` message** (frame 2's payload, never a transport message): `{"t":"hub","v":3,
-"hubId":…,"name":…}`. `hubId` is the 16-byte hub id (base64url) the device signs for; in
-  connect mode it must be the id the device pinned.
+"hubId":…,"name":…,"lifeline":1}`. `hubId` is the 16-byte hub id (base64url) the device signs for; in
+  connect mode it must be the id the device pinned. `v` is the newest message version the hub
+  serves; `lifeline` (optional) says it keeps other versions on the lifeline and reads `hello`'s
+  `image` and `order` ([Versions](#versions-and-the-lifeline)). A reader ignores fields it does
+  not know.
 - **Kinds** (the first byte inside each transport message): `0x01` a JSON message (UTF-8): what
   a version 2 text frame carried; `0x02` binary bytes: what a version 2 binary frame carries
   (voice's audio, #119, with their own layout). A receiver ignores a kind it does not know. A body
@@ -555,7 +587,9 @@ stop).
   open** (the pairing task opens windows; until then pair mode is always refused).
 - Inside the channel the checks on `hello` are version 2's (signature, then paired, one attempt
   per connection, a delay before a refusal, `error` messages inside the channel), plus: the
-  signature is required (`sign-in` without it), and `v` must be 3.
+  signature is required (`sign-in` without it), always over the link's version 3 payload
+  (whatever message version `hello.v` says), and `v` is served fully when it is 3 or 2; any
+  other goes on the lifeline ([Versions](#versions-and-the-lifeline)).
 - **Who gets in:** on the LAN listener, paired keys only (`not-paired` otherwise). On loopback, a
   signed but unpaired key gets in where version 2 lets an unsigned device in (the simulator,
   until it pairs), named by its fingerprint.
@@ -652,7 +686,7 @@ link: on a connect link any of them is fatal):
 | `pake-confirm` | hub → device | `mac` (32 bytes)                                                              | the hub checked the device's mac; the device checks the hub's                                                                   |
 | `pake-fail`    | hub → device | none                                                                          | the device's mac did not check out: a wrong code. The hub closes; the device counts it, shows "Wrong code" 2 s, new code (#147) |
 | `pair`         | device → hub | `v` (3), `device`, `profile`, `firmware`, `key`, `sig`                        | the identity, only after `pake-confirm` checked out: `sig` over the payload with `openshrimp/device-pairing`                    |
-| `paired`       | hub → device | `name`                                                                        | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`                                                   |
+| `paired`       | hub → device | `name`, `fwkey` (optional, 32 bytes)                                          | stored on the hub: pin the hub's id, key and name, close, reconnect with `NK`; `fwkey`: see below                               |
 
 - **One attempt per code:** a code typed runs one PAKE. A wrong one gets `pake-fail`; three per
   window close the window on the hub. The shrimp shows "Wrong code" for about 2 s, then its new
@@ -663,6 +697,11 @@ link: on a connect link any of them is fatal):
   A link that drops or a message out of order ends it too, not counted.
 - A good code with a `pair` whose signature does not hold (another `h`, the sign-in separator)
   counts as a failed attempt.
+- **`fwkey`** is the hub's firmware key (Ed25519, not the link key), sent once a firmware key
+  exists on the hub (it is made when a pairing window opens). The shrimp pins the hub, then asks
+  "Trust firmware from <hub>?" on its panel and answers over `NK` (`firmware-trust`, see
+  [Firmware updates](#trusting-the-hubs-firmware-key)). A device that does not know the field
+  ignores it.
 
 **Migrating a device paired the old way** (#132). A board paired by hand (its key in
 `devices.json`, signed in over version 2) has no hub key to pin, so it cannot connect with `NK`.
@@ -766,6 +805,12 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   asked for, each chunk at most once per connection, every chunk 4096 bytes but the last. The
   link keeps order, so a chunk past the first byte missing means the device dropped one: the
   transfer ends `failed` (`gap`), and the hub offers again (the device starts at 0).
+- **Memory:** before it accepts an offer the device reserves the buffers for the frames in flight
+  (the window, one being received, one being written); short of it, the offer is refused
+  `memory` before anything is written. Should a frame still find no memory mid-transfer, the
+  transfer ends `failed` (`memory`) and the device closes the link (the lost frame broke the
+  link's nonces); the hub offers again from byte 0 once it is back, like `gap`. A device never
+  aborts for want of memory on the update path; the image that runs keeps running.
 - **A dropped link** (the same boot): the hub offers again with the same `id` and manifest, and
   the device continues where it stopped. **A restart:** the device starts again at 0.
 - **A hub that went away** never leaves a device `busy`: after the link dropped, another offer
@@ -782,7 +827,61 @@ offers an update on a version 2 link, and answers an `update-state` there with `
   below), `slot` (no second slot: a USB flash first), `header`, `manifest`, `signature`, `board`,
   `chip`, `layout`, `floor`, `replaces`, `downgrade` and `sideways` (only by the owner's command),
   `approval` (needs a Yes on the panel, not built yet), `write`, `hash`, `image`, `cancelled`,
-  `timeout`, `reset`, `gap` (a chunk went missing), `idle` (nothing came for 10 minutes).
+  `timeout`, `reset`, `gap` (a chunk went missing), `idle` (nothing came for 10 minutes),
+  `memory` (added after the board run of #191: no memory for the transfer's frame buffers; a hub
+  that does not know it shows it as said, `it said "memory"`).
+
+### Trusting the hub's firmware key
+
+A shrimp installs firmware its release keys sign, and firmware its **own hub's firmware key**
+signs once a person said Yes to that key on its panel (ADR 0015, section 2; `update.ts`,
+`shrimp_core::update::trust`). The hub offers the key in `paired` (`fwkey`, above) and, for a
+shrimp paired before the key existed or after the hub's key changed, in `firmware-key`, which the
+owner starts (`openshrimp device trust-firmware <name>`).
+
+| `t`              | Direction    | Says                                                                                                                                                                                                                                              |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `firmware-key`   | hub → device | `key` (32 bytes, base64url): "trust this key for firmware?"                                                                                                                                                                                       |
+| `firmware-trust` | device → hub | `key` (the key it is about), `state`: `asking` (the question is on screen), `trusted` (kept, or kept already), `declined` (No, or left), `busy` (another key is being asked), `declined-earlier` (a No this boot holds: not asked, nothing shown) |
+
+- **Only from the pinned hub, only over `NK`:** a `firmware-key` on version 2, during pairing, or
+  with no hub pinned does nothing (no answer). The hub reads `firmware-trust` from a paired device
+  on the encrypted link only, and only about the key it last offered that device, once: an
+  answer that comes after the hub stopped waiting still counts (a late `asking` opens the ask
+  again, a late `trusted` is recorded); anything else (unasked, another key, a repeat after the
+  answer) is logged and ignored.
+- **Only a press begun on the question answers:** there is no hub message that says Yes. The
+  question is a full-screen OS question, "Trust firmware key 5bb8 534e from <hub>?" (the key's
+  short fingerprint: the first 4 bytes of its key id, which the CLI prints too; a hub name that
+  has a character outside plain ASCII letters, digits, space and dash or reads like the
+  project's releases shows as "your hub"), No and Yes under the side buttons. Yes is the right
+  button's whole hold (a tap never says Yes); No is the left hold, a tap on No, the middle hold
+  or a flick up. The device opens it only while no button is down and no finger is on the glass,
+  and a press or a touch that began before its frame was on a lit screen (plus 500 ms) neither
+  answers nor leaves it; a second button during a hold ends that hold with no answer. Closed any
+  other way (the screen going off) it is not answered and shows again. It does not time out on
+  the device.
+- **A No holds for the boot:** after a No, the device does not ask that hub again, whatever key
+  it offers, until it restarts or pairs again; it answers `declined-earlier` and shows nothing.
+  A hub restart or a new link does not reset it; a restart of the device does (a hub can cause
+  one per install of release firmware). After a No to a new key the device still trusts the
+  earlier one.
+- **A key already kept** is answered `trusted` with no question. **Another key** for a hub that
+  has one kept asks again ("Trust the new firmware key … from <hub>?"); the old key stays until
+  that Yes.
+- **The key goes with the binding:** "Forget hub" and `not-paired` drop it, and writing a pin
+  (pairing) drops any key left behind first.
+- **The hub's side:** it stops waiting after 10 minutes; a shrimp that says nothing at all within
+  15 s has firmware too old to know `firmware-key` (`hello` cannot say so: its schema is strict),
+  and the owner is told so. Hub-signed firmware (`device update <name> <image>`) is refused on
+  the hub, in words, until the device trusts the key; release-signed firmware needs no Yes.
+- **Tied to the device:** the core records one exchange (`crates/shrimp-core/src/update/
+trust-exchange.json`); the hub's test double and the simulator play it and must end every step
+  as the core did.
+
+These two messages are in the frozen lifeline set (below): a hub that moved, or made a new
+firmware key, must still be able to ask a shrimp on the lifeline to trust it, or going back to
+the hub's own firmware would need a release.
 
 **These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the
 hub refuses for everything else (another protocol version) must still be updatable through
@@ -792,8 +891,119 @@ or `reason` it does not know is kept as text (the hub shows the reason as the de
 ignores the state); an `origin` it does not know counts as `auto` (never more), and the offer is
 answered; a number larger than it handles is clamped (`credit`). A writer never removes or
 renames a field or a name, and never changes what one means.
-The rule that the hub speaks protocol N and N−1 fully and keeps the lifeline open for any other
-version is a later task (epic #174); today the hub still refuses another version in `hello`.
+
+### Versions and the lifeline
+
+ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/src/update/lifeline.rs`.
+
+- **Two versions.** The link (`NK`/`NX`, frame 1's version byte, the signed payload, the chunk
+  frame) is version 3 and frozen. The **messages** inside have their own version,
+  `PROTOCOL_VERSION` (N, 3 now). On the encrypted link the hub serves N and N−1
+  (`OLDEST_FULL_VERSION`) **fully**. The clear-text version 2 link is unchanged (exact version,
+  else a fatal `version`).
+- **Saying the version.** The hub's `hub` message (frame 2) carries its N before any `hello`.
+  The device says the hub's version in `hello.v` when that is its own N−1 (it speaks it too), and
+  its own N otherwise (the core's `hello_version`).
+- **`hello` carries the running image** (`image`: SHA-256 hex, `order`: its order), only to a hub
+  whose `hub` message said `lifeline`. That is the additive way: an older hub reads `hello`
+  strictly (unknown fields are refused, on main before this and on the deployed hub alike), and
+  it never sends `lifeline`, so it never gets the fields. A hub that reads them keeps them as
+  what the shrimp runs, and `device list` shows "OpenShrimp 0.3.0 · firmware 5c25cc2".
+- **The lifeline.** A `hello` whose `v` the hub does not serve fully is read by its frozen head
+  only (`HelloHead`: `t`, `v`, `device`, `firmware`, `key`, `sig`, `image`, `order`; nothing
+  else is required). The sign-in is checked as ever (signature, then paired). The hub then answers:
+  - a **non-fatal** `error` `version`, the way out in words: for a newer shrimp, update the hub
+    or take the hub's firmware on the shrimp; for an older one, `openshrimp device update`;
+  - and `lifeline`;
+  - and never `welcome`. So an image that runs there never proves itself and goes back by itself.
+
+  The link stays open. From the shrimp only `update-state`, `update-request` and `firmware-trust`
+  are read; anything else, binary frames too, gets the same non-fatal `version` error. From the
+  hub only `update`, `update-cancel`, image chunks and `firmware-key` travel. A shrimp on the
+  lifeline is not online for the hub's screens: the phone app shows it as "connected for updates
+  only" (`ShrimpItem.updatesOnly`), and no ask or hand-over goes to it.
+
+- **Who may ask for the hub's firmware.** The owner's Yes to going back exists only on the
+  lifeline of a shrimp newer than its hub, so the hub takes `update-request` only there, from a
+  paired shrimp. Every refusal reaches the shrimp in a few words, as a **non-fatal `error`
+  `update`** (at most 24 plain characters are shown: one line), and the shrimp's screen says them: from a
+  shrimp it serves fully or one older than it, an image it does not have, an update under way,
+  a request within 10 s of the last (`REQUEST_MS`), an image signed by the hub's key that the
+  shrimp does not trust, a simulator (`firmware` starting with `lab`) unless the hub runs with
+  `--dev`. The cheap checks come first: the image is read and hashed only after them. "Newer"
+  is the shrimp's own claim, so the hub's firmware folder holds secret-free builds only.
+
+- **The hub never offers firmware newer than it understands.** A manifest whose `protocol` is
+  above its N (or below N−1) is refused in words: update the hub first.
+
+| `t`              | Direction    | Says                                                                                                                                                                                                                      |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lifeline`       | hub → device | `v` (the hub's N), `oldest` (its N−1), `hub` (its release), `firmware` (≤ 8: `board`, `version`, `order`, `image` SHA-256 hex: the hub's own images, `<data dir>/firmware/`, only those this shrimp will take; see below) |
+| `update-request` | device → hub | `image`: the hub's image the owner said Yes to on the panel; the hub offers it as the owner's command (`origin` `owner`)                                                                                                  |
+
+- **What `lifeline.firmware` lists**: nothing to a shrimp that is not newer than the hub or not
+  paired; otherwise one image per board, and an image signed by the hub's firmware key only when
+  the shrimp trusts that key as the hub knows it (`firmware-trust`); release-signed images
+  always. When its trust changes on the lifeline, the hub sends `lifeline` again with the new
+  list. A list the shrimp would refuse would make its Yes do nothing.
+- **On the shrimp: "Your hub is older (0.2.0) than this shrimp (0.3.0)"**, full screen. The way
+  out is in words: "Update the hub". A short middle press or a tap dismisses it. When the hub
+  lists an image for this board that is at or above the floor and is not the one running, a
+  question follows: "Downgrade to 0.2.0?", No and Yes. That question matters
+  as the trust question does (the core's `Page::matters`). Nothing begun before it appeared plus
+  500 ms answers it, and a short press does nothing. Only the right button's whole hold says Yes
+  and sends `update-request`. A tap may say No but never Yes (`QUESTION_YES_BY_TAP`, the
+  driver's choice, **awaiting the user's**). A second button cancels a hold, and the screen
+  going off is no answer. It opens only while no button is down and no finger is on the glass,
+  and only when nothing earlier in the core's one order wants the screen: safe mode, an update
+  under way, an overlay approval, the trust question, then this one (`shrimp_core::screen::Layer`);
+  an approval that arrives while it is up takes the screen, and it comes back unanswered. Every check
+  of the offer that follows runs as ever. When the hub turns the Yes down, the screen shows
+  again with the hub's words. A shrimp older than its hub says "This shrimp is older … than your
+  hub", and its hub updates it.
+- **The frozen set** (ADR 0015's open point 4, as the ADR recommends; **awaiting the user's
+  decision**). These may change only additively:
+  - the `hub` message;
+  - `hello`'s head;
+  - `error`, `lifeline`, `update`, `update-state`, `update-cancel`, `update-request`,
+    `firmware-key`, `firmware-trust`;
+  - the link's version, the sign-in payload, the chunk frame, and manifest `fw-v1`.
+
+  They live in one place, `LIFELINE_MESSAGES` in `src/lifeline.ts`, and are pinned in
+  `lifeline.frozen.json`. `error` is pinned through the hub's own `ErrorMessage`; its list of
+  codes may grow (a reader shows a code it does not know as words), never shrink. The file has:
+  - the frozen fields of each message;
+  - the constants: the link's version, the Noise protocol names and the prologue, the sign-in's
+    separator and length with one payload byte for byte, the chunk frame, and the manifest's
+    context and lengths;
+  - a test vector per message that carries a field from the future.
+
+  These fail when a frozen field, a requirement, a constant or a message disappears:
+  `lifeline.test.ts`, the core's `the_frozen_lifeline_reads` and the link's `tests/frozen.rs`.
+  Its readers are lenient (`looseObject`).
+
+- **Shared with the device core.** The lab and the hub's test double check their copies of the
+  rules against the core's `crates/shrimp-core/src/update/lifeline-vectors.json`: the version
+  said in `hello`, versions and words for the screen, the order of the full screens, the way
+  back per board, and which update message may go out in which link state (`outgoing`: send,
+  hold or drop). They also play the core's recorded `lifeline-exchange.json`: lifeline, the
+  guarded question, Yes, `update-request`, the hub's offer and the install, then a refusal in
+  words, and a newer `lifeline` that replaces the open screen. To rewrite both after a deliberate change:
+  `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline`.
+
+**These are the lifeline messages: they must stay stable** (ADR 0015, section 5). A shrimp the
+hub keeps on the lifeline must still be updatable through them, so they change only additively,
+never in meaning; `fw-v1` stays the manifest's format.
+**The additive rule, for every reader of them:**
+
+- a field it does not know is ignored;
+- a `state` or `reason` it does not know is kept as text (the hub shows the reason as the device
+  said it and ignores the state);
+- an `origin` it does not know counts as `auto` (never more), and the offer is answered;
+- a number larger than it handles is clamped (`credit`);
+- a message type it does not know is ignored, never fatal.
+
+A writer never removes or renames a field or a name, and never changes what one means.
 
 ## The owner role
 
@@ -898,7 +1108,11 @@ SHA-256 digest) and the byte lengths. The link itself (handshakes, sealing, the 
 `@openshrimp/link`. The hub's verifier and a reference
 signing client are in `packages/hub` (`device-auth.ts`, `test-kit.ts`). The update messages
 (`src/update.ts`): `UpdateOffer`, `UpdateState`, `UpdateCancel`, `encodeImageChunk` /
-`decodeImageChunk`, `UPDATE_ORIGINS`, `UPDATE_STATES`, `UPDATE_REASONS`. The firmware manifest
+`decodeImageChunk`, `UPDATE_ORIGINS`, `UPDATE_STATES`, `UPDATE_REASONS`, `FirmwareKeyOffer`,
+`FirmwareTrust`, `FIRMWARE_TRUST_STATES`, `Lifeline`, `LifelineImage`, `UpdateRequest`. Versions
+and the lifeline (`src/lifeline.ts`): `HelloHead`, `OLDEST_FULL_VERSION`, `fullySpoken`,
+`LINK_VERSION`, `LIFELINE_VERSION`, `LIFELINE_MESSAGES`, `LIFELINE_FROM_DEVICE`,
+`lifelineFromDevice`, `frozenSchemas`. The firmware manifest
 (`src/manifest.ts`, ADR 0015, no crypto library): `encodeManifest`, `readManifest` (with the
 reason bytes are not one), `decodeManifest`, `manifestSignedBytes`, the byte lengths, the board,
 layout and chip names; signing and checking it are the hub's (`packages/hub/src/update/manifest.ts`).

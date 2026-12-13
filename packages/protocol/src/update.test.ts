@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDeviceMessage, parseHubMessage } from "./messages.ts";
+import { parsePairHubMessage } from "./pairing.ts";
 import { toBase64url } from "./sign-in.ts";
 import {
   decodeImageChunk,
   encodeImageChunk,
+  FIRMWARE_TRUST_STATES,
+  FirmwareKeyOffer,
   IMAGE_CHUNK,
   knownReason,
   UPDATE_ORIGINS,
@@ -98,5 +101,47 @@ describe("the update messages", () => {
     expect(decodeImageChunk(new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 0]))).toBeNull();
     expect(decodeImageChunk(new Uint8Array([2, 0]))).toBeNull();
     expect(() => encodeImageChunk(1, 0, new Uint8Array(4097))).toThrow();
+  });
+});
+
+describe("the hub's firmware key (ADR 0015, epic #174's task 4)", () => {
+  const trust = readFileSync(
+    join(import.meta.dir, "../../../crates/shrimp-core/src/update/trust.rs"),
+    "utf8",
+  );
+  const key = toBase64url(new Uint8Array(32).fill(7));
+
+  test("the states are the core's", () => {
+    for (const s of FIRMWARE_TRUST_STATES) expect(trust).toContain(`=> "${s}"`);
+    // And every name the core has is here.
+    const core = [...trust.matchAll(/Answer::\w+ => "([a-z-]+)"/g)].map((m) => m[1] ?? "");
+    expect([...FIRMWARE_TRUST_STATES].sort() as string[]).toEqual(core.sort());
+  });
+
+  test("what the core writes parses as firmware-trust, and is lenient", () => {
+    for (const state of FIRMWARE_TRUST_STATES) {
+      const r = parseDeviceMessage(`{"t":"firmware-trust","key":"${key}","state":"${state}"}`);
+      expect(r.ok).toBe(true);
+    }
+    // A newer device's state and field: kept, not refused.
+    const r = parseDeviceMessage(`{"t":"firmware-trust","key":"${key}","state":"later","x":1}`);
+    expect(r.ok && r.message.t === "firmware-trust" && r.message.state).toBe("later");
+    // Not a key: refused.
+    expect(parseDeviceMessage('{"t":"firmware-trust","key":"AAAA","state":"trusted"}').ok).toBe(
+      false,
+    );
+  });
+
+  test("the offer parses, and is lenient", () => {
+    const r = parseHubMessage(`{"t":"firmware-key","key":"${key}","from":"later"}`);
+    expect(r.ok && r.message.t).toBe("firmware-key");
+    expect(parseHubMessage('{"t":"firmware-key","key":"AAAA"}').ok).toBe(false);
+    expect(FirmwareKeyOffer.safeParse({ t: "firmware-key", key }).success).toBe(true);
+  });
+
+  test("paired carries the key, and is fine without it (an older hub)", () => {
+    expect(parsePairHubMessage(`{"t":"paired","name":"desk","fwkey":"${key}"}`).ok).toBe(true);
+    expect(parsePairHubMessage('{"t":"paired","name":"desk"}').ok).toBe(true);
+    expect(parsePairHubMessage('{"t":"paired","name":"desk","fwkey":"AAAA"}').ok).toBe(false);
   });
 });

@@ -41,7 +41,9 @@ set module) and `Cmd::Quad` (a convex quadrilateral, clockwise, 4 × 4 samples a
 celebration's turned confetti, the sleeping shrimp's "z"). Both are clipped like the others and
 dimmed by the overlay's `dim`. `shrimp-render --bin splash <out-dir>` draws every state of round
 7 (the title card, the arrival over it, the pairing screens, the hand-over, "This shrimp", the
-forget question, the tiles with the device's name, the empty state); `--bin pairing <out-dir>`
+forget question, the tiles with the device's name, the empty state, the trust question, and
+"Your hub is older" with its question: `cc-hub-older`, `cc-hub-older-go-back`,
+`cc-hub-older-cable-image`, `cc-shrimp-older`); `--bin pairing <out-dir>`
 draws what the firmware shows for each of its `Why`s through its own `screens::moment`. The QR
 codes decode (`nix shell nixpkgs#zbar -c zbarimg -q <png>`). Baked for it: the shrimp, its eyes
 and the battery at 176 px, the warning badge at 98, the heavy cut at 72 (`build/bake.rs`
@@ -396,11 +398,12 @@ firmware keeps one `Overlay` and one `DoublePress`:
 
 ```rust
 if let Some(e) = overlay.hub(talk, now, &FontMeasure) { send(e) } // a `talk` from the hub; `listen-start` when it listens again
-if double.second(t_down) { send(overlay.begin(now)) }    // middle down within 250 ms of a single press
+if double.second(t_down) { if let Some(e) = overlay.listen(now) { send(e) } }  // middle down within 250 ms of a single press; None while covered
 if let Some(e) = overlay.press_from(button, presses.began(button), now) { send(e) }  // a short press while overlay.open(), with when it went down
 if let Some(e) = overlay.touch_from(&gesture, finger_down, now) { send(e) }            // a gesture on the overlay, with when the finger landed
 if let Some(e) = overlay.poll(now) { send(e) }           // 8 s without speech; a reply's and an error's clock (`shown`, `hold`); the link's 10 s
 overlay.finger(down, now);                               // a finger came down on the glass / the last one left: it holds a reply
+if let Some(e) = overlay.cover(screen::cover(&panel), now) { send(e) }  // every round: can the overlay be seen (below)
 overlay.stop(reason, now, &FontMeasure);                 // the hub's `stop`: a listen ends (`cap`, `busy`: the dots at once)
 overlay.lost(now, &FontMeasure);                         // the link dropped: listening or thinking, "I lost the connection. One moment."
 overlay.welcome(talk, now, &FontMeasure);                // `welcome`'s talk state (#100): the truth; None from an older hub
@@ -472,7 +475,28 @@ overlay.next_at(now)                                     // the next frame: rise
   `touch` (the start = now) are for tests and the simulator. The middle button (more) is no
   answer. While "got it" shows (`GOT_MS`) no press acts. `Presses` cancels a held button when a
   second goes down before anything acted. The guard is its own small type so the OTA
-  questions' guard can become the same one later.
+  questions' guard can become the same one later. **Covered:** see below; the question counts
+  as on screen only from when it shows again: a press or a touch begun on what covered it
+  never answers it.
+- **Whether the overlay can be seen** is one decision, `screen::cover(&Panel)` (`screen.rs`):
+  the panel's card (every splash card: boot, Wi-Fi, connecting, asleep, too old, low battery,
+  not set up, ready to pair; safe mode; "Updating" and "Restarting"), a pairing screen, the
+  control centre and its questions (such as the trust question), the hold's screens, a
+  preview, a dark panel. `Cover::Seen` draws it; `Hidden` and `Above(Safe | Update)` cover it.
+  The firmware builds the `Panel` every round and hands the answer to `Overlay::cover`, which
+  does everything the privacy rule needs: a listen this device holds ends (`talk` `dismiss`),
+  `listen`, the hub's listen and the link's listen again start nothing (the last waits), no
+  press, touch or finger reaches it (nor, afterwards, one begun while it was covered or before
+  it opened: `seen_from`), a paced reply's clock waits (`hold` once, no run-on) and
+  runs at least 1 s more once seen, and under `Above` an approval says `unshown` once (`why`), then `shown` (naming it) once it is
+  seen. An approval in parts counts no part as seen while covered (its cycle restarts once seen);
+  `LINK_BACK`'s automatic listen lapses unless it is seen within `LINK_WAIT_MS` of the link's
+  return (`listen_by`); after a dark panel the firmware calls `visible_from(idle.visible_from(t))`
+  right after `Idle::shown`, so a guard and the parts count from the end of the fade up.
+  The order of who holds the screen (`screen::Layer::ORDER`) is written there too, once, and
+  who takes a press, a hold's set-up or a touch (`screen::takes`): the control centre whenever
+  it is open (the trust question over an open overlay takes its Yes), else the overlay, else
+  the scene.
 - **An approval's words** (`Ask`): the header cut with `cut_mid` (the tool keeps both ends),
   the question under it cut to its head and tail (`fit_ends`), and the detail's rows: every
   `detail` value as received, wrapped, then the cut question whole, four rows a page.

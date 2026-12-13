@@ -122,6 +122,7 @@ export const UPDATE_REASONS = [
   "reset",
   "gap",
   "idle",
+  "memory",
 ] as const;
 export type UpdateReason = (typeof UPDATE_REASONS)[number];
 
@@ -181,3 +182,101 @@ export function decodeImageChunk(frame: Uint8Array): ImageChunk | null {
     data: frame.subarray(IMAGE_CHUNK_HEADER_BYTES),
   };
 }
+
+// ---------- the hub's firmware key (ADR 0015, section 2; epic #174's task 4) ----------
+
+/** An Ed25519 public key, unpadded base64url (32 bytes: 43 characters). */
+const FirmwareKeyText = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+/**
+ * The hub offers its firmware key over the encrypted link to a paired device (hub → device):
+ * "trust firmware this key signs?". Sent when the owner asks (`openshrimp device trust-firmware
+ * <name>`): how a shrimp paired before the key existed is asked (ADR 0015, open point 1), and how
+ * a hub with a new key asks again (open point 2). At pairing the key rides in `paired` instead
+ * (`fwkey`, pairing.ts).
+ *
+ * The device hears it only on the `NK` link to the hub it pinned, and **only a press on its
+ * panel answers it**: nothing the hub sends can say Yes (`shrimp_core::update::trust`). A key it
+ * keeps already is answered `trusted` at once and nothing is written; another key while a
+ * question is open is answered `busy`. Lenient, like the lifeline: another field is ignored.
+ */
+export const FirmwareKeyOffer = z.looseObject({
+  t: z.literal("firmware-key"),
+  /** The hub's firmware key (Ed25519 public key, 32 bytes, base64url). */
+  key: FirmwareKeyText,
+});
+export type FirmwareKeyOffer = z.infer<typeof FirmwareKeyOffer>;
+
+/**
+ * The device's answer about a firmware key (device → hub), for the key it names: `asking` (the
+ * question is on its screen), `trusted` (kept, or kept already), `declined` (the person said No,
+ * or left the question: nothing changed), `busy` (another question is open), `declined-earlier`
+ * (the person said No to this hub earlier this boot: not asked again until the shrimp restarts or
+ * pairs again; nothing showed). A newer device may say another state: kept as text, and the hub
+ * changes nothing for it.
+ */
+export const FIRMWARE_TRUST_STATES = [
+  "asking",
+  "trusted",
+  "declined",
+  "busy",
+  "declined-earlier",
+] as const;
+export type FirmwareTrustState = (typeof FIRMWARE_TRUST_STATES)[number];
+
+export const FirmwareTrust = z.looseObject({
+  t: z.literal("firmware-trust"),
+  /** The key the answer is about (base64url). */
+  key: FirmwareKeyText,
+  /** One of {@link FIRMWARE_TRUST_STATES}; another is kept as text. */
+  state: z.string().max(64),
+});
+export type FirmwareTrust = z.infer<typeof FirmwareTrust>;
+
+// ---------- versions: the lifeline (ADR 0015, section 5; epic #174's task 5, lifeline.ts) ----------
+
+const U32 = z.number().int().min(0).max(0xffff_ffff);
+
+/** One firmware image the hub can offer, as a shrimp on the lifeline sees it. */
+export const LifelineImage = z.looseObject({
+  /** The board it is for (`c6-amoled-2.16`). */
+  board: z.string().min(1).max(32),
+  /** The release it belongs to (shown, never compared). */
+  version: z.string().min(1).max(24),
+  /** Its order: the shrimp offers to go back only at or above its floor. */
+  order: U32,
+  /** Its SHA-256, lowercase hex: what `update-request` names. */
+  image: ImageHash,
+});
+export type LifelineImage = z.infer<typeof LifelineImage>;
+
+/** At most this many images in one `lifeline` (one per board). */
+export const LIFELINE_IMAGES_MAX = 8;
+
+/**
+ * Hub → device, after a `hello` of a version the hub does not serve fully: the hub's newest
+ * version `v` and its oldest full one `oldest`, its release `hub` ("0.2.0"), and the firmware it
+ * can offer (`firmware`, per board; empty when it has none). A device newer than the hub shows
+ * "Your hub is older (0.2.0) than this shrimp (0.3.0)" and may ask for the hub's firmware with
+ * `update-request` after a Yes on its panel; a device older than the hub waits for its update.
+ */
+export const Lifeline = z.looseObject({
+  t: z.literal("lifeline"),
+  v: z.number().int().positive(),
+  oldest: z.number().int().positive(),
+  hub: z.string().min(1).max(32),
+  firmware: z.array(LifelineImage).max(LIFELINE_IMAGES_MAX),
+});
+export type Lifeline = z.infer<typeof Lifeline>;
+
+/**
+ * Device → hub: the owner said Yes on the shrimp's panel to going back to the hub's firmware (the
+ * image named, one of the `lifeline`'s). The hub offers it with `origin` `owner`: the Yes is the
+ * owner's own command for this very image (ADR 0015, section 2, "Downgrades"); the shrimp checks
+ * the manifest, the floor and everything else as for any offer.
+ */
+export const UpdateRequest = z.looseObject({
+  t: z.literal("update-request"),
+  image: ImageHash,
+});
+export type UpdateRequest = z.infer<typeof UpdateRequest>;

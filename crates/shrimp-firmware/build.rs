@@ -1,26 +1,18 @@
-// ESP-IDF's link arguments and environment for the binary (esp-idf-sys builds ESP-IDF itself),
-// and the commit the firmware is built from (shown on the boot screen and sent in `hello`).
-use std::process::Command;
-
+// ESP-IDF's link arguments and environment for the binary (esp-idf-sys builds ESP-IDF itself).
+//
+// Nothing about the build goes into the image: no version, no commit, no time (ADR 0015, 5.4).
+// What an image is, its signed manifest says; the firmware shows its own SHA-256.
+//
+// A release build (`SHRIMP_RELEASE=1`) must not trust the TEST release key: it fails here with
+// the feature `insecure-test-release-key` on (`--no-default-features` turns it off).
 fn main() {
-    embuild::espidf::sysenv::output();
-    let rev = Command::new("git")
-        .args(["rev-parse", "--short=7", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "dev".into());
-    println!("cargo:rustc-env=SHRIMP_BUILD={rev}");
-    // Rebuild when HEAD moves (a commit or a checkout).
-    if let Ok(o) = Command::new("git")
-        .args(["rev-parse", "--git-dir"])
-        .output()
-    {
-        let dir = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        println!("cargo:rerun-if-changed={dir}/HEAD");
-        println!("cargo:rerun-if-changed={dir}/logs/HEAD");
+    println!("cargo:rerun-if-env-changed=SHRIMP_RELEASE");
+    let release = std::env::var("SHRIMP_RELEASE").is_ok_and(|v| v == "1");
+    if release && std::env::var_os("CARGO_FEATURE_INSECURE_TEST_RELEASE_KEY").is_some() {
+        panic!(
+            "SHRIMP_RELEASE=1: a release must not trust the TEST release key \
+             (feature insecure-test-release-key); build with --no-default-features"
+        );
     }
+    embuild::espidf::sysenv::output();
 }

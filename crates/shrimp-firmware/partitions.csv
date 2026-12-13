@@ -1,6 +1,13 @@
-# Name,   Type, SubType, Offset,  Size
-# 16 MB of flash: the app gets 8 MB (the baked glyphs make it about 5.4 MB today); ADR 0015
-# replaces this with two 7 MB update slots.
-nvs,      data, nvs,     0x9000,  0x6000
-phy_init, data, phy,     0xf000,  0x1000
-factory,  app,  factory, 0x10000, 0x800000
+# Name,   Type, SubType,  Offset,   Size
+# 16 MB of flash, two app slots for updates over the air (ADR 0015, section 1). `nvs` and
+# `phy_init` keep the offsets and sizes of the table before (one 8 MB `factory` app): the one-time
+# USB flash to this table keeps the board's key, its pinned hub, Wi-Fi and settings. `ota_0`
+# starts where `factory` started; `otadata` and `coredump` sit above the slots, in flash the old
+# table never used, so every USB flash erases `otadata` (flash.sh: `--erase-parts otadata`).
+# 0xe30000 to the end (1.8 MB) stays free.
+nvs,      data, nvs,      0x9000,   0x6000
+phy_init, data, phy,      0xf000,   0x1000
+ota_0,    app,  ota_0,    0x10000,  0x700000
+ota_1,    app,  ota_1,    0x710000, 0x700000
+otadata,  data, ota,      0xe10000, 0x2000
+coredump, data, coredump, 0xe20000, 0x10000

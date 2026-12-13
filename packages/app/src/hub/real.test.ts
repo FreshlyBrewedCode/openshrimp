@@ -150,7 +150,10 @@ describe("the state, from the hub's topics", () => {
     await until(() => client.asks.get().some((a) => !a.answered));
     const a = client.asks.get()[0]!;
     // The simulator says No on its own screen first, once a person could have read it (the
-    // hub refuses a device's answer sooner: the second review of round 8).
+    // hub refuses a device's answer sooner: the second review of round 8). The hub counts from
+    // when the question reached the simulator, which may be after the phone heard of it (the
+    // race behind this test's time-outs in CI): wait for it there first.
+    await until(() => k.sim!.getState().talk.state === "approval");
     await Bun.sleep(QUESTION_TAKES_MS);
     k.sim!.answerTalk("no");
     await until(() => client.asks.get()[0]?.answered !== undefined);

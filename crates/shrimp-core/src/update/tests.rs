@@ -162,6 +162,8 @@ fn ctx<'a>(keys: &'a TrustedKeys<'a>) -> Ctx<'a> {
         battery_percent: Some(100),
         hub: HubRole::Own,
         keys,
+        idle: true,
+        room: true,
     }
 }
 
@@ -532,6 +534,18 @@ fn the_rest_of_the_offers_checks() {
         ..ctx(&k)
     };
     assert_eq!(refused(&o, &pending), Some(Reason::Pending));
+    // Mid-listen or mid-talk: the update waits for idle.
+    let talking = Ctx {
+        idle: false,
+        ..ctx(&k)
+    };
+    assert_eq!(refused(&o, &talking), Some(Reason::Busy));
+    // The transfer's frame buffers could not be reserved: refused before anything is written.
+    let short = Ctx {
+        room: false,
+        ..ctx(&k)
+    };
+    assert_eq!(refused(&o, &short), Some(Reason::Memory));
     // The power rule: USB, or the battery above 50 %.
     let on = |usb, battery_percent| Ctx {
         usb,
@@ -1252,4 +1266,331 @@ fn the_scripted_exchange_is_what_the_receiver_says() {
     }
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(kept, now);
+}
+
+#[test]
+fn an_image_that_failed_its_proof_never_counts_as_proven() {
+    // Review of #191: ESP-IDF refuses the rollback when the slot before has no `otadata` entry
+    // (the first update after a USB flash, which erases `otadata`:
+    // `esp_ota_check_rollback_is_possible` is false), and the firmware then goes on running the
+    // image. It must not take it for proven: no `proven` report (`Ota::report_due`), no offer
+    // accepted as if from a proven image (`Ctx::proven`).
+    use crate::boot::PROOF_MS;
+    let mut p = Proof::new(true);
+    assert_eq!(
+        p.check(1, PROOF_MS, false),
+        Some(Verdict::Invalid(Reason::Timeout))
+    );
+    assert!(
+        p.pending(),
+        "an image that failed its proof is still unproven, whatever the restart did"
+    );
+    // The verdict is given once: the firmware does not try the rollback on every loop.
+    assert_eq!(p.check(1, PROOF_MS + 1_000, false), None);
+}
+
+#[test]
+fn a_valid_verdict_the_firmware_could_not_mark_counts_as_failed() {
+    use crate::boot::HEALTHY_MS;
+    let mut p = Proof::new(true);
+    p.welcomed(true, true, true);
+    assert_eq!(p.check(1, HEALTHY_MS, false), Some(Verdict::Valid));
+    p.failed(Reason::Write);
+    assert!(p.pending());
+    assert_eq!(p.check(1, HEALTHY_MS + 1, false), None);
+    // Not pending at all: nothing to fail.
+    let mut n = Proof::new(false);
+    n.failed(Reason::Write);
+    assert!(!n.pending());
+}
+
+#[test]
+fn a_tried_image_that_was_given_up_is_reported_rolled_back_even_when_it_runs() {
+    // The bootloader starts the tried image again when nothing else is bootable (it was the
+    // only valid entry): it runs, but it failed its proof.
+    let img = image(6 * 4096);
+    let tried = manifest(&img, m(), Some(&hub_key()));
+    let sha: [u8; 32] = Sha256::digest(&img).into();
+    assert!(matches!(
+        report_at_boot(sha, Some(&tried), Some(4), None),
+        Some(Report::Proven { id: Some(4), .. })
+    ));
+    assert!(matches!(
+        report_at_boot(sha, Some(&tried), Some(4), Some("timeout")),
+        Some(Report::RolledBack {
+            reason: Reason::Timeout,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_transfer_whose_try_could_not_be_kept_fails_write_and_the_slot_is_never_chosen() {
+    // Review of #191: when the firmware cannot keep the tried manifest (an NVS write fails), the
+    // next boot could not report on the update: it ends `failed`, `write`, before the slot is
+    // checked and chosen.
+    let img = image(3 * 4096);
+    let o = offer(manifest(&img, m(), Some(&hub_key())));
+    let k = keys();
+    let mut f = flash();
+    {
+        let (mut r, _) = Receiver::start(&o, &ctx(&k), &mut f).unwrap();
+        let mut last = Out::None;
+        for at in (0..img.len()).step_by(CHUNK_MAX as usize) {
+            let end = (at + CHUNK_MAX as usize).min(img.len());
+            last = r.chunk(&frame(7, at as u32, &img[at..end]), CHIP_C6);
+        }
+        assert_eq!(last, Out::Verifying { id: 7 });
+        assert_eq!(
+            r.abandon(Reason::Write),
+            Out::Failed {
+                id: 7,
+                reason: Reason::Write
+            }
+        );
+        assert!(r.over());
+        assert_eq!(
+            r.verify(),
+            Out::None,
+            "nothing to verify after it was abandoned"
+        );
+        assert_eq!(r.abandon(Reason::Write), Out::None);
+    }
+    assert!(
+        f.aborted && !f.finished,
+        "the slot is aborted, never chosen"
+    );
+}
+
+/// One scripted lifeline exchange (`lifeline-exchange.json`), recorded from the device core: the
+/// hub's `lifeline`, the panel's inputs on "Your hub is older" and the question after it (with the
+/// question's guard: inputs begun before it, a tap's Yes), the Yes that sends `update-request`,
+/// the hub's offer of its firmware (as the owner's command, a downgrade) and its chunks up to the
+/// install, then a second Yes the hub turns down in words. After each step: what is on the screen
+/// and what the device says. The lab's simulator (`packages/lab/src/device/lifeline.ts`) and the
+/// hub's test double (`packages/hub/src/update/fake-receiver.ts`) play the same script and must end
+/// each step the same. After a deliberate change:
+/// `SHRIMP_LIFELINE_WRITE=1 cargo test -p shrimp-core lifeline_exchange`.
+#[test]
+fn the_scripted_lifeline_exchange_is_what_the_device_does() {
+    use crate::buttons::Button;
+    use crate::control::{Control, Effect, Link, Page, Status};
+    use crate::protocol::{HubMessage, MESSAGES_VERSION};
+    use crate::update::lifeline::{older, request_json, OlderState};
+    use serde_json::{json, Value};
+    let st = Status {
+        percent: Some(80),
+        charging: false,
+        bright: 3,
+        speed: 2,
+        link: Link::Hub,
+        bars: 3,
+        key: "0000-0000-0000".into(),
+        version: "0.3.0+1111111".into(),
+        time: None,
+        name: None,
+        hub: Some("Den".into()),
+    };
+    let img = image_of(5, 2 * 4096 + 300, CHIP_C6);
+    // The hub's firmware: older than what runs (order 30), above the floor (20), its key.
+    let man = manifest(&img, M { order: 25, ..m() }, Some(&hub_key()));
+    let sha = hex(&Sha256::digest(&img));
+    let k = keys();
+    let c = ctx(&k);
+    let release = "0.3.0";
+    let spoken = MESSAGES_VERSION;
+    let lifeline_of = |at: i64, firmware: Value| {
+        json!({ "do": "lifeline", "at": at, "message": {
+            "t": "lifeline", "v": 1, "oldest": 0, "hub": "0.2.0+abc", "firmware": firmware,
+        }})
+    };
+    let lifeline = |at: i64| {
+        lifeline_of(
+            at,
+            json!([
+                { "board": "s3-box", "version": "0.2.0", "order": 25, "image": "22".repeat(32) },
+                { "board": BOARD_C6, "version": "0.2.0", "order": 25, "image": sha },
+            ]),
+        )
+    };
+    // Another image of the hub's, as after it was given a newer build of its own.
+    let other =
+        json!([{ "board": BOARD_C6, "version": "0.2.1", "order": 24, "image": "33".repeat(32) }]);
+    let input = |by: &str, yes: bool, began: i64, at: i64| json!({ "do": "input", "by": by, "yes": yes, "began": began, "at": at });
+    let chunk = |at: u32| json!({ "do": "chunk", "id": 7, "at": at });
+    let mut steps = vec![
+        lifeline(0),
+        input("hold", true, 100, 900), // on the statement: anything dismisses it
+        input("tap", true, 1_000, 1_100), // the question, just seen: a tap never says Yes
+        input("hold", true, 500, 1_700), // begun before it appeared (+ the guard): nothing
+        input("press", true, 1_500, 1_600), // a short press: nothing
+        input("leave", false, 1_200, 1_900), // begun too early: not even a No
+        input("hold", true, 1_400, 2_200), // a whole hold, begun after the guard: Yes
+        json!({ "do": "offer", "id": 7, "origin": "owner" }),
+        chunk(0),
+        chunk(4096),
+        chunk(2 * 4096),
+        // Later, on another link: the hub turns a second Yes down, and the screen says why.
+        lifeline(10_000),
+        input("tap", false, 10_100, 10_200),
+        input("hold", true, 10_800, 11_600),
+        json!({ "do": "refused", "at": 11_700, "words": "Hub's key not trusted" }),
+        input("tap", false, 12_000, 12_100), // the statement again: dismissed, nothing to ask
+        // A new `lifeline` while the screen shows (#197's re-check): first nothing to go back to
+        // (before the shrimp trusted the hub's key), then the hub's image arrives meanwhile.
+        lifeline_of(20_000, json!([])),
+        lifeline(20_500),                    // replaces the statement on screen
+        input("tap", false, 21_000, 21_000), // dismissed: the question, seen at 21 000
+        lifeline(21_200),                    // the same again: nothing changes, the guard runs on
+        lifeline_of(21_400, other.clone()),  // another image: from the statement again
+        input("hold", true, 21_000, 21_900), // on the statement: dismissed; guard from 21 900
+        input("hold", true, 21_500, 22_300), // begun before that: nothing
+        input("hold", true, 22_400, 23_200), // Yes: the image the question names (0.2.1)
+    ];
+    let mut cc = Control::default();
+    let mut state = OlderState::default();
+    let mut current: Option<Receiver<&'static mut FakeFlash>> = None;
+    let fresh = || alloc::boxed::Box::leak(alloc::boxed::Box::new(flash()));
+    for step in steps.iter_mut() {
+        let at = |k: &str| step[k].as_i64().unwrap_or(0);
+        let (began, now) = (at("began"), at("at"));
+        let mut says: Vec<String> = Vec::new();
+        match step["do"].as_str().unwrap() {
+            "lifeline" => {
+                let text = serde_json::to_string(&step["message"]).unwrap();
+                let Ok(HubMessage::Lifeline(l)) = HubMessage::parse(&text) else {
+                    panic!("{text}")
+                };
+                let o = older(&l, spoken, BOARD_C6, &c.running, Some(release), c.floor);
+                // A different screen closes the open one unanswered and shows from the start.
+                if state.heard(o.clone()) {
+                    cc.ask_older(o, now);
+                }
+            }
+            "input" => {
+                let yes = step["yes"].as_bool().unwrap();
+                let e = match step["by"].as_str().unwrap() {
+                    "press" => cc.press(Button::Middle, now, &st),
+                    "hold" => cc.answer_from(yes as u8, began, now, &st),
+                    "tap" if cc.page == Page::Older => cc.tap(0, began, now, &st),
+                    "tap" => cc.tap(yes as u8, began, now, &st),
+                    "leave" => cc.leave(began, now),
+                    other => panic!("{other}"),
+                };
+                let shown = cc.older.clone();
+                match e {
+                    Effect::GoBack(true) => {
+                        let image = state.yes(shown.as_ref()).expect("a way back");
+                        says.push(request_json(&image.image));
+                    }
+                    Effect::GoBack(false) | Effect::OlderSeen => state.done(shown.as_ref()),
+                    _ => {}
+                }
+                if cc.older_open() && cc.page == Page::GoBack {
+                    state.reached_question(cc.older.as_ref());
+                }
+                // Drawn at `now`: the question's guard counts from there.
+                if cc.guarded() {
+                    cc.question_seen(now);
+                }
+            }
+            "refused" => {
+                if state.refused(step["words"].as_str().unwrap()) {
+                    cc.ask_older(state.newest.clone().unwrap(), now);
+                }
+            }
+            "offer" => {
+                let o = Offer {
+                    id: 7,
+                    manifest: man.clone(),
+                    origin: Origin::from_wire(step["origin"].as_str().unwrap()),
+                };
+                state.offered();
+                says.extend(on_offer(&mut current, &o, &c, fresh).to_json());
+            }
+            "chunk" => {
+                let off = step["at"].as_u64().unwrap() as usize;
+                let end = (off + 4096).min(img.len());
+                if let Some(r) = current.as_mut() {
+                    let out = r.chunk(&frame(7, off as u32, &img[off..end]), CHIP_C6);
+                    let verifying = matches!(out, Out::Verifying { .. });
+                    says.extend(out.to_json());
+                    if verifying {
+                        says.extend(r.verify().to_json());
+                    }
+                }
+            }
+            other => panic!("{other}"),
+        }
+        step["says"] = Value::from(
+            says.iter()
+                .map(|j| serde_json::from_str::<Value>(j).unwrap())
+                .collect::<Vec<_>>(),
+        );
+        step["screen"] = match (&cc.older, cc.older_open()) {
+            (Some(o), true) if cc.page == Page::Older => json!({
+                "page": "older", "headline": o.headline(), "detail": o.detail(),
+                "back": o.back.as_ref().map(|b| hex(&b.image)),
+            }),
+            (Some(o), true) => json!({
+                "page": "go-back", "question": o.question(),
+                "back": o.back.as_ref().map(|b| hex(&b.image)),
+            }),
+            _ => Value::Null,
+        };
+    }
+    let now = json!({
+        "device": {
+            "board": BOARD_C6,
+            "hubKey": hex(hub_key().verifying_key().as_bytes()),
+            "running": { "order": c.running.order, "sha256": hex(&c.running.sha256) },
+            "release": release,
+            "floor": c.floor,
+            "spoken": spoken,
+        },
+        "image": hex(&img),
+        "manifest": hex(&man),
+        "steps": steps,
+    });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/update/lifeline-exchange.json"
+    );
+    if std::env::var("SHRIMP_LIFELINE_WRITE").is_ok() {
+        std::fs::write(path, serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(kept, now);
+}
+
+#[test]
+fn a_transfer_that_runs_out_of_memory_ends_failed_memory_and_the_slot_is_never_chosen() {
+    // The board run of #191: a frame the device could not find memory for aborted the firmware.
+    // Now the firmware ends the transfer instead: `failed`, `memory`, the slot given up.
+    let img = image(4 * 4096);
+    let o = offer(manifest(&img, m(), Some(&hub_key())));
+    let k = keys();
+    let mut f = flash();
+    {
+        let (mut r, _) = Receiver::start(&o, &ctx(&k), &mut f).unwrap();
+        r.chunk(&frame(7, 0, &img[..4096]), CHIP_C6);
+        assert_eq!(
+            r.abandon(Reason::Memory),
+            Out::Failed {
+                id: 7,
+                reason: Reason::Memory
+            }
+        );
+        assert!(r.over());
+        assert_eq!(
+            r.chunk(&frame(7, 4096, &img[4096..8192]), CHIP_C6),
+            Out::None,
+            "nothing more is written after it ended"
+        );
+    }
+    assert!(
+        f.aborted && !f.finished,
+        "the slot is aborted, never chosen"
+    );
+    assert_eq!(Reason::from_name("memory"), Some(Reason::Memory));
 }

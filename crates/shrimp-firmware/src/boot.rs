@@ -58,12 +58,12 @@ fn write(r: &Record) {
     unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(RTC.0), b) };
 }
 
-/// The running image: the first four bytes of its ELF's SHA-256 (a flash changes it).
+/// The running image: the first four bytes of the SHA-256 ESP-IDF appends to it, read from its
+/// slot (a flash or an update changes it). Not the app description's ELF hash: espflash leaves
+/// that all zeros, so every image looked the same and a new one never restarted the count
+/// (found by spike #155).
 fn image() -> u32 {
-    // SAFETY: ESP-IDF's app description is a static that lives as long as the image.
-    let d = unsafe { &*sys::esp_app_get_description() };
-    let h = &d.app_elf_sha256;
-    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+    crate::ota::appended_sha().map_or(0, |h| u32::from_le_bytes([h[0], h[1], h[2], h[3]]))
 }
 
 /// Reads the record the last boot left, decides this boot's mode and writes it back.

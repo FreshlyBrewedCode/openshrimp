@@ -20,6 +20,9 @@
 //!   schedule); [`settings`] are what a person tunes on the device and it keeps.
 //! - [`overlay`] is the shrimp overlay (talking with the shrimp): the hub's `talk` state drawn
 //!   over the dimmed scene, the buttons while it is open, and the double press that opens it.
+//! - [`screen`] is who holds the screen when more than one thing wants it: the order (safe
+//!   mode, an update, an approval, the rest of the overlay, the scene) and whether the overlay
+//!   can be seen.
 //! - [`touch`] is touch (round 7, "B · direct, as flicks"): the recogniser (a tap, a flick in
 //!   four directions, the top edge; no hold), what a point hits (options with their hit areas,
 //!   panes) and the rule set for the scene and the control centre; the board's touch
@@ -71,6 +74,7 @@ pub mod preview;
 pub mod protocol;
 #[cfg(feature = "raster")]
 pub mod raster;
+pub mod screen;
 pub mod settings;
 #[cfg(feature = "link")]
 pub mod setup;

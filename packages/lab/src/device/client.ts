@@ -9,6 +9,7 @@ import {
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   toBase64url,
+  type FirmwareTrust,
   type Hello,
 } from "@openshrimp/protocol";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
@@ -26,6 +27,26 @@ import {
   type PairingView,
 } from "./state.ts";
 import type { Pin, PinStore } from "./secure.ts";
+import {
+  answerOlder,
+  helloVersion,
+  olderOf,
+  outgoing,
+  type Outgoing,
+  refusedOlder,
+  SIM_BOARD,
+  type OlderInput,
+  type OlderView,
+} from "./lifeline.ts";
+import {
+  accepts,
+  answerKey,
+  keyFingerprint,
+  offerKey,
+  QUESTION_YES_BY_TAP,
+  type TrustBound,
+  type TrustVia,
+} from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
 
 /**
@@ -67,6 +88,12 @@ export interface ClientOptions {
   clearTimer?: (id: unknown) => void;
   /** Speak protocol version 3 (encrypted). */
   secure?: SecureOptions;
+  /**
+   * The message version the simulator speaks on the encrypted link (default: this build's
+   * `PROTOCOL_VERSION`). Another one pretends to be an older or newer shrimp (`?protocol=` on the
+   * simulator page): a hub that does not serve it fully keeps it on the lifeline (lifeline.ts).
+   */
+  protocol?: number;
 }
 
 export interface SecureOptions {
@@ -133,6 +160,15 @@ export class DeviceClient {
   private pairFailures = 0;
   /** Pair-mode tries without a window since the last session. */
   private lookingTries = 0;
+  /** Answers about the hub's firmware key, until the encrypted link to the pinned hub is up. */
+  private trustOutbox: FirmwareTrust[] = [];
+  /** The socket the hub keeps on the lifeline (updates and the firmware key only travel). */
+  private lifelineSocket: unknown = null;
+  /** The screen the person said Yes on, until the hub offers or turns it down in words. */
+  private askedBack: OlderView | null = null;
+  /** The hub said No to this load (the simulator's boot): not asked again until a reload or a
+   * pairing (`shrimp_core::update::trust`). */
+  private trustDeclined: string | null = null;
 
   constructor(opts: ClientOptions) {
     this.opts = {
@@ -142,6 +178,7 @@ export class DeviceClient {
       backoff: BACKOFF_MS,
       setTimer: (fn, ms) => setTimeout(fn, ms),
       clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+      protocol: PROTOCOL_VERSION,
       ...opts,
     };
     this.state = initial(Math.floor(Math.random() * 2 ** 31));
@@ -201,11 +238,17 @@ export class DeviceClient {
    * Answer the overlay: Yes / No to the approval on show, or dismiss it; `rev` names the hub's
    * talk state the overlay showed (#100; none from an older hub).
    */
-  answerTalk(answer: "yes" | "no" | "dismiss" | "shown" | "hold", approval?: string, rev?: number) {
+  answerTalk(
+    answer: "yes" | "no" | "dismiss" | "shown" | "hold" | "unshown",
+    approval?: string,
+    rev?: number,
+    why?: "safe" | "update",
+  ) {
     this.send({
       kind: "talk",
       answer,
       ...(approval ? { approval } : {}),
+      ...(why ? { why } : {}),
       ...(rev !== undefined ? { rev } : {}),
     });
   }
@@ -276,6 +319,7 @@ export class DeviceClient {
       return;
     }
     this.socket = socket;
+    this.askedBack = null;
     this.ending = null;
     if (plan?.mode === "connect") this.handshake(socket, plan);
     else if (plan?.mode === "pair") this.pair(socket, plan);
@@ -301,6 +345,8 @@ export class DeviceClient {
     const hs = mod.DeviceHandshake.connect(key);
     let link: SecureLink | null = null;
     let opened = false;
+    // The message version said in this link's `hello` (it follows the hub's `hub` message).
+    let spoken = this.opts.protocol;
     this.transmit = (text) => {
       if (link) socket.send(link.sealText(text));
     };
@@ -327,9 +373,10 @@ export class DeviceClient {
           link = new SecureLink(done.takeLink());
           this.ending = null;
           const sig = mod.sign(seed, MODE.connect, hubId, done.hash);
+          if (intro.ok) spoken = helloVersion(intro.message.v, this.opts.protocol);
           const hello: Hello = {
             ...this.hello(),
-            v: PROTOCOL_VERSION,
+            v: spoken,
             key: toBase64url(mod.devicePublicKey(seed)),
             sig: toBase64url(sig),
           };
@@ -353,10 +400,47 @@ export class DeviceClient {
       const r = parseHubMessage(m.text);
       if (r.ok && r.message.t === "error" && r.message.code === "not-paired" && pin) {
         this.opts.secure!.pins.forget(this.opts.url);
+        this.dropTrust();
         this.ending = { retryMs: 0, pairing: { step: "looking" }, unrefuse: true };
         return socket.close();
       }
+      // The hub keeps this simulator on the lifeline (ADR 0015, section 5): it said why in a
+      // `version` error (kept as the state's error); the screen says it to the person.
+      if (r.ok && r.message.t === "lifeline") {
+        if (this.socket !== socket) return;
+        const view = olderOf(r.message, spoken, {
+          board: SIM_BOARD,
+          image: null,
+          release: null,
+          floor: 0,
+        });
+        // The same screen again (its trust of the hub's key changed nothing): it stays as it is.
+        const same = JSON.stringify(this.state.older?.view) === JSON.stringify(view);
+        if (!same)
+          this.set({ ...this.state, older: { view, page: "older", shown: performance.now() } });
+        if (pin && this.lifelineSocket !== socket) {
+          this.lifelineSocket = socket;
+          this.flushTrust();
+        }
+        return;
+      }
+      // The hub turned the Yes to going back down: the screen says why, in its words.
+      if (r.ok && r.message.t === "error" && r.message.code === "update") {
+        if (this.socket === socket && this.askedBack) {
+          const view = refusedOlder(this.askedBack, r.message.message);
+          this.askedBack = null;
+          this.set({ ...this.state, older: { view, page: "older", shown: performance.now() } });
+        }
+        return;
+      }
+      // The hub's firmware key (ADR 0015): heard only on the NK link to the pinned hub.
+      if (r.ok && r.message.t === "firmware-key") {
+        if (this.socket === socket) this.offerFirmwareKey(pin ? "pinned" : "other", r.message.key);
+        return;
+      }
       this.handle(m.text, socket, true);
+      // Answers about the firmware key go out on this link, to the pinned hub only.
+      if (pin && r.ok && r.message.t === "welcome") this.flushTrust();
     };
     void opened;
   }
@@ -475,6 +559,9 @@ export class DeviceClient {
             name: m.name,
           });
           this.pairFailures = 0;
+          // The hub's firmware key, inside the pairing channel after both confirmations: the
+          // question waits for the person; the answer goes out over the first NK link.
+          if (m.fwkey) this.offerFirmwareKey("pairing", m.fwkey);
           const pairing: PairingView = { step: "paired", hub: session.hub, name: m.name };
           this.ending = { retryMs: secure.pairedMs ?? 1500, pairing, quiet: true };
           show(pairing);
@@ -513,9 +600,123 @@ export class DeviceClient {
     return this.opts.secure?.pins.get(this.opts.url) ?? null;
   }
 
+  /** The pinned hub, as the firmware-key question sees it. */
+  private bound(): TrustBound | null {
+    const p = this.pinned;
+    return p ? { hubId: p.hubId, hub: p.hub, kept: p.fwkey ?? null } : null;
+  }
+
+  /** The hub offers its firmware key (`paired`'s `fwkey`, or `firmware-key` on the NK link). */
+  private offerFirmwareKey(via: TrustVia, key: string) {
+    const r = offerKey(
+      { question: this.state.trust, declined: this.trustDeclined },
+      via,
+      this.bound(),
+      key,
+      performance.now(),
+    );
+    this.trustDeclined = r.declined;
+    if (r.question !== this.state.trust) {
+      this.set({ ...this.state, trust: r.question });
+      // The fingerprint the question shows (the browser's SHA-256 is asynchronous).
+      const q = r.question;
+      if (q)
+        void keyFingerprint(q.key).then((fingerprint) => {
+          if (this.state.trust === q) this.set({ ...this.state, trust: { ...q, fingerprint } });
+        });
+    }
+    if (r.reply) this.queueTrust(r.reply);
+  }
+
+  /**
+   * The person answered "Trust firmware from <hub>?" on the simulator's buttons (or a tap): Yes
+   * keeps the key with the pin. Only the page's input calls this; nothing the hub sends does.
+   * `began`: when the press or the touch began (`performance.now()`'s clock); one that began
+   * before the question appeared (plus the guard) does nothing. `by`: a hold or a tap; a tap
+   * never says Yes (`QUESTION_YES_BY_TAP`). False when it did nothing.
+   */
+  /** The trust question is on screen again from `at` (it gave way to an approval and came
+   * back): its guard counts from there, as on the device (`Control::ask_trust`). */
+  trustSeen(at: number) {
+    const q = this.state.trust;
+    if (q && q.shown !== at) this.set({ ...this.state, trust: { ...q, shown: at } });
+  }
+
+  /** "Your hub is older" or "Downgrade?" is on screen again from `at` (it gave way and came
+   * back): its guard counts from there, as on the device. */
+  olderSeen(at: number) {
+    const o = this.state.older;
+    if (o && o.shown !== at) this.set({ ...this.state, older: { ...o, shown: at } });
+  }
+
+  answerTrust(yes: boolean, began: number, by: "hold" | "tap"): boolean {
+    const q = this.state.trust;
+    if (!q || !accepts(q, began)) return false;
+    if (by === "tap" && yes && !QUESTION_YES_BY_TAP) return false;
+    const r = answerKey({ question: q, declined: this.trustDeclined }, yes, this.bound());
+    this.trustDeclined = r.declined;
+    this.set({ ...this.state, trust: null });
+    const pin = this.pinned;
+    if (r.keep && pin) this.opts.secure!.pins.set(this.opts.url, { ...pin, fwkey: r.keep });
+    if (r.reply) this.queueTrust(r.reply);
+    return true;
+  }
+
+  /**
+   * An input on "Your hub is older …" or "Downgrade to <version>?" (lifeline.ts
+   * `answerOlder`): `began` on `performance.now()`'s clock. Only the right button's whole hold
+   * on the question, begun a guard after it appeared, sends `update-request`. False when it did
+   * nothing.
+   */
+  answerOlder(yes: boolean, began: number, by: OlderInput["by"]): boolean {
+    const r = answerOlder(this.state.older, { yes, began, by }, performance.now());
+    if (!r.took) return false;
+    const view = this.state.older?.view ?? null;
+    this.set({ ...this.state, older: r.next });
+    if (r.request) {
+      this.askedBack = view;
+      if (this.mayOutgo("update-request") === "send") this.transmit?.(encode(r.request));
+    }
+    return true;
+  }
+
+  /** What the core's rule (`outgoing::gate`) says of `m` on this simulator's link now. */
+  private mayOutgo(m: Outgoing) {
+    const lifeline = this.lifelineSocket !== null && this.lifelineSocket === this.socket;
+    const link = lifeline
+      ? "lifeline"
+      : this.state.link === "connected"
+        ? "live"
+        : this.socket
+          ? "hello"
+          : "down";
+    const encrypted = lifeline || (this.state.link === "connected" && this.state.encrypted);
+    return outgoing(link, { encrypted, pinned: this.pinned !== null }, m);
+  }
+
+  private queueTrust(m: FirmwareTrust) {
+    this.trustOutbox = [...this.trustOutbox.filter((r) => r.key !== m.key), m].slice(-4);
+    // On the pinned hub's encrypted link: welcomed, or kept on the lifeline (where the key's
+    // answers travel too, so a Yes there brings the hub's own firmware into its list).
+    this.flushTrust();
+  }
+
+  private flushTrust() {
+    if (!this.transmit || this.mayOutgo("trust-answer") !== "send") return;
+    for (const m of this.trustOutbox.splice(0)) this.transmit(encode(m));
+  }
+
+  /** The binding went: the question closes, the answers for that hub go. */
+  private dropTrust() {
+    this.trustOutbox = [];
+    this.trustDeclined = null;
+    if (this.state.trust) this.set({ ...this.state, trust: null });
+  }
+
   /** Forget the pinned hub (the person's "Forget hub"): pair again. */
   forgetHub() {
     this.opts.secure?.pins.forget(this.opts.url);
+    this.dropTrust();
     this.pairFailures = 0;
     this.restart({ step: "looking" });
   }

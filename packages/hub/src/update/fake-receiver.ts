@@ -7,11 +7,16 @@ import {
   IMAGE_PULL_CREDIT,
   LAYOUT_OTA_7M,
   readManifest,
+  toBase64url,
   updateOrigin,
   type FirmwareManifest,
+  type FirmwareTrust,
+  type Lifeline,
+  type LifelineImage,
   type UpdateOffer,
   type UpdateOrigin,
   type UpdateReason,
+  type UpdateRequest,
   type UpdateState,
 } from "@openshrimp/protocol";
 import { SLOT_BYTES } from "./image.ts";
@@ -33,6 +38,20 @@ import { keyIdOf, verifyManifest } from "./manifest.ts";
  * (`crates/shrimp-core/src/update/tests.rs`). This one is a test double, not a second authority:
  * it plays the core's recorded exchange (`crates/shrimp-core/src/update/exchange.json`) and must
  * say what the core said (fake-receiver.test.ts).
+ *
+ * Trusting the hub's firmware key (`shrimp_core::update::trust`) is played the same way and
+ * tied to the core the same way: it plays the core's recorded trust exchange
+ * (`crates/shrimp-core/src/update/trust-exchange.json`) and must end every step as the core did
+ * (fake-receiver.test.ts). A `firmware-key` opens the question ({@link FakeReceiver.question}),
+ * and only a press ({@link FakeReceiver.press}) answers it; a No holds until a restart or a
+ * pairing; "Forget hub" ({@link FakeReceiver.forgetHub}) drops the key.
+ *
+ * The lifeline's screens (`shrimp_core::update::lifeline` and `control`'s pages for it) are played
+ * the same way: it plays the core's recorded lifeline exchange
+ * (`crates/shrimp-core/src/update/lifeline-exchange.json`): a `lifeline` shows "Your hub is
+ * older" ({@link FakeReceiver.lifeline}), the panel's inputs answer it with the question's guard
+ * ({@link FakeReceiver.olderInput}), a Yes says `update-request`, and the hub's refusal in words
+ * shows the screen again ({@link FakeReceiver.updateRefused}).
  */
 
 /** The core's `IDLE_MS`. */
@@ -48,6 +67,8 @@ export interface FakeReceiverOptions {
   floor?: number;
   /** What runs: its order, and its SHA-256 (hex). */
   running?: { order: number; sha256: string };
+  /** The release of what runs, for "Your hub is older (x) than this shrimp (y)". */
+  runningRelease?: string | null;
   /** The free slot (0: the factory layout, no second slot). */
   slot?: number;
   /** What runs has proved itself. */
@@ -58,7 +79,37 @@ export interface FakeReceiverOptions {
   next?: "proven" | "timeout" | "reset";
 }
 
-type Send = (m: UpdateState) => void;
+type Send = (m: UpdateState | FirmwareTrust | UpdateRequest) => void;
+
+/** The core's `QUESTION_GUARD_MS` and `QUESTION_YES_BY_TAP` (control.rs). */
+const QUESTION_GUARD_MS = 500;
+const QUESTION_YES_BY_TAP = false;
+
+/** "Your hub is older …" or the question after it, as the core draws them. */
+export interface OlderScreen {
+  page: "older" | "go-back";
+  headline: string;
+  detail: string;
+  question: string | null;
+  back: LifelineImage | null;
+  /** When it appeared (the question's guard counts from there). */
+  shown: number;
+}
+
+/** `lifeline::plain_version`. */
+const plainVersion = (v: string) =>
+  [...(v.split("+")[0] ?? "")]
+    .filter((c) => /[A-Za-z0-9.-]/.test(c))
+    .slice(0, 10)
+    .join("") || "?";
+
+/** `lifeline::plain_words`. */
+const plainWords = (w: string) =>
+  [...w]
+    .filter((c) => /[A-Za-z0-9 .,:'-]/.test(c))
+    .slice(0, 24)
+    .join("")
+    .trim() || "?";
 
 interface Receiving {
   id: number;
@@ -97,8 +148,25 @@ export class FakeReceiver {
   done: { manifest: FirmwareManifest; id: number; signer: "release" | "hub" } | null = null;
   /** After a restart into a new image: the report to send once connected. */
   report: UpdateState | null = null;
-  /** Every refusal or failure it said, for tests. */
+  /** Everything it said about updates, for tests. */
   readonly said: UpdateState[] = [];
+  /** What it said about the hub's firmware key, for tests. */
+  readonly trustSaid: FirmwareTrust[] = [];
+  /**
+   * The panel's question about the hub's firmware key (`shrimp_core::update::trust`): the key
+   * offered, and whether it differs from the one kept. Answered only by {@link press}.
+   */
+  question: { key: string; changed: boolean } | null = null;
+  /** The person said No this boot: the hub is not asked again until a restart or a pairing. */
+  declined = false;
+  /** A hub is pinned (false after "Forget hub", until a pairing). */
+  pinned = true;
+  /** The release of what runs (null: an image flashed by cable). */
+  runningRelease: string | null;
+  /** "Your hub is older …" or its question, on the panel now. */
+  older: OlderScreen | null = null;
+  /** The screen the Yes was said on, until the hub offers or refuses in words. */
+  private askedBack: OlderScreen | null = null;
   private send: Send = () => {};
 
   constructor(o: FakeReceiverOptions = {}) {
@@ -107,6 +175,7 @@ export class FakeReceiver {
     this.layout = o.layout ?? LAYOUT_OTA_7M;
     this.floor = o.floor ?? 0;
     this.running = o.running ?? { order: 0, sha256: "00".repeat(32) };
+    this.runningRelease = o.runningRelease ?? null;
     this.slot = o.slot ?? SLOT_BYTES;
     this.proven = o.proven ?? true;
     this.usb = o.usb ?? true;
@@ -119,7 +188,8 @@ export class FakeReceiver {
   /** Connected and welcomed by its hub: from now on it answers there. */
   connected(send: Send) {
     this.send = (m) => {
-      this.said.push(m);
+      if (m.t === "firmware-trust") this.trustSaid.push(m);
+      else if (m.t === "update-state") this.said.push(m);
       send(m);
     };
     if (this.report) {
@@ -151,6 +221,9 @@ export class FakeReceiver {
   restart() {
     this.send = () => {};
     this.receiving = null;
+    // The trust question and a No live in memory only.
+    this.question = null;
+    this.declined = false;
     if (!this.done) return;
     const { manifest: m, id, signer } = this.done;
     const image = hex(m.sha256);
@@ -171,8 +244,126 @@ export class FakeReceiver {
       };
   }
 
+  /**
+   * The hub offers its firmware key (the core's `Trust::offer`): `pinned`, its `firmware-key` on
+   * the encrypted link to the pinned hub; `pairing`, `paired`'s `fwkey` (the pin is written again,
+   * which drops a key kept before); `other`, anywhere else (never heard). A key it keeps already is
+   * `trusted` at once; after a No this boot, `declined-earlier` and nothing shows; another key
+   * opens the question (worded as a new key when it keeps one); while one is open, the same key is
+   * `asking`, another `busy`.
+   */
+  firmwareKey(key: string, via: "pinned" | "pairing" | "other" = "pinned") {
+    if (via === "other") return;
+    if (via === "pairing") {
+      this.pinned = true;
+      this.hubKey = null;
+      this.declined = false;
+    }
+    if (!this.pinned) return;
+    const kept = this.hubKey ? toBase64url(this.hubKey) : null;
+    if (kept === key) return this.say(key, "trusted");
+    if (this.question) return this.say(key, this.question.key === key ? "asking" : "busy");
+    if (this.declined) return this.say(key, "declined-earlier");
+    this.question = { key, changed: kept !== null };
+    this.say(key, "asking");
+  }
+
+  /** A press on the panel: Yes keeps the key (in the old one's place); No changes nothing and holds. */
+  press(yes: boolean) {
+    const q = this.question;
+    if (!q) return;
+    this.question = null;
+    if (yes) this.hubKey = fromBase64url(q.key, 32);
+    else this.declined = true;
+    this.say(q.key, yes ? "trusted" : "declined");
+  }
+
+  /** "Forget hub" or `not-paired`: the key goes with the binding, an open question closes. */
+  forgetHub() {
+    this.hubKey = null;
+    this.question = null;
+    this.declined = false;
+    this.pinned = false;
+  }
+
+  private say(key: string, state: string) {
+    this.send({ t: "firmware-trust", key, state });
+  }
+
+  /**
+   * The hub keeps it on the lifeline (`lifeline::older`, said in `hello` as `spoken`): "Your hub
+   * is older" (or "This shrimp is older"), with the hub's image for its board, at or above its
+   * floor, that is not the one running, as the way back.
+   */
+  lifeline(l: Lifeline, spoken: number, at: number) {
+    const hubBehind = l.v < spoken;
+    const hub = plainVersion(l.hub);
+    const shrimp = this.runningRelease ? ` (${plainVersion(this.runningRelease)})` : "";
+    const back = hubBehind
+      ? (l.firmware.find(
+          (i) => i.board === this.board && i.order >= this.floor && i.image !== this.running.sha256,
+        ) ?? null)
+      : null;
+    const next: OlderScreen = {
+      page: "older",
+      headline: hubBehind
+        ? `Your hub is older (${hub}) than this shrimp${shrimp}`
+        : `This shrimp${shrimp} is older than your hub (${hub})`,
+      detail: hubBehind ? "Update the hub" : "Your hub updates it",
+      question: back ? `Downgrade to ${plainVersion(back.version)}?` : null,
+      back,
+      shown: at,
+    };
+    // A different screen replaces the one on display, from its statement (the core's
+    // `OlderState::heard`); the same again changes nothing.
+    const says = (o: OlderScreen) => JSON.stringify([o.headline, o.detail, o.question, o.back]);
+    if (this.older && says(this.older) === says(next)) return;
+    this.older = next;
+  }
+
+  /**
+   * An input on the panel (`Control::press`, `answer_from`, `tap`, `leave` on these pages):
+   * anything dismisses the statement; on the question nothing begun within the guard counts, a
+   * short press does nothing, a tap never says Yes, the right hold's Yes says `update-request`.
+   */
+  olderInput(
+    i: { by: "press" | "hold" | "tap" | "leave"; yes: boolean; began: number },
+    at: number,
+  ) {
+    const o = this.older;
+    if (!o) return;
+    if (o.page === "older") {
+      this.older = o.back ? { ...o, page: "go-back", shown: at } : null;
+      return;
+    }
+    if (i.began < o.shown + QUESTION_GUARD_MS || i.by === "press") return;
+    if (i.by === "tap" && i.yes && !QUESTION_YES_BY_TAP) return;
+    this.older = null;
+    if (i.by !== "leave" && i.yes && o.back) {
+      this.askedBack = o;
+      this.send({ t: "update-request", image: o.back.image });
+    }
+  }
+
+  /** The hub turned the Yes down (`error` `update`): the statement again, in its words. */
+  updateRefused(words: string, at: number) {
+    const o = this.askedBack;
+    if (!o) return;
+    this.askedBack = null;
+    this.older = {
+      ...o,
+      page: "older",
+      detail: plainWords(words),
+      question: null,
+      back: null,
+      shown: at,
+    };
+  }
+
   /** The core's `on_offer`. */
   offer(o: UpdateOffer) {
+    // The Yes to going back was heard: the offer is the answer.
+    this.askedBack = null;
     const r = this.receiving;
     if (r?.phase === "done") return;
     if (r?.phase === "receiving") {

@@ -81,6 +81,11 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
   brain/headline-jobs.json  when the agents' headline jobs of the last day ran ({"v":1,"sent":[ms,…]}: times only), for the caps
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
+  firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
+  firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
+                          key or this hub's key): what a shrimp on the lifeline may go back to.
+                          Secret-free builds only (plain `cargo build --release`), never an image
+                          built with `with-env.sh`: any paired shrimp that says it is newer gets it
   voice/                  speech to text, fetched by openshrimp voice setup for the language setting (never by the hub itself):
     parakeet-tdt-0.6b-v3-int8/  the multilingual recognizer (CC-BY-4.0: NOTICE; auto, en, de,en; 671 MB),
     fastconformer-de-int8/      the German one (CC-BY-4.0; de, de,en; 137 MB), whisper-tiny-int8/ the
@@ -251,7 +256,7 @@ version 3), or **by hand** (the key from the flash script; the desk board on ver
 nix develop -c bun run hub device pair                    # opens the running hub's window; type the digits, name it
 nix develop -c bun run hub device pair --keep-open        # … for several shrimps, one after the other (Ctrl-C ends)
 nix develop -c bun run hub device add desk <public key>   # by hand: 43 characters of base64url
-nix develop -c bun run hub device list                    # name, fingerprint, how, link, last seen, trust, key
+nix develop -c bun run hub device list                    # name, fingerprint, how, link, last seen, trust, "OpenShrimp 0.3.0 · firmware 5c25cc2", key
 nix develop -c bun run hub device trust lab off           # its Yes no longer counts as "a Yes on a shrimp" (on: again)
 nix develop -c bun run hub device remove desk             # a running hub closes its connection at once
 ```
@@ -335,6 +340,7 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 nix develop -c bun run hub firmware key                    # this hub's firmware key: key id and public key
 nix develop -c bun run hub firmware sign shrimp.bin        # writes shrimp.bin.manifest, signed with it
 nix develop -c bun run hub firmware verify shrimp.bin shrimp.bin.manifest
+nix develop -c bun run hub device trust-firmware desk     # asks desk to trust this hub's firmware key (Yes on its screen)
 nix develop -c bun run hub device update desk shrimp.bin   # sign, send, follow to "Done: desk runs …"
 ```
 
@@ -343,7 +349,9 @@ nix develop -c bun run hub device update desk shrimp.bin   # sign, send, follow 
 sign` or `device update`, under a lock file in the state dir so two first uses make one key) and
   never printed: only its key id and public key are shown. `openshrimp secret` neither sets nor
   removes the hub's own secrets (`hub/…`).
-- **`device update <name> <image.bin>`** takes the image from `espflash save-image`, checks it,
+- **`device update <name> <image.bin>`** takes the image from `espflash save-image`, checks it
+  (nothing may follow the image's end, not even blank padding: the shrimp hashes its running
+  image to that end, and the manifest must bind the same bytes),
   signs its manifest with the hub's key (or sends the manifest given with `--manifest`, which must
   be this image's and signed by a release key or this hub's key), and hands both to the running
   hub over loopback with the local key, like `device pair`. It follows the update: the progress,
@@ -358,13 +366,80 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   `-dev`); `firmware sign` also takes `--order` (the order of the release the build is based on, 0
   until there are releases) and `--min-order`. A build has no floor: only a release raises a
   shrimp's floor, so `--floor` is refused (and a hub-signed manifest's floor counts for nothing).
-- **When things go wrong:** a chunk the shrimp missed makes it fail `gap`, and the hub offers again
-  from byte 0 (three times at most); a cancel while the shrimp is away goes out when it is back;
+- **When things go wrong:** a chunk the shrimp missed makes it fail `gap` (or one it had no memory
+  for, `memory`), and the hub offers again from byte 0 (three times at most); a shrimp short of
+  memory before the transfer refuses the offer `memory` (try again in a minute); "Sent in 129 s,
+  after 1 retry" counts the offers again in its seconds; a cancel while the shrimp is away goes out when it is back;
   back after `verifying`, the hub waits for its report rather than offering again (a lost `done`);
   a hub restarted mid-transfer simply offers again (the shrimp lets the new offer take over).
-- A shrimp takes a hub-signed image only once it trusts the hub's key (a Yes on its screen, a later
-  task of epic #174), and needs the two-slot layout and firmware with the receiver (the next task).
-  Until then the update ends with a refusal in words.
+- **Trusting the hub's firmware key** (task 4 of epic #174): a shrimp takes a hub-signed image
+  only after a Yes on its own screen to this hub's firmware key. Pairing asks ("Trust firmware
+  key 5bb8 534e from <hub>?", the key travels in `paired`; the key is made when a pairing window
+  opens; `device pair` prints the same fingerprint, so compare). A shrimp paired before, or one
+  whose hub has a new key, is asked by `device trust-firmware <name>`: the hub sends the key over
+  the encrypted link, the shrimp asks on its screen, and the command prints the fingerprint and
+  the answer in words (Yes: "desk trusts this hub's firmware key"; No; another question open; not
+  connected; no reply within 15 s, which means firmware too old to know the message; or 10
+  minutes without an answer; the question stays on the shrimp, and an answer it gives later still
+  makes the hub's record; asked again meanwhile, the command says the question from before is
+  still open rather than that it asks anew). **Yes is the right button's whole hold** (a tap never says Yes). **A
+  No holds until the shrimp restarts** (or pairs again): asked again before that, it answers "it
+  was told No earlier" and shows nothing; so after a No by mistake, restart the shrimp (Power off
+  on its screen, then on) and ask again. A new key asks "Trust the new firmware key … from
+  <hub>?" and the old one stays until that Yes; after a No to it the shrimp still trusts the
+  earlier key, and the command says so. "Forget hub"
+  on the shrimp and `device remove` (its `not-paired`) drop the key; `device remove` also drops
+  the device's entry in `<data dir>/firmware-trust.json`, the hub's record of the answers, a hint
+  for its words only (the shrimp decides); pairing again drops it too, with or without a key to
+  offer. Until the Yes, `device update` with a hub-signed
+  manifest is refused on the hub in words, naming the command. These rules rest on ADR 0015's
+  recommendations for open points 1 to 3, not decided yet.
+- **Versions and the lifeline** (task 5 of epic #174; protocol README, "Versions and the
+  lifeline"):
+  - On the encrypted link the hub serves protocol N and N−1 fully.
+  - A shrimp of any other version still signs in. It then gets a non-fatal `version` error in
+    words and a `lifeline` message, never `welcome`. Its link stays open for updates only. The
+    log says `device desk is on the lifeline (…): the shrimp speaks protocol version 5, newer
+than this hub …`.
+  - `device update` works on such a shrimp as ever.
+  - A shrimp newer than its hub shows "Your hub is older (x) than this shrimp (y)". When
+    `<data dir>/firmware/<board>.manifest` lists an image the shrimp will take, the shrimp
+    offers to go back to it. An image signed by the hub's key is listed only once the shrimp
+    trusts that key. The `lifeline` message comes again when that changes. The owner's Yes there
+    sends `update-request`, and the hub offers that image as the owner's command (a downgrade
+    allowed, never below the floor).
+  - "Newer than the hub" is the shrimp's own claim: anyone holding a paired device's key can make
+    it and receive the whole image. So `<data dir>/firmware/` holds secret-free builds only, never
+    one built with `with-env.sh` (it embeds Wi-Fi and the hub's address).
+  - A simulator (its `firmware` starts with `lab`) is offered no image and its request is
+    refused ("Not for a simulator"), unless the hub runs with `--dev`.
+  - The hub takes `update-request` only on the lifeline of a paired shrimp newer than it. Every
+    refusal goes to the shrimp as a non-fatal `error` `update` in a few words, which its screen
+    shows, and to the log as `device desk asks for the hub's firmware: refused, …`. The log line
+    comes at most once per 10 s per device, with "(N more left out of the log)"; the shrimp hears
+    every refusal.
+    - An update already under way, or a request within 10 s of the last, is turned down before
+      the image is read.
+    - The folder is read through a cache by size and modification time.
+    - Symbolic links are not followed.
+    - A `.manifest` that is not 256 bytes is never read.
+  - A shrimp on the lifeline is not online: no ask and no hand-over go to it. The phone app
+    says "connected for updates only".
+  - What a shrimp says of itself (its release, its `firmware` words) is escaped in `device list`
+    and the log (`\u{1b}`).
+  - The hub never offers firmware whose manifest names a protocol above its own (`device update`
+    refuses it in words: update the hub first), and it never lists such an image.
+  - `hello` tells a hub that reads it the running image and its order, so `device list` and
+    `Done:` show "OpenShrimp 0.3.0 · firmware 5c25cc2".
+  - The frozen set (open point 4) rests on the ADR's recommendation, not decided yet.
+- A shrimp needs the two-slot layout and firmware with the receiver (#186, [firmware.md,
+  "Updates over the air"](firmware.md#updates-over-the-air-186)). Before it trusts the hub's key
+  only a manifest signed by a key in `RELEASE_KEYS` (today
+  one TEST key, behind the development switch `TRUST_TEST_RELEASE_KEY`, mirrored from the
+  firmware's default feature) installs, given with `--manifest`. **A test manifest must have
+  floor 0**: the TEST key counts as a release key, so its floor would hold for good.
+- A shrimp in the middle of a listen or a talk refuses a new offer `busy` (an update waits for
+  idle); offer again once it is idle.
 
 ## Phones: enrolment and the owner role (ADR 0014)
 

@@ -13,3 +13,13 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
 # while it reads a large frame from the hub. (A larger TCP send buffer, 11520, hung lwIP's task
 # at boot on the board: kept at the default.)
 CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
+# Updates over the air (ADR 0015): a new image boots once as "pending" and must prove itself
+# (`ota.rs` marks it valid), or the bootloader goes back to the slot before at the next reset.
+# A bootloader option: the bootloader is flashed with it once, over USB, with partitions.csv's
+# two slots. Anti-rollback stays off: it burns eFuses (the floor lives in NVS instead).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK is not set
+# The image carries no version, commit or build time (ADR 0015, 5.4): the app description is
+# `ota.rs`'s own; ESP-IDF's default one (left in the image, unused) gets none either.
+# CONFIG_APP_COMPILE_TIME_DATE is not set
+CONFIG_APP_EXCLUDE_PROJECT_VER_VAR=y

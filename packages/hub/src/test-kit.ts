@@ -7,6 +7,7 @@ import {
   parseHubMessage,
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
+  LINK_VERSION,
   signInPayload,
   toBase64url,
   type Challenge,
@@ -302,7 +303,13 @@ export function signedHelloV3(
   extra: Partial<Hello> = {},
 ): Hello {
   const base = hello({ v: PROTOCOL_VERSION, ...extra });
-  const payload = signInPayload({ v: base.v, hubId, nonce: hash, key: fromBase64url(k.key)! });
+  // The link's version, whatever `hello.v` says (the lifeline: packages/protocol `lifeline.ts`).
+  const payload = signInPayload({
+    v: LINK_VERSION,
+    hubId,
+    nonce: hash,
+    key: fromBase64url(k.key)!,
+  });
   return { ...base, key: k.key, sig: toBase64url(k.sign(payload)) };
 }
 

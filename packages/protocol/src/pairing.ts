@@ -13,7 +13,7 @@ import { Base64url, KEY_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
  *   hub → device  pake-confirm  {mac}           the hub checked the device's mac
  *   hub → device  pake-fail     {}              it did not: a wrong code (the link closes)
  *   device → hub  pair          {v, device, profile, firmware, key, sig}
- *   hub → device  paired        {name}          in `devices.json`: pin the hub, reconnect with NK
+ *   hub → device  paired        {name, fwkey?}  in `devices.json`: pin the hub, reconnect with NK
  */
 
 /** The SPAKE2 message: a side byte (`A` or `B`) and a point, 33 bytes. */
@@ -44,6 +44,13 @@ export const Paired = z.strictObject({
   t: z.literal("paired"),
   /** The name the user gave the device on the hub. */
   name: z.string().min(1).max(40),
+  /**
+   * The hub's firmware key (Ed25519, 32 bytes; ADR 0015, section 2), offered inside the pairing
+   * channel after both confirmations: the device asks "Trust firmware from <hub>?" and keeps it
+   * with the hub binding only on a Yes on its panel. Absent from a hub before that (additive: a
+   * device that does not know it ignores it).
+   */
+  fwkey: Base64url(KEY_BYTES).optional(),
 });
 export const PairHubMessage = z.discriminatedUnion("t", [PakeStart, PakeConfirm, PakeFail, Paired]);
 export type PairHubMessage = z.infer<typeof PairHubMessage>;

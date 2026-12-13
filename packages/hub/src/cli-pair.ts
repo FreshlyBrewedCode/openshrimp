@@ -167,6 +167,10 @@ export async function pairCommand(o: PairOptions): Promise<number> {
       } else if (e.kind === "paired") {
         paired++;
         out(`Paired: ${e.name} (${e.fingerprint})`);
+        if (e.firmwareKey)
+          out(
+            `  It asks "Trust firmware key ${e.firmwareKey} from …?" on its screen: if that is the key it shows, hold the right button for Yes. No keeps release firmware only.`,
+          );
         code = 0;
         if (o.keepOpen) out("Waiting for the next shrimp (Ctrl-C to stop)…");
       } else if (e.kind === "closed") {

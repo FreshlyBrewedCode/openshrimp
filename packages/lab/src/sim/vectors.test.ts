@@ -10,12 +10,14 @@ import type { Talk } from "@openshrimp/protocol";
 import { estimateMeasure as M } from "../render/measure.ts";
 import {
   begin,
+  cover,
   createOverlay,
   ERROR_MIN_MS,
   GOT_MS,
   hear,
   hubTalk,
   isOpen,
+  listen,
   LINK_WAIT_MS,
   LISTEN_CAP_MS,
   lost,
@@ -27,9 +29,11 @@ import {
   seenAll,
   showMs,
   welcome,
+  visibleFrom,
   type OverlayEvent,
   type OverlayState,
 } from "./overlay.ts";
+import { LAYERS, screenCover, type Cover, type Panel } from "./screen.ts";
 
 interface Step {
   at: number;
@@ -38,6 +42,9 @@ interface Step {
   began?: number | null;
   poll?: true;
   begin?: true;
+  listen?: true;
+  cover?: Cover;
+  visible?: number;
   hear?: boolean;
   lost?: true;
   welcome?: Talk | null;
@@ -59,6 +66,8 @@ const vectors = JSON.parse(
   constants: Record<string, number>;
   times: { text: string; showMs: number; errorMs: number }[];
   scenarios: { name: string; steps: Step[]; out: Out[] }[];
+  covers: { panel: Panel; cover: Cover }[];
+  order: string[];
 };
 
 function step(o: OverlayState, s: Step): [OverlayState, OverlayEvent | null] {
@@ -66,6 +75,9 @@ function step(o: OverlayState, s: Step): [OverlayState, OverlayEvent | null] {
   if (s.press) return press(o, s.press, s.at, s.began === undefined ? s.at : s.began);
   if (s.poll) return poll(o, s.at);
   if (s.begin) return begin(o, s.at);
+  if (s.listen) return listen(o, s.at);
+  if (s.cover) return cover(o, s.cover, s.at);
+  if (s.visible !== undefined) return [visibleFrom(o, s.visible), null];
   if (s.hear !== undefined) return [hear(o, s.hear, s.at), null];
   if (s.lost) return [lost(o, s.at, M), null];
   if (s.welcome !== undefined) return [welcome(o, s.welcome, s.at, M), null];
@@ -83,6 +95,11 @@ describe("the core's overlay vectors", () => {
       errorMinMs: ERROR_MIN_MS,
     });
     for (const t of vectors.times) expect(showMs(t.text)).toBe(t.showMs);
+  });
+
+  test("whether the overlay can be seen, and the order, are the core's (shrimp_core::screen)", () => {
+    for (const c of vectors.covers) expect({ ...c, cover: screenCover(c.panel) }).toEqual(c);
+    expect(vectors.order).toEqual([...LAYERS]);
   });
 
   for (const sc of vectors.scenarios)

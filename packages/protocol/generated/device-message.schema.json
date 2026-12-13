@@ -84,6 +84,15 @@
           "minLength": 86,
           "maxLength": 86,
           "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         }
       },
       "required": [
@@ -334,13 +343,21 @@
                 "no",
                 "dismiss",
                 "shown",
-                "hold"
+                "hold",
+                "unshown"
               ]
             },
             "approval": {
               "type": "string",
               "minLength": 1,
               "maxLength": 32
+            },
+            "why": {
+              "type": "string",
+              "enum": [
+                "safe",
+                "update"
+              ]
             },
             "rev": {
               "type": "integer",
@@ -462,6 +479,47 @@
       "required": [
         "t",
         "state"
+      ],
+      "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "firmware-trust"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "t",
+        "key",
+        "state"
+      ],
+      "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "update-request"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "t",
+        "image"
       ],
       "additionalProperties": {}
     }

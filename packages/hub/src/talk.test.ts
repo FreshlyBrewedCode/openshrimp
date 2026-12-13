@@ -463,6 +463,79 @@ describe("the talk flow", () => {
     expect(env.last().text).toBe("Not kept.");
   });
 
+  // ADR 0015 with design round 8: safe mode's card and an update under way stand above
+  // approvals on the shrimp. One that comes then cannot be shown there, and the shrimp says so
+  // at once (`unshown`): the question stays open for the phone and the CLI, and a time-out says
+  // why instead of passing silently.
+  test("a shrimp that cannot show an approval says so; the phone and the CLI still answer it, a time-out says why", async () => {
+    const env = await start([
+      [{ approval: "app_remove", input: { id: "pomodoro" } }, reply("Kept it.")],
+      [{ approval: "app_keep", input: { id: "pomodoro" } }, reply("Not kept.")],
+    ]);
+    await env.api("", { text: "remove pomodoro" });
+    await until(() => env.last().state === "approval");
+    const asked = env.last();
+    // An older id is ignored; the one on show is marked, once.
+    env.device.send({
+      t: "event",
+      kind: "talk",
+      answer: "unshown",
+      approval: "old",
+      why: "update",
+    });
+    for (let i = 0; i < 2; i++)
+      env.device.send({
+        t: "event",
+        kind: "talk",
+        answer: "unshown",
+        approval: asked.approval!,
+        why: "update",
+      });
+    await until(() => env.lines.some((l) => l.includes("cannot show the question")));
+    expect(env.lines.filter((l) => l.includes("cannot show the question"))).toHaveLength(1);
+    expect(env.lines.find((l) => l.includes("cannot show the question"))).toContain(
+      "a firmware update is under way",
+    );
+    expect(env.serving.talk.openApproval()?.unshownOn).toHaveLength(1);
+    // Nothing was answered, and the device gets no error for it.
+    expect(env.serving.hub.talkState().state).toBe("approval");
+    expect(env.brain().approvals).toEqual([]);
+    // The API (the phone, the CLI) answers it.
+    expect((await env.api("/answer", { yes: false, approval: asked.approval })).status).toBe(200);
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals.at(-1)?.allowed).toBe(false);
+    // Unanswered: the time-out names why.
+    await env.api("", { text: "keep it" });
+    await until(() => env.last().state === "approval");
+    env.device.send({
+      t: "event",
+      kind: "talk",
+      answer: "unshown",
+      approval: env.last().approval!,
+      why: "safe",
+    });
+    await until(() => env.lines.some((l) => l.includes("it is in safe mode")));
+    // The shrimp shows it again (safe mode over, the update failed): it is on it again, and a
+    // time-out is a plain one; another `unshown` marks it again.
+    const shown = env.last().approval!;
+    env.device.send({ t: "event", kind: "talk", answer: "shown", approval: shown });
+    await until(() => env.lines.some((l) => l.includes("shows the question about")));
+    expect(env.serving.talk.openApproval()?.unshownOn).toBeUndefined();
+    expect(env.serving.hub.talkState().state).toBe("approval");
+    env.device.send({ t: "event", kind: "talk", answer: "unshown", approval: shown, why: "safe" });
+    await until(() => env.serving.talk.openApproval()?.unshownOn?.length === 1);
+    env.clock.advance(APPROVAL_TIMEOUT_MS);
+    await until(() => !env.serving.talk.busy);
+    expect(env.brain().approvals.at(-1)).toMatchObject({ tool: "app_keep", allowed: false });
+    const by = log(env)
+      .filter((e) => e.kind === "answer")
+      .at(-1);
+    expect(by).toMatchObject({ answer: "no" });
+    expect((by as { by: string }).by).toMatch(
+      /^time-out \(.* could not show it: it is in safe mode\)$/,
+    );
+  });
+
   test("the table: the screen tools and running apps' actions run without asking; the unknown asks", async () => {
     const env = await start([
       [

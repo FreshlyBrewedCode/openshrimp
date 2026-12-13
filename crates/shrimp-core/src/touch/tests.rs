@@ -512,24 +512,24 @@ fn a_tap_on_a_tile_rings_and_presses_it() {
     c.open(0);
     // Brightness: one step on, the ring goes with the finger.
     assert_eq!(
-        rules::control(&mut c, &tap(183.0, 81.0), 10, &st, &M),
+        rules::control(&mut c, &tap(183.0, 81.0), 10, 10, &st, &M),
         Effect::Bright(4)
     );
     assert_eq!(c.ring, 2);
     // Battery opens its detail; a tap there goes back.
     assert_eq!(
-        rules::control(&mut c, &tap(120.0, 81.0), 20, &st, &M),
+        rules::control(&mut c, &tap(120.0, 81.0), 20, 20, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Battery);
     assert_eq!(
-        rules::control(&mut c, &tap(10.0, 10.0), 30, &st, &M),
+        rules::control(&mut c, &tap(10.0, 10.0), 30, 30, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Tiles);
     // Sleep: the screen goes off, the tiles close.
     assert_eq!(
-        rules::control(&mut c, &tap(57.0, 81.0), 40, &st, &M),
+        rules::control(&mut c, &tap(57.0, 81.0), 40, 40, &st, &M),
         Effect::Sleep
     );
     assert!(!c.open);
@@ -541,7 +541,7 @@ fn power_off_asks_and_a_tap_answers_and_a_flick_up_closes() {
     let mut c = Control::default();
     c.open(0);
     assert_eq!(
-        rules::control(&mut c, &tap(183.0, 144.0), 10, &st, &M),
+        rules::control(&mut c, &tap(183.0, 144.0), 10, 10, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Confirm);
@@ -550,25 +550,32 @@ fn power_off_asks_and_a_tap_answers_and_a_flick_up_closes() {
     let w = crate::control::confirm_widget();
     let (_, [cancel, off]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
     assert_eq!(
-        rules::control(&mut c, &tap(cancel.x + 10.0, cancel.y + 10.0), 20, &st, &M),
+        rules::control(
+            &mut c,
+            &tap(cancel.x + 10.0, cancel.y + 10.0),
+            20,
+            20,
+            &st,
+            &M
+        ),
         Effect::None
     );
     assert_eq!(c.page, Page::Tiles);
-    rules::control(&mut c, &tap(183.0, 144.0), 30, &st, &M);
+    rules::control(&mut c, &tap(183.0, 144.0), 30, 30, &st, &M);
     assert_eq!(
-        rules::control(&mut c, &tap(off.x + 10.0, off.y + 10.0), 40, &st, &M),
+        rules::control(&mut c, &tap(off.x + 10.0, off.y + 10.0), 40, 40, &st, &M),
         Effect::PowerOff
     );
     let mut c = Control::default();
     c.open(0);
     assert_eq!(
-        rules::control(&mut c, &flick(Dir::Up, 120.0, 200.0), 50, &st, &M),
+        rules::control(&mut c, &flick(Dir::Up, 120.0, 200.0), 50, 50, &st, &M),
         Effect::Close
     );
     // Other flicks do nothing there.
     for d in [Dir::Down, Dir::Left, Dir::Right] {
         assert_eq!(
-            rules::control(&mut c, &flick(d, 120.0, 100.0), 60, &st, &M),
+            rules::control(&mut c, &flick(d, 120.0, 100.0), 60, 60, &st, &M),
             Effect::None
         );
     }
@@ -580,32 +587,46 @@ fn this_shrimp_answers_back_and_forget_by_a_tap_and_forget_asks_first() {
     let mut c = Control::default();
     c.open(0);
     // The hub tile (the fifth): "This shrimp".
-    rules::control(&mut c, &tap(120.0, 144.0), 10, &st, &M);
+    rules::control(&mut c, &tap(120.0, 144.0), 10, 10, &st, &M);
     assert_eq!(c.page, Page::Shrimp);
     // Above the buttons: nothing (no tap goes back by accident any more).
     assert_eq!(
-        rules::control(&mut c, &tap(120.0, 100.0), 20, &st, &M),
+        rules::control(&mut c, &tap(120.0, 100.0), 20, 20, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Shrimp);
     // Back: the left half of the bottom band (120 × 63).
-    rules::control(&mut c, &tap(30.0, 230.0), 30, &st, &M);
+    rules::control(&mut c, &tap(30.0, 230.0), 30, 30, &st, &M);
     assert_eq!(c.page, Page::Tiles);
-    rules::control(&mut c, &tap(120.0, 144.0), 40, &st, &M);
+    rules::control(&mut c, &tap(120.0, 144.0), 40, 40, &st, &M);
     // Forget: the right half; it asks first, "Forget <hub>?" on orange.
     assert_eq!(
-        rules::control(&mut c, &tap(200.0, 190.0), 50, &st, &M),
+        rules::control(&mut c, &tap(200.0, 190.0), 50, 50, &st, &M),
         Effect::None
     );
     assert_eq!(c.page, Page::Forget);
     let w = crate::control::forget_widget(st.hub.as_deref().unwrap());
     let f = crate::control::confirm_frame_of(&w);
     let (_, [cancel, forget]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
-    rules::control(&mut c, &tap(cancel.x + 10.0, cancel.y + 10.0), 60, &st, &M);
+    rules::control(
+        &mut c,
+        &tap(cancel.x + 10.0, cancel.y + 10.0),
+        60,
+        60,
+        &st,
+        &M,
+    );
     assert_eq!(c.page, Page::Shrimp);
-    rules::control(&mut c, &tap(200.0, 190.0), 70, &st, &M);
+    rules::control(&mut c, &tap(200.0, 190.0), 70, 70, &st, &M);
     assert_eq!(
-        rules::control(&mut c, &tap(forget.x + 10.0, forget.y + 10.0), 80, &st, &M),
+        rules::control(
+            &mut c,
+            &tap(forget.x + 10.0, forget.y + 10.0),
+            80,
+            80,
+            &st,
+            &M
+        ),
         Effect::Forget
     );
     assert!(!c.open);
@@ -763,4 +784,46 @@ fn a_widget_that_changed_in_place_is_not_live_for_a_while() {
     assert!(!live(9000, false, 1000, Some(8800)));
     assert!(!live(9000, false, 1000, Some(9100)));
     assert!(live(9000, false, 1000, Some(9000 - LIVE_MS)));
+}
+
+/// Review of #197: a double tap on "Your hub is older": the first tap dismisses it, the second
+/// lands on the question that replaced it under the finger 50 ms later and says Yes (a
+/// downgrade) though the person never saw the question. #194's review fixed exactly this for
+/// the trust question (an input that began before the question appeared, plus 500 ms, never
+/// answers it).
+#[test]
+fn review_197_a_double_tap_on_the_older_screen_does_not_say_yes_to_going_back() {
+    use crate::update::lifeline::{older, HubImage, Lifeline};
+    let st = status();
+    let l = Lifeline {
+        v: 3,
+        oldest: 2,
+        hub: "0.2.0".into(),
+        images: alloc::vec![HubImage {
+            board: "c6".into(),
+            version: "0.2.0".into(),
+            order: 4,
+            image: [1; 32],
+        }],
+    };
+    let running = crate::update::Running {
+        order: 9,
+        sha256: [0x5c; 32],
+    };
+    let o = older(&l, 5, "c6", &running, Some("0.3.0"), 0);
+    let w = crate::control::go_back_widget(&o).unwrap();
+    let f = crate::control::confirm_frame_of(&w);
+    let (_, [_, yes]) = target::options(&f.panes[0], &w, 0, &M).unwrap();
+    let (x, y) = (yes.x + 10.0, yes.y + 10.0);
+    let mut c = Control::default();
+    c.ask_older(o, 0);
+    // First tap (at 10 000 ms) dismisses "Your hub is older"; the question appears.
+    rules::control(&mut c, &tap(x, y), 10_000, 10_000, &st, &M);
+    assert_eq!(c.page, Page::GoBack);
+    // The second tap of the double tap, 50 ms later, on the same spot.
+    assert_eq!(
+        rules::control(&mut c, &tap(x, y), 10_050, 10_050, &st, &M),
+        Effect::None,
+        "the second tap of a double tap said Yes to going back"
+    );
 }

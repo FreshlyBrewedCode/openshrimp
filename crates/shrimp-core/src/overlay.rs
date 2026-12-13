@@ -76,6 +76,7 @@ use crate::frame::{ease, Rect};
 use crate::layout::TextLine;
 use crate::num::{round, to_fx};
 use crate::protocol::{Event, StopReason, Talk, TalkState};
+use crate::screen::Cover;
 use crate::time::Ms;
 use crate::tokens::{color, metrics::OVERLAY as O, profile, Color, GlyphId};
 use crate::touch::{Dir, Gesture};
@@ -222,6 +223,33 @@ impl QuestionGuard {
     pub fn takes(&self, began: Option<Ms>) -> bool {
         began.is_some_and(|b| b >= self.shown_at + Self::MS)
     }
+
+    /// The question could not be seen at `at` (something else covered it): it counts as on
+    /// screen from then on at the earliest.
+    pub fn covered(&mut self, at: Ms) {
+        self.shown_at = self.shown_at.max(at);
+    }
+}
+
+/// An approval `t` that cannot be shown under a card above approvals (`why`: safe mode, an
+/// update under way; [`crate::screen::Above`]): `unshown` for the hub, once per approval (`told`
+/// keeps which). [`Overlay::cover`] uses it; so does the firmware in safe mode, where the overlay
+/// stays closed (#105). Anything but an approval: nothing.
+pub fn unshown(
+    t: &Talk,
+    why: crate::screen::Above,
+    rev: Option<u32>,
+    told: &mut Option<Option<String>>,
+) -> Option<Event> {
+    if t.state != TalkState::Approval || told.as_ref() == Some(&t.approval) {
+        return None;
+    }
+    *told = Some(t.approval.clone());
+    Some(Event::Unshown {
+        approval: t.approval.clone(),
+        why: why.name(),
+        rev,
+    })
 }
 
 /// The double press of the middle button. Where a double press means something (the overlay is
@@ -493,6 +521,10 @@ struct Clock {
     said: bool,
     /// An approval in parts: its last part has been on show (Yes answers from then on).
     seen: bool,
+    /// Something else is on screen instead ([`crate::screen::Cover`]): it holds the clock as a
+    /// finger does, for as long as it lasts (no 30 s run-on: nobody sees the bar), and the bar
+    /// runs on with at least [`HOLD_LEFT_MS`] once the bubble shows again.
+    covered: bool,
 }
 
 /// The overlay as the device shows it: the hub's talk state, or the device's own step ahead of
@@ -535,6 +567,10 @@ pub struct Overlay {
     armed: bool,
     /// The link dropped while armed: back within the wait, the device asks and listens.
     back: bool,
+    /// [`LINK_BACK`]'s automatic listen holds until then: the bubble must be on screen by
+    /// [`LINK_WAIT_MS`] after the link's return and stay so. Covered at or after it, the
+    /// permission lapses, and the bubble's words wait for a press (`None`: lapsed, or none).
+    listen_by: Option<Ms>,
     rise: Rise,
     /// This device opened the conversation or sent last: its silence closes the listening.
     mine: bool,
@@ -570,6 +606,13 @@ pub struct Overlay {
     /// The hub's cap cut this device's listen: "Stopped at 30 s" under the dots while it thinks
     /// (the line's width).
     capped: Option<f32>,
+    /// Whether it can be seen ([`Overlay::cover`], decided by [`crate::screen::cover`]).
+    cover: Cover,
+    /// The approval the hub was told this device cannot show (`unshown`), once per approval.
+    unshown: Option<Option<String>>,
+    /// Since when it is on screen for input: it opened, or it was seen again after a cover. A
+    /// press or a touch begun before was meant for what was there then, and never reaches it.
+    seen_from: Ms,
 }
 
 impl Overlay {
@@ -581,6 +624,17 @@ impl Overlay {
     /// Open: presses go to it, and nothing in the widget UI answers them.
     pub fn open(&self) -> bool {
         self.talk.state != TalkState::Idle
+    }
+
+    /// Where it stands in the order of who holds the screen ([`crate::screen::Layer`]): an
+    /// approval above the trust question, the rest of it under; `None` when closed.
+    pub fn layer(&self) -> Option<crate::screen::Layer> {
+        use crate::screen::Layer;
+        match self.talk.state {
+            TalkState::Idle => None,
+            TalkState::Approval => Some(Layer::Approval),
+            _ => Some(Layer::Talk),
+        }
     }
 
     /// Anything to draw (open, or the shrimp still sinking).
@@ -690,6 +744,9 @@ impl Overlay {
             return;
         }
         let was = self.open();
+        if !was && t.state != TalkState::Idle {
+            self.seen_from = self.seen_from.max(now);
+        }
         let listened = self.talk.state == TalkState::Listening;
         let capped = (self.talk.state == TalkState::Thinking && t.state == TalkState::Thinking)
             .then_some(self.capped)
@@ -809,6 +866,25 @@ impl Overlay {
         if asks {
             self.guard = QuestionGuard::shown(start);
         }
+        // New words while something else is on screen: they wait for it as the old ones did.
+        if self.cover.covered() {
+            self.wait_covered(now);
+        }
+    }
+
+    /// Covered at `now`: a question counts as on screen only once it shows again, a bubble on
+    /// its clock holds.
+    fn wait_covered(&mut self, now: Ms) {
+        if self.talk.state == TalkState::Approval {
+            self.guard.covered(now);
+        }
+        if self.timed() && !self.clock.covered {
+            self.clock.covered = true;
+            if self.clock.held.is_none() {
+                self.clock.held = Some(now);
+                self.clock.hold_said = false;
+            }
+        }
     }
 
     // ---------- a reply's clock (design round 8) ----------
@@ -888,7 +964,7 @@ impl Overlay {
     /// Lets go unless something still holds it: the bar runs on with at least
     /// [`HOLD_LEFT_MS`] left.
     fn hold_off(&mut self, now: Ms) {
-        if self.clock.finger || self.clock.button {
+        if self.clock.finger || self.clock.button || self.clock.covered {
             return;
         }
         if let Some(h) = self.clock.held.take() {
@@ -904,6 +980,9 @@ impl Overlay {
     /// The firmware passes the contact's start and its lift; a tap holds for a moment, then
     /// acts as its gesture says ([`Overlay::touch`]).
     pub fn finger(&mut self, down: bool, now: Ms) {
+        if down && self.cover.covered() {
+            return;
+        }
         if down && self.timed() && !self.nod() && self.talk.state == TalkState::Reply {
             self.clock.finger = true;
             self.hold_on(now);
@@ -925,7 +1004,7 @@ impl Overlay {
     /// end (a reply that ends closes; one that awaits says `shown` and waits for the hub).
     fn tick(&mut self, now: Ms) -> Option<Event> {
         if let Some(h) = self.clock.held {
-            if now - h >= HOLD_MS {
+            if now - h >= HOLD_MS && !self.clock.covered {
                 // Not held forever: it runs on by itself; the finger holds again only after it
                 // has lifted.
                 self.clock.finger = false;
@@ -953,8 +1032,13 @@ impl Overlay {
             self.close(now);
             return None;
         }
-        // The device's own "I'm back": the microphone opens by itself, once (it arms nothing).
+        // The device's own "I'm back": the microphone opens by itself, once (it arms nothing),
+        // unless the bubble was not on screen in time: then its words wait for a press.
         if self.local {
+            if self.listen_by.take().is_none() {
+                self.clock.said = true;
+                return None;
+            }
             let e = self.begin(now);
             self.armed = false;
             return Some(e);
@@ -975,6 +1059,9 @@ impl Overlay {
     fn tick_at(&self, now: Ms) -> Option<Ms> {
         if let Some(h) = self.clock.held {
             let said = (!self.clock.hold_said).then_some(h + HOLD_SAID_MS);
+            if self.clock.covered {
+                return said;
+            }
             return Some(said.map_or(h + HOLD_MS, |s| s.min(h + HOLD_MS)));
         }
         let d = self.part_ms();
@@ -1026,7 +1113,9 @@ impl Overlay {
             self.own = false;
             self.armed = false;
         }
-        let starts = self.mine && follows;
+        // Covered, no listen starts: the listening the hub turned to ends at the next
+        // [`Overlay::cover`] (`dismiss`), as one under way does.
+        let starts = self.mine && follows && !self.cover.covered();
         if starts {
             self.listen_at = now;
             self.own = true;
@@ -1061,6 +1150,7 @@ impl Overlay {
             self.set(back, now, Some(m));
             self.local = true;
             self.mine = true;
+            self.listen_by = Some(now + LINK_WAIT_MS);
             return;
         }
         match t {
@@ -1097,6 +1187,99 @@ impl Overlay {
         } else {
             None
         }
+    }
+
+    /// Whether the overlay can be seen this round ([`crate::screen::cover`], the one place that
+    /// decides it): the firmware and the simulator say so every round, before the round's
+    /// input. While it is covered (a card, the control centre and its questions, the hold's
+    /// screens, a preview, a dark panel):
+    ///
+    /// - a listen of this device ends at once and says `dismiss` (the device review: the
+    ///   microphone never streams while nobody can see that it listens; what was said is thrown
+    ///   away), and no listen starts ([`Overlay::listen`], the hub's turn to listening, the
+    ///   automatic listen after a link drop: none of them while covered);
+    /// - no press and no touch reaches it ([`Overlay::press_from`], [`Overlay::touch_from`],
+    ///   [`Overlay::finger`]);
+    /// - a bubble on its clock (a reply, the nod, an error) holds, as a held one does (`hold`
+    ///   once to a paced hub; the hub's backstop still bounds it), and runs on with at least
+    ///   [`HOLD_LEFT_MS`] once it shows again;
+    /// - a question counts as on screen only from when it shows again ([`QuestionGuard`]);
+    /// - under a card above approvals (safe mode, an update under way) an approval says
+    ///   `unshown` once, with why, so the hub lets the phone or the CLI answer it.
+    ///
+    /// Returns what goes to the hub: `dismiss`, `unshown`, or nothing.
+    pub fn cover(&mut self, c: Cover, now: Ms) -> Option<Event> {
+        let was = self.cover;
+        // "I'm back" not on screen by its time: the automatic listen lapses (the review of the
+        // OTA stack: no microphone opens on a press made long before).
+        if self.listen_by.is_some_and(|by| now >= by) && (c.covered() || was.covered()) {
+            self.listen_by = None;
+        }
+        // What of an approval in parts was on screen stays seen; nothing counts while covered.
+        if c.covered() && !was.covered() && self.paged() && self.parts_seen(now) {
+            self.clock.seen = true;
+        }
+        self.cover = c;
+        if !c.covered() {
+            if was.covered() {
+                self.seen_from = self.seen_from.max(now);
+                // Seen again: an approval in parts not yet seen whole starts its cycle afresh.
+                if self.paged() && !self.clock.seen {
+                    self.clock.part = 0;
+                    self.clock.at = self.clock.at.max(now);
+                }
+            }
+            if was.covered() && self.clock.covered {
+                self.clock.covered = false;
+                self.hold_off(now);
+            }
+            // The hub was told this approval could not show (`unshown`): it shows now.
+            if was.covered() && self.talk.state == TalkState::Approval {
+                if let Some(id) = self.unshown.take_if(|id| *id == self.talk.approval) {
+                    return Some(Event::Talk {
+                        answer: "shown",
+                        approval: id,
+                        rev: self.hub_rev,
+                    });
+                }
+            }
+            return None;
+        }
+        if self.talk.state == TalkState::Listening && self.mine {
+            return self.dismiss(now);
+        }
+        self.wait_covered(now);
+        match c {
+            Cover::Above(why) => unshown(&self.talk, why, self.hub_rev, &mut self.unshown),
+            _ => None,
+        }
+    }
+
+    /// The panel fades up from dark: what the overlay shows counts as on screen from `at` (the
+    /// fade's end, [`crate::idle::Idle::visible_from`]), as the control centre's questions do. A
+    /// question's guard, an approval's parts and any input count from there.
+    pub fn visible_from(&mut self, at: Ms) {
+        if !self.open() {
+            return;
+        }
+        self.seen_from = self.seen_from.max(at);
+        if self.talk.state == TalkState::Approval {
+            self.guard.covered(at);
+            if self.paged() && !self.clock.seen {
+                self.clock.at = self.clock.at.max(at);
+            }
+        }
+    }
+
+    /// Covered now ([`Overlay::cover`]).
+    pub fn covered(&self) -> bool {
+        self.cover.covered()
+    }
+
+    /// The double press: a listen opens ([`Overlay::begin`]), unless the overlay is covered
+    /// ([`Overlay::cover`]): then nothing.
+    pub fn listen(&mut self, now: Ms) -> Option<Event> {
+        (!self.cover.covered()).then(|| self.begin(now))
     }
 
     /// Whether speech is heard now (the simulator: a sentence is typed; the board:
@@ -1225,6 +1408,11 @@ impl Overlay {
     /// on screen for a moment ([`QuestionGuard`]); while "got it" shows, no press acts.
     pub fn press_from(&mut self, b: Button, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
+        // Covered, or begun before it was on screen: nothing reaches it (a press then was meant
+        // for what covered it, or for the scene under a closed overlay).
+        if self.cover.covered() || began.is_some_and(|b| b < self.seen_from) {
+            return None;
+        }
         // Got it: the answer is given; a second press (a habit's double press) does nothing
         // (the review of round 8: it would dismiss the turn).
         if self.got_shows(now) {
@@ -1551,6 +1739,9 @@ impl Overlay {
     /// for a moment, as [`Overlay::press_from`].
     pub fn touch_from(&mut self, g: &Gesture, began: Option<Ms>, now: Ms) -> Option<Event> {
         use Button::{Bottom, Middle, Top};
+        if self.cover.covered() || began.is_some_and(|b| b < self.seen_from) {
+            return None;
+        }
         let down = matches!(g, Gesture::Flick { dir: Dir::Down, .. });
         let tap = match *g {
             Gesture::Tap { x, y } => Some((x, y)),
@@ -1973,6 +2164,9 @@ impl Overlay {
         };
         if self.clock.seen {
             return true;
+        }
+        if self.cover.covered() {
+            return false;
         }
         let to_last: Ms = (self.clock.part..f.parts.len() - 1)
             .map(|i| f.part_ms(i))

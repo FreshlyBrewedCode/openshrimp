@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Flash the release build and capture a redacted serial log. Inside `nix develop`, from this
+# Flash the release build (the bootloader with rollback, the two-slot table, the app into ota_0,
+# otadata erased: ADR 0015) and capture a redacted serial log. Inside `nix develop`, from this
 # directory, with the secrets loaded (the SSID is needed to redact it):
 #   ./with-env.sh ./flash.sh PORT [seconds] [logfile]     flash, then log for `seconds` (60)
 #   ./with-env.sh ./flash.sh --monitor PORT [seconds] [logfile]   log only (resets the board)
@@ -33,8 +34,10 @@ if [ "$monitor_only" = 0 ]; then
     echo "flash.sh: $cfg turns on secure boot or flash encryption; refusing to flash" >&2
     exit 1
   fi
+  # Two update slots (ADR 0015): the app goes into ota_0 and otadata is erased, or the
+  # bootloader would keep booting the slot an update over the air chose last.
   espflash flash --port "$port" --non-interactive --bootloader "$bl" --partition-table partitions.csv \
-    "$out/shrimp-firmware" 2>&1 | sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
+    --erase-parts otadata "$out/shrimp-firmware" 2>&1 | sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "flash.sh: espflash failed" >&2; exit 1; }
   sleep 2
 fi

@@ -7,6 +7,241 @@
     "listenCapMs": 35000,
     "riseMs": 640
   },
+  "covers": [
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "boot",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "boot",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "wifi",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "wifi",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "connecting",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "connecting",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "connected",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "connected",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "not_set_up",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "not_set_up",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "ready_to_pair",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "ready_to_pair",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "asleep",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "asleep",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "too_old",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "too_old",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "low_battery",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "low_battery",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "safe",
+      "panel": {
+        "card": "safe",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "safe",
+      "panel": {
+        "card": "safe",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "update",
+      "panel": {
+        "card": "updating",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "update",
+      "panel": {
+        "card": "updating",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "update",
+      "panel": {
+        "card": "restarting",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "update",
+      "panel": {
+        "card": "restarting",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "seen",
+      "panel": {
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "lit": false
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "lit": true,
+        "pairing": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "hold": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "lit": true,
+        "preview": true
+      }
+    }
+  ],
+  "order": ["safe", "updating", "approval", "trust", "older", "talk", "widgets"],
   "scenarios": [
     {
       "name": "a reply in parts on its clock",
@@ -5460,6 +5695,5506 @@
         },
         {
           "at": 7750,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "covered: a listen ends and none starts",
+      "out": [
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "dismiss",
+            "kind": "talk"
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "dismiss",
+            "kind": "talk"
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "For how long?",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "dismiss",
+            "kind": "talk",
+            "rev": 4
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "begin": true
+        },
+        {
+          "at": 100,
+          "cover": "hidden"
+        },
+        {
+          "at": 200,
+          "listen": true
+        },
+        {
+          "at": 300,
+          "cover": "seen"
+        },
+        {
+          "at": 300,
+          "listen": true
+        },
+        {
+          "at": 400,
+          "cover": "update"
+        },
+        {
+          "at": 500,
+          "hub": {
+            "awaits": true,
+            "mine": true,
+            "rev": 3,
+            "state": "reply",
+            "t": "talk",
+            "text": "For how long?"
+          }
+        },
+        {
+          "at": 600,
+          "hub": {
+            "mine": true,
+            "rev": 4,
+            "state": "listening",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 600,
+          "cover": "update"
+        }
+      ]
+    },
+    {
+      "name": "covered: no press, a reply waits",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "hold",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "shown",
+            "kind": "talk"
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "paced": true,
+            "state": "reply",
+            "t": "talk",
+            "text": "Pasta timer set: 12 minutes."
+          }
+        },
+        {
+          "at": 100,
+          "cover": "update"
+        },
+        {
+          "at": 200,
+          "press": "top"
+        },
+        {
+          "at": 100,
+          "poll": true
+        },
+        {
+          "at": 350,
+          "poll": true
+        },
+        {
+          "at": 600,
+          "poll": true
+        },
+        {
+          "at": 850,
+          "poll": true
+        },
+        {
+          "at": 1100,
+          "poll": true
+        },
+        {
+          "at": 1350,
+          "poll": true
+        },
+        {
+          "at": 1600,
+          "poll": true
+        },
+        {
+          "at": 1850,
+          "poll": true
+        },
+        {
+          "at": 2100,
+          "poll": true
+        },
+        {
+          "at": 2350,
+          "poll": true
+        },
+        {
+          "at": 2600,
+          "poll": true
+        },
+        {
+          "at": 2850,
+          "poll": true
+        },
+        {
+          "at": 3100,
+          "poll": true
+        },
+        {
+          "at": 3350,
+          "poll": true
+        },
+        {
+          "at": 3600,
+          "poll": true
+        },
+        {
+          "at": 3850,
+          "poll": true
+        },
+        {
+          "at": 4100,
+          "poll": true
+        },
+        {
+          "at": 4350,
+          "poll": true
+        },
+        {
+          "at": 4600,
+          "poll": true
+        },
+        {
+          "at": 4850,
+          "poll": true
+        },
+        {
+          "at": 5100,
+          "poll": true
+        },
+        {
+          "at": 5350,
+          "poll": true
+        },
+        {
+          "at": 5600,
+          "poll": true
+        },
+        {
+          "at": 5850,
+          "poll": true
+        },
+        {
+          "at": 6100,
+          "poll": true
+        },
+        {
+          "at": 6350,
+          "poll": true
+        },
+        {
+          "at": 6600,
+          "poll": true
+        },
+        {
+          "at": 6850,
+          "poll": true
+        },
+        {
+          "at": 7100,
+          "poll": true
+        },
+        {
+          "at": 7350,
+          "poll": true
+        },
+        {
+          "at": 7600,
+          "poll": true
+        },
+        {
+          "at": 7850,
+          "poll": true
+        },
+        {
+          "at": 8100,
+          "poll": true
+        },
+        {
+          "at": 8350,
+          "poll": true
+        },
+        {
+          "at": 8600,
+          "poll": true
+        },
+        {
+          "at": 8850,
+          "poll": true
+        },
+        {
+          "at": 9100,
+          "poll": true
+        },
+        {
+          "at": 9350,
+          "poll": true
+        },
+        {
+          "at": 9600,
+          "poll": true
+        },
+        {
+          "at": 9850,
+          "poll": true
+        },
+        {
+          "at": 10100,
+          "poll": true
+        },
+        {
+          "at": 10350,
+          "poll": true
+        },
+        {
+          "at": 10600,
+          "poll": true
+        },
+        {
+          "at": 10850,
+          "poll": true
+        },
+        {
+          "at": 11100,
+          "poll": true
+        },
+        {
+          "at": 11350,
+          "poll": true
+        },
+        {
+          "at": 11600,
+          "poll": true
+        },
+        {
+          "at": 11850,
+          "poll": true
+        },
+        {
+          "at": 12100,
+          "poll": true
+        },
+        {
+          "at": 12350,
+          "poll": true
+        },
+        {
+          "at": 12600,
+          "poll": true
+        },
+        {
+          "at": 12850,
+          "poll": true
+        },
+        {
+          "at": 13100,
+          "poll": true
+        },
+        {
+          "at": 13350,
+          "poll": true
+        },
+        {
+          "at": 13600,
+          "poll": true
+        },
+        {
+          "at": 13850,
+          "poll": true
+        },
+        {
+          "at": 14100,
+          "poll": true
+        },
+        {
+          "at": 14350,
+          "poll": true
+        },
+        {
+          "at": 14600,
+          "poll": true
+        },
+        {
+          "at": 14850,
+          "poll": true
+        },
+        {
+          "at": 15100,
+          "poll": true
+        },
+        {
+          "at": 15350,
+          "poll": true
+        },
+        {
+          "at": 15600,
+          "poll": true
+        },
+        {
+          "at": 15850,
+          "poll": true
+        },
+        {
+          "at": 16100,
+          "poll": true
+        },
+        {
+          "at": 16350,
+          "poll": true
+        },
+        {
+          "at": 16600,
+          "poll": true
+        },
+        {
+          "at": 16850,
+          "poll": true
+        },
+        {
+          "at": 17100,
+          "poll": true
+        },
+        {
+          "at": 17350,
+          "poll": true
+        },
+        {
+          "at": 17600,
+          "poll": true
+        },
+        {
+          "at": 17850,
+          "poll": true
+        },
+        {
+          "at": 18100,
+          "poll": true
+        },
+        {
+          "at": 18350,
+          "poll": true
+        },
+        {
+          "at": 18600,
+          "poll": true
+        },
+        {
+          "at": 18850,
+          "poll": true
+        },
+        {
+          "at": 19100,
+          "poll": true
+        },
+        {
+          "at": 19350,
+          "poll": true
+        },
+        {
+          "at": 19600,
+          "poll": true
+        },
+        {
+          "at": 19850,
+          "poll": true
+        },
+        {
+          "at": 20100,
+          "poll": true
+        },
+        {
+          "at": 20350,
+          "poll": true
+        },
+        {
+          "at": 20600,
+          "poll": true
+        },
+        {
+          "at": 20850,
+          "poll": true
+        },
+        {
+          "at": 21100,
+          "poll": true
+        },
+        {
+          "at": 21350,
+          "poll": true
+        },
+        {
+          "at": 21600,
+          "poll": true
+        },
+        {
+          "at": 21850,
+          "poll": true
+        },
+        {
+          "at": 22100,
+          "poll": true
+        },
+        {
+          "at": 22350,
+          "poll": true
+        },
+        {
+          "at": 22600,
+          "poll": true
+        },
+        {
+          "at": 22850,
+          "poll": true
+        },
+        {
+          "at": 23100,
+          "poll": true
+        },
+        {
+          "at": 23350,
+          "poll": true
+        },
+        {
+          "at": 23600,
+          "poll": true
+        },
+        {
+          "at": 23850,
+          "poll": true
+        },
+        {
+          "at": 24100,
+          "poll": true
+        },
+        {
+          "at": 24350,
+          "poll": true
+        },
+        {
+          "at": 24600,
+          "poll": true
+        },
+        {
+          "at": 24850,
+          "poll": true
+        },
+        {
+          "at": 25100,
+          "poll": true
+        },
+        {
+          "at": 25350,
+          "poll": true
+        },
+        {
+          "at": 25600,
+          "poll": true
+        },
+        {
+          "at": 25850,
+          "poll": true
+        },
+        {
+          "at": 26100,
+          "poll": true
+        },
+        {
+          "at": 26350,
+          "poll": true
+        },
+        {
+          "at": 26600,
+          "poll": true
+        },
+        {
+          "at": 26850,
+          "poll": true
+        },
+        {
+          "at": 27100,
+          "poll": true
+        },
+        {
+          "at": 27350,
+          "poll": true
+        },
+        {
+          "at": 27600,
+          "poll": true
+        },
+        {
+          "at": 27850,
+          "poll": true
+        },
+        {
+          "at": 28100,
+          "poll": true
+        },
+        {
+          "at": 28350,
+          "poll": true
+        },
+        {
+          "at": 28600,
+          "poll": true
+        },
+        {
+          "at": 28850,
+          "poll": true
+        },
+        {
+          "at": 29100,
+          "poll": true
+        },
+        {
+          "at": 29350,
+          "poll": true
+        },
+        {
+          "at": 29600,
+          "poll": true
+        },
+        {
+          "at": 29850,
+          "poll": true
+        },
+        {
+          "at": 30100,
+          "poll": true
+        },
+        {
+          "at": 30350,
+          "poll": true
+        },
+        {
+          "at": 30600,
+          "poll": true
+        },
+        {
+          "at": 30850,
+          "poll": true
+        },
+        {
+          "at": 31100,
+          "poll": true
+        },
+        {
+          "at": 31350,
+          "poll": true
+        },
+        {
+          "at": 31600,
+          "poll": true
+        },
+        {
+          "at": 31850,
+          "poll": true
+        },
+        {
+          "at": 32100,
+          "poll": true
+        },
+        {
+          "at": 32350,
+          "poll": true
+        },
+        {
+          "at": 32600,
+          "poll": true
+        },
+        {
+          "at": 32850,
+          "poll": true
+        },
+        {
+          "at": 33100,
+          "poll": true
+        },
+        {
+          "at": 33350,
+          "poll": true
+        },
+        {
+          "at": 33600,
+          "poll": true
+        },
+        {
+          "at": 33850,
+          "poll": true
+        },
+        {
+          "at": 34100,
+          "poll": true
+        },
+        {
+          "at": 34350,
+          "poll": true
+        },
+        {
+          "at": 34600,
+          "poll": true
+        },
+        {
+          "at": 34850,
+          "poll": true
+        },
+        {
+          "at": 35100,
+          "poll": true
+        },
+        {
+          "at": 35350,
+          "poll": true
+        },
+        {
+          "at": 35600,
+          "poll": true
+        },
+        {
+          "at": 35850,
+          "poll": true
+        },
+        {
+          "at": 36100,
+          "poll": true
+        },
+        {
+          "at": 36350,
+          "poll": true
+        },
+        {
+          "at": 36600,
+          "poll": true
+        },
+        {
+          "at": 36850,
+          "poll": true
+        },
+        {
+          "at": 37100,
+          "poll": true
+        },
+        {
+          "at": 37350,
+          "poll": true
+        },
+        {
+          "at": 37600,
+          "poll": true
+        },
+        {
+          "at": 37850,
+          "poll": true
+        },
+        {
+          "at": 38100,
+          "poll": true
+        },
+        {
+          "at": 38350,
+          "poll": true
+        },
+        {
+          "at": 38600,
+          "poll": true
+        },
+        {
+          "at": 38850,
+          "poll": true
+        },
+        {
+          "at": 39100,
+          "poll": true
+        },
+        {
+          "at": 39350,
+          "poll": true
+        },
+        {
+          "at": 39600,
+          "poll": true
+        },
+        {
+          "at": 39850,
+          "poll": true
+        },
+        {
+          "at": 40000,
+          "cover": "seen"
+        },
+        {
+          "at": 40000,
+          "poll": true
+        },
+        {
+          "at": 40250,
+          "poll": true
+        },
+        {
+          "at": 40500,
+          "poll": true
+        },
+        {
+          "at": 40750,
+          "poll": true
+        },
+        {
+          "at": 41000,
+          "poll": true
+        },
+        {
+          "at": 41250,
+          "poll": true
+        },
+        {
+          "at": 41500,
+          "poll": true
+        },
+        {
+          "at": 41750,
+          "poll": true
+        },
+        {
+          "at": 42000,
+          "poll": true
+        },
+        {
+          "at": 42250,
+          "poll": true
+        },
+        {
+          "at": 42500,
+          "poll": true
+        },
+        {
+          "at": 42750,
+          "poll": true
+        },
+        {
+          "at": 43000,
+          "poll": true
+        },
+        {
+          "at": 43250,
+          "poll": true
+        },
+        {
+          "at": 43500,
+          "poll": true
+        },
+        {
+          "at": 43750,
+          "poll": true
+        },
+        {
+          "at": 44000,
+          "poll": true
+        },
+        {
+          "at": 44250,
+          "poll": true
+        },
+        {
+          "at": 44500,
+          "poll": true
+        },
+        {
+          "at": 44750,
+          "poll": true
+        },
+        {
+          "at": 45000,
+          "poll": true
+        },
+        {
+          "at": 45250,
+          "poll": true
+        },
+        {
+          "at": 45500,
+          "poll": true
+        },
+        {
+          "at": 45750,
+          "poll": true
+        }
+      ]
+    },
+    {
+      "name": "covered: an approval under an update",
+      "out": [
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "unshown",
+            "approval": "q1",
+            "kind": "talk",
+            "rev": 5,
+            "why": "update"
+          },
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "shown",
+            "approval": "q1",
+            "kind": "talk",
+            "rev": 5
+          },
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk",
+            "rev": 5
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "cover": "update"
+        },
+        {
+          "at": 10,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "rev": 5,
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it to the list?",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 20,
+          "cover": "update"
+        },
+        {
+          "at": 40,
+          "cover": "update"
+        },
+        {
+          "at": 50,
+          "press": "bottom"
+        },
+        {
+          "at": 9000,
+          "cover": "update"
+        },
+        {
+          "at": 9000,
+          "cover": "seen"
+        },
+        {
+          "at": 9100,
+          "began": 9000,
+          "press": "bottom"
+        },
+        {
+          "at": 9500,
+          "began": 9400,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "covered: a press begun under the cover is spent there",
+      "out": [
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "Pasta timer set: 12 minutes.",
+          "texts": ["Pasta timer set: 12", "minutes."],
+          "yes": false
+        },
+        {
+          "event": {
+            "answer": "dismiss",
+            "kind": "talk"
+          },
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "hub": {
+            "state": "reply",
+            "t": "talk",
+            "text": "Pasta timer set: 12 minutes."
+          }
+        },
+        {
+          "at": 1000,
+          "cover": "hidden"
+        },
+        {
+          "at": 2000,
+          "cover": "seen"
+        },
+        {
+          "at": 2100,
+          "began": 1500,
+          "press": "top"
+        },
+        {
+          "at": 2200,
+          "began": 2100,
+          "press": "top"
+        }
+      ]
+    },
+    {
+      "name": "covered: a question in parts counts no part while covered",
+      "out": [
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["Calendar asks", "(maybe for longer", "than once): “Allow", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["the hub to use", "createevent?”", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+          "texts": ["For: add to Calendar:", "Dentist, Fri 15:00", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "cover": "hidden"
+        },
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Calendar asks (maybe for longer than once): “Allow the hub to use createevent?” For: add to Calendar: Dentist, Fri 15:00",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 0,
+          "cover": "hidden"
+        },
+        {
+          "at": 1000,
+          "cover": "hidden"
+        },
+        {
+          "at": 2000,
+          "cover": "hidden"
+        },
+        {
+          "at": 3000,
+          "cover": "hidden"
+        },
+        {
+          "at": 4000,
+          "cover": "hidden"
+        },
+        {
+          "at": 5000,
+          "cover": "hidden"
+        },
+        {
+          "at": 6000,
+          "cover": "hidden"
+        },
+        {
+          "at": 7000,
+          "cover": "hidden"
+        },
+        {
+          "at": 8000,
+          "cover": "hidden"
+        },
+        {
+          "at": 9000,
+          "cover": "hidden"
+        },
+        {
+          "at": 10000,
+          "cover": "hidden"
+        },
+        {
+          "at": 11000,
+          "cover": "hidden"
+        },
+        {
+          "at": 12000,
+          "cover": "hidden"
+        },
+        {
+          "at": 13000,
+          "cover": "hidden"
+        },
+        {
+          "at": 14000,
+          "cover": "hidden"
+        },
+        {
+          "at": 15000,
+          "cover": "hidden"
+        },
+        {
+          "at": 16000,
+          "cover": "hidden"
+        },
+        {
+          "at": 17000,
+          "cover": "hidden"
+        },
+        {
+          "at": 18000,
+          "cover": "hidden"
+        },
+        {
+          "at": 19000,
+          "cover": "hidden"
+        },
+        {
+          "at": 20000,
+          "cover": "seen"
+        },
+        {
+          "at": 20450,
+          "began": 20400,
+          "press": "bottom"
+        },
+        {
+          "at": 20500,
+          "poll": true
+        },
+        {
+          "at": 20750,
+          "poll": true
+        },
+        {
+          "at": 21000,
+          "poll": true
+        },
+        {
+          "at": 21250,
+          "poll": true
+        },
+        {
+          "at": 21500,
+          "poll": true
+        },
+        {
+          "at": 21750,
+          "poll": true
+        },
+        {
+          "at": 22000,
+          "poll": true
+        },
+        {
+          "at": 22250,
+          "poll": true
+        },
+        {
+          "at": 22500,
+          "poll": true
+        },
+        {
+          "at": 22750,
+          "poll": true
+        },
+        {
+          "at": 23000,
+          "poll": true
+        },
+        {
+          "at": 23250,
+          "poll": true
+        },
+        {
+          "at": 23500,
+          "poll": true
+        },
+        {
+          "at": 23750,
+          "poll": true
+        },
+        {
+          "at": 24000,
+          "poll": true
+        },
+        {
+          "at": 24250,
+          "poll": true
+        },
+        {
+          "at": 24500,
+          "poll": true
+        },
+        {
+          "at": 24750,
+          "poll": true
+        },
+        {
+          "at": 25000,
+          "poll": true
+        },
+        {
+          "at": 25250,
+          "poll": true
+        },
+        {
+          "at": 25500,
+          "poll": true
+        },
+        {
+          "at": 25750,
+          "poll": true
+        },
+        {
+          "at": 26000,
+          "poll": true
+        },
+        {
+          "at": 26250,
+          "poll": true
+        },
+        {
+          "at": 26500,
+          "poll": true
+        },
+        {
+          "at": 26750,
+          "poll": true
+        },
+        {
+          "at": 27000,
+          "poll": true
+        },
+        {
+          "at": 27250,
+          "poll": true
+        },
+        {
+          "at": 27500,
+          "poll": true
+        },
+        {
+          "at": 27750,
+          "poll": true
+        },
+        {
+          "at": 28000,
+          "poll": true
+        },
+        {
+          "at": 28250,
+          "poll": true
+        },
+        {
+          "at": 28500,
+          "poll": true
+        },
+        {
+          "at": 28750,
+          "poll": true
+        },
+        {
+          "at": 29000,
+          "poll": true
+        },
+        {
+          "at": 29250,
+          "poll": true
+        },
+        {
+          "at": 29500,
+          "poll": true
+        },
+        {
+          "at": 29750,
+          "poll": true
+        },
+        {
+          "at": 30000,
+          "poll": true
+        },
+        {
+          "at": 30250,
+          "poll": true
+        },
+        {
+          "at": 30500,
+          "poll": true
+        },
+        {
+          "at": 30750,
+          "poll": true
+        },
+        {
+          "at": 31000,
+          "poll": true
+        },
+        {
+          "at": 31250,
+          "poll": true
+        },
+        {
+          "at": 31500,
+          "poll": true
+        },
+        {
+          "at": 31750,
+          "poll": true
+        },
+        {
+          "at": 32000,
+          "poll": true
+        },
+        {
+          "at": 32250,
+          "poll": true
+        },
+        {
+          "at": 32500,
+          "poll": true
+        },
+        {
+          "at": 32750,
+          "poll": true
+        },
+        {
+          "at": 33000,
+          "poll": true
+        },
+        {
+          "at": 33250,
+          "poll": true
+        },
+        {
+          "at": 33500,
+          "poll": true
+        },
+        {
+          "at": 33750,
+          "poll": true
+        },
+        {
+          "at": 34000,
+          "poll": true
+        },
+        {
+          "at": 34250,
+          "poll": true
+        },
+        {
+          "at": 34500,
+          "poll": true
+        },
+        {
+          "at": 34750,
+          "poll": true
+        },
+        {
+          "at": 35000,
+          "poll": true
+        },
+        {
+          "at": 35250,
+          "poll": true
+        },
+        {
+          "at": 35500,
+          "poll": true
+        },
+        {
+          "at": 35750,
+          "poll": true
+        },
+        {
+          "at": 36000,
+          "poll": true
+        },
+        {
+          "at": 36250,
+          "poll": true
+        },
+        {
+          "at": 36500,
+          "poll": true
+        },
+        {
+          "at": 36750,
+          "poll": true
+        },
+        {
+          "at": 37000,
+          "poll": true
+        },
+        {
+          "at": 37250,
+          "poll": true
+        },
+        {
+          "at": 37500,
+          "poll": true
+        },
+        {
+          "at": 37750,
+          "poll": true
+        },
+        {
+          "at": 38000,
+          "poll": true
+        },
+        {
+          "at": 38250,
+          "poll": true
+        },
+        {
+          "at": 38500,
+          "poll": true
+        },
+        {
+          "at": 38750,
+          "poll": true
+        },
+        {
+          "at": 39000,
+          "poll": true
+        },
+        {
+          "at": 39250,
+          "poll": true
+        },
+        {
+          "at": 39500,
+          "poll": true
+        },
+        {
+          "at": 39750,
+          "poll": true
+        },
+        {
+          "at": 40000,
+          "began": 39900,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "covered: I'm back not seen in time waits for a press",
+      "out": [
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "begin": true
+        },
+        {
+          "at": 1000,
+          "lost": true
+        },
+        {
+          "at": 2000,
+          "cover": "hidden"
+        },
+        {
+          "at": 3000,
+          "welcome": {
+            "mine": false,
+            "rev": 9,
+            "state": "idle",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 3000,
+          "cover": "hidden"
+        },
+        {
+          "at": 4000,
+          "cover": "hidden"
+        },
+        {
+          "at": 5000,
+          "cover": "hidden"
+        },
+        {
+          "at": 6000,
+          "cover": "hidden"
+        },
+        {
+          "at": 7000,
+          "cover": "hidden"
+        },
+        {
+          "at": 8000,
+          "cover": "hidden"
+        },
+        {
+          "at": 9000,
+          "cover": "hidden"
+        },
+        {
+          "at": 10000,
+          "cover": "hidden"
+        },
+        {
+          "at": 11000,
+          "cover": "hidden"
+        },
+        {
+          "at": 12000,
+          "cover": "hidden"
+        },
+        {
+          "at": 13000,
+          "cover": "hidden"
+        },
+        {
+          "at": 14000,
+          "cover": "hidden"
+        },
+        {
+          "at": 15000,
+          "cover": "hidden"
+        },
+        {
+          "at": 16000,
+          "cover": "hidden"
+        },
+        {
+          "at": 17000,
+          "cover": "hidden"
+        },
+        {
+          "at": 18000,
+          "cover": "hidden"
+        },
+        {
+          "at": 19000,
+          "cover": "hidden"
+        },
+        {
+          "at": 20000,
+          "cover": "seen"
+        },
+        {
+          "at": 20000,
+          "poll": true
+        },
+        {
+          "at": 20250,
+          "poll": true
+        },
+        {
+          "at": 20500,
+          "poll": true
+        },
+        {
+          "at": 20750,
+          "poll": true
+        },
+        {
+          "at": 21000,
+          "poll": true
+        },
+        {
+          "at": 21250,
+          "poll": true
+        },
+        {
+          "at": 21500,
+          "poll": true
+        },
+        {
+          "at": 21750,
+          "poll": true
+        },
+        {
+          "at": 22000,
+          "poll": true
+        },
+        {
+          "at": 22250,
+          "poll": true
+        },
+        {
+          "at": 22500,
+          "poll": true
+        },
+        {
+          "at": 22750,
+          "poll": true
+        },
+        {
+          "at": 23000,
+          "poll": true
+        },
+        {
+          "at": 23250,
+          "poll": true
+        },
+        {
+          "at": 23500,
+          "poll": true
+        },
+        {
+          "at": 23750,
+          "poll": true
+        },
+        {
+          "at": 24000,
+          "poll": true
+        },
+        {
+          "at": 24250,
+          "poll": true
+        },
+        {
+          "at": 24500,
+          "poll": true
+        },
+        {
+          "at": 24750,
+          "poll": true
+        },
+        {
+          "at": 25000,
+          "poll": true
+        },
+        {
+          "at": 25250,
+          "poll": true
+        },
+        {
+          "at": 25500,
+          "poll": true
+        },
+        {
+          "at": 25750,
+          "poll": true
+        },
+        {
+          "at": 26000,
+          "poll": true
+        },
+        {
+          "at": 26250,
+          "poll": true
+        },
+        {
+          "at": 26500,
+          "poll": true
+        },
+        {
+          "at": 26750,
+          "poll": true
+        },
+        {
+          "at": 27000,
+          "poll": true
+        },
+        {
+          "at": 27250,
+          "poll": true
+        },
+        {
+          "at": 27500,
+          "poll": true
+        },
+        {
+          "at": 27750,
+          "poll": true
+        },
+        {
+          "at": 28000,
+          "poll": true
+        },
+        {
+          "at": 28250,
+          "poll": true
+        },
+        {
+          "at": 28500,
+          "poll": true
+        },
+        {
+          "at": 28750,
+          "poll": true
+        },
+        {
+          "at": 29000,
+          "poll": true
+        },
+        {
+          "at": 29250,
+          "poll": true
+        },
+        {
+          "at": 29500,
+          "poll": true
+        },
+        {
+          "at": 29750,
+          "poll": true
+        },
+        {
+          "at": 30000,
+          "press": "middle"
+        }
+      ]
+    },
+    {
+      "name": "covered: after a dark panel, from the end of the fade up",
+      "out": [
+        {
+          "event": null,
+          "open": false,
+          "state": "idle",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": [],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "approval",
+          "text": "Send it to the list?",
+          "texts": ["Send it to the list?", "No", "Yes"],
+          "yes": true
+        },
+        {
+          "event": {
+            "answer": "yes",
+            "approval": "q1",
+            "kind": "talk"
+          },
+          "open": true,
+          "state": "thinking",
+          "text": null,
+          "texts": ["No"],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "cover": "hidden"
+        },
+        {
+          "at": 0,
+          "hub": {
+            "approval": "q1",
+            "no": "No",
+            "state": "approval",
+            "t": "talk",
+            "text": "Send it to the list?",
+            "yes": "Yes"
+          }
+        },
+        {
+          "at": 5000,
+          "cover": "seen"
+        },
+        {
+          "at": 5000,
+          "visible": 5300
+        },
+        {
+          "at": 5500,
+          "began": 5400,
+          "press": "bottom"
+        },
+        {
+          "at": 5800,
+          "began": 5700,
+          "press": "bottom"
+        }
+      ]
+    },
+    {
+      "name": "covered: the link back waits",
+      "out": [
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "error",
+          "text": "I lost the connection. One moment.",
+          "texts": ["I lost the", "connection. One", "moment."],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "reply",
+          "text": "I'm back. Say it again?",
+          "texts": ["I'm back. Say it", "again?"],
+          "yes": false
+        },
+        {
+          "event": {
+            "kind": "listen-start"
+          },
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        },
+        {
+          "event": null,
+          "open": true,
+          "state": "listening",
+          "text": null,
+          "texts": [],
+          "yes": false
+        }
+      ],
+      "steps": [
+        {
+          "at": 0,
+          "begin": true
+        },
+        {
+          "at": 1000,
+          "lost": true
+        },
+        {
+          "at": 2000,
+          "welcome": {
+            "mine": false,
+            "rev": 9,
+            "state": "idle",
+            "t": "talk"
+          }
+        },
+        {
+          "at": 2100,
+          "cover": "hidden"
+        },
+        {
+          "at": 2100,
+          "poll": true
+        },
+        {
+          "at": 2350,
+          "poll": true
+        },
+        {
+          "at": 2600,
+          "poll": true
+        },
+        {
+          "at": 2850,
+          "poll": true
+        },
+        {
+          "at": 3100,
+          "poll": true
+        },
+        {
+          "at": 3350,
+          "poll": true
+        },
+        {
+          "at": 3600,
+          "poll": true
+        },
+        {
+          "at": 3850,
+          "poll": true
+        },
+        {
+          "at": 4100,
+          "poll": true
+        },
+        {
+          "at": 4350,
+          "poll": true
+        },
+        {
+          "at": 4600,
+          "poll": true
+        },
+        {
+          "at": 4850,
+          "poll": true
+        },
+        {
+          "at": 5100,
+          "poll": true
+        },
+        {
+          "at": 5350,
+          "poll": true
+        },
+        {
+          "at": 5600,
+          "poll": true
+        },
+        {
+          "at": 5850,
+          "poll": true
+        },
+        {
+          "at": 6100,
+          "poll": true
+        },
+        {
+          "at": 6350,
+          "poll": true
+        },
+        {
+          "at": 6600,
+          "poll": true
+        },
+        {
+          "at": 6850,
+          "poll": true
+        },
+        {
+          "at": 7100,
+          "poll": true
+        },
+        {
+          "at": 7350,
+          "poll": true
+        },
+        {
+          "at": 7600,
+          "poll": true
+        },
+        {
+          "at": 7850,
+          "poll": true
+        },
+        {
+          "at": 8100,
+          "poll": true
+        },
+        {
+          "at": 8350,
+          "poll": true
+        },
+        {
+          "at": 8600,
+          "poll": true
+        },
+        {
+          "at": 8850,
+          "poll": true
+        },
+        {
+          "at": 9100,
+          "poll": true
+        },
+        {
+          "at": 9350,
+          "poll": true
+        },
+        {
+          "at": 9600,
+          "poll": true
+        },
+        {
+          "at": 9850,
+          "poll": true
+        },
+        {
+          "at": 10000,
+          "cover": "seen"
+        },
+        {
+          "at": 10000,
+          "poll": true
+        },
+        {
+          "at": 10250,
+          "poll": true
+        },
+        {
+          "at": 10500,
+          "poll": true
+        },
+        {
+          "at": 10750,
+          "poll": true
+        },
+        {
+          "at": 11000,
+          "poll": true
+        },
+        {
+          "at": 11250,
+          "poll": true
+        },
+        {
+          "at": 11500,
+          "poll": true
+        },
+        {
+          "at": 11750,
+          "poll": true
+        },
+        {
+          "at": 12000,
+          "poll": true
+        },
+        {
+          "at": 12250,
+          "poll": true
+        },
+        {
+          "at": 12500,
+          "poll": true
+        },
+        {
+          "at": 12750,
+          "poll": true
+        },
+        {
+          "at": 13000,
+          "poll": true
+        },
+        {
+          "at": 13250,
+          "poll": true
+        },
+        {
+          "at": 13500,
+          "poll": true
+        },
+        {
+          "at": 13750,
+          "poll": true
+        },
+        {
+          "at": 14000,
+          "poll": true
+        },
+        {
+          "at": 14250,
+          "poll": true
+        },
+        {
+          "at": 14500,
+          "poll": true
+        },
+        {
+          "at": 14750,
+          "poll": true
+        },
+        {
+          "at": 15000,
+          "poll": true
+        },
+        {
+          "at": 15250,
+          "poll": true
+        },
+        {
+          "at": 15500,
+          "poll": true
+        },
+        {
+          "at": 15750,
           "poll": true
         }
       ]

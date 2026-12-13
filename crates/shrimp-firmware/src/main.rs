@@ -63,6 +63,7 @@ mod keys;
 mod link;
 mod motion;
 mod net;
+mod ota;
 mod panel;
 mod pmic;
 mod screen;
@@ -98,8 +99,8 @@ use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    AudioFormat, Edge, Event as HubEvent, Hello, HubMessage, SceneDots, ScenePeek, StopReason,
-    TalkState, PROTOCOL_VERSION,
+    hello_version, AudioFormat, Edge, Event as HubEvent, Hello, HubIntro, HubMessage, SceneDots,
+    ScenePeek, StopReason, TalkState, MESSAGES_VERSION, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
@@ -111,15 +112,30 @@ use shrimp_core::touch::rules::{
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
+use shrimp_core::update::lifeline::{self, Older};
+use shrimp_core::update::outgoing::{self, Outgoing};
+use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
 use hub::{Effect, Hub};
 use motion::{Before, Move, Start};
 use screens::{Ctx, Local, Moment, Why};
 
-/// The firmware's version and the commit it was built from.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const BUILD: &str = env!("SHRIMP_BUILD");
+/// What the firmware says it is (`hello`, pairing, the tiles): the release its kept manifest
+/// names and its image's short hash, worked out at boot (`ota::Ota::firmware`). The image itself
+/// carries no version and no commit (ADR 0015, 5.4).
+static FIRMWARE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn firmware() -> String {
+    FIRMWARE.get().cloned().unwrap_or_else(|| "unknown".into())
+}
+
+/// The running image's SHA-256 (hex) and order, worked out at boot (`ota::Ota::running`): what
+/// `hello` says to a hub that announced the lifeline (ADR 0015, section 5; None when the image
+/// could not be read).
+static IMAGE: std::sync::OnceLock<(String, u32)> = std::sync::OnceLock::new();
+/// How long the restart into an update waits for the hub's echo of the link's close (ms).
+const RESTART_CLOSE_MS: u32 = 3000;
 /// The device id in `hello`: a name, not a serial number (the key identifies the board).
 const DEVICE: &str = "shrimp-c6";
 /// QSPI clock: Waveshare's demo value (80 MHz is untested with eyes on the screen).
@@ -191,8 +207,34 @@ fn watch_main() {
 }
 
 fn log_heap(tag: &str) {
-    let (free, min) = heap();
-    log::info!("NUM|heap|{tag}|free={free}|min_free={min}");
+    let (free, largest, min) = net::heap();
+    log::info!("NUM|heap|{tag}|free={free}|largest={largest}|min_free={min}");
+}
+
+/// Before an offer is taken: the transfer's frame buffers (`net::frames`), reserved now so a
+/// chunk never waits for memory mid-transfer. Short of it, a capture lingering after a listen
+/// gives its buffers back first; then the offer is refused `memory` (ADR 0015: never an abort).
+fn room_for_update(capture: &mut audio::Capture) -> bool {
+    log_heap("offer");
+    if net::frames::reserve() {
+        log_heap("reserved");
+        return true;
+    }
+    if capture.release() {
+        // The audio task closes the codec and its channel and ends: give it a moment.
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !audio::alive() {
+                break;
+            }
+        }
+        if net::frames::reserve() {
+            log_heap("reserved_after_audio");
+            return true;
+        }
+    }
+    log_heap("no_room");
+    false
 }
 
 /// What happens, as the main loop sees it (times in µs since boot).
@@ -208,10 +250,12 @@ pub enum Event {
     Binary(u32, i64, Vec<u8>),
     /// Client `.0` received a frame larger than any the hub sends (`net::MAX_FRAME`).
     TooLarge(u32, i64),
+    /// Client `.0` received a frame the heap had no room for (dropped, never an abort).
+    NoMemory(u32, i64),
     /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
     LinkUp(u32, Box<Connected>),
     /// The link thread's connection `.0` ended this way (with the pin after `paired`).
-    LinkEnd(u32, Ending, Option<Pin>),
+    LinkEnd(u32, Ending, Option<(Pin, Option<[u8; 32]>)>),
     /// The pairing screen changes (the code, "Checking").
     PairShow(u32, PairShow),
     /// Serial command `pair-code`.
@@ -274,6 +318,23 @@ pub enum Event {
     Touch(Touch, i64),
     /// Serial command `touch …`: a gesture as if a finger made it (a contact down first).
     TouchSim(Gesture),
+}
+
+/// Whether the core lets `m` out now (`outgoing::gate`, the lab checks its copy against the same
+/// rule): the link `n` as it stands, at `link`, on the lifeline or not, to the pinned hub or not.
+fn may_send(link: Link, on_lifeline: bool, n: &net::Net, pinned: bool, m: Outgoing) -> bool {
+    let state = match link {
+        Link::Down => outgoing::LinkState::Down,
+        Link::Challenge(_) | Link::Handshake => outgoing::LinkState::Opening,
+        Link::Hello if on_lifeline => outgoing::LinkState::Lifeline,
+        Link::Hello => outgoing::LinkState::Hello,
+        Link::Live => outgoing::LinkState::Live,
+    };
+    let peer = outgoing::Peer {
+        encrypted: n.encrypted(),
+        pinned: pinned && n.asks == Attempt::Connect,
+    };
+    outgoing::gate(state, peer, m) == outgoing::Gate::Send
 }
 
 /// The generation [`Event::Local`] messages pass as.
@@ -407,13 +468,20 @@ enum Showing {
     Hub(Option<Why>),
     /// Safe mode's card, for the whole boot (#105); `true`: the owner asked for it.
     Safe(bool),
+    /// A firmware update over the air (ADR 0015): "Updating 42 %" or "Restarting"
+    /// (`ota::Ota::card`).
+    Updating(Card),
 }
 
 impl Showing {
     /// Drawn by the splash (an empty frame with the card under it), not by a widget.
     fn splash(&self) -> bool {
         match self {
-            Showing::Boot | Showing::Connected | Showing::Handover | Showing::Safe(_) => true,
+            Showing::Boot
+            | Showing::Connected
+            | Showing::Handover
+            | Showing::Safe(_)
+            | Showing::Updating(_) => true,
             Showing::NoHub(w) => !matches!(
                 w,
                 Why::Refused(_) | Why::NotPaired(_) | Why::SignInFailed(_) | Why::OtherHub
@@ -438,10 +506,16 @@ enum Link {
 
 /// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
 /// base64url.
-fn hello_json(v: u32, key: &str, sig: &str) -> String {
-    let firmware = format!("{VERSION}+{BUILD}");
+fn hello_json(v: u32, key: &str, sig: &str, intro: Option<&HubIntro>) -> String {
+    let firmware = firmware();
     let mut h = Hello::new(DEVICE, &firmware);
     h.v = v;
+    // The running image and its order, to a hub that reads them (its `hub` message said
+    // `lifeline`); an older hub's `hello` is strict and gets neither.
+    if let (Some(true), Some((image, order))) = (intro.map(|i| i.lifeline.is_some()), IMAGE.get()) {
+        h.image = Some(image.clone());
+        h.order = Some(*order);
+    }
     // Three buttons, no touch: a Choice is answered with the buttons.
     h.touch = false;
     // The microphones (ES7210): voice capture (#123).
@@ -451,9 +525,11 @@ fn hello_json(v: u32, key: &str, sig: &str) -> String {
     h.to_json()
 }
 
-/// The `hello` of version 3 (signed over `h`), for the link thread.
-fn hello_v3(key: &str, sig: &str) -> String {
-    hello_json(shrimp_core::protocol::LINK_PROTOCOL_VERSION, key, sig)
+/// The `hello` on the encrypted link (signed over `h`), for the link thread: the message
+/// version follows the hub's `hub` message ([`hello_version`]: its own when that is this core's
+/// N−1, else this core's N).
+fn hello_v3(key: &str, sig: &str, intro: &HubIntro) -> String {
+    hello_json(hello_version(intro.v), key, sig, Some(intro))
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -512,6 +588,15 @@ struct Locals {
     confirm: Widget,
     /// "Forget <hub>?" for the hub it names.
     forget: (String, Widget),
+    /// "Trust firmware key <fingerprint> from <hub>?" (or "… new firmware key …") for the hub
+    /// and the page (its key) it names.
+    trust: (String, Page, Widget),
+    /// "Your hub is older …" or "Downgrade to <version>?", as the control centre
+    /// last asked it ([`Control::question`]).
+    older: Option<Widget>,
+    /// What [`Locals::older`] was made from: the page and the screen it says (a new `lifeline`
+    /// or the hub's refusal changes the words under the same id).
+    older_of: Option<(Page, Option<Older>)>,
 }
 
 impl Locals {
@@ -534,6 +619,49 @@ impl Locals {
         }
         &self.forget.1
     }
+
+    fn trust(&mut self, hub: &str, page: Page) -> &Widget {
+        if let Page::Trust { changed, key } = page {
+            if self.trust.0 != hub || self.trust.1 != page {
+                self.trust = (hub.into(), page, control::trust_widget(hub, changed, &key));
+            }
+        }
+        &self.trust.2
+    }
+
+    /// The OS question `cc` asks, made for `hub` if it names one.
+    fn question(&mut self, cc: &Control, hub: &str) -> &Widget {
+        match cc.page {
+            Page::Forget => self.forget(hub),
+            Page::Trust { .. } => self.trust(hub, cc.page),
+            Page::Older | Page::GoBack => {
+                let id = if cc.page == Page::Older {
+                    control::OLDER
+                } else {
+                    control::GO_BACK
+                };
+                let of = (cc.page, cc.older.clone());
+                if self.older.as_ref().is_none_or(|w| w.id != id)
+                    || self.older_of.as_ref() != Some(&of)
+                {
+                    self.older = cc.question(None);
+                    self.older_of = Some(of);
+                }
+                self.older.as_ref().unwrap_or(&self.confirm)
+            }
+            _ => &self.confirm,
+        }
+    }
+
+    /// The OS question `page` asks, as [`Locals::question`] last made it.
+    fn asked(&self, page: Page) -> &Widget {
+        match page {
+            Page::Forget => &self.forget.1,
+            Page::Trust { .. } => &self.trust.2,
+            Page::Older | Page::GoBack => self.older.as_ref().unwrap_or(&self.confirm),
+            _ => &self.confirm,
+        }
+    }
 }
 
 /// What the screen's panes show: the device's own widgets, else the hub's (with the answers
@@ -551,6 +679,8 @@ impl Content for Shown<'_> {
             _ if id == l.link.2.id => Some(&l.link.2),
             _ if id == l.confirm.id => Some(&l.confirm),
             _ if id == l.forget.1.id => Some(&l.forget.1),
+            _ if id == l.trust.2.id => Some(&l.trust.2),
+            _ if l.older.as_ref().is_some_and(|w| w.id == id) => l.older.as_ref(),
             _ => self.hub.widget(id),
         }
     }
@@ -635,7 +765,7 @@ fn empty_frame() -> Frame {
 fn main() -> anyhow::Result<()> {
     sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
-    log::info!("shrimp-firmware {VERSION}+{BUILD}, ESP-IDF {}", unsafe {
+    log::info!("shrimp-firmware, ESP-IDF {}", unsafe {
         core::ffi::CStr::from_ptr(sys::esp_get_idf_version())
             .to_str()
             .unwrap_or("?")
@@ -720,6 +850,13 @@ fn main() -> anyhow::Result<()> {
         link: (Why::Hub, None, screens::link(&Why::Hub, None)),
         confirm: control::confirm_widget(),
         forget: (String::new(), control::forget_widget("")),
+        trust: (
+            String::new(),
+            Page::Tiles,
+            control::trust_widget("", false, &[0; 8]),
+        ),
+        older: None,
+        older_of: None,
     };
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
@@ -922,6 +1059,7 @@ fn main() -> anyhow::Result<()> {
     // The key: drawn after Wi-Fi started, so the RNG has the radio's entropy (without Wi-Fi,
     // `Keys::load` switches the ADC entropy source on for the draw). Without storage, a key for
     // this boot only (it connects to nothing).
+    let nvs_ota = nvs.clone();
     let mut keys = match nvs
         .filter(|_| net_on)
         .map(|n| keys::Keys::load(n, net.is_some()))
@@ -954,6 +1092,18 @@ fn main() -> anyhow::Result<()> {
             .map_or("none yet".to_string(), keys::hub_name)
     );
     log_heap("keys");
+    // Updates over the air (ADR 0015): the running image's hash, what is kept about it, whether
+    // it is to prove itself, and the report the hub is owed. Before the first connection:
+    // `hello` says what the firmware is.
+    let mut ota = ota::Ota::boot(nvs_ota);
+    let _ = FIRMWARE.set(ota.firmware());
+    let running = ota.running();
+    if running.sha256 != [0; 32] {
+        let hex: String = running.sha256.iter().map(|b| format!("{b:02x}")).collect();
+        let _ = IMAGE.set((hex, running.order));
+    }
+    log::info!("NUM|firmware|{}", firmware());
+    ota.publish(keys.pin.as_ref());
     // The encrypted link (#132): what each connection asks for, from the pin (ADR 0010).
     let mut plan = Plan::new(keys.pin.is_some());
     match &keys.pin {
@@ -1093,6 +1243,27 @@ fn main() -> anyhow::Result<()> {
     let mut connected_drawn = false;
     // "Forget" or "Pair" answered in "This shrimp": done once the presses are handled.
     let mut deferred: Option<CcEffect> = None;
+    // Trusting the pinned hub's firmware key (ADR 0015; `shrimp_core::update::trust`): the
+    // question, its answers for the hub, and whether the control centre shows it now.
+    let mut trust = Trust::default();
+    let mut trust_shown = false;
+    // The hub keeps this shrimp on the lifeline (ADR 0015, section 5): the message version said
+    // in this link's `hello`, and "Your hub is older …" waiting to show (once per `lifeline`).
+    let mut spoken = MESSAGES_VERSION;
+    // It stays until it is dismissed (no way back) or its question is answered; closed any other
+    // way (the screen going off, something earlier in `shrimp_core::screen::Layer` taking the screen) it
+    // shows again, at the step it had reached. The newest screen, the step, and the screen a Yes
+    // was said on are the core's (`lifeline::OlderState`): an answer is about what showed.
+    let mut olders = lifeline::OlderState::default();
+    let mut older_shown = false;
+    let mut older_told = false;
+    // On the lifeline (a `lifeline` heard on this link): what may go out is the core's
+    // (`outgoing::gate`), with the link at `Hello` for good there.
+    let mut on_lifeline = false;
+    // The hub's image the owner said Yes to: `update-request` goes out after the presses.
+    let mut go_back: Option<lifeline::HubImage> = None;
+    // The question's first showing woke the screen (news); a later one does not.
+    let mut trust_told = false;
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = empty_frame();
     let mut on_screen = target.clone();
@@ -1130,6 +1301,7 @@ fn main() -> anyhow::Result<()> {
             }
             link = Link::Down;
             hub.reset();
+            ota.link_lost();
             // Nobody to talk to. Listening or thinking, the overlay says so calmly and closes by
             // itself (the playtest: a listen that just stopped); anything else closes (the hub
             // sends it again after the next `welcome` if it is still open there).
@@ -1190,11 +1362,36 @@ fn main() -> anyhow::Result<()> {
         }};
     }
 
+    // The pinned hub as the trust question sees it (`b`: None with no hub pinned): its id, its
+    // name and the firmware key kept for it.
+    macro_rules! with_bound {
+        ($b:ident => $e:expr) => {{
+            let kept = keys.fw_key();
+            let $b = keys.pin.as_ref().map(|p| Bound {
+                hub_id: &p.hub_id,
+                hub: &p.name,
+                kept: kept.as_ref(),
+            });
+            $e
+        }};
+    }
+    // The pinned hub is gone ("Forget hub", `not-paired`): its firmware key went with it
+    // (`store::forget`), and a trust question about it closes unanswered (ADR 0015, open point 3).
+    macro_rules! trust_forget {
+        () => {{
+            trust.forget();
+            if cc.trusting() {
+                cc.close();
+            }
+            trust_shown = false;
+        }};
+    }
     // Forget the hub (the serial `forget-hub`, "Forget" in "This shrimp"): the pinned hub's
     // keys and the version 2 binding go, the device key stays; back to version 2 (ADR 0010).
     // The hub's side stays as it is (`device remove` there).
     macro_rules! forget_hub {
         ($how:expr) => {{
+            trust_forget!();
             match keys.forget_hub() {
                 Ok(true) => log::info!(
                     "keys: hub forgotten ({}); version 2, and the next hub that lets us in is ours",
@@ -1432,7 +1629,7 @@ fn main() -> anyhow::Result<()> {
                 link: lk,
                 bars: bars(net.as_ref().and_then(|n| n.rssi())),
                 key: fingerprint.clone(),
-                version: format!("{VERSION}+{BUILD}"),
+                version: firmware(),
                 time: utc_offset
                     .and_then(|z| clock.now().map(|t| shrimp_core::time::clock_text(t, z))),
                 name: device_name.clone(),
@@ -1489,10 +1686,96 @@ fn main() -> anyhow::Result<()> {
                     log::info!("control: Pair: looking for a pairing window");
                     deferred = Some(CcEffect::Pair);
                 }
+                // "Downgrade to <version>?" answered on the device: Yes asks the hub for it
+                // (sent once the presses are handled); No changes nothing.
+                // The answer is about the screen it was given on (`cc.older`), not a newer one.
+                CcEffect::GoBack(yes) => {
+                    log::info!("lifeline: go back: {}", if yes { "Yes" } else { "No" });
+                    older_shown = false;
+                    if yes {
+                        go_back = olders.yes(cc.older.as_ref());
+                        deferred = Some(CcEffect::GoBack(true));
+                    } else {
+                        olders.done(cc.older.as_ref());
+                    }
+                }
+                CcEffect::OlderSeen => {
+                    log::info!("lifeline: \"Your hub is older\" dismissed");
+                    older_shown = false;
+                    olders.done(cc.older.as_ref());
+                }
+                // Only the person on the device answers (a hold, a tap on No, or leaving on
+                // purpose): keep the key for the hub that asked, if it is still the pinned one.
+                CcEffect::Trust(yes) => {
+                    trust_shown = false;
+                    match with_bound!(b => trust.answer(yes, b)) {
+                        Some(k) => match keys.keep_fw_key(&k.hub_id, &k.key) {
+                            Ok(()) => {
+                                log::info!(
+                                    "trust: Yes: the hub's firmware key {} is kept",
+                                    to_base64url(&k.key)
+                                );
+                                // The console's `firmware` line shows the kept key now, not at
+                                // the next boot.
+                                ota.publish(keys.pin.as_ref());
+                            }
+                            Err(e) => log::warn!("trust: keeping the hub's firmware key failed: {e}"),
+                        },
+                        None => log::info!(
+                            "trust: {}: nothing kept",
+                            if yes { "Yes, but the hub that asked is gone" } else { "No" }
+                        ),
+                    }
+                }
                 CcEffect::None | CcEffect::Close => {}
             }
         }};
     }
+    // Whether the overlay can be seen (`shrimp_core::screen::cover`, the one place that decides
+    // it), told to the overlay before each round's input and again after it: covered (a card of
+    // the splash, safe mode, an update, the control centre and its questions, the hold's
+    // screens, a preview, a dark panel) it ends this device's listen (`dismiss`), starts none,
+    // takes no press or touch, holds its clock, and an approval under a card above approvals
+    // says `unshown` to the hub once.
+    let mut talk_cover = shrimp_core::screen::Cover::Seen;
+    macro_rules! cover {
+        ($ms:expr) => {{
+            let ms: i64 = $ms;
+            let v = presses.view(ms);
+            let card = match &moment_now {
+                Some(Moment::Card(c)) => Some(c),
+                _ => None,
+            };
+            let panel = shrimp_core::screen::Panel {
+                card,
+                pairing: matches!(moment_now, Some(Moment::Pair(_))),
+                control: cc.open,
+                hold: power_at.is_some()
+                    || off_until.is_some()
+                    || v.is_some_and(|v| v.off || v.keep.is_some()),
+                preview: preview.is_some(),
+                lit: idle.lit(ms),
+            };
+            let c = shrimp_core::screen::cover(&panel);
+            if c != talk_cover {
+                if talk.open() {
+                    log::info!(
+                        "talk: the overlay is {} (was {})",
+                        c.name(),
+                        talk_cover.name()
+                    );
+                }
+                talk_cover = c;
+            }
+            if let Some(e) = talk.cover(c, ms) {
+                log::info!("NUM|talk|covered|{}|{e:?}", c.name());
+                to_talk!(e, ms);
+                dirty = true;
+            }
+        }};
+    }
+    // Safe mode keeps the overlay closed (#105): an approval there only tells the hub `unshown`.
+    let mut safe_unshown: Option<Option<String>> = None;
 
     loop {
         unsafe { sys::esp_task_wdt_reset() };
@@ -1500,6 +1783,32 @@ fn main() -> anyhow::Result<()> {
         if !healthy && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000) {
             healthy = true;
             boot::mark_healthy(redraws + os_frames);
+        }
+        // Updates (ADR 0015): a transfer the hub left, this image's proof (it may restart into
+        // the slot before here), and the report the hub is owed, on the encrypted link to the
+        // pinned hub only.
+        let pinned = keys.pin.is_some();
+        for m in ota.tick(redraws + os_frames, safe_card.is_some(), keys.pin.as_ref()) {
+            if let Some(n) = net.as_mut() {
+                if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
+                    n.send(&m);
+                }
+            }
+        }
+        if let Some(n) = net.as_mut() {
+            let report = may_send(link, on_lifeline, n, pinned, Outgoing::UpdateReport);
+            if let Some(r) = ota.report_due(report) {
+                if n.send(&r) {
+                    ota.reported(keys.pin.as_ref());
+                }
+            }
+            // The trust question's answers, for the pinned hub only: welcomed, or on the
+            // lifeline (where they bring the hub's own firmware into its list).
+            if may_send(link, on_lifeline, n, pinned, Outgoing::TrustAnswer) {
+                for r in trust.take_replies() {
+                    n.send(&r.to_json());
+                }
+            }
         }
         // Sleep until something is due: a frame of a move, the next tick, a reconnect, …
         let mut wake = now + 1_000_000;
@@ -1602,6 +1911,8 @@ fn main() -> anyhow::Result<()> {
                 true
             }
         });
+        // What is on the panel now decides whether this round's input may reach the overlay.
+        cover!(now_us() / 1000);
         let mut touches: Vec<(Touch, i64)> = Vec::new();
         // When the last finger left the glass in this round, if it did.
         let mut lifted: Option<i64> = None;
@@ -1904,35 +2215,46 @@ fn main() -> anyhow::Result<()> {
                                 b.name()
                             );
                         }
-                        side = None;
-                        side_at = ms;
+                        // What a hold of this press answers: `side` and `side_at` take it only
+                        // if the press is not ignored (`Control::button_down`), so a second
+                        // button never moves the start of the hold under way.
+                        let mut new_side = None;
                         // The second press of a double press opens the overlay, listening, as
                         // it goes down; the rest of this press does nothing.
                         if b == Button::Middle && !woke && audio_on && double.second(ms) {
-                            let e = talk.begin(ms);
-                            log::info!(
-                                "NUM|talk|open|double_press|uptime_ms={}",
-                                ms - t_boot / 1000
-                            );
-                            to_talk!(e, ms);
+                            // Covered (`Overlay::listen`): no listen behind another screen.
+                            if let Some(e) = talk.listen(ms) {
+                                log::info!(
+                                    "NUM|talk|open|double_press|uptime_ms={}",
+                                    ms - t_boot / 1000
+                                );
+                                log_heap("listen_start");
+                                to_talk!(e, ms);
+                                dirty = true;
+                            } else {
+                                log::info!("talk: no listen: the overlay is covered");
+                            }
                             swallow = Some(b);
-                            dirty = true;
                             continue;
                         }
-                        // While the overlay is open a hold on left or right answers nothing.
-                        if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
-                            side = if cc.open && cc.page == Page::Shrimp {
+                        // While the overlay takes the input a hold on left or right answers
+                        // nothing; the control centre over it (the trust question) takes its
+                        // holds (`screen::takes`).
+                        let to = shrimp_core::screen::takes(cc.open, talk.open());
+                        if b != Button::Middle
+                            && !woke
+                            && power_at.is_none()
+                            && to != shrimp_core::screen::Takes::Overlay
+                        {
+                            new_side = if cc.open && cc.page == Page::Shrimp {
                                 Some(Side::Shrimp)
                             } else if cc.open {
                                 let st = cc_status!();
-                                let w = if cc.page == Page::Forget {
-                                    locals
-                                        .forget(st.hub.as_deref().unwrap_or("your hub"))
-                                        .clone()
-                                } else {
-                                    locals.confirm.clone()
-                                };
-                                matches!(cc.page, Page::Confirm | Page::Forget)
+                                let w = locals
+                                    .question(&cc, st.hub.as_deref().unwrap_or("your hub"))
+                                    .clone();
+                                cc.page
+                                    .asks()
                                     .then(|| {
                                         button_choice(
                                             &control::confirm_frame_of(&w),
@@ -1972,7 +2294,9 @@ fn main() -> anyhow::Result<()> {
                                 None
                             };
                         }
-                        if presses.down(b, ms, side.is_some(), woke) {
+                        if cc.button_down(&mut presses, b, ms, new_side.is_some(), woke) {
+                            side = new_side;
+                            side_at = ms;
                             hold_in_tiles = cc.open;
                             log::info!(
                                 "input: {} down{}",
@@ -1986,6 +2310,14 @@ fn main() -> anyhow::Result<()> {
                                     None => String::new(),
                                 }
                             );
+                        } else if cc.guarded() {
+                            // On the trust question a second button ends the hold under way
+                            // with no answer (`Control::button_down`).
+                            log::info!(
+                                "input: {} ignored (another button is down); the hold under way answers nothing",
+                                b.name()
+                            );
+                            dirty = true;
                         } else {
                             log::info!("input: {} ignored (another button is down)", b.name());
                         }
@@ -2113,7 +2445,28 @@ fn main() -> anyhow::Result<()> {
                                 Ok(text) => Event::Text(g, t, text),
                                 Err(_) => continue,
                             },
-                            // The hub sends no binary kind (yet); a newer kind is ignored.
+                            // The binary kind: an image chunk (ADR 0015); another is ignored.
+                            Some(Kind::Binary) => {
+                                let out = may_send(
+                                    link,
+                                    on_lifeline,
+                                    n,
+                                    keys.pin.is_some(),
+                                    Outgoing::UpdateState,
+                                );
+                                for m in ota.chunk(&frame, keys.pin.as_ref()) {
+                                    if out {
+                                        n.send(&m);
+                                    }
+                                }
+                                // The buffer goes back to the update's pool (`net::frames`).
+                                net::frames::give_back(frame);
+                                if ota.take_started() {
+                                    idle.news(News::Attention, now_us() / 1000);
+                                }
+                                continue;
+                            }
+                            // A newer kind is ignored.
                             Some(_) => continue,
                             None => {
                                 // A frame that does not verify closes the link for good.
@@ -2139,6 +2492,28 @@ fn main() -> anyhow::Result<()> {
                     }
                     continue;
                 }
+                // A frame was lost for want of memory: an update under way ends `memory` (the
+                // hub offers again), and the link closes (the lost frame broke its nonces).
+                Event::NoMemory(g, t) => {
+                    if n.current(g) {
+                        let out = may_send(
+                            link,
+                            on_lifeline,
+                            n,
+                            keys.pin.is_some(),
+                            Outgoing::UpdateState,
+                        );
+                        for m in ota.out_of_memory(keys.pin.as_ref()) {
+                            if out {
+                                n.send(&m);
+                            }
+                        }
+                        log_heap("no_memory");
+                        n.abandon(now_us(), "no-memory");
+                        link_ended!(n, t, Ending::Lost);
+                    }
+                    continue;
+                }
                 Event::LinkUp(g, done) => {
                     if !n.current(g) || link != Link::Handshake {
                         continue;
@@ -2146,6 +2521,14 @@ fn main() -> anyhow::Result<()> {
                     // The `hello` first (sealed with the link's first nonce), then the link is
                     // the socket's: everything after it is sealed and opened by the main loop.
                     let done = *done;
+                    spoken = hello_version(done.hub_v);
+                    // A new link: what the last one said about versions no longer holds.
+                    olders = lifeline::OlderState::default();
+                    older_told = false;
+                    on_lifeline = false;
+                    if cc.older_open() {
+                        cc.close();
+                    }
                     let sent = net::send_raw(g, &done.hello, 1000);
                     n.install(done.link);
                     link_thread = None;
@@ -2189,17 +2572,28 @@ fn main() -> anyhow::Result<()> {
                     dirty = true;
                     continue;
                 }
-                Event::LinkEnd(g, e, pin) => {
+                Event::LinkEnd(g, e, paired) => {
                     if !n.current(g) {
                         continue;
                     }
                     let mut e = e;
-                    if let Some(pin) = pin {
+                    if let Some((pin, fw_key)) = paired {
                         let name = pin.name.clone();
                         match keys.pin(pin) {
-                            Ok(()) => log::info!(
-                                "keys: paired; hub {name:?} pinned (version 3 from now on)"
-                            ),
+                            Ok(()) => {
+                                log::info!(
+                                    "keys: paired; hub {name:?} pinned (version 3 from now on)"
+                                );
+                                // The hub's firmware key, inside the pairing channel: asked on
+                                // the panel; the answer goes to the hub once the link is up.
+                                if let Some(k) = fw_key {
+                                    if with_bound!(b => trust.offer(Via::Pairing, b, k)) {
+                                        log::info!(
+                                            "trust: the hub offers its firmware key at pairing"
+                                        );
+                                    }
+                                }
+                            }
                             Err(err) => {
                                 log::warn!(
                                     "keys: storing the pinned hub failed ({err}); not paired"
@@ -2274,7 +2668,7 @@ fn main() -> anyhow::Result<()> {
                     let setup = link::Setup {
                         seed: *keys.identity.seed(),
                         device: DEVICE,
-                        firmware: format!("{VERSION}+{BUILD}"),
+                        firmware: firmware(),
                         hello: hello_v3,
                     };
                     link = Link::Handshake;
@@ -2343,6 +2737,119 @@ fn main() -> anyhow::Result<()> {
                                 capture.go();
                             }
                         }
+                        Effect::Update(offer) => {
+                            // The Yes to going back was heard: the offer is the answer.
+                            olders.offered();
+                            // Only from the pinned hub over the encrypted link (`NK`): the
+                            // device's own hub. The hub never offers on version 2.
+                            if g != LOCAL
+                                && n.encrypted()
+                                && n.asks == Attempt::Connect
+                                && keys.pin.is_some()
+                            {
+                                let b = pmic.battery().ok();
+                                // A gauge that does not read counts as USB (the power rule is
+                                // not to lock an update out on a reading error).
+                                let usb = b.as_ref().is_none_or(|b| b.usb);
+                                let pct = b.and_then(|b| b.percent);
+                                // An update waits for idle (ADR 0015): not mid-listen or
+                                // mid-talk (a new offer is refused `busy`).
+                                let idle = !talk.open() && capture.sink().is_none();
+                                let out = may_send(
+                                    link,
+                                    on_lifeline,
+                                    n,
+                                    keys.pin.is_some(),
+                                    Outgoing::UpdateState,
+                                );
+                                // The transfer's buffers, reserved before it is accepted (or
+                                // already, for the same offer again after a dropped link).
+                                let room = idle && room_for_update(&mut capture);
+                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle, room) {
+                                    if out {
+                                        n.send(&m);
+                                    }
+                                }
+                            } else {
+                                log::warn!("hub: an update offer outside the encrypted link to the pinned hub; ignored");
+                            }
+                        }
+                        Effect::Lifeline(l) => {
+                            // The pinned hub does not serve this shrimp's version fully (ADR
+                            // 0015, section 5): it said why in a `version` error; only updates
+                            // travel now. From the pinned hub over the encrypted link only.
+                            if g != LOCAL
+                                && n.encrypted()
+                                && n.asks == Attempt::Connect
+                                && keys.pin.is_some()
+                            {
+                                let o = lifeline::older(
+                                    &l,
+                                    spoken,
+                                    shrimp_core::update::BOARD_C6,
+                                    &ota.running(),
+                                    ota.release(),
+                                    ota.floor(),
+                                );
+                                log::info!(
+                                    "lifeline: hub v={} oldest={} (said v={spoken}): {:?} behind; way back: {}",
+                                    l.v,
+                                    l.oldest,
+                                    o.behind,
+                                    o.back.as_ref().map_or("none".into(), |b| format!(
+                                        "{} order {}",
+                                        lifeline::plain_version(&b.version),
+                                        b.order
+                                    ))
+                                );
+                                why = Why::Refused("version".into());
+                                on_lifeline = true;
+                                // A different screen: one on display closes unanswered and shows
+                                // again from its statement (its guard starts again).
+                                if olders.heard(o) && cc.older_open() {
+                                    log::info!("lifeline: a new lifeline replaces the screen");
+                                    cc.close();
+                                }
+                                dirty = true;
+                            } else {
+                                log::warn!("lifeline: outside the encrypted link to the pinned hub; ignored");
+                            }
+                        }
+                        Effect::FirmwareKey(k) => {
+                            // Heard from the pinned hub over the encrypted link (`NK`) only; the
+                            // rest is `Via::Other`, which the trust question never hears.
+                            let via = fw_trust::via(fw_trust::Link {
+                                local: g == LOCAL,
+                                encrypted: n.encrypted(),
+                                to_pin: n.asks == Attempt::Connect,
+                                pinned: keys.pin.is_some(),
+                            });
+                            if via == Via::Other {
+                                log::warn!("trust: a firmware key outside the encrypted link to the pinned hub; ignored");
+                            } else if !with_bound!(b => trust.offer(via, b, k)) {
+                                if trust.question().is_some_and(|q| q.key == k) {
+                                    log::info!("trust: the hub's firmware key: its question is open still (it shows on a lit screen); said asking");
+                                } else {
+                                    log::info!("trust: the hub's firmware key: answered without a question (kept, busy, or a No this boot)");
+                                }
+                            }
+                            dirty = true;
+                        }
+                        Effect::UpdateCancel(id) => {
+                            let out = may_send(
+                                link,
+                                on_lifeline,
+                                n,
+                                keys.pin.is_some(),
+                                Outgoing::UpdateState,
+                            );
+                            for m in ota.cancel(id, keys.pin.as_ref()) {
+                                if out {
+                                    n.send(&m);
+                                }
+                            }
+                            dirty = true;
+                        }
                         Effect::Pairing(open) => {
                             log::info!(
                                 "hub: a pairing window is {}",
@@ -2354,6 +2861,21 @@ fn main() -> anyhow::Result<()> {
                                 log::info!("link: leaving version 2 to ask the hub to pair");
                                 n.abandon(now_us(), "leave-v2-to-pair");
                                 link_ended!(n, t, Ending::Lost);
+                            }
+                        }
+                        Effect::UpdateRefused(words) => {
+                            // The hub turned the Yes to going back down: the screen says why.
+                            if olders.refused(&words) {
+                                log::info!(
+                                    "lifeline: the hub turned the Yes down: {}",
+                                    olders.newest.as_ref().map_or(String::new(), |o| o.detail())
+                                );
+                                if cc.older_open() {
+                                    cc.close();
+                                }
+                                older_shown = false;
+                                older_told = false;
+                                dirty = true;
                             }
                         }
                         Effect::Error(code) => {
@@ -2370,8 +2892,20 @@ fn main() -> anyhow::Result<()> {
                                 pending_rx.get_or_insert(t);
                             }
                         }
-                        // Safe mode shows its card only: no overlay (#105).
-                        Effect::Talk(_) if leave.is_some() => {}
+                        // Safe mode shows its card only: no overlay (#105). An approval cannot
+                        // be shown: the hub hears so once (`unshown`), for the phone or the CLI.
+                        Effect::Talk(said) if leave.is_some() => {
+                            let rev = said.rev;
+                            if let Some(e) = ov::unshown(
+                                &said,
+                                shrimp_core::screen::Above::Safe,
+                                rev,
+                                &mut safe_unshown,
+                            ) {
+                                log::info!("talk: an approval in safe mode: unshown");
+                                to_talk!(e, t / 1000);
+                            }
+                        }
                         Effect::Talk(said) => {
                             let ms = t / 1000;
                             let (was, state) = (talk.open(), said.state);
@@ -2442,6 +2976,7 @@ fn main() -> anyhow::Result<()> {
                                 PROTOCOL_VERSION,
                                 &public_key,
                                 &to_base64url(&sig),
+                                None,
                             ));
                             log::info!(
                                 "NUM|signed_hello|sign_us={sign_us}|total_us={}|sent={sent}",
@@ -2455,6 +2990,7 @@ fn main() -> anyhow::Result<()> {
                             ending = Some(match (n.asks, code.as_str()) {
                                 // The hub removed this device: forget the pinned hub, pair again.
                                 (Attempt::Connect, "not-paired") => {
+                                    trust_forget!();
                                     match keys.unpin() {
                                         Ok(_) => log::warn!("hub: this device was removed on the hub; the pinned hub is forgotten"),
                                         Err(e) => log::warn!("keys: forgetting the pinned hub failed: {e}"),
@@ -2506,6 +3042,14 @@ fn main() -> anyhow::Result<()> {
                             // revisions on answers.
                             answers_named = said.is_some();
                             talk.welcome(said, t / 1000, &FontMeasure);
+                            // Updates (ADR 0015): `welcome` over `NK` from the pinned hub is the
+                            // new image's proof's last part.
+                            if g != LOCAL {
+                                ota.welcomed(
+                                    n.encrypted(),
+                                    n.asks == Attempt::Connect && keys.pin.is_some(),
+                                );
+                            }
                             // What the hub never acknowledged, if it is still fresh: once more.
                             let again = outbox.resend(t / 1000);
                             if !again.is_empty() {
@@ -2729,8 +3273,8 @@ fn main() -> anyhow::Result<()> {
                             // Live: the scene stood still before the finger landed (`ms`).
                             let live = touch_live(ms, moving.is_some(), t_still, None);
                             if live
-                                && !cc.open
-                                && !talk.open()
+                                && shrimp_core::screen::takes(cc.open, talk.open())
+                                    == shrimp_core::screen::Takes::Scene
                                 && !presses.busy()
                                 && matches!(showing, Showing::Hub(_))
                             {
@@ -2755,6 +3299,7 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 Touch::Cancel => {
+                    touch_t0 = None;
                     if touch_fill.take().is_some() {
                         dirty = true;
                     }
@@ -2764,8 +3309,13 @@ fn main() -> anyhow::Result<()> {
                     if pressed.is_some() {
                         dirty = true;
                     }
-                    let began = touch_t0.take();
-                    let t0 = began.unwrap_or(at);
+                    // A gesture whose finger-down was not seen (it cannot be told from one that
+                    // began before the trust question, or an overlay question): nothing at all.
+                    let Some(t0) = touch_t0.take() else {
+                        log::info!("input: touch ignored (its start is unknown)");
+                        continue;
+                    };
+                    let began = Some(t0);
                     log::info!(
                         "NUM|touch|gesture|{g:?}|contact_ms={}|uptime_ms={}",
                         (at - t0) / 1000,
@@ -2785,7 +3335,8 @@ fn main() -> anyhow::Result<()> {
                     let what: &'static str;
                     if cc.open {
                         let st = cc_status!();
-                        let eff = touch_rules::control(&mut cc, &g, ms, &st, &FontMeasure);
+                        let eff =
+                            touch_rules::control(&mut cc, &g, t0 / 1000, ms, &st, &FontMeasure);
                         log::info!("control: touch on {:?} -> {eff:?}", cc.page);
                         match eff {
                             CcEffect::Close => leave!(ms),
@@ -2954,6 +3505,126 @@ fn main() -> anyhow::Result<()> {
             log::info!("power: dry run over; back to the scene");
             dirty = true;
         }
+        // Who holds the screen, in the core's one order (`shrimp_core::screen::Layer`): safe
+        // mode's card, an update under way, an overlay approval, the trust question, "Your hub is
+        // older". One that an earlier one outranks now closes unanswered (`Control::give_way`,
+        // never a No) and shows again when its turn comes; an approval waits covered until it
+        // does.
+        let first = {
+            use shrimp_core::screen::Layer;
+            let mut wanted = Vec::with_capacity(5);
+            if safe_card.is_some() {
+                wanted.push(Layer::Safe);
+            }
+            if ota.card().is_some() {
+                wanted.push(Layer::Updating);
+            }
+            wanted.extend(talk.layer());
+            if trust.question().is_some() {
+                wanted.push(Layer::Trust);
+            }
+            if olders.newest.is_some() {
+                wanted.push(Layer::Older);
+            }
+            shrimp_core::screen::first(&wanted)
+        };
+        let page = cc.page;
+        if cc.give_way(first) {
+            log::info!("control: {page:?} gives way to {first:?} (unanswered)");
+            dirty = true;
+        }
+        // "Your hub is older …" (ADR 0015, section 5): full screen when it is its turn, only while
+        // no button is down and no finger is on the glass; at the question if it got that far.
+        if older_shown && cc.older_open() && cc.page == Page::GoBack {
+            olders.reached_question(cc.older.as_ref());
+        }
+        if older_shown && !cc.older_open() {
+            older_shown = false;
+            if olders.newest.is_some() {
+                log::info!("lifeline: the screen closed unanswered; it shows again");
+            }
+            dirty = true;
+        }
+        if let Some(o) = olders.newest.as_ref() {
+            if !older_shown
+                && first == Some(shrimp_core::screen::Layer::Older)
+                && (!older_told || (panel_awake && idle.lit(now_ms)))
+                && handover.is_none()
+                && power_at.is_none()
+                && off_until.is_none()
+                && preview.is_none()
+                && !talk.open()
+                && !presses.busy()
+                && touch_t0.is_none_or(|t| now - t > 5_000_000)
+                && !matches!(cc.page, Page::Confirm | Page::Forget)
+            {
+                if olders.at_question {
+                    log::info!(
+                        "lifeline: asks again \"{}\"",
+                        o.question().unwrap_or_default()
+                    );
+                    cc.ask_go_back(o.clone(), now_ms);
+                } else {
+                    log::info!("lifeline: shows \"{}\"", o.headline());
+                    cc.ask_older(o.clone(), now_ms);
+                }
+                if !older_told {
+                    idle.news(News::Attention, now_ms);
+                    older_told = true;
+                }
+                older_shown = true;
+                dirty = true;
+            }
+        }
+        // The trust question (ADR 0015): shown as the control centre's page when nothing else of
+        // the OS's is asking. Only the person answers it (`Control`: the right hold says Yes, the
+        // left hold, a tap on No, the middle hold or a flick up says No; all reach `effect!` as
+        // `CcEffect::Trust`). Closed any other way (the screen going off, the firmware putting
+        // something else up) it is not answered: it shows again, on a lit screen.
+        // It opens only while no button is down and no finger is on the glass; nothing answers it
+        // before its frame is on a lit panel, and then only a press or a touch begun a guard
+        // after that (`Control::question_seen`, `Control::accepts`).
+        // The screen: its first showing is news (it wakes the screen like any ask); after that
+        // the normal timers, no hold of its own (a screen gone dark shows it on the next wake).
+        if trust.question().is_none() {
+            trust_told = false;
+        }
+        if let Some(q) = trust.question() {
+            if !trust_shown
+                && (!trust_told || (panel_awake && idle.lit(now_ms)))
+                && handover.is_none()
+                && power_at.is_none()
+                && off_until.is_none()
+                && preview.is_none()
+                && !talk.open()
+                && !presses.busy()
+                // A finger down (a touch that never ended counts as gone after 5 s).
+                && touch_t0.is_none_or(|t| now - t > 5_000_000)
+                && !matches!(cc.page, Page::Confirm | Page::Forget)
+                && first == Some(shrimp_core::screen::Layer::Trust)
+            {
+                let id = q.key_id();
+                log::info!(
+                    "trust: asks about key {} from {:?} (changed key: {})",
+                    fw_trust::fingerprint(&id),
+                    q.hub,
+                    q.changed
+                );
+                cc.ask_trust(q.changed, id, now_ms);
+                if !trust_told {
+                    idle.news(News::Attention, now_ms);
+                    trust_told = true;
+                }
+                trust_shown = true;
+                dirty = true;
+            }
+        }
+        if trust_shown && !cc.trusting() {
+            // Closed without an answer (answers clear `trust_shown` in `effect!`).
+            trust_shown = false;
+            log::info!("trust: the question closed unanswered; it shows again on a lit screen");
+            dirty = true;
+        }
         if cc.expired(now_ms) && !presses.busy() {
             log::info!("control: closes (20 s without a press)");
             leave!(now_ms);
@@ -3063,7 +3734,8 @@ fn main() -> anyhow::Result<()> {
                     Some(Side::Confirm(c)) => {
                         let o = c.options[b.option().unwrap_or(0)].0;
                         let st = cc_status!();
-                        let eff = cc.answer(o, ms, &st);
+                        // A hold that began before the trust question appeared answers nothing.
+                        let eff = cc.answer_from(o, side_at, ms, &st);
                         log::info!("control: confirm answered with option {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
@@ -3071,7 +3743,9 @@ fn main() -> anyhow::Result<()> {
                     Some(Side::Shrimp) => {
                         let o = b.option().unwrap_or(0) as u8;
                         let st = cc_status!();
-                        let eff = cc.answer(o, ms, &st);
+                        // Begun on "This shrimp": if the trust question opened under the hold,
+                        // it answers nothing (`Control::accepts`).
+                        let eff = cc.answer_from(o, side_at, ms, &st);
                         log::info!("control: This shrimp answered with {o} -> {eff:?}");
                         effect!(eff, ms);
                         dirty = true;
@@ -3080,8 +3754,21 @@ fn main() -> anyhow::Result<()> {
                 },
                 Act::Tiles => {
                     if cc.open {
-                        log::info!("control: closes (hold)");
-                        leave!(ms);
+                        // Leaving on purpose: on the trust question its No (`Control::leave`).
+                        match cc.leave(side_at, ms) {
+                            CcEffect::Close => {
+                                log::info!("control: closes (hold)");
+                                leave!(ms);
+                            }
+                            CcEffect::None => log::info!(
+                                "control: a hold begun before the trust question was seen; nothing"
+                            ),
+                            e => {
+                                log::info!("control: left by the hold -> {e:?}");
+                                effect!(e, ms);
+                                dirty = true;
+                            }
+                        }
                     } else {
                         log::info!("control: opens");
                         cc.open(ms);
@@ -3118,6 +3805,12 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+
+        // What this round's input and actions opened (the tiles, the hold's screens, …) covers
+        // the overlay now, before anything of it goes out: a listen the hub opened (`talk_out`)
+        // or "I'm back"'s own (`talk.poll`) never starts under a cover (the review of the OTA
+        // stack), and the microphone streams only while its overlay can be seen.
+        cover!(now_ms);
 
         // The double press's window has passed: the single middle press acts now.
         if double.poll(now_ms) {
@@ -3167,26 +3860,6 @@ fn main() -> anyhow::Result<()> {
         // While it is open the screen stays lit.
         if talk.open() {
             idle.hold(now_ms);
-        }
-        // The microphone streams only while its overlay can be seen (the device review): the
-        // tiles (the middle hold opens them over the overlay; the Sleep tile darkens the panel
-        // from there), the hold's "Keep holding" and "Off", a preview or a dark panel hide it,
-        // so a listen of this device ends there (`dismiss`: what was said is thrown away).
-        {
-            let v = presses.view(now_ms);
-            let hidden = cc.open
-                || power_at.is_some()
-                || off_until.is_some()
-                || v.is_some_and(|v| v.off || v.keep.is_some())
-                || preview.is_some()
-                || !idle.lit(now_ms);
-            if hidden {
-                if let Some(e) = talk.hidden(now_ms) {
-                    log::info!("NUM|talk|hidden|listen_ends|tiles={}", cc.open);
-                    to_talk!(e, now_ms);
-                    dirty = true;
-                }
-            }
         }
         // Voice: the capture for the hub runs while this device's overlay listens on a live link
         // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
@@ -3275,6 +3948,28 @@ fn main() -> anyhow::Result<()> {
 
         match deferred.take() {
             Some(CcEffect::Forget) => forget_hub!("This shrimp"),
+            Some(CcEffect::GoBack(_)) => {
+                let back = go_back.take();
+                match (back.as_ref(), net.as_mut()) {
+                    (Some(b), Some(n))
+                        if may_send(
+                            link,
+                            on_lifeline,
+                            n,
+                            keys.pin.is_some(),
+                            Outgoing::UpdateRequest,
+                        ) =>
+                    {
+                        let sent = n.send(&lifeline::request_json(&b.image));
+                        log::info!(
+                            "lifeline: update-request for the hub's {} (order {}) sent={sent}",
+                            lifeline::plain_version(&b.version),
+                            b.order
+                        );
+                    }
+                    _ => log::warn!("lifeline: Yes, but the hub that offered its firmware is gone"),
+                }
+            }
             Some(CcEffect::Pair) => {
                 plan.look();
                 why = Why::Looking(fingerprint.clone());
@@ -3350,6 +4045,8 @@ fn main() -> anyhow::Result<()> {
         let down_us = t_down.map_or(0, |d| now - d);
         let want = if let Some(asked) = safe_card {
             Showing::Safe(asked)
+        } else if let Some(c) = ota.card() {
+            Showing::Updating(c)
         } else if handover.is_some() {
             Showing::Handover
         } else if live {
@@ -3389,6 +4086,7 @@ fn main() -> anyhow::Result<()> {
             Showing::Boot => Some(Moment::Card(Card::Boot)),
             Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
             Showing::Connected => Some(Moment::Card(Card::Connected)),
+            Showing::Updating(c) => Some(Moment::Card(c.clone())),
             Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
                 pinned_name.clone().unwrap_or_else(|| "your hub".into()),
             ))),
@@ -3631,12 +4329,12 @@ fn main() -> anyhow::Result<()> {
                     "keep",
                     control::finish(control::keep_holding(p, &FontMeasure)),
                 )
-            } else if matches!(cc.page, Page::Confirm | Page::Forget) {
-                let confirm_frame = if cc.page == Page::Forget {
-                    let w = locals.forget(st.hub.as_deref().unwrap_or("your hub"));
-                    control::confirm_frame_of(w)
-                } else {
+            } else if cc.page.asks() || cc.older_open() {
+                let confirm_frame = if cc.page == Page::Confirm {
                     confirm_frame.clone()
+                } else {
+                    let w = locals.question(&cc, st.hub.as_deref().unwrap_or("your hub"));
+                    control::confirm_frame_of(w)
                 };
                 let shown = Shown {
                     hub: &hub,
@@ -3652,11 +4350,7 @@ fn main() -> anyhow::Result<()> {
                 );
                 if let (Some(Side::Confirm(c)), Some(v)) = (&side, view) {
                     if let (Some(p), Some(i)) = (v.fill, v.button.option()) {
-                        let w = if cc.page == Page::Forget {
-                            &locals.forget.1
-                        } else {
-                            &locals.confirm
-                        };
+                        let w = locals.asked(cc.page);
                         control::push_option_fill(
                             &mut l,
                             &confirm_frame,
@@ -3698,12 +4392,25 @@ fn main() -> anyhow::Result<()> {
             let t1 = now_us();
             let d = screen.show(list, Filter::Bilinear, false, false)?;
             let t2 = now_us();
+            let woke_now = waking;
             if waking {
                 waking = false;
                 if let Err(e) = screen.display_on() {
                     log::warn!("idle: display on failed: {e}");
                 }
                 idle.shown(ms_now());
+            }
+            // The trust question is on the panel: seen now, or once the fade up of a screen
+            // that was dark is over. Its guard counts from there (`Control::question_seen`).
+            if kind == "confirm" && cc.guarded() && cc.seen.is_none() {
+                // One "visible since" with the overlay (`Idle::visible_from`).
+                let at = if woke_now {
+                    idle.visible_from(ms_now())
+                } else {
+                    ms_now()
+                };
+                cc.question_seen(at);
+                log::info!("control: {:?} is seen from {at} ms", cc.page);
             }
             os_shown = true;
             dirty = false;
@@ -3907,8 +4614,10 @@ fn main() -> anyhow::Result<()> {
                 if let Err(e) = screen.display_on() {
                     log::warn!("idle: display on failed: {e}");
                 }
-                // The fade up starts now that the scene is on the panel (not at the press).
+                // The fade up starts now that the scene is on the panel (not at the press); the
+                // overlay counts as on screen once it is over (`Idle::visible_from`).
                 idle.shown(ms_now());
+                talk.visible_from(idle.visible_from(ms_now()));
                 log::info!("NUM|idle|shown|draw_us={}", t2 - t0);
             }
             if let Some(v) = view.filter(|_| !in_motion) {
@@ -4041,6 +4750,20 @@ fn main() -> anyhow::Result<()> {
                     d.strips
                 );
             }
+        }
+
+        // An update is written and checked and `done` went out: "Restarting" is drawn (above),
+        // the link closes cleanly (the hub's echo of the close says `done` arrived before it),
+        // then the restart into the new image.
+        if ota.restart_due() {
+            let clean = net
+                .as_mut()
+                .is_some_and(|n| n.close_clean(RESTART_CLOSE_MS));
+            log::info!(
+                "NUM|ota|restart|closed_clean={clean}|since_boot_ms={}",
+                now_us() / 1000
+            );
+            boot::restart();
         }
 
         if now - t_battery >= BATTERY_US {

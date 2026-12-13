@@ -186,6 +186,11 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   frame `0x02` · `id` · `offset` · up to 4096 bytes. **The device pulls** 8 chunks and asks again
   after every 4 written (at most 32 KB in memory). After a dropped link the hub offers again with
   the same `id` and the device continues; after a restart it starts at 0.
+- **Memory (added after the board run of #191):** the device reserves the buffers for its frames
+  in flight before it accepts an offer and reuses them for every chunk; short of that memory it
+  refuses the offer `memory`, and a frame it still finds no memory for ends the transfer `failed`
+  `memory` (the hub offers again from 0). Running short never aborts the firmware: the board run
+  saw two aborts on a fragmented heap when each chunk took a fresh, doubling buffer.
 - **Checks:** the manifest before the first byte; the SHA-256 of every byte, which must be the
   manifest's **before** ESP-IDF's own image check and before `otadata` points at the slot.
 - **The device keeps the manifest of the image it runs** (in NVS): that is how it knows its
@@ -243,6 +248,18 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   for updates now" is in the phone app and on the shrimp.
 - **What the shrimp shows** while updating: the percentage and, clearly, the version (from → to),
   then "Restarting". The question, the progress and "Your hub is older" need a design round.
+- **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
+  an update under way ("Updating", "Restarting") > an overlay approval > the trust question >
+  "Your hub is older" / "Downgrade?" > the rest of the overlay > the widgets. These questions
+  never expire, so an approval that arrives while one is up takes the screen: the question
+  closes unanswered (never a No) and
+  shows again once the overlay has closed, its guard counting from when it is seen again; the
+  approval's guard counts from when it is seen. The question opens only while the overlay is
+  closed (it never cuts into a conversation), and once up the rest of the overlay waits under
+  it. While "Updating", "Restarting" or safe mode shows, the shrimp overlay is
+  covered: a listen ends, none starts, nothing streams, no press reaches it, and an approval
+  that cannot show is answered `unshown` at once so the phone app or the CLI can answer it.
+  An update offer is still refused `busy` mid-listen or mid-talk.
 - **Releases:** semantic-release on GitHub, a **pre-release on every merge to main**, and an
   opt-in pre-release channel in the hub. **Release signing runs in CI**, with these guardrails to
   start with: a protected GitHub environment with a required approval holds the key; releases are
@@ -371,6 +388,89 @@ SHA-256); `espflash read-flash` of 16 MB fails over the VM's USB passthrough (1 
     rule for all (USB or above 50 %), with a CLI override for the owner at the desk._
 12. **The daily check by default** (an outbound call). _Recommendation: on, said at setup, with one
     switch to turn it off (principle 5)._
+
+### Built on the recommendations of 1 to 3, awaiting the decision
+
+Epic #174's task 4 (trusting the hub's firmware key) builds open points 1 to 3 as recommended,
+read the conservative way where they leave room (ask more, trust less), so a decision changes
+one place (`shrimp_core::update::trust` on the device, `packages/hub/src/update/trust.ts` on the
+hub):
+
+- **1:** the same question and Yes over the pinned `NK` link (`firmware-key`), started by the
+  owner only (`openshrimp device trust-firmware <name>`): the hub never asks by itself, not on
+  connect and not when an update is refused.
+- **2:** a key that differs from the one kept asks again, worded "Trust the new firmware key
+  <fingerprint> from <hub>?"; the old key stays until that Yes, and a No keeps it. The question
+  shows the key's short fingerprint, which the CLI prints too: the question rests on that, not
+  on the name. A hub name with a character outside plain ASCII letters, digits, space and dash,
+  or one that reads like the project's releases ("OpenShrimp", "release", …, also in look-alike
+  digits such as "0penShrimp"), shows as "your hub". A suspected compromise still means pairing
+  again. After a No to a new key the shrimp still trusts the earlier key, and the hub says so.
+- **3:** "Forget hub" and `not-paired` drop the key and close an open question (the key goes
+  first, and writing a pin drops any key left, so a power cut cannot keep it for the next
+  pairing); pairing with a hub asks again.
+- Everywhere: only the person on the device answers (no hub message says Yes), and only with a
+  press or a touch that began on the question: it opens while no button is down and no finger
+  is on the glass, and takes nothing that began before its frame was on a lit screen (after the
+  fade up of a dark one) plus 500 ms; a second button during a hold ends that hold with no
+  answer. Yes is the right button's whole hold; No is the left hold, a tap on No, or leaving on
+  purpose (the middle hold, a flick up). Closed any other way (the screen going off, "Forget
+  hub", an overlay approval taking the screen) it is not answered: it shows again on the next lit screen (the screen keeps its normal
+  timers; the question's first showing wakes it like any ask). It does not time out on the
+  device; one question is open at a time (another key is answered `busy`). The hub counts a late
+  answer about the key it last offered that shrimp (after its 15 s or 10 minutes), once.
+- **A tap never says Yes** (the driver's decision on #194, to be put to the user in the design
+  round; one constant, `shrimp_core::control::QUESTION_YES_BY_TAP`): a single tap is the gesture of
+  every agent approval, and this is the one question that hands over the firmware.
+- **A No holds for the boot** (after the review of #194): the device does not ask that hub again,
+  whatever key it offers, until it restarts or pairs again (`declined-earlier`, nothing shown),
+  so a hub cannot keep the shrimp on the question until it gets a Yes. Someone who said No by
+  mistake restarts the shrimp and the owner asks again. A restart resets the No, and a hub can
+  cause one: each install of release firmware it offers ends in a restart (once per install),
+  after which it may ask again. That is one more question per install, not a loop.
+
+### Built on the recommendation of 4, awaiting the decision
+
+Epic #174's task 5 (versions and the lifeline) builds open point 4 as recommended. The frozen
+set lives in one place, `LIFELINE_MESSAGES` in `packages/protocol/src/lifeline.ts`, and is
+pinned in `packages/protocol/lifeline.frozen.json`. A test on each side fails when a frozen
+field, a requirement or a constant changes. A decision changes that one place. Details:
+[the protocol README, "Versions and the lifeline"](../../packages/protocol/README.md#versions-and-the-lifeline).
+
+- **Frozen:**
+  - the link's version (3), the sign-in payload and context, the chunk frame (`0x02`), and
+    manifest `fw-v1`;
+  - the `hub` message;
+  - `hello`'s head (`t`, `v`, `device`, `firmware`, `key`, `sig`, and the new `image` and `order`);
+  - `error`, `lifeline`, `update`, `update-state`, `update-cancel`, `update-request`.
+- **`firmware-key` and `firmware-trust` are in the set.** A hub that moved, or made a new key,
+  must still be able to ask a shrimp on the lifeline to trust its key. Without that, going back
+  to the hub's own (hub-signed) firmware would need a release.
+- **Frozen means additive only:** a reader ignores what it does not know (the readers are
+  `looseObject`s), a writer never removes, renames or changes the meaning of a field. A frozen
+  list of values may grow: `error`'s codes (pinned through the hub's own `ErrorMessage`) gained
+  `update`, the hub's refusal of `update-request` in words; a reader shows a code it does not
+  know as words.
+- **Pinned byte for byte too** (after #197's review): the Noise protocol names and the prologue,
+  one sign-in payload, the manifest's context and signed length. A message that disappears from
+  the file fails the test, it is never skipped.
+- **What going back gives away** (after #197's re-check): "newer than the hub" is the shrimp's
+  own claim. Anyone holding a paired device's key, a paired simulator included, can make it and
+  receive the whole image in `<data dir>/firmware/`. So that folder holds secret-free builds
+  only, never an image built with `with-env.sh`. A simulator (`firmware` starting with `lab`)
+  gets no image unless the hub runs with `--dev`.
+- **One rule for what may go out** (after #197's re-check): whether a trust answer,
+  `update-request`, `update-state` or `update-report` may go out in a link state is one pure
+  function, `shrimp_core::update::outgoing::gate` (send, hold or drop). The firmware calls it.
+  The lab mirrors it and checks every case against the core's shared vectors, so a gap like the
+  trust answer the board kept back on the lifeline fails the gate.
+- **Who may say Yes to going back** (after #197's review): "Downgrade to <version>?" is a
+  question that matters, guarded like the trust question (`Page::matters`). A tap may say No but
+  never Yes (`QUESTION_YES_BY_TAP`: **the driver's choice, awaiting the user's**). The hub takes
+  `update-request` only on the lifeline of a shrimp newer than it. It lists only images that
+  shrimp will take, and turns any other request down in words that the shrimp shows.
+- **The message version** (`PROTOCOL_VERSION`, in `hello.v`) moves on while the link's stays 3:
+  the sign-in on the encrypted link signs version 3 whatever `hello.v` says.
 
 ## Verified, and to test later
 

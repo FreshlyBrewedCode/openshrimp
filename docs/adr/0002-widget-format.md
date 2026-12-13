@@ -147,8 +147,10 @@ fallback; the hub sends such a device one widget per agent instead).
   entity. The OS keys an icon's morph by it and finds by it which item changed last (the pointer
   starts there), so the hub need not name the item.
 - **The cap is 32.** The roster shows 18 places (17 icons and "+N"); the rest are reached by
-  stepping right through the hero. 32 keeps that walk worth taking and a define under 8 KB;
-  past it, one grid per project is the better form.
+  stepping right through the hero. 32 keeps that walk worth taking; past it, one grid per
+  project is the better form. A full grid with every text at its limit in CJK measured 10,538
+  bytes for the define (#218's review), well inside the link's 64 KB message, so the count is
+  the bound, not the bytes.
 - **The order is the sender's.** The hub sorts by attention (asks, failed, done, at work,
   quiet; among equals the older first); the OS draws the items in the order they come.
 - **`Entities` stands alone:** it is the widget's only element (the hero, the byline and the

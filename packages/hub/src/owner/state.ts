@@ -119,9 +119,10 @@ export class OwnerState {
         }
       return "";
     };
-    const head = text("Headline") || text("Label") || "Something";
+    const grid = entitiesLine(w.spec);
+    const head = grid?.head ?? (text("Headline") || text("Label") || "Something");
     const label = text("Label");
-    const line = label && label !== head ? `${label}: ${head}` : head;
+    const line = grid?.line ?? (label && label !== head ? `${label}: ${head}` : head);
     const brief = asks ? "Asks you" : head.split(/\s+/).slice(0, 3).join(" ");
     return { line: cut(line, 60), brief: cut(brief, 24), asks };
   }
@@ -310,6 +311,35 @@ function guessKind(name: string): string {
   if (/calendar|cal\b/.test(name)) return "calendar";
   if (/file|drive/.test(name)) return "files";
   return "plug";
+}
+
+/**
+ * The line for a widget of entities (the agents' grid, #215), or null for any other widget. One
+ * item: its name and headline, as its own widget would read. More: how many, and how many need
+ * the user, failed or are done ("5 agents: 1 needs you, 2 done").
+ */
+type GridItem = { name: string; headline: string; status: string; mark?: string };
+
+export function entitiesLine(spec: WidgetSpec): { head: string; line: string } | null {
+  const el = Object.values(spec.elements).find((e) => e.type === "Entities");
+  if (!el) return null;
+  const items = (el.props as { items?: GridItem[] }).items ?? [];
+  const [one] = items;
+  if (!one) return null;
+  if (items.length === 1) return { head: one.headline, line: `${one.name}: ${one.headline}` };
+  const root = spec.elements[spec.root];
+  const noun = root?.type === "Widget" && root.props.kind === "agent" ? "agents" : "items";
+  const count = (f: (i: GridItem) => boolean) => items.filter(f).length;
+  const asks = count((i) => i.status === "needs-you");
+  const failed = count((i) => i.status === "notice" && i.mark === "cross");
+  const done = count((i) => i.status === "notice" && i.mark !== "cross");
+  const parts = [
+    ...(asks ? [`${asks} need${asks === 1 ? "s" : ""} you`] : []),
+    ...(failed ? [`${failed} failed`] : []),
+    ...(done ? [`${done} done`] : []),
+  ];
+  const head = `${items.length} ${noun}`;
+  return { head, line: parts.length ? `${head}: ${parts.join(", ")}` : head };
 }
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

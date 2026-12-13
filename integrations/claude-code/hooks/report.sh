@@ -266,18 +266,23 @@ out=$(
   }'
 )
 [ -n "$out" ] || exit 0
-{
-  IFS= read -r method
-  IFS= read -r sid
-  IFS= read -r state
-  IFS= read -r detail
-  IFS= read -r cwd
-  IFS= read -r transcript
-  IFS= read -r what
-  IFS= read -r text
-} <<EOF
-$out
-EOF
+# Line by line, in the shell itself: a here-document would be a temp file in some shells (bash
+# writes one), and the text can be the first line of a prompt.
+NL='
+'
+rest=$out$NL
+take() {
+  field=${rest%%"$NL"*}
+  rest=${rest#*"$NL"}
+}
+take && method=$field
+take && sid=$field
+take && state=$field
+take && detail=$field
+take && cwd=$field
+take && transcript=$field
+take && what=$field
+take && text=$field
 
 # The session's project: the directory's name; in a git worktree the main repository's name.
 # Read straight from .git (no git process). The directory is where Claude Code was started (not
@@ -401,7 +406,23 @@ title() {
 # and \ goes (the text goes into JSON as it is). Empty when it says nothing.
 prompt_text() {
   printf '%s' "$input" | LC_ALL=C awk -v max="$1" '
-  BEGIN { for (i = 128; i < 192; i++) CONT = CONT sprintf("%c", i) }
+  BEGIN {
+    for (i = 128; i < 192; i++) CONT = CONT sprintf("%c", i)
+    for (i = 192; i < 224; i++) LEAD2 = LEAD2 sprintf("%c", i)
+    for (i = 224; i < 240; i++) LEAD3 = LEAD3 sprintf("%c", i)
+    for (i = 240; i < 248; i++) LEAD4 = LEAD4 sprintf("%c", i)
+  }
+  # Without the bytes of a character the read cut in half (its lead byte and what followed it).
+  function whole(s,   n, i, c, need) {
+    n = length(s)
+    for (i = n; i > 0 && i > n - 4; i--) {
+      c = substr(s, i, 1)
+      if (index(CONT, c)) continue
+      need = index(LEAD4, c) ? 4 : index(LEAD3, c) ? 3 : index(LEAD2, c) ? 2 : 1
+      return n - i + 1 < need ? substr(s, 1, i - 1) : s
+    }
+    return s
+  }
   { J = J $0 "\n" }
   END {
     if (!match(J, /"prompt"[ \t]*:[ \t]*"/)) exit
@@ -418,6 +439,9 @@ prompt_text() {
     gsub(/"/, "\047", raw)
     gsub(/[ ]+/, " ", raw)
     sub(/^ /, "", raw); sub(/ $/, "", raw)
+    # The read (32 KB) ended inside the prompt: maybe inside a character too (its first bytes
+    # are the last ones here: the line end awk added and a cut escape are gone by now).
+    if (cut) raw = whole(raw)
     if (raw !~ /[A-Za-z0-9\200-\377]/) exit
     n = length(raw)
     if (n > max - 1) {
@@ -436,14 +460,8 @@ prompt_text() {
 # that does not answer it (an older one) gets the first line, as before.
 PROMPT_MAX=8000
 wanted() {
-  curl -q -K - 2>/dev/null <<EOF
-url = "$url/api/agents"
-header = "Authorization: Bearer $token"
-silent
-noproxy = "*"
-connect-timeout = 1
-max-time = 1
-EOF
+  printf '%s\n' "url = \"$url/api/agents\"" "header = \"Authorization: Bearer $token\"" \
+    silent 'noproxy = "*"' 'connect-timeout = 1' 'max-time = 1' | curl -q -K - 2>/dev/null
 }
 
 # The headline (once per turn, at the prompt) or the question (when Claude asks one).
@@ -456,21 +474,15 @@ elif [ "$what" = prompt ]; then
   send_headline=1
 fi
 
-# One call to the hub. The config comes on stdin, so the token never shows up in `ps`;
-# -q skips ~/.curlrc and noproxy keeps a configured proxy out of a loopback call.
+# One call to the hub. The config comes on stdin through a pipe from printf (a shell builtin,
+# so no process gets it as arguments, and no here-document: bash writes those to a temp file),
+# so neither the token nor the body (the prompt) shows up in `ps` or on disk; -q skips ~/.curlrc
+# and noproxy keeps a configured proxy out of a loopback call.
 send() {
-  curl -q -K - >/dev/null 2>&1 <<EOF
-url = "$url/api/agents/$sid"
-request = "$method"
-header = "Authorization: Bearer $token"
-header = "Content-Type: application/json"
-$body
-silent
-output = "/dev/null"
-noproxy = "*"
-connect-timeout = 1
-max-time = $maxtime
-EOF
+  printf '%s\n' "url = \"$url/api/agents/$sid\"" "request = \"$method\"" \
+    "header = \"Authorization: Bearer $token\"" 'header = "Content-Type: application/json"' \
+    "$body" silent 'output = "/dev/null"' 'noproxy = "*"' 'connect-timeout = 1' \
+    "max-time = $maxtime" | curl -q -K - >/dev/null 2>&1
 }
 # One JSON field for the curl config: ,\"key\":\"value\" (values hold no " or \).
 field() { [ -n "$2" ] && printf ',\\"%s\\":\\"%s\\"' "$1" "$2"; }

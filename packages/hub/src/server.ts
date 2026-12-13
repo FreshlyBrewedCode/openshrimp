@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { Agents, AGENTS_OWNER } from "./agents.ts";
-import { Headlines, JOBS_FILE } from "./headlines.ts";
+import { Headlines, headlineSource, JOBS_FILE } from "./headlines.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
@@ -299,7 +299,7 @@ export function serve(opts: ServeOptions): Serving {
   const headlines = new Headlines({
     brain: () => brains.get("cheap"),
     enabled: () => !brains.roles.ok || brains.roles.agentHeadlines !== false,
-    source: () => (brains.roles.ok ? brains.roles.agentHeadlineSource : undefined) ?? "prompt",
+    source: () => (brains.roles.ok ? headlineSource(brains.roles) : "prompt"),
     style: () => (brains.roles.ok ? brains.roles.agentHeadlineStyle : undefined),
     devices: () => hub.connectedDevices().length,
     clock,

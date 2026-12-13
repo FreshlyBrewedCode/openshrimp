@@ -224,6 +224,10 @@ describe("the agents' headlines in the hub (#185)", () => {
     expect((await wanted({ ...cheap, agentHeadlines: false })).source).toBe("first-line");
     expect((await wanted(undefined)).source).toBe("first-line");
     expect((await wanted({ agentHeadlineSource: "off" })).source).toBe("off");
+    // A direct API as the cheap role (#210's review): the first line, unless asked by name.
+    const api = { cheap: { api: { baseUrl: "http://127.0.0.1:11434/v1", model: "small" } } };
+    expect((await wanted(api)).source).toBe("first-line");
+    expect((await wanted({ ...api, agentHeadlineSource: "prompt" })).source).toBe("prompt");
   });
 
   test("a prompt through the hub: the headline from it, the prompt nowhere in the data dir or the log", async () => {

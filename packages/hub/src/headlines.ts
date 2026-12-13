@@ -6,7 +6,7 @@ import { cleanText, cutWords } from "./agents.ts";
 import { complete, type CheapResult } from "./brain/cheap.ts";
 import type { Brain } from "./brain/brain.ts";
 import type { BrainLog } from "./brain/log.ts";
-import { STYLE_MAX, type HeadlineSource } from "./brain/roles.ts";
+import { STYLE_MAX, type HeadlineSource, type LoadedRoles } from "./brain/roles.ts";
 import type { Clock, Log } from "./hub.ts";
 import { writeAtomic } from "./secrets/document.ts";
 
@@ -158,6 +158,19 @@ export function headlineJob(o: JobOptions = {}): string {
   ].join("\n");
 }
 
+/**
+ * What of the prompt the headline is written from, as `brain.json` says (#209, #210's review):
+ * `agentHeadlineSource` when it is set; else `"prompt"` for a cheap role that runs over ACP on
+ * this machine (Claude Code, over its own login: the provider the session already sent the prompt
+ * to), and `"first-line"` for any other provider (a direct API may be any address), so the whole
+ * prompt goes there only when the user asks for it by name.
+ */
+export function headlineSource(roles: Extract<LoadedRoles, { ok: true }>): HeadlineSource {
+  if (roles.agentHeadlineSource) return roles.agentHeadlineSource;
+  const cheap = roles.roles.cheap;
+  return !cheap || "acp" in cheap ? "prompt" : "first-line";
+}
+
 /** What the job is made for: where its text comes from, the project, the user's style. */
 export interface JobOptions {
   /** The whole prompt (cut at {@link PROMPT_MAX}), or the report's headline (the default). */
@@ -217,22 +230,42 @@ export function cleanHeadline(raw: string, project?: string): string | null {
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * The project's name at the start of an answer ("openshrimp: Fix OTA", "[Open-Shrimp] Fix OTA"),
- * case, brackets and the separators in the name ignored, and what follows it: dropped (the
- * byline shows the project; #209). Not a word that only starts like it ("openshrimpish").
+ * The project's name as a prefix of an answer, dropped (the byline shows the project; #209):
+ * only where it is marked as one: in brackets or quotes ("[openshrimp] Fix OTA"), or followed by
+ * `:`, `·`, `|` or a dash between spaces ("openshrimp: Fix OTA", "Open-Shrimp – Fix OTA"); case
+ * and the separators in the name ignored. Never on plain white space: a project named like a
+ * word is that word in an ordinary headline ("Fix OTA stall" in the project `fix`, #210's
+ * review). Kept, too, when what would remain is less than two words or does not start with a
+ * letter or a digit.
  */
 export function dropProject(line: string, project: string | undefined): string {
+  const name = nameRe(project);
+  if (!name) return line;
+  const at = new RegExp(
+    `^(?:[\\[(«"'“„‹]${name}[\\])»"'”›](?:\\s*[:·|]|\\s+[–—-](?=\\s))?|${name}(?:\\s*[:·|]|\\s+[–—-](?=\\s)))\\s*`,
+    "iu",
+  );
+  const m = at.exec(line);
+  if (!m) return line;
+  const rest = line.slice(m[0].length).trim();
+  const words = rest.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length >= 2 && /^[\p{L}\p{N}]/u.test(rest) ? rest : line;
+}
+
+/** The project's name as a pattern: its words, with or without `-`, `_`, `.` or a space between. */
+function nameRe(project: string | undefined): string | null {
   const words = (project ?? "")
     .split(/[\s._-]+/)
     .filter(Boolean)
     .map(escape);
-  if (!words.length) return line;
-  const at = new RegExp(
-    `^[\\[(«"'“„‹]?${words.join("[\\s._-]?")}[\\])»"'”‹›]?(?![\\p{L}\\p{N}])[\\s:·|/,–—-]*`,
-    "iu",
-  );
-  return line.replace(at, "");
+  return words.length ? words.join("[\\s._-]?") : null;
 }
+
+/** An answer that is nothing but the project's name (in brackets or quotes or not). */
+const onlyProject = (line: string, project: string | undefined) => {
+  const name = nameRe(project);
+  return !!name && new RegExp(`^[\\[(«"'“„‹]?${name}[\\])»"'”›]?[\\s:·|–—-]*$`, "iu").test(line);
+};
 
 /** The language line the job asks for first, with markdown marks around the label or not. */
 const LANGUAGE_LINE = new RegExp(`^[\\s>#*_\\-]*${LANGUAGE_LABEL}[\\s*_]*:`, "i");
@@ -258,6 +291,7 @@ export function cleanLine(raw: string, project?: string): string | null {
     .trim();
   for (let i = 0; i < 2; i++) s = s.replace(/^["'“”„«»‹›‚‘’]+|["'“”„«»‹›‚‘’]+$/g, "").trim();
   s = s.replace(/(?<!\.)\.$/, "").trim();
+  if (onlyProject(s, project)) return null;
   s = dropProject(s, project).trim();
   return /[\p{L}\p{N}]/u.test(s) ? s : null;
 }

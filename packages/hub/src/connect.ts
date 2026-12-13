@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { loadRoles } from "./brain/roles.ts";
+import { headlineSource } from "./headlines.ts";
 import { ROLE_GRANTS, ROLES, type Role, type TokenStore } from "./tokens.ts";
 
 /**
@@ -184,14 +185,20 @@ export function promptLine(configDir: string): string {
   const how = 'set "agentHeadlineSource" in brain.json: "prompt", "first-line" or "off"';
   if (!roles.ok)
     return `the prompt: brain.json is not readable, so only the headline goes (${how})`;
-  const source = roles.agentHeadlineSource ?? "prompt";
+  const source = headlineSource(roles);
+  const cheap = roles.roles.cheap;
   if (source === "off")
     return `the prompt: "off" in brain.json: not even its first line goes; a session's title still does (${how})`;
-  if (!roles.roles.cheap || roles.agentHeadlines === false)
+  if (!cheap || roles.agentHeadlines === false)
     return `the prompt: no cheap model writes headlines on this hub, so only the headline goes; with one, the whole prompt would (up to 8,000 characters, used for the headline and kept nowhere; ${how})`;
+  // Where the text goes, by the cheap role's provider (#210's review).
+  const where =
+    "acp" in cheap
+      ? "to Claude Code on this machine, over its own login (so to that login's provider)"
+      : `to the cheap role's API at ${cheap.api.baseUrl}`;
   if (source === "first-line")
-    return `the prompt: "first-line" in brain.json: only the headline goes on to the hub's cheap model (${how})`;
-  return `the prompt: the hub's cheap model writes the headline from your whole prompt (up to 8,000 characters, sent to the model on this machine's own login, used for the headline and kept nowhere: not in the hub's logs, its data or the phone; ${how})`;
+    return `the prompt: only the headline goes on, ${where}${"api" in cheap && !roles.agentHeadlineSource ? '; the whole prompt goes to an API only when brain.json says "agentHeadlineSource": "prompt"' : ""} (${how})`;
+  return `the prompt: the hub's cheap model writes the headline from your whole prompt (up to 8,000 characters, sent ${where}; used for the headline and kept nowhere: not in the hub's logs, its data or the phone; ${how})`;
 }
 
 /** Returns the exit code. */

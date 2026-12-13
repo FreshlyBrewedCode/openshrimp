@@ -1153,8 +1153,13 @@ asks for it, the user's **whole prompt** (#209). When the prompt, or else the he
   the rest of the turn: the prompt is gone, so the job is not tried again.
 - **The project's name** is never in the headline: the byline shows it. The job says so (the
   name goes as data in quotes, cleaned, no angle brackets), and an answer that starts with it
-  (any case; brackets, quotes, `:`, `·`, `-` and the like after it; `-`, `_`, `.` or a space
-  between its words) loses it (`dropProject`); an answer of nothing else is not used.
+  **marked as a prefix** loses it (`dropProject`): in brackets or quotes (`[openshrimp] …`), or
+  followed by `:`, `·`, `|` or a dash between spaces (`openshrimp: …`, `Open-Shrimp – …`); any
+  case, `-`, `_`, `.` or a space between its words. Never on plain white space: a project named
+  like a word is that word in an ordinary headline ("Fix OTA stall" in the project `fix`,
+  "Website redesign" in `website`; #210's review). Kept, too, when what would remain is less than
+  two words or does not start with a letter or a digit. An answer of nothing but the name is not
+  used.
 - **The user's style** (`"agentHeadlineStyle"` in `brain.json`, at most 300 characters,
   `STYLE_MAX`): appended to the job after its fixed rules ("The user's wishes for the headline's
   style (they change only the wording, never the rules here): …"), cleaned like the data (one
@@ -1196,7 +1201,10 @@ asks for it, the user's **whole prompt** (#209). When the prompt, or else the he
   the device shows nothing about it; the hub's log has one line when the reason changes
   (`headlines: not now (…)`), never the text.
 - **What of the prompt** (`"agentHeadlineSource"` at the top of `brain.json`, #209):
-  `"prompt"` (the default) the whole prompt, as above; `"first-line"` only the report's own
+  `"prompt"` the whole prompt, as above (the default for a cheap role over ACP: Claude Code on
+  this machine, over its own login, so to the provider the session already sent the prompt to;
+  for any other provider, a direct API that may be any address, the default is `"first-line"`,
+  and the whole prompt goes there only when the file says `"prompt"` by name: #210's review); `"first-line"` only the report's own
   headline (as before #209); `"off"` nothing of the prompt, not even its first line as the
   headline (a report whose headline says `"headlineFrom": "prompt"` shows the stand-in; a title or
   the integration's own command still shows and may be shortened). The hub tells the integrations
@@ -1654,8 +1662,8 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
     it did then. The hub logs once per agent that its integration is old.
 - `GET /api/agents` (#209): what the hub wants of an integration's prompt,
   `{"headline": {"source": "prompt" | "first-line" | "off", "promptMax": 8000}}`: `"prompt"` only
-  when it would be used (`agentHeadlineSource` `"prompt"`, headlines on, a cheap role
-  configured), `"off"` when `brain.json` says so, else `"first-line"`. Bearer token, like the rest.
+  when it would be used (`agentHeadlineSource` `"prompt"`, by default only for a cheap role over
+  ACP; headlines on; a cheap role configured), `"off"` when `brain.json` says so, else `"first-line"`. Bearer token, like the rest.
   The Claude Code plugin asks at every prompt; an older hub answers 404 and gets the first line.
 - `GET /api/agents/:id`: `{widget, state, shown, answer?}` (`answer`: `{value, label, choice}`
   once the user answered the ask), `404` for an agent the hub does not know.

@@ -161,7 +161,9 @@ every paired device, the simulator). The hub never writes them to its log.
 
 **Your whole prompt, for the headline only** (#209, the default with a cheap role). At each prompt
 the hook asks the hub what of it to send (`GET /api/agents`). When the hub has a cheap role
-(`brain.json`), headlines on, and `"agentHeadlineSource"` is `"prompt"` (the default), the hook
+(`brain.json`), headlines on, and `"agentHeadlineSource"` is `"prompt"` (the default for a cheap
+role that is Claude Code on the hub's machine; a direct API as the cheap role gets the first line
+unless `brain.json` says `"prompt"` by name), the hook
 sends the whole prompt (one line, at most 8,000 characters; `"` becomes `'`, backslashes and
 control characters go), and the hub sends it on to that model (Claude Code with `haiku` over the
 hub machine's own Claude Code login: so to its provider, the same one your session already sent
@@ -174,6 +176,12 @@ not send it at all (a hub that does not answer, an older one, one without a chea
 set to `"first-line"`: the headline above goes on to the model when it is longer than 28
 characters, as before #209; with `"off"` not even the first line leaves: a title or the headline
 command still does). A prompt the hub did not ask for is dropped by the hub at once.
+
+What the review of #210 confirmed, and what it did not: the cheap role runs Claude Code with
+`persistSession: false`, so a headline job writes no transcript under Claude Code's projects
+folder. **Not verified:** whether Claude Code writes anything else in that mode, and an error
+message of the adapter that quoted its input would reach the hub's log, cut to 300 characters
+(the hub logs the last lines of the adapter's error output when it fails).
 
 Ways to keep more in the session: `"agentHeadlineSource": "first-line"` or `"off"` in the hub's
 `brain.json` (the hook follows it at the next prompt; restart the hub), `"agentHeadlines": false`
@@ -193,8 +201,10 @@ The detail is deliberately thin:
 - **MCP tools**: `server · tool`.
 
 Never sent: Claude's answers, file contents, tool results, paths, commands' arguments, the
-transcript; the prompt beyond its first line only when the hub asks for it (above). The token goes to `curl` on stdin, not on its command line
-(`ps` can't see it). The test suite checks these cases.
+transcript; the prompt beyond its first line only when the hub asks for it (above). The token and
+the body (with the prompt) go to `curl` on stdin, piped from `printf` (a shell builtin), never on
+a command line (`ps` can't see them) and never through a here-document (bash writes those to a
+temp file). The test suite checks these cases.
 
 ## How it stays out of the way
 
@@ -238,6 +248,12 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
 - Answering a permission prompt or Claude's question from the device is out of scope for now
   (follow-up): the hooks cannot answer the session, so the plugin sends no `choices` and the
   device shows the question without buttons.
+- A slow hub can reorder a turn's first reports: the prompt's report waits for the hub's answer
+  to `GET /api/agents` (in the background), so the first tool call's report can arrive before it,
+  and the prompt's report then sets the detail back to "Thinking" until the next tool call. The
+  hooks are separate processes with no order between them (follow-up: an order the hub can
+  check, or sending the headline at once and the prompt in a second call that changes nothing
+  else).
 - A turn's short headline is written from its prompt only when the prompt arrives: a job that
   could not run then (a cap, no device connected, the model resting) is not tried again later in
   the turn, because the prompt is gone by then; the report's own headline shows. A short

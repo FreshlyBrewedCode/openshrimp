@@ -32,6 +32,14 @@ export function resolveWidget(
     });
     // The root's `since` (the byline's time) ticks like a Value.
     if (isTimeDirective(raw.since) && typeof props.since === "string") times.push(props.since);
+    // So does a grid item's (#215): the hero's byline shows the pointed one's.
+    if (el.type === "Entities" && Array.isArray(raw.items) && Array.isArray(props.items)) {
+      raw.items.forEach((item: unknown, i: number) => {
+        const since = (props.items as { since?: unknown }[])[i]?.since;
+        if (isTimeDirective((item as { since?: unknown })?.since) && typeof since === "string")
+          times.push(since);
+      });
+    }
     if (el.type === "Detail" && Array.isArray(props.text)) props.text = props.text.join(" · ");
     elements[key] = { ...el, props };
   }

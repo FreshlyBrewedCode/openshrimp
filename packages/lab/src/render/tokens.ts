@@ -118,7 +118,10 @@ export type TypeName =
   | "detail"
   | "listRow"
   | "button"
-  | "shortCode";
+  | "shortCode"
+  | "entityName"
+  | "entityText"
+  | "entityMore";
 
 export interface TypeSpec {
   weight: number;

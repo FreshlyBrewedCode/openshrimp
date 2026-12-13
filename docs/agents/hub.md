@@ -1719,7 +1719,10 @@ stay the same; only what goes on the screen changes (`render` in `agents.ts`):
   by arrival.
 - **More than 32 agents:** the 32 that need the user most are shown; the others are still kept,
   timed and saved, and move in as places free up (an agent leaves, or one of them finishes or
-  asks and so outranks the last shown). Their asks show either way.
+  asks and so outranks the last shown). Their asks show either way. `GET /api/agents/:id` says
+  `shown: false` for one waiting (and for one whose item id collides with another's), and
+  dismissing the grid puts away only the agents it showed. A full grid's define is about 10.5 KB
+  at most (every text at its limit in CJK), well inside the link's 64 KB message.
 - **Asks:** an agent that needs the user also has its own ask widget, `agent-<id>`, beside the
   grid: the same widget as with `each` (its question, its buttons), answered the same way
   (`GET /api/agents/:id` gives the answer). After the device's got-it second the ask widget
@@ -1744,7 +1747,10 @@ stay the same; only what goes on the screen changes (`render` in `agents.ts`):
   the other value, in either direction; nothing is left over.
 - **Not yet:** a device that does not draw `Entities` (its `hello` lists elements without it)
   gets the grid as an empty pane: the hub does not fall back to one widget per agent for such a
-  device. Use `each` until the firmware draws the grid (#215, layer 2).
+  device. Use `each` until the firmware draws the grid (#215, layer 2). The same holds for the
+  **phone app** and the lab: their screen view draws the grid only once the drawing layer is in
+  (layer 2); until then the grid shows there as an empty pane too. The phone's shrimp list says
+  it in words already ("5 agents: 1 needs you, 2 done"; one agent: its project and headline).
 
 ## A device on catalog version 1 (firmware from before #68)
 

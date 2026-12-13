@@ -89,7 +89,9 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * - **The order** (`gridOrder`): asks, failed, done, at work, quiet (`attentionTier`), the older
  *   first among equals (round 5, G2); `--agents-order fixed` keeps them by arrival. The 32 that
  *   need the user most are shown ({@link ENTITIES_MAX}); the rest wait, still kept and timed,
- *   and move in as places free up. Their asks still show.
+ *   and move in as places free up. Their asks still show. "On the screen" (`status`'s
+ *   `shown`) means in the grid's items (or an ask widget); dismissing the grid puts away only
+ *   the agents it showed.
  * - **The grid's status:** `notice` while it holds a finished agent (done or failed, not an
  *   answered ask), else `working` while one works or asks, else `calm`. Never `needs-you`: the
  *   asks are their own widgets.
@@ -582,6 +584,8 @@ export class Agents {
   private readonly dropping = new Set<string>();
   /** Grid: the finished items it showed (`id@since`): a finish not among them is news. */
   private newsShown = new Set<string>();
+  /** Grid: the agents the grid shows now (at most 32, `render`): what "on the screen" means. */
+  private inGrid = new Set<string>();
 
   constructor(
     private readonly hub: Hub,
@@ -645,11 +649,21 @@ export class Agents {
     return `agent-${id}`;
   }
 
-  /** Whether the agent is on the screen: its widget, or (grid) an item of the grid. */
+  /**
+   * Whether the agent is to be on the screen: its widget is, or (grid) it is not put away (it
+   * may still wait past the grid's 32 places: see `shownNow`). Its place and the leave rules go
+   * by this.
+   */
   private onScreen(id: string): boolean {
     if (this.view === "each") return this.hub.has(Agents.widgetId(id));
     const a = this.known.get(id);
     return !!a && !a.hidden && this.hub.has(GRID_ID);
+  }
+
+  /** Whether the screen shows the agent now: its widget, or (grid) an item of the grid or its ask. */
+  private shownNow(id: string): boolean {
+    if (this.view === "each") return this.hub.has(Agents.widgetId(id));
+    return (this.inGrid.has(id) && this.hub.has(GRID_ID)) || this.hub.has(Agents.widgetId(id));
   }
 
   /** The widget that shows the agent: its own, or (grid) its ask's while it asks, else the grid. */
@@ -830,7 +844,11 @@ export class Agents {
         asks.add(ask);
         const current = this.hub.get(ask);
         const spec = agentWidget(a);
-        if (!beat && !(current && JSON.stringify(current.spec) === JSON.stringify(spec))) {
+        // Shown unless the screen has exactly this one, and also then while it is held for its
+        // dismissal (answered, then the agent worked, then asked the same again inside the
+        // got-it second): shown again, it stays and is asked anew (`Hub.show`), else it would go.
+        const same = !!current && JSON.stringify(current.spec) === JSON.stringify(spec);
+        if (!beat && (!same || this.dropping.has(ask))) {
           this.dropping.delete(ask);
           fail(
             this.hub.show(spec, {
@@ -855,6 +873,7 @@ export class Agents {
         this.drop(id);
 
     const ordered = gridOrder(shown, this.order).slice(0, ENTITIES_MAX);
+    this.inGrid = new Set(ordered.map((e) => e.id));
     if (!ordered.length) {
       this.drop(GRID_ID);
       this.newsShown = new Set();
@@ -896,14 +915,17 @@ export class Agents {
   }
 
   /**
-   * The grid was dismissed (on the device, or by an assistant): its agents leave the screen until
-   * they report again, the finished ones (and answered asks) for good, as dismissing each one's
-   * widget did. An agent with an open ask keeps it and its item: the grid comes back with them.
+   * The grid was dismissed (on the device, or by an assistant): the agents it showed leave the
+   * screen until they report again, the finished ones (and answered asks) for good, as
+   * dismissing each one's widget did. An agent with an open ask keeps it and its item: the grid
+   * comes back with them, and with those that waited past its 32 places (never seen, so not
+   * dismissed).
    */
   private gridGone() {
     this.newsShown = new Set();
-    for (const [id, a] of this.known) {
-      if (a.hidden || (a.state === "needs-you" && !isAnswered(a))) continue;
+    for (const id of this.inGrid) {
+      const a = this.known.get(id);
+      if (!a || a.hidden || (a.state === "needs-you" && !isAnswered(a))) continue;
       a.hidden = true;
       if (settled(a)) a.left = true;
       this.save(id);
@@ -940,13 +962,13 @@ export class Agents {
     return {
       widget: this.widgetOf(id),
       state: a.state,
-      shown: this.onScreen(id),
+      shown: this.shownNow(id),
       ...(a.answer ? { answer: a.answer } : {}),
     };
   }
 
   remove(id: string): boolean {
-    const wasShown = this.onScreen(id);
+    const wasShown = this.shownNow(id);
     this.known.delete(id);
     this.headlines?.forget(id);
     this.forget(id);

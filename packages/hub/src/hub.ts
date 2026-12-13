@@ -667,10 +667,20 @@ export class Hub {
     const id = opts.id ?? this.newId();
     if (this.widgets.has(id)) {
       const quiet = opts.quiet === true;
-      const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state, quiet, opts.news);
       // Dismissed but still held for its got-it beat: shown again, it stays (an `add` calls the
-      // dismissal off; an `update` alone would let it go at the end of the beat).
-      if (r.ok && this.os.widgets.some((x) => x.id === id && x.leaving !== undefined)) {
+      // dismissal off; an `update` alone would let it go at the end of the beat). It is asked
+      // again, even with the same spec: a new `rev` (a device drops the answered look of the
+      // old one) and news (it wants attention again).
+      const held = this.os.widgets.some((x) => x.id === id && x.leaving !== undefined);
+      const r = this.replace(
+        this.widgets.get(id)!,
+        checked.spec,
+        checked.state,
+        quiet,
+        held || opts.news,
+        held,
+      );
+      if (r.ok && held) {
         const root = rootProps(checked.spec);
         this.input({
           type: "add",
@@ -815,6 +825,7 @@ export class Hub {
     state: Record<string, unknown>,
     quiet = false,
     isNews?: boolean,
+    renew = false,
   ): Result<object> {
     const shape = shapeOf(spec);
     const structural = shape !== w.shape;
@@ -824,6 +835,7 @@ export class Hub {
     // An ask's widget gets a new `rev` with every change (a define, not a patch), so a `choose`
     // that names the rev it answered tells a late answer from one to what shows now (#100).
     const renewed =
+      renew ||
       structural ||
       (asks(spec) && JSON.stringify([spec, state]) !== JSON.stringify([w.spec, w.state]));
     if (renewed) w.rev++;

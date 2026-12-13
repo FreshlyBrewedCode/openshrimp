@@ -16,6 +16,7 @@ import { agentsView } from "./config.ts";
 import { MAX_AGENT_BYTES } from "./data.ts";
 import { Hub } from "./hub.ts";
 import type { WidgetOrder } from "./order.ts";
+import { linkSync } from "@openshrimp/link/bun";
 import { DocStore } from "./store.ts";
 import { cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
@@ -176,7 +177,8 @@ describe("the grid", () => {
     expect(items(hub)).toHaveLength(ENTITIES_MAX);
     // All at work: the older first, so the eight newest wait.
     expect(order(hub)).toEqual(Array.from({ length: 32 }, (_, i) => `s${i}`));
-    expect(agents.status("s39")).toMatchObject({ widget: GRID_ID, shown: true });
+    expect(agents.status("s31")).toMatchObject({ widget: GRID_ID, shown: true });
+    expect(agents.status("s39")).toMatchObject({ widget: GRID_ID, shown: false });
     // The newest finishes: done ranks above at work, so it moves in and the 32nd oldest waits.
     ok(agents.report("s39", { project: "p39", state: "done" }));
     expect(order(hub)[0]).toBe("s39");
@@ -189,6 +191,45 @@ describe("the grid", () => {
     // Eight go: everybody has a place.
     for (let i = 0; i < 8; i++) agents.remove(`s${i}`);
     expect(order(hub)).toEqual(Array.from({ length: 31 }, (_, i) => `s${i + 8}`));
+  });
+
+  test("the grid dismissed with more than 32: only the shown ones are put away", () => {
+    const { hub, agents, clock } = setup();
+    for (let i = 0; i < 34; i++) {
+      ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
+      clock.advance(1000);
+    }
+    // An assistant dismisses it (a working grid is not flicked away on the device).
+    ok(hub.dismiss(GRID_ID, { owner: "assistant", compose: true }));
+    // The two that waited were never seen: they come in now.
+    expect(order(hub)).toEqual(["s32", "s33"]);
+    expect(agents.status("s0")).toMatchObject({ shown: false });
+    expect(agents.status("s33")).toMatchObject({ shown: true });
+  });
+
+  test("a full grid's define, in the longest texts, fits the link's message", () => {
+    const { hub, agents, clock } = setup();
+    for (let i = 0; i < ENTITIES_MAX; i++) {
+      const id = `${String(i).padStart(2, "0")}${"a".repeat(34)}`; // 36: the longest item id
+      // Three bytes a character (the longest the texts take: CJK), every field at its limit.
+      ok(
+        agents.report(id, {
+          project: "漢".repeat(30),
+          state: "working",
+          headline: "字".repeat(60),
+        }),
+      );
+      clock.advance(1000);
+    }
+    expect(items(hub)).toHaveLength(ENTITIES_MAX);
+    // What a device that connects now gets: the whole grid in one define.
+    const late = new FakeDevice(hub);
+    late.send(hello());
+    const define = late.of("define").find((m) => m.id === GRID_ID)!;
+    const bytes = new TextEncoder().encode(JSON.stringify(define)).length;
+    expect(bytes).toBeGreaterThan(10_000);
+    expect(bytes).toBeLessThan(16 * 1024);
+    expect(bytes).toBeLessThan(linkSync().maxBody());
   });
 
   test("a change of state re-sorts; working agents never swap among themselves", () => {
@@ -305,6 +346,45 @@ describe("asks beside the grid", () => {
   });
 });
 
+describe("an ask again inside the got-it second", () => {
+  const ask = (question: string) => ({
+    project: "docs",
+    state: "needs-you",
+    question,
+    choices: ["Push", "Wait"],
+  });
+  for (const view of ["each", "grid"] as const)
+    for (const again of ["Push to main?", "Push the tags too?"])
+      test(`${view}: answered, working inside the second, then ${again === "Push to main?" ? "the same" : "another"} question`, () => {
+        const { hub, agents, clock, d } = setup({ view });
+        ok(agents.report("q", ask("Push to main?")));
+        const rev = hub.get("agent-q")!.rev;
+        d.send({ t: "event", kind: "choose", widget: "agent-q", element: "choice", value: "0" });
+        clock.advance(300);
+        ok(agents.report("q", { project: "docs", state: "working", headline: "Pushing" }));
+        clock.advance(300);
+        d.take();
+        ok(agents.report("q", ask(again)));
+        expect(agents.status("q")!.answer).toBeUndefined();
+        clock.advance(2000);
+        expect(hub.has("agent-q")).toBe(true);
+        // Asked anew: a new rev went to the device (the answered look of the old one is gone),
+        // and an answer to it counts.
+        expect(hub.get("agent-q")!.rev).toBeGreaterThan(rev);
+        expect(d.of("define").some((m) => m.id === "agent-q")).toBe(true);
+        d.send({
+          t: "event",
+          kind: "choose",
+          widget: "agent-q",
+          element: "choice",
+          value: "1",
+          rev: hub.get("agent-q")!.rev,
+        } as never);
+        expect(agents.status("q")!.answer).toMatchObject({ value: "Wait", choice: 1 });
+        if (view === "grid") expect(items(hub)[0]).toMatchObject({ id: "q", status: "needs-you" });
+      });
+});
+
 describe("the agents' rules in the grid", () => {
   test("done and failed leave after the configured time, silent ones after the TTL; the grid with the last", () => {
     const { hub, agents, clock } = setup();
@@ -352,7 +432,10 @@ describe("the agents' rules in the grid", () => {
     expect(quiet(hub, GRID_ID)).toBe(false);
     clock.advance(NOTICE_CALM_MS);
     expect(quiet(hub, GRID_ID)).toBe(true);
-    ok(agents.report("n", { project: "openshrimp", state: "failed", detail: "exit 1" }));
+    // A new headline for the failed one changes the grid, and is no news either.
+    const before = JSON.stringify(items(hub));
+    ok(agents.report("n", { project: "openshrimp", state: "failed", headline: "Exit code one" }));
+    expect(JSON.stringify(items(hub))).not.toBe(before);
     expect(quiet(hub, GRID_ID)).toBe(true);
   });
 });

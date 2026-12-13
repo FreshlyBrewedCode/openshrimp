@@ -77,13 +77,19 @@ export async function setRole(
     file,
     async (): Promise<{ invalid: string } | { applied: "done" | "busy" | "no-data" }> => {
       const fresh = loadRoles(configDir);
-      // The file's other settings (`agentHeadlines`, fields this hub does not know) stay.
+      // The file's other settings (`agentHeadlines` and its kin, fields this hub does not know) stay.
       const roles = fresh.ok
         ? {
             ...fresh.ignored,
             ...fresh.roles,
             [role]: next,
             ...(fresh.agentHeadlines !== undefined ? { agentHeadlines: fresh.agentHeadlines } : {}),
+            ...(fresh.agentHeadlineSource !== undefined
+              ? { agentHeadlineSource: fresh.agentHeadlineSource }
+              : {}),
+            ...(fresh.agentHeadlineStyle !== undefined
+              ? { agentHeadlineStyle: fresh.agentHeadlineStyle }
+              : {}),
           }
         : { [role]: next };
       const checked = parseRoles(roles, file);

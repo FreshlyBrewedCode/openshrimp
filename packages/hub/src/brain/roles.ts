@@ -16,6 +16,11 @@ import type { BrainRole } from "./brain.ts";
  *
  * `"agentHeadlines": false` (top level) keeps the cheap role from writing the watched agents'
  * headlines (`headlines.ts`; on by default when a cheap role is configured).
+ * `"agentHeadlineSource"` says what of the user's prompt the headline comes from (`"prompt"`, the
+ * default: the whole prompt, capped, for the job and then dropped; `"first-line"`: only the
+ * report's own headline, as before; `"off"`: nothing of the prompt, not even its first line on
+ * the screen), and `"agentHeadlineStyle"` adds a few words of the user's own to the job (at most
+ * `STYLE_MAX` characters; the job's fixed rules still hold).
  *
  * Per ACP role, `tools` says which of the harness's own tools the session gets: `"default"`
  * (all of them, as the harness ships them; the assistant's default), `"none"` (only the hub's
@@ -141,7 +146,19 @@ export type ProviderConfig =
   | { api: z.infer<typeof ApiProvider> };
 
 /** The top-level fields this hub knows; others are ignored (with one log line), see `parseRoles`. */
-const KNOWN_FIELDS = ["assistant", "cheap", "agentHeadlines"];
+const KNOWN_FIELDS = [
+  "assistant",
+  "cheap",
+  "agentHeadlines",
+  "agentHeadlineSource",
+  "agentHeadlineStyle",
+];
+
+/** What of the user's prompt an agent's headline is written from (`headlines.ts`). */
+export const HEADLINE_SOURCES = ["prompt", "first-line", "off"] as const;
+export type HeadlineSource = (typeof HEADLINE_SOURCES)[number];
+/** The most characters of `agentHeadlineStyle`: a few sentences, never a second job. */
+export const STYLE_MAX = 300;
 
 const RolesFile = z
   .object({
@@ -152,6 +169,13 @@ const RolesFile = z
      * whenever a cheap role is configured; `false` switches them off (the reports' own text shows).
      */
     agentHeadlines: z.boolean().optional(),
+    /**
+     * What the headline is written from: `"prompt"` (default), `"first-line"` or `"off"`
+     * (`headlines.ts`, `HeadlineSource`).
+     */
+    agentHeadlineSource: z.enum(HEADLINE_SOURCES).optional(),
+    /** Extra words for the headline job, appended to its fixed rules (`headlineJob`). */
+    agentHeadlineStyle: z.string().max(STYLE_MAX).optional(),
   })
   .superRefine((r, ctx) => {
     // The cheap role does one-off text jobs: no tools at all, not even the hub's.
@@ -173,6 +197,10 @@ export type LoadedRoles =
       roles: Roles;
       /** `agentHeadlines` as the file says it (absent: on). */
       agentHeadlines?: boolean;
+      /** `agentHeadlineSource` as the file says it (absent: `"prompt"`). */
+      agentHeadlineSource?: HeadlineSource;
+      /** `agentHeadlineStyle` as the file says it (absent: none). */
+      agentHeadlineStyle?: string;
       /**
        * Top-level fields this hub does not know (a newer hub's settings): ignored, named here
        * for one log line, and kept with their values when the hub rewrites the file.
@@ -222,7 +250,7 @@ export function parseRoles(raw: unknown, file = ROLES_FILE): LoadedRoles {
         .map((i) => `${i.path.join(".") || "(top)"}: ${i.message}`)
         .join("; ")}`,
     };
-  const { agentHeadlines, assistant, cheap } = r.data;
+  const { agentHeadlines, agentHeadlineSource, agentHeadlineStyle, assistant, cheap } = r.data;
   // Unknown top-level fields are ignored (since #188's review): a file written for a newer hub
   // keeps its roles working here. Hubs before that refused them, and so turned the brain off.
   const ignored = Object.fromEntries(
@@ -234,6 +262,8 @@ export function parseRoles(raw: unknown, file = ROLES_FILE): LoadedRoles {
     exists: true,
     roles: { ...(assistant ? { assistant } : {}), ...(cheap ? { cheap } : {}) },
     ...(agentHeadlines !== undefined ? { agentHeadlines } : {}),
+    ...(agentHeadlineSource !== undefined ? { agentHeadlineSource } : {}),
+    ...(agentHeadlineStyle !== undefined ? { agentHeadlineStyle } : {}),
     ...(Object.keys(ignored).length ? { ignored } : {}),
   };
 }

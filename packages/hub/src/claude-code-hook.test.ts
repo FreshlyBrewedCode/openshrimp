@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cutWords, FALLBACK_HEADLINE } from "./agents.ts";
 import { serve, type Serving } from "./server.ts";
+import { FakeBrain } from "./brain/fake.ts";
+import { FakeDevice, hello } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
 // The Claude Code plugin's hook script against a real hub: Claude Code's documented hook input
@@ -687,6 +689,200 @@ describe("hook script → hub", () => {
     // The config goes to curl on stdin (-K -); no -H or --header argument carries the token.
     expect(text).toContain("curl -q -K -");
     expect(text).not.toMatch(/curl[^\n]*(-H|--header)\b/);
+  });
+});
+
+describe("the prompt for the headline (#209): only what the hub asks for", () => {
+  type Sent = { method: string; path: string; body: Record<string, unknown> | null };
+  /** A hub stand-in: answers GET /api/agents as told, keeps every request. */
+  function spyHub(answer: (() => Response) | Record<string, unknown> | null) {
+    const sent: Sent[] = [];
+    const spy = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req) => {
+        const path = new URL(req.url).pathname;
+        const text = await req.text();
+        sent.push({ method: req.method, path, body: text ? JSON.parse(text) : null });
+        if (req.method === "GET" && path === "/api/agents") {
+          if (typeof answer === "function") return answer();
+          if (answer) return Response.json({ headline: answer });
+          return Response.json({ error: "not found" }, { status: 404 });
+        }
+        return Response.json({ widget: "agent-x" });
+      },
+    });
+    cleanups.push(() => spy.stop(true));
+    return { url: `http://127.0.0.1:${spy.port}`, sent };
+  }
+  /** One prompt through the script; the PUT's body (and every request made). */
+  async function put(
+    answer: Parameters<typeof spyHub>[0],
+    prompt: string,
+    opts: { env?: Record<string, string>; transcript?: string[] } = {},
+  ) {
+    const { url, sent } = spyHub(answer);
+    const dir = project();
+    let transcript_path = "/nowhere/transcript.jsonl";
+    if (opts.transcript) {
+      transcript_path = join(temp("transcript"), "session.jsonl");
+      writeFileSync(transcript_path, opts.transcript.join("\n") + "\n");
+    }
+    const r = await hook(
+      { ...event("UserPromptSubmit", { prompt }, dir), transcript_path },
+      { OPENSHRIMP_URL: url, OPENSHRIMP_TOKEN: "osh_test", CLAUDE_PROJECT_DIR: dir, ...opts.env },
+    );
+    expect(r).toMatchObject({ code: 0, out: "", err: "" });
+    const p = await until(() => sent.find((s) => s.method === "PUT"), "the report");
+    return { body: p.body!, sent };
+  }
+  const ALL = { source: "prompt", promptMax: 8000 };
+  const PROMPT =
+    'Please find out why the "OTA" update stalls at 80 %.\n\nSteps:\n- flash\n- reboot\n\n```\nlog: C:\\temp\\x\n```\nThanks 🦐 Größe';
+  const ELLIPSIS = "…";
+
+  test('"prompt": the whole prompt as one line of plain text, next to the headline and where it came from', async () => {
+    const { body, sent } = await put(ALL, PROMPT);
+    expect(sent.map((s) => `${s.method} ${s.path}`)).toEqual([
+      "GET /api/agents",
+      `PUT /api/agents/${SID}`,
+    ]);
+    expect(body).toMatchObject({
+      project: "openshrimp",
+      state: "working",
+      headline: "Please find out why the 'OTA' update…",
+      headlineFrom: "prompt",
+      prompt:
+        "Please find out why the 'OTA' update stalls at 80 %. Steps: - flash - reboot ``` log: C: temp x ``` Thanks 🦐 Größe",
+    });
+    // A title is still the headline; the prompt goes with it.
+    const title = JSON.stringify({ type: "ai-title", aiTitle: "Fix the OTA stall" });
+    const t = await put(ALL, PROMPT, { transcript: [title] });
+    expect(t.body).toMatchObject({ headline: "Fix the OTA stall", headlineFrom: "title" });
+    expect(t.body.prompt).toStartWith("Please find out");
+    // Odd escapes: an escaped backslash before an n, a control character, a lone quote.
+    const odd = await put(ALL, 'a literal \\n here,\u0007 a bell and a " quote in a long prompt');
+    expect(odd.body.prompt).toBe("a literal n here, a bell and a ' quote in a long prompt");
+  });
+
+  test("the cap: 8,000 characters (or fewer when the hub says so), the start kept, '…' where it was cut", async () => {
+    const start = "Bitte prüfe, warum die Größenänderung hängt, zebrafinch. ";
+    const long = `${start}${"Überall Ärger mit Öl. ".repeat(500)}kingfisher`;
+    const locales: Record<string, string>[] = [
+      { LC_ALL: "C" },
+      { LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
+    ];
+    for (const env of locales) {
+      const { body } = await put(ALL, long, { env });
+      const p = String(body.prompt);
+      expect([...p].length).toBeLessThanOrEqual(8000);
+      expect([...p].length).toBeGreaterThan(7990);
+      expect(p).toStartWith(start.trim());
+      expect(p).toEndWith(ELLIPSIS);
+      expect(p).not.toContain("kingfisher");
+      expect(p).not.toContain("\uFFFD"); // never half a character
+    }
+    const fewer = await put({ source: "prompt", promptMax: 100 }, long);
+    expect([...String(fewer.body.prompt)].length).toBeLessThanOrEqual(100);
+    expect([...String(fewer.body.prompt)].length).toBeGreaterThan(95);
+    // A hub asking for more than the script ever sends gets 8,000.
+    const more = await put({ source: "prompt", promptMax: 50000 }, long);
+    expect([...String(more.body.prompt)].length).toBeLessThanOrEqual(8000);
+    expect([...String(more.body.prompt)].length).toBeGreaterThan(7990);
+    // Longer than the script reads of the event (32 KB): cut where the read ended.
+    const huge = await put(ALL, `${"ж".repeat(20000)} kingfisher`);
+    expect(String(huge.body.prompt)).toEndWith(ELLIPSIS);
+    expect([...String(huge.body.prompt)].length).toBeLessThanOrEqual(8000);
+    // A prompt that fits is sent whole, without the mark.
+    expect((await put(ALL, "Fix the login redirect")).body.prompt).toBe("Fix the login redirect");
+  });
+
+  test('"first-line", an older hub, no answer: the first line only, as before', async () => {
+    for (const answer of [
+      { source: "first-line", promptMax: 8000 },
+      null, // 404: a hub from before #209
+      () => new Response("<!doctype html><title>lab</title>"),
+      () => new Response(null, { status: 500 }),
+    ]) {
+      const { body } = await put(answer, PROMPT);
+      expect(body).toMatchObject({
+        headline: "Please find out why the 'OTA' update…",
+        headlineFrom: "prompt",
+      });
+      expect(body.prompt).toBeUndefined();
+    }
+  });
+
+  test('"off": nothing of the prompt, not even its first line; a title still goes', async () => {
+    const off = { source: "off", promptMax: 8000 };
+    const { body } = await put(off, PROMPT);
+    expect(body.headline).toBeUndefined();
+    expect(body.headlineFrom).toBeUndefined();
+    expect(body.prompt).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain("OTA");
+    const title = JSON.stringify({ type: "custom-title", customTitle: "OTA work" });
+    const t = await put(off, PROMPT, { transcript: [title] });
+    expect(t.body).toMatchObject({ headline: "OTA work", headlineFrom: "title" });
+    expect(t.body.prompt).toBeUndefined();
+  });
+
+  test("headline=off asks nothing and sends nothing; a headline command is the headline, no prompt goes", async () => {
+    const quiet = await put(ALL, PROMPT, { env: { OPENSHRIMP_HEADLINE: "off" } });
+    expect(quiet.sent.map((s) => s.method)).toEqual(["PUT"]);
+    expect(JSON.stringify(quiet.body)).not.toContain("OTA");
+    const cmd = await put(ALL, PROMPT, {
+      env: { OPENSHRIMP_HEADLINE_CMD: "printf 'OTA stall\\n'" },
+    });
+    expect(cmd.body).toMatchObject({ headline: "OTA stall", headlineFrom: "command" });
+    expect(cmd.body.prompt).toBeUndefined();
+    // Tool calls never ask and never carry a prompt.
+    const { url, sent } = spyHub(ALL);
+    await hook(event("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }), {
+      OPENSHRIMP_URL: url,
+      OPENSHRIMP_TOKEN: "osh_test",
+    });
+    await until(() => sent.length === 1, "the report");
+    expect(sent[0]).toMatchObject({ method: "PUT" });
+    expect(sent[0]!.body!.prompt).toBeUndefined();
+  });
+
+  test("through a real hub with a cheap model: the headline is written from the prompt", async () => {
+    const configDir = temp("config");
+    writeFileSync(
+      join(configDir, "brain.json"),
+      JSON.stringify({ cheap: { acp: { agent: "claude-code" } } }),
+    );
+    const tokens = new TokenStore(configDir);
+    const brain = new FakeBrain(() => [{ text: "Language: English\nopenshrimp: OTA stall" }]);
+    const serving = serve({
+      dev: true,
+      port: 0,
+      tokens,
+      log: () => {},
+      version: "test",
+      dataDir: temp("data"),
+      builtins: false,
+      makeBrain: () => brain,
+    });
+    cleanups.push(() => serving.stop());
+    new FakeDevice(serving.hub).send(hello());
+    const { token } = tokens.create("claude-code");
+    const dir = project();
+    await hook(event("UserPromptSubmit", { prompt: `${PROMPT} zebrafinch` }, dir), {
+      OPENSHRIMP_URL: serving.url,
+      OPENSHRIMP_TOKEN: token,
+      CLAUDE_PROJECT_DIR: dir,
+    });
+    expect(
+      (
+        await until(
+          () => seen(serving, SID)?.headline === "OTA stall" && seen(serving, SID),
+          "the headline",
+        )
+      ).project,
+    ).toBe("openshrimp");
+    expect(brain.sent[0]).toContain("zebrafinch");
+    expect(brain.sent[0]).toContain('project is called "openshrimp"');
   });
 });
 

@@ -16,8 +16,9 @@ import { redactSecrets } from "../secrets/redact.ts";
  * `<data dir>/brain/log.jsonl` (mode 0600), read with `openshrimp brain log`. It holds the
  * user's sentences, every tool call the brain made with its result, approvals and their answers,
  * the replies (and bubbles the brain said by itself), turns the brain started by itself, the
- * daily rotation with its summary, how each turn ended, and the cheap role's jobs (the text sent
- * and the result: the agents' headlines, #185). Never a token (the brain's token is
+ * daily rotation with its summary, how each turn ended, and the cheap role's jobs (where the
+ * text came from and its size, never the text, which may be a whole prompt; and the result: the
+ * agents' headlines, #185, #209). Never a token (the brain's token is
  * in no tool's arguments or results), never a value from the secret store (each line goes
  * through `redactSecrets`), and no usage counts.
  *
@@ -41,8 +42,12 @@ export type BrainLogEntry = { at: string } & (
   | { kind: "dismiss"; by: string }
   | { kind: "unprompted"; capped?: true; what?: string }
   | { kind: "rotate"; from?: string; summary?: string; error?: string }
-  /** A job for the cheap role (#185): what was sent (the text only; the job's instructions are fixed). */
-  | { kind: "cheap"; job: string; text: string }
+  /**
+   * A job for the cheap role (#185): where its text came from (`from`: a report's headline or the
+   * user's prompt) and its size in characters; never the text (#209: a prompt is used, never
+   * kept). Hubs before #209 logged the text (`text`); such lines still read.
+   */
+  | { kind: "cheap"; job: string; from?: "prompt" | "headline"; chars?: number; text?: string }
   /** How it ended: the cleaned result (`unused`: no shorter than the text), or the error. */
   | { kind: "cheap-end"; job: string; ms: number; result?: string; error?: string; unused?: true }
 );
@@ -158,7 +163,9 @@ export function formatEntry(e: BrainLogEntry): string {
     case "rotate":
       return `${time}  rotate    ${e.from ?? "?"}: ${e.summary ? q(e.summary) : `no summary${e.error ? ` (${e.error})` : ""}`}`;
     case "cheap":
-      return `${time}  cheap     ${e.job}: ${q(e.text)}`;
+      return e.text !== undefined
+        ? `${time}  cheap     ${e.job}: ${q(e.text)}`
+        : `${time}  cheap     ${e.job}: from the ${e.from === "prompt" ? "prompt" : "headline"}, ${e.chars ?? 0} characters (the text is not kept)`;
     case "cheap-end":
       return `${time}  cheap     → ${e.error !== undefined ? `failed: ${e.error}` : `${q(e.result ?? "")}${e.unused ? " (not shorter: unused)" : ""}`} (${(e.ms / 1000).toFixed(1)} s)`;
   }

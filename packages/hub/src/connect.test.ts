@@ -214,8 +214,24 @@ describe("connect claude-code", () => {
     expect(readFileSync(file, "utf8")).toMatch(/^headline=off$/m);
     r = run(args, {}, withStub(bin)); // no flag: the choice stays
     expect(readFileSync(file, "utf8")).toMatch(/^headline=off$/m);
+    expect(r.out).not.toContain("the prompt:");
     r = run([...args, "--headline", "on"], {}, withStub(bin));
     expect(r.out).toContain("headline on:");
+    // What of the prompt goes on to the cheap model (#209), as brain.json says.
+    expect(r.out).toContain("the prompt: no cheap model writes headlines on this hub");
+    writeFileSync(
+      join(config, "brain.json"),
+      JSON.stringify({ cheap: { acp: { agent: "claude-code" } } }),
+    );
+    r = run(args, {}, withStub(bin));
+    expect(r.out).toContain("writes the headline from your whole prompt (up to 8,000 characters");
+    expect(r.out).toContain("kept nowhere");
+    writeFileSync(
+      join(config, "brain.json"),
+      JSON.stringify({ cheap: { acp: { agent: "claude-code" } }, agentHeadlineSource: "off" }),
+    );
+    r = run(args, {}, withStub(bin));
+    expect(r.out).toContain('the prompt: "off" in brain.json: not even its first line goes');
     expect(readFileSync(file, "utf8")).not.toContain("headline=");
     const bad = run([...args, "--headline", "maybe"], {}, withStub(bin));
     expect(bad.code).toBe(1);

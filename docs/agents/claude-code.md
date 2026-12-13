@@ -104,19 +104,29 @@ carries no title field (checked against Claude Code 2.1: the common fields are `
 `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`; UserPromptSubmit adds `prompt`),
 which is why the transcript is read.
 
-**The hub shortens it:** with a cheap role configured (`brain.json`), a headline longer than 28
-characters gets a short one from it (never Claude's question: what you answer keeps its words), in plain words and the same language, shown
-once it arrives (a second or two); until then, and whenever the model is slow or not there, the
-text above shows (docs/agents/hub.md, "Agent headlines from the cheap role").
+**The hub writes a short one from your whole prompt** (#209): with a cheap role configured
+(`brain.json`), the hook first asks the hub what it wants (`GET /api/agents`) and, when the hub
+says `"prompt"`, sends your **whole prompt** with the headline (one line, at most 8,000
+characters, the start kept and "…" where it was cut). The cheap model writes a short headline from
+it (never Claude's question: what you answer keeps its words), in plain words and the prompt's
+language, **without the project's name** (the byline shows it already), shown once it arrives (a
+second or two); until then, and whenever the model is slow or not there, the text above shows. A
+prompt of 28 characters or fewer needs no job: the text above shows (or a short one made from a
+long title). The hub's `brain.json` says what of the prompt it takes (`"agentHeadlineSource"`:
+`"prompt"`, the default; `"first-line"`, only the headline above, as before #209; `"off"`, not
+even the first line) and can add a few words of your own to the job's style
+(`"agentHeadlineStyle"`); see [hub.md](hub.md#agent-headlines-from-the-cheap-role-185). The hook
+follows the hub's answer at every prompt, so changing the file and restarting the hub is enough:
+no new plugin, no new `connect`.
 
 **The headline command** (an alternative inside the session; unset by default): `headline_cmd=<command>` in `claude-code.env` or `OPENSHRIMP_HEADLINE_CMD`. It runs at
 each prompt in the background (the session never waits), gets the hook's JSON on stdin, and the
-first line it prints is the headline (cleaned and cut like a prompt); empty output falls back to 2. and 3.
+first line it prints is the headline (cleaned and cut like a prompt); empty output falls back to 2. and 3. A headline from the command goes without the prompt: the hub shortens it if it is long.
 
 | Claude Code event                                                                  | State         | Headline / detail                                                                                                      |
 | ---------------------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | SessionStart                                                                       | nothing       | not registered: calm until the first prompt (principle 9)                                                              |
-| UserPromptSubmit                                                                   | working       | the turn's **headline** (above); detail `Thinking`                                                                     |
+| UserPromptSubmit                                                                   | working       | the turn's **headline** (above), the whole prompt when the hub asks for it; detail `Thinking`                          |
 | PreToolUse                                                                         | working       | detail: the tool made human: `Bash · bun test`, `Edit · server.ts`, `WebFetch · docs.example.com`, `openshrimp · show` |
 | PreToolUse of AskUserQuestion                                                      | **needs you** | the first question's first line as the headline; detail `Question`                                                     |
 | PreToolUse of ExitPlanMode                                                         | **needs you** | detail `Review plan`                                                                                                   |
@@ -141,19 +151,37 @@ six hours of silence. The hub's side is in [hub.md](hub.md#the-agents-api-for-ha
 
 Only to the hub on 127.0.0.1 (the script refuses any other URL, so the token cannot be sent
 elsewhere). Per hook one small JSON: the session id, the project directory's **name**, the state,
-the detail below and, once per turn, the **headline**.
+the detail below and, once per turn, the **headline** (with where it came from: `title`,
+`prompt` or `command`) and, **when the hub asks for it, your whole prompt**.
 
 **The headline is your words.** The session's title or the first line of your prompt (at most 40
-characters, a URL cut to its host) and Claude's questions now leave the session: they are shown
+characters, a URL cut to its host) and Claude's questions leave the session: they are shown
 on the screen on your desk and to anything that can read the hub's screen (the MCP `list` tool,
-every paired device, the simulator). The hub never writes them to its log. **With a cheap role
-configured on the hub** (`brain.json`), a headline longer than 28 characters goes on to that
-model (Claude's questions never do) (Claude Code with `haiku` over the hub machine's own Claude Code login: so to its
-provider) to be shortened, and is kept in the brain log with the answer, like everything else
-that leaves the machine; `"agentHeadlines": false` in `brain.json` stops that and keeps the rest.
-To keep them in the session, turn the headline off: `openshrimp connect claude-code --headline off` (writes
-`headline=off` to the client file) or `OPENSHRIMP_HEADLINE=off` in the environment; the screen
-then shows plain stand-ins ("On it", "Turn complete").
+every paired device, the simulator). The hub never writes them to its log.
+
+**Your whole prompt, for the headline only** (#209, the default with a cheap role). At each prompt
+the hook asks the hub what of it to send (`GET /api/agents`). When the hub has a cheap role
+(`brain.json`), headlines on, and `"agentHeadlineSource"` is `"prompt"` (the default), the hook
+sends the whole prompt (one line, at most 8,000 characters; `"` becomes `'`, backslashes and
+control characters go), and the hub sends it on to that model (Claude Code with `haiku` over the
+hub machine's own Claude Code login: so to its provider, the same one your session already sent
+it to) to write the headline. The hub **uses it for that job and keeps it nowhere**: not in the
+agent's state or its document in the data dir, not in the brain log (that keeps where the job's
+text came from, its size and the headline that came back), not in the hub's log, not in anything
+a device or the phone app reads; the job, and the prompt with it, is dropped once it ran or was
+skipped (the headline cache keeps a digest of each job, never its text). Otherwise the hook does
+not send it at all (a hub that does not answer, an older one, one without a cheap role, or one
+set to `"first-line"`: the headline above goes on to the model when it is longer than 28
+characters, as before #209; with `"off"` not even the first line leaves: a title or the headline
+command still does). A prompt the hub did not ask for is dropped by the hub at once.
+
+Ways to keep more in the session: `"agentHeadlineSource": "first-line"` or `"off"` in the hub's
+`brain.json` (the hook follows it at the next prompt; restart the hub), `"agentHeadlines": false`
+(nothing goes to the cheap model; the headline still shows), or the headline off here:
+`openshrimp connect claude-code --headline off` (writes `headline=off` to the client file) or
+`OPENSHRIMP_HEADLINE=off` in the environment: no headline, prompt or question leaves the session,
+the hook does not even ask the hub, and the screen shows plain stand-ins ("On it", "Turn
+complete"). `connect` says at setup what of the prompt goes, as the hub's `brain.json` says then.
 
 The detail is deliberately thin:
 
@@ -164,8 +192,8 @@ The detail is deliberately thin:
 - **WebFetch**: the host only. **Search, Grep, Glob**: just the tool name. **Agent**: the subagent type.
 - **MCP tools**: `server · tool`.
 
-Never sent: the rest of a prompt, Claude's answers, file contents, tool results, paths,
-commands' arguments, the transcript. The token goes to `curl` on stdin, not on its command line
+Never sent: Claude's answers, file contents, tool results, paths, commands' arguments, the
+transcript; the prompt beyond its first line only when the hub asks for it (above). The token goes to `curl` on stdin, not on its command line
 (`ps` can't see it). The test suite checks these cases.
 
 ## How it stays out of the way
@@ -174,8 +202,8 @@ The hooks must never slow down or break a session, so `hooks/report.sh` is POSIX
 `awk` (nothing to install: no node, bun or jq). Every `awk` and `tr` runs with `LC_ALL=C`, so the
 user's locale changes nothing (#91: gawk under a UTF-8 locale rejected the script's byte range
 and the hook sent nothing); the tests run it under `C`, `C.UTF-8` and `en_US.UTF-8`. It exits 0 and prints nothing whatever happens
-(hub not running, no token, odd input), reads only the first 16 KB of the event (and at a prompt the transcript's last 256 KB, for the title), and sends in the
-background with a 1 s connect and 2 s total timeout. Only SessionEnd waits (at most 1 s, while
+(hub not running, no token, odd input), reads only the first 32 KB of the event (and at a prompt the transcript's last 256 KB, for the title), and sends in the
+background with a 1 s connect and 2 s total timeout (at a prompt the background part first asks the hub what to send, 1 s at most). Only SessionEnd waits (at most 1 s, while
 the session closes), so a late "done" can never undo the removal. Measured on a VM (100 runs, a real event): a hook takes about 5 ms wall time, about 2 ms more
 than an empty `sh -c true` costs there, whether the hub is running or not, and also with a 300 KB
 tool result as input. SessionEnd about 6 ms.
@@ -210,9 +238,12 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
 - Answering a permission prompt or Claude's question from the device is out of scope for now
   (follow-up): the hooks cannot answer the session, so the plugin sends no `choices` and the
   device shows the question without buttons.
-- The headline is written from what leaves the session (the title, or the prompt's first line cut
-  to 40 characters), so the hub's short one can say no more than that; sending more of the prompt
-  would be a change to what leaves the session (#185 proposed it and left it out).
+- A turn's short headline is written from its prompt only when the prompt arrives: a job that
+  could not run then (a cap, no device connected, the model resting) is not tried again later in
+  the turn, because the prompt is gone by then; the report's own headline shows. A short
+  follow-up prompt ("yes, go on") is no job either: the title or the first line shows.
+- The prompt goes on to the cheap model as one line: line breaks and the structure of lists and
+  code blocks are spaces there (the headline needs the gist, not the layout).
 - A session's first turn usually shows the prompt: Claude Code writes its generated title after
   that turn starts, and the headline changes at most once per turn.
 - A turn the user interrupts with Esc fires no Stop; the session turns to Done at the

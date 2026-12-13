@@ -1717,12 +1717,18 @@ stay the same; only what goes on the screen changes (`render` in `agents.ts`):
 - **The order:** asks, failed, done, at work, quiet; among equals the older first (by when its
   state began, then by arrival), so working agents never swap. `--agents-order fixed` keeps them
   by arrival.
-- **More than 32 agents:** the 32 that need the user most are shown; the others are still kept,
+- **More than 12 agents:** the grid shows at most **12 for now, because of the device's memory;
+  32 (the element's limit) once the firmware patches in place** (`GRID_SHOWN_MAX`, #215: the
+  firmware keeps the grid's JSON beside the parsed items and copies the widget on every patch
+  and define; the extra heap at a patch's peak measured 51 KB for 12 items, 75 KB for 18, 99 KB
+  for 24 and 132 KB for 32, against 105 to 128 KB free on the ESP32-C6, and a failed allocation
+  restarts the device). The 12 that need the user most are shown; the others are still kept,
   timed and saved, and move in as places free up (an agent leaves, or one of them finishes or
   asks and so outranks the last shown). Their asks show either way. `GET /api/agents/:id` says
   `shown: false` for one waiting (and for one whose item id collides with another's), and
-  dismissing the grid puts away only the agents it showed. A full grid's define is about 10.5 KB
-  at most (every text at its limit in CJK), well inside the link's 64 KB message.
+  dismissing the grid puts away only the agents it showed. A grid of 12 is under 6 KB on the wire
+  (every text at its limit in CJK); one of 32 would be about 10.5 KB, both well inside the
+  link's 64 KB message: the bound is the device's memory, not the link.
 - **Asks:** an agent that needs the user also has its own ask widget, `agent-<id>`, beside the
   grid: the same widget as with `each` (its question, its buttons), answered the same way
   (`GET /api/agents/:id` gives the answer). After the device's got-it second the ask widget

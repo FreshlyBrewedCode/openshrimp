@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  ENTITIES_MAX,
   ENTITY_ID,
   HEADLINE_MAX,
   SCHEMA_VERSION,
@@ -87,8 +86,10 @@ import { TooLargeError, type DocStore } from "./store.ts";
  *   item full screen as the agent's own widget. An answered ask is a done item (the choice with
  *   the check) that ranks with the quiet ones, as its widget does.
  * - **The order** (`gridOrder`): asks, failed, done, at work, quiet (`attentionTier`), the older
- *   first among equals (round 5, G2); `--agents-order fixed` keeps them by arrival. The 32 that
- *   need the user most are shown ({@link ENTITIES_MAX}); the rest wait, still kept and timed,
+ *   first among equals (round 5, G2); `--agents-order fixed` keeps them by arrival. The 12 that
+ *   need the user most are shown ({@link GRID_SHOWN_MAX}: 12 for now, because of the device's
+ *   memory; 32, the element's limit, once the firmware patches in place); the rest wait, still
+ *   kept and timed,
  *   and move in as places free up. Their asks still show. "On the screen" (`status`'s
  *   `shown`) means in the grid's items (or an ask widget); dismissing the grid puts away only
  *   the agents it showed.
@@ -117,6 +118,17 @@ export type AgentsView = (typeof AGENTS_VIEWS)[number];
 export const AGENTS_VIEWS_LATER = ["grid-per-project"] as const;
 /** The grid's widget id. No agent's widget can have it: theirs are `agent-<id>`. */
 export const GRID_ID = "agents";
+/**
+ * The most agents the grid shows: **12 for now, because of the device's memory** (#215, the
+ * review of the drawing layer). The firmware keeps the grid's JSON props beside the parsed
+ * items and clones the widget on every patch and define: the extra heap at a patch's peak
+ * measured 51 KB for 12 items, 75 KB for 18, 99 KB for 24 and 132 KB for 32 (more with CJK),
+ * against 105 to 128 KB free on the ESP32-C6, and a failed allocation restarts the device.
+ * Raise it to the element's 32 (`ENTITIES_MAX`) once the firmware patches in place without a
+ * second copy. The agents past it wait (kept, timed, saved; their asks show) and move in as
+ * places free up.
+ */
+export const GRID_SHOWN_MAX = 12;
 
 /** The owner of every agent widget. */
 export const AGENTS_OWNER = "agents";
@@ -584,7 +596,7 @@ export class Agents {
   private readonly dropping = new Set<string>();
   /** Grid: the finished items it showed (`id@since`): a finish not among them is news. */
   private newsShown = new Set<string>();
-  /** Grid: the agents the grid shows now (at most 32, `render`): what "on the screen" means. */
+  /** Grid: the agents the grid shows now (`GRID_SHOWN_MAX`, `render`): what "on the screen" means. */
   private inGrid = new Set<string>();
 
   constructor(
@@ -651,7 +663,7 @@ export class Agents {
 
   /**
    * Whether the agent is to be on the screen: its widget is, or (grid) it is not put away (it
-   * may still wait past the grid's 32 places: see `shownNow`). Its place and the leave rules go
+   * may still wait past the grid's places: see `shownNow`). Its place and the leave rules go
    * by this.
    */
   private onScreen(id: string): boolean {
@@ -823,7 +835,7 @@ export class Agents {
    * Grid: bring the screen up to date with the agents. Each agent on the screen that asks has its
    * own ask widget (`agentWidget`, as in `each`; one in its got-it beat is left alone, it settles
    * with `settleLater`), no other agent has one, and the grid holds every agent on the screen in
-   * its order, at most {@link ENTITIES_MAX}; without any, there is no grid. `restoring`: the
+   * its order, at most {@link GRID_SHOWN_MAX}; without any, there is no grid. `restoring`: the
    * widgets come back with their age. The first failure is returned; the rest still goes on.
    */
   private render(opts: { restoring?: boolean } = {}): Result<object> {
@@ -872,7 +884,7 @@ export class Agents {
       if (id.startsWith("agent-") && !asks.has(id) && this.hub.get(id)?.owner === AGENTS_OWNER)
         this.drop(id);
 
-    const ordered = gridOrder(shown, this.order).slice(0, ENTITIES_MAX);
+    const ordered = gridOrder(shown, this.order).slice(0, GRID_SHOWN_MAX);
     this.inGrid = new Set(ordered.map((e) => e.id));
     if (!ordered.length) {
       this.drop(GRID_ID);
@@ -918,7 +930,7 @@ export class Agents {
    * The grid was dismissed (on the device, or by an assistant): the agents it showed leave the
    * screen until they report again, the finished ones (and answered asks) for good, as
    * dismissing each one's widget did. An agent with an open ask keeps it and its item: the grid
-   * comes back with them, and with those that waited past its 32 places (never seen, so not
+   * comes back with them, and with those that waited past its places (never seen, so not
    * dismissed).
    */
   private gridGone() {

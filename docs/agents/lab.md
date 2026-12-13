@@ -167,12 +167,23 @@ overrides it. `?bare` shows just the screen.
   with an empty field closes after 8 s. As on the board (the first spoken playtest): listening
   shows the microphone until something is typed, then the level; when the hub turns this
   page's exchange to listening (a reply that awaits) it sends `listen-start` by itself; a
-  `stop` `cap` shows the dots; the link dropping while it listens or thinks shows "I lost the
+  `stop` `cap` shows the dots with "Stopped at 30 s"; the link dropping while it listens or thinks shows "I lost the
   connection. Try again."; and while the shrimp is up, scene changes underneath cut instead of
   moving. Typing and **Say** without opening the overlay sends a
-  `say` as before. The overlay is `sim/overlay.ts` (pure: the state machine, the double press,
-  the timers, the text fit, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
-  layer at half), the same numbers as the core's `overlay`.
+  `say` as before. A reply keeps its own clock (design round 8): a bar that fills, parts of three
+  lines that turn once each (right or a tap: the next part), held while the mouse button or a
+  finger rests on the screen or after a middle press (again: it goes on); to a hub that sends
+  `paced` it says `shown` and `hold`. Round 8's listening is there too: the waves grow out of
+  the microphone, the microphone pales at 6 s with nothing typed, a bar fills under the waves
+  from 25 s, a reply that awaits ends its bar in a small microphone, and a reply with no text is
+  the nod; an error leads with the warning mark, has the bar and the cross eye, and the link drop
+  waits 10 s before "Still no connection" or "I'm back. Say it again?" (`#/talk` has each as a
+  screen). The overlay is `sim/overlay.ts` (pure: the state machine,
+  the double press, the timers, the text fit, the reply's clock, `overlayDraws`) and `sim/Overlay.tsx` (draws it; the dim is a black
+  layer at half), the same numbers as the core's `overlay`. `sim/vectors.test.ts` replays the
+  core's round-8 vectors (`crates/shrimp-core/tests/overlay-vectors.json`: the reply's clock, the
+  question guard and got it, the header and its cutting, the link drop's one automatic listen)
+  step by step, so a change in the core fails the lab until it follows ([core.md](core.md)).
 - **The encrypted link (protocol version 3, #121):** the simulator speaks version 3 like a board
   will: `?v=3`, a Noise `NK` handshake through `@openshrimp/link` (the board's Rust as
   WebAssembly, [link.md](link.md)), a `hello` signed over the handshake hash with its own Ed25519
@@ -196,6 +207,25 @@ overrides it. `?bare` shows just the screen.
   names of `shrimp-render --bin splash`). **Under
   `serve --dev`** (the lab's dev flow, `bun run demo`) the hub gives its key at `GET /link-key`
   and lets the unpaired key in: no pairing. The page closes its link on `pagehide`.
+- **Another protocol version (`?protocol=5`):** the simulator says that message version in its
+  `hello` (default: this build's), to stand in for a shrimp newer or older than the hub. A hub
+  that does not serve it fully keeps it on the lifeline (ADR 0015, section 5;
+  `device/lifeline.ts`, the core's rules and widgets). The simulator then shows the device's own
+  "Your hub is older (x) than this shrimp" full screen. A short middle press or a tap dismisses
+  it. With an image in the hub's `<data dir>/firmware/` that the simulator will take (signed
+  by the hub's key only after its Yes to that key), "Downgrade to <version>?"
+  follows. The question is guarded like the trust question: nothing begun before it appeared
+  plus 500 ms counts. A long press of the right button (the whole hold) sends `update-request`.
+  A tap may say No but never Yes. The long middle press or a flick up says No. An overlay approval
+  and the trust question come first: the core's one order (`LAYERS` in `sim/screen.ts`, from
+  `shrimp_core::screen::Layer`); the simulator's tick closes an outranked screen unanswered and
+  opens one only while the overlay is closed, its guard restarted (`olderSeen`, `trustSeen`). When the hub turns the Yes
+  down, the screen shows again with its words. A new `lifeline` that says something else
+  replaces the open screen (the guard restarts). The simulator takes no firmware: the offer that
+  follows is ignored. The hub lists no way back to a simulator and refuses its ask unless it runs
+  with `--dev`. Trust answers and `update-request` go out only when the core's `outgoing` rule
+  says so (the same vectors). The rules are checked against the core's `lifeline-vectors.json`, and the
+  core's recorded `lifeline-exchange.json` is played through them.
 - **Status line** (right side): _Connected to the hub · encrypted · n widgets_ (or _not
   encrypted_ on version 2), _Connecting …_, _Lost the hub,
   reconnecting …_ (the last screen stays, time values keep ticking, retries every 0.5–4 s) or _Hub

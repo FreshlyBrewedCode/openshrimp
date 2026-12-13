@@ -32,6 +32,11 @@ export interface Pin {
   /** The hub's name, and the name it gave this simulator. */
   hub: string;
   name: string;
+  /**
+   * The hub's firmware key (base64url), kept with the pin after a Yes on the simulator's panel
+   * (ADR 0015, section 2; trust.ts): it goes when the pin goes.
+   */
+  fwkey?: string;
 }
 
 /** Where pins live: one per hub URL. */

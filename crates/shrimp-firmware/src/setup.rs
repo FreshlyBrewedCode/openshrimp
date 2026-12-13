@@ -19,6 +19,16 @@ const BUILD_SSID: Option<&str> = option_env!("OPENSHRIMP_WIFI_SSID");
 const BUILD_PASS: Option<&str> = option_env!("OPENSHRIMP_WIFI_PASS");
 const BUILD_URL: Option<&str> = option_env!("OPENSHRIMP_WS_URL");
 
+/// Whether this build carries values of its own, as a marker in the image: `image.sh` refuses an
+/// image that says `baked` (an update image leaves the machine; build-time Wi-Fi and hub values
+/// must never go with it) and wants to find the marker at all. The same length either way.
+static BUILD_SETUP_MARK: [u8; 24] =
+    if BUILD_SSID.is_some() || BUILD_PASS.is_some() || BUILD_URL.is_some() {
+        *b"shrimp-build-setup:baked"
+    } else {
+        *b"shrimp-build-setup:empty"
+    };
+
 pub struct Record {
     nvs: EspNvs<NvsDefault>,
 }
@@ -33,6 +43,8 @@ impl Record {
     /// The values to start with, after the migration rule (and its write). Also whether this
     /// build carries values of its own. Nothing here logs a value: only where it came from.
     pub fn boot(&mut self) -> (Boot, bool) {
+        // Keeps the marker in the image (the linker drops what nothing reads).
+        core::hint::black_box(&BUILD_SETUP_MARK);
         let baked = baked();
         let has_baked = baked.is_some();
         let loaded = setup::load(&Nvs(&self.nvs));

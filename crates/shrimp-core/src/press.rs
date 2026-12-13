@@ -20,7 +20,9 @@
 //! means nothing, nothing shows and the release is a short press however long it took. A press
 //! that woke a dimmed or dark screen only wakes: released early it does nothing; the middle
 //! button's hold counts on with the same steps (left and right do nothing more). While one
-//! button is down the others are ignored.
+//! button is down the others are ignored, but a second button going down cancels the first
+//! while nothing has acted yet (its release does nothing: two buttons at once are no answer;
+//! the review of round 8). [`Presses::began`] says when the short press just released began.
 
 use crate::buttons::Button;
 use crate::time::Ms;
@@ -103,6 +105,10 @@ struct Held {
     fired: bool,
     /// Let go (after "Off": the power-off still comes).
     up: bool,
+    /// Cancelled while held ([`Presses::void`]): it does nothing more, and its release nothing.
+    void: bool,
+    /// Another button went down before anything acted: its release does nothing.
+    cancelled: bool,
 }
 
 /// The press under way, if any.
@@ -113,6 +119,8 @@ pub struct Presses {
     /// When the middle hold opens the tiles (`hold_tiles`).
     tiles_ms: Ms,
     held: Option<Held>,
+    /// The last short press released: its button and when it went down.
+    last: Option<(Button, Ms)>,
 }
 
 impl Presses {
@@ -123,6 +131,7 @@ impl Presses {
             power_key_ms: power_key_ms.max(POWER_KEY_MIN_MS),
             tiles_ms: tiles_ms.clamp(TILES_MIN_MS, TILES_MAX_MS),
             held: None,
+            last: None,
         }
     }
 
@@ -165,7 +174,11 @@ impl Presses {
     /// on what is looked at now. `woke`: this press woke the screen. False if ignored (another
     /// button is down).
     pub fn down(&mut self, b: Button, at: Ms, acts: bool, woke: bool) -> bool {
-        if self.held.is_some() {
+        if let Some(h) = self.held.as_mut() {
+            // A second button: the first is cancelled while nothing has acted yet.
+            if h.button != b && !h.fired && matches!(h.stage, Stage::Pressed | Stage::Mark) {
+                h.cancelled = true;
+            }
             return false;
         }
         self.held = Some(Held {
@@ -176,14 +189,48 @@ impl Presses {
             stage: Stage::Pressed,
             fired: false,
             up: false,
+            void: false,
+            cancelled: false,
         });
         true
+    }
+
+    /// Cancel the press under way: no more acts, nothing on its release, nothing on screen; it
+    /// still counts as down, so other buttons stay ignored until it goes up. A middle hold past
+    /// "Off" is decided and keeps its power-off. For the trust question
+    /// (`crate::control::Control::button_down`): a second button during a hold ends that hold
+    /// with no answer.
+    pub fn void(&mut self) {
+        if let Some(h) = self.held.as_mut().filter(|h| h.stage != Stage::Off) {
+            h.void = true;
+        }
+    }
+
+    /// When the short press of `b` just released began (its button went down), if it was the
+    /// last one: the overlay's questions take an answer only from a press that began once they
+    /// were on screen.
+    pub fn began(&self, b: Button) -> Option<Ms> {
+        self.last.filter(|(l, _)| *l == b).map(|(_, at)| at)
     }
 
     /// A button went up at `at`.
     pub fn up(&mut self, b: Button, at: Ms) -> Option<Act> {
         let h = self.held.as_mut().filter(|h| h.button == b && !h.up)?;
+        if h.void || h.cancelled {
+            self.held = None;
+            return None;
+        }
         let held = at - h.at;
+        let began = h.at;
+        let act = self.release(b, held);
+        if let Some(Act::Short(_)) = act {
+            self.last = Some((b, began));
+        }
+        act
+    }
+
+    fn release(&mut self, b: Button, held: Ms) -> Option<Act> {
+        let h = self.held.as_mut()?;
         if b == Button::Middle {
             let act = match h.stage {
                 Stage::Pressed if held < MARK_MS && !h.woke => Some(Act::Short(b)),
@@ -213,7 +260,10 @@ impl Presses {
     pub fn poll(&mut self, now: Ms) -> Option<Act> {
         let (tiles_at, keep_at) = (self.tiles_at(), self.keep_at());
         let (off_at, cut_at) = (self.off_at(), self.cut_at());
-        let h = self.held.as_mut()?;
+        let h = self.held.as_mut().filter(|h| !h.void)?;
+        if h.cancelled {
+            return None;
+        }
         let t = now - h.at;
         if h.button != Button::Middle {
             if h.acts && !h.fired && t >= SIDE_MS {
@@ -243,7 +293,7 @@ impl Presses {
     /// When the next step is due, or the next frame while something on screen grows (every
     /// `frame` ms).
     pub fn next_at(&self, now: Ms, frame: Ms) -> Option<Ms> {
-        let h = self.held.as_ref()?;
+        let h = self.held.as_ref().filter(|h| !h.void)?;
         let step = |t: Ms| h.at + t;
         let at = if h.button != Button::Middle {
             if !h.acts || h.fired {
@@ -285,6 +335,9 @@ impl Presses {
             keep: None,
             off: false,
         };
+        if h.void {
+            return Some(v);
+        }
         if h.button != Button::Middle {
             if h.acts && !h.fired && t >= MARK_MS {
                 let p = frac(MARK_MS, SIDE_MS);
@@ -336,6 +389,30 @@ mod tests {
             assert_eq!(p.up(b, 295), Some(Act::Short(b)));
             assert!(!p.busy());
         }
+    }
+
+    // `void` (the trust question's second button): a cancelled hold does nothing more and
+    // keeps the others ignored until it goes up; a middle hold past "Off" keeps its power-off.
+    #[test]
+    fn a_void_hold_does_nothing_more() {
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Bottom, 0, true, false);
+        p.void();
+        assert!(run(&mut p, 0, 2000).is_empty());
+        assert_eq!(p.next_at(500, 16), None);
+        assert!(!p.down(Button::Top, 900, true, false));
+        assert_eq!(p.up(Button::Bottom, 2000), None);
+        assert!(!p.busy());
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Middle, 0, false, false);
+        p.void();
+        assert!(run(&mut p, 0, 6000).is_empty());
+        assert_eq!(p.up(Button::Middle, 6000), None);
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Middle, 0, false, false);
+        assert_eq!(run(&mut p, 0, 4500).last(), Some(&(4500, Act::Off)));
+        p.void();
+        assert_eq!(run(&mut p, 4505, 6000), [(5700, Act::PowerOff)]);
     }
 
     #[test]
@@ -499,12 +576,36 @@ mod tests {
     }
 
     #[test]
-    fn a_second_button_is_ignored_while_one_is_down() {
+    fn a_second_button_cancels_the_first_while_nothing_has_acted() {
         let mut p = Presses::new(6000, TILES_MS);
         p.down(Button::Middle, 0, false, false);
         assert!(!p.down(Button::Top, 100, true, false));
         assert_eq!(p.up(Button::Top, 200), None);
-        assert_eq!(p.up(Button::Middle, 250), Some(Act::Short(Button::Middle)));
+        assert_eq!(
+            p.up(Button::Middle, 250),
+            None,
+            "two buttons at once: no press"
+        );
+        // Nor does the cancelled hold count on.
+        p.down(Button::Middle, 1000, false, false);
+        p.down(Button::Bottom, 1100, true, false);
+        assert_eq!(p.poll(1000 + TILES_MS + 10), None);
+        assert_eq!(p.up(Button::Middle, 3000), None);
+        // A hold that acted already is not undone (the tiles opened).
+        p.down(Button::Middle, 5000, false, false);
+        assert_eq!(p.poll(5000 + TILES_MS), Some(Act::Tiles));
+        p.down(Button::Top, 5000 + TILES_MS + 10, true, false);
+        assert!(p.busy());
+    }
+
+    #[test]
+    fn a_short_press_says_when_it_began() {
+        let mut p = Presses::new(6000, TILES_MS);
+        assert_eq!(p.began(Button::Bottom), None);
+        p.down(Button::Bottom, 400, false, false);
+        assert_eq!(p.up(Button::Bottom, 520), Some(Act::Short(Button::Bottom)));
+        assert_eq!(p.began(Button::Bottom), Some(400));
+        assert_eq!(p.began(Button::Top), None);
     }
 
     #[test]

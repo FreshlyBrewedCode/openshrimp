@@ -1,3 +1,4 @@
+import { QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import { fromBase64url, linkUrl, type AskItem } from "@openshrimp/protocol";
 import type { OutsideAnswer } from "./connections/approver.ts";
 import { FakeBrain, type FakeTurn } from "./brain/fake.ts";
 import { DeviceStore } from "./devices.ts";
-import { NOTE_MS, STALE_REFUSED, UNNAMED_YES_REFUSED } from "./hub.ts";
+import { noteMs, STALE_REFUSED, UNNAMED_YES_REFUSED } from "./hub.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { OWNER_TICK_MS } from "./owner/service.ts";
 import { serve, type Serving } from "./server.ts";
@@ -194,7 +195,7 @@ describe("whose exchange it is (gap 1)", () => {
     await until("the calm bubble", () => last(b)?.state === "error");
     expect(last(b)).toMatchObject({ state: "error", text: BUBBLES.elsewhere, mine: false });
     expect(stops(a)).toEqual([]);
-    env.clock.advance(NOTE_MS);
+    env.clock.advance(noteMs(BUBBLES.elsewhere));
     await until("the truth again", () => last(b)?.state === "listening");
     expect(last(b)).toMatchObject({ state: "listening", mine: false });
     expect(env.lines).toContain(
@@ -285,7 +286,7 @@ describe("a refused listen (gap 2)", () => {
     // show is the person's own, deliberate: it closes the bubble (the turn works on, done).
     listen(b, 3);
     await until("stop busy again", () => stops(b).length === 2);
-    env.clock.advance(NOTE_MS);
+    env.clock.advance(noteMs(BUBBLES.elsewhere));
     await until("the truth", () => last(b)?.state === "reply");
     event(b, { kind: "talk", answer: "dismiss", rev: last(b)!.rev });
     await until("closed", () => last(a)?.state === "idle");
@@ -342,21 +343,25 @@ describe("an answer names what it answers (gap 3)", () => {
     expect(q).toMatchObject({ mine: true });
     expect(last(b)).toMatchObject({ mine: false });
     // Another device's Yes: not its exchange.
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     event(b, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev });
     await until("its note", () => last(b)?.state === "error");
     expect(last(b)!.text).toBe(BUBBLES.elsewhere);
     // A stale revision (a held button, a late frame).
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     event(a, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev! - 1 });
     await until("the stale note", () => last(a)?.state === "error");
     expect(last(a)!.text).toBe(STALE_REFUSED);
     expect(env.serving.hub.talkState().state).toBe("approval");
     expect(env.brain().approvals).toEqual([]);
-    env.clock.advance(NOTE_MS);
+    // Each note stays its own time on its device (the longer one is b's).
+    env.clock.advance(Math.max(noteMs(STALE_REFUSED), noteMs(BUBBLES.elsewhere)));
     await until(
       "the question again",
       () => last(a)?.state === "approval" && last(b)?.state === "approval",
     );
     // The owner's, naming it.
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     event(a, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev });
     await until("the reply", () => last(a)?.state === "reply");
     expect(env.brain().approvals).toMatchObject([{ tool: "frobnicate", allowed: true }]);
@@ -374,10 +379,12 @@ describe("an answer names what it answers (gap 3)", () => {
       .then((r) => (answer = r));
     await until("the question", () => last(a)?.state === "approval");
     const q = last(a)!;
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     event(a, { kind: "talk", answer: "yes", approval: q.approval });
     await until("the note", () => last(a)?.state === "error");
     expect(last(a)!.text).toBe(UNNAMED_YES_REFUSED);
     expect(answer).toBeNull();
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     event(a, { kind: "talk", answer: "yes", approval: q.approval, rev: q.rev });
     await until("the answer", () => answer !== null);
     expect(answer).toMatchObject({ yes: true });
@@ -596,6 +603,7 @@ describe("compatibility: firmware that sends no revision and ignores mine", () =
     event(a, { kind: "listen-start" });
     event(a, { kind: "listen-end", text: "approve that" });
     await until("the question", () => last(a)?.state === "approval");
+    env.clock.advance(QUESTION_TAKES_MS); // a person reads the question first
     event(a, { kind: "talk", answer: "yes", approval: last(a)!.approval });
     await until("the reply", () => last(a)?.state === "reply");
     expect(env.brain().approvals).toMatchObject([{ allowed: true }]);

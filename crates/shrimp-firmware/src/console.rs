@@ -41,6 +41,9 @@
 //!   [null|tcp]` (a capture into a sink that is not the hub; `mic stop` ends it,
 //!   [`crate::audio`]).
 //!
+//! - `firmware`: the update state in one `FW|…` line (ADR 0015, [`crate::ota`]): the running
+//!   slot and its state, the image's SHA-256, its order and the floor, the kept manifest, the
+//!   last try, the trusted key ids, a transfer under way. Read only; handled on this thread.
 //! - Safe mode (#105, [`crate::boot`], handled on this thread before the table below):
 //!   `safe-mode` (the boot line), `safe-mode next` (the next boot in safe mode),
 //!   `safe-mode clear`, `safe-mode fail <stage> [boots]` / `safe-mode fail off` (a test
@@ -176,6 +179,10 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                 // (`crate::boot`). After setup's lines, so a password never
                                 // reaches them.
                                 if crate::boot::command(&cmd) {
+                                    continue;
+                                }
+                                // Updates over the air: `firmware` reports, changes nothing.
+                                if crate::ota::command(&cmd) {
                                     continue;
                                 }
                                 let Some(ev) = parse(&cmd) else {

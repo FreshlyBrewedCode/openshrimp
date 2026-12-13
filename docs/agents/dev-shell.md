@@ -1,6 +1,7 @@
 # Dev shell and the gate
 
-Nothing is installed globally: the Nix flake provides Bun (pinned), Rust stable with the
+The Nix flake provides Bun (pinned), Node.js 24 for the [Astro website](../../website/README.md),
+Rust stable with the
 `wasm32-unknown-unknown` target (from `rust-toolchain.toml`), `wasm-bindgen-cli`, `binaryen`
 (`wasm-opt`, for `bun run link:build`: [link.md](link.md)) and `cargo-watch`.
 The ESP toolchains are not in it: the firmware crate has its own flake ([firmware.md](firmware.md#toolchain-nix-no-global-installs)). It also sets `OPENSHRIMP_VOICE_LIBRARY_PATH` (gcc's
@@ -23,7 +24,7 @@ nix develop -c bun run check
 ```
 
 It runs, in order: `format:check` (oxfmt + `cargo fmt --check`), `lint` (oxlint + `cargo clippy
--D warnings`), `typecheck`, `test` (`bun test` + `cargo test`). It must pass before every commit
+-D warnings`), `typecheck` (including `astro check`), `test` (`bun test` + `cargo test`). It must pass before every commit
 and is what CI runs (`.github/workflows/ci.yml`, same flake). Fix formatting with
 `nix develop -c bun run format`.
 

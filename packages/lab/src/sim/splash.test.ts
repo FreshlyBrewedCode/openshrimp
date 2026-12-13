@@ -56,10 +56,11 @@ describe("the splash (#147), as the board draws it", () => {
     expect(codeRight("studio", 1)).toBe("2 of 3");
   });
 
-  test("the hand-over: 3 s of celebration, the shrimp rises, says Here I am. for 4 s, sinks", () => {
+  test("the hand-over: 3 s of celebration, the shrimp rises, says Here I am. for 2 s, sinks", () => {
     const h = handover(1000);
     expect(h.rises).toBe(4000);
-    expect(h.sinks).toBe(4000 + 640 + 4000);
+    // "Here I am." stays its time on screen: 1 s and 70 ms a character, at least 2 s.
+    expect(h.sinks).toBe(4000 + 640 + 2000);
     expect(h.ends).toBe(h.sinks + 640);
     expect(handoverTalk(1000, 3999).state).toBe("idle");
     expect(handoverTalk(1000, 4000)).toEqual({ t: "talk", state: "reply", text: "Here I am." });
@@ -186,7 +187,7 @@ describe("the simulator's memory of its moments", () => {
     expect(handing(m, 10)).toBe(true);
     m = step(m, 3200, { link: "connected" });
     expect(m.hello.talk).toEqual({ t: "talk", state: "reply", text: "Here I am." });
-    m = step(m, 10 + 3000 + 640 + 4000 + 1, { link: "connected" });
+    m = step(m, 10 + 3000 + 640 + 2000 + 1, { link: "connected" });
     expect(m.hello.talk.state).toBe("idle");
     m = step(m, 9000, { link: "connected" });
     expect(handing(m, 9000)).toBe(false);

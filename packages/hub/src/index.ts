@@ -40,10 +40,12 @@ export {
   type LinkKey,
 } from "./link-key.ts";
 export { FRAME1_TIMEOUT_MS, HubLinkSession } from "./secure-link.ts";
+export { QUESTION_TAKES_MS } from "./bubble-time.ts";
 export {
   Hub,
   mayTalk,
   NOTE_MS,
+  noteMs,
   PATCH_INTERVAL_MS,
   systemClock,
   type Clock,
@@ -112,3 +114,10 @@ export { isSecureOrigin, phoneCommand, terminalQr, type PhoneOptions } from "./c
 export { OWNER_HELLO_MS, OWNER_TICK_MS, OwnerService } from "./owner/service.ts";
 export { SETTLED_KEEP_MS } from "./owner/asks.ts";
 export { SUBMIT_WAIT_MS } from "./owner/pair-flow.ts";
+export { MemorySecretStore } from "./secrets/memory.ts";
+export { loopbackCaller } from "./update/cli-update.ts";
+export { trustFirmwareCommand } from "./update/cli-trust.ts";
+export { keyFingerprint } from "./update/trust.ts";
+export { firmwareKey } from "./update/firmware-key.ts";
+export { buildTestImage, checkImage } from "./update/image.ts";
+export { manifestFor, signManifest } from "./update/manifest.ts";

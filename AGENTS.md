@@ -30,6 +30,7 @@ main checkout. Never copy anything from it into the repo.
   voice, connections, the secret store, pairing
 - `packages/lab`: the React design lab and OS simulator
 - `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on the real hub over the owner role (`packages/owner-client`), or a mock (`?fixture=`)
+- `website/`: static Astro landing page for GitHub Pages
 - `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)
 - `crates/`: `shrimp-core` (the Rust core: layout, collapse, display list, rasterizer, touch, overlay),
   `shrimp-link` and `shrimp-link-wasm` (the encrypted link), `shrimp-render` (host renders and

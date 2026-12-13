@@ -2,7 +2,9 @@ name: firmware
 
 # The firmware crate is outside the root workspace (it needs the ESP toolchain: its own nightly
 # and ESP-IDF, from crates/shrimp-firmware/flake.nix), so the gate in ci.yml never builds it.
-# This job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf.
+# This job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf, and the
+# app image for updates over the air (image.sh), and that the release checks refuse the TEST
+# release key. ESP-IDF comes patched (patches/, ADR 0015).
 # Separate from `check`, so the main gate's time stays the same, and only when something the
 # firmware is built from changes: the firmware, its path dependency shrimp-core, or this file.
 
@@ -47,7 +49,7 @@ jobs:
       - name: Restore and save the Nix store
         uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/rust-toolchain.toml') }}
+          primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
           gc-max-store-size-linux: 6G
 
@@ -55,7 +57,8 @@ jobs:
         run: nix develop -c bash -c 'rustc --version && echo "IDF_PATH=$IDF_PATH"'
 
       # cargo's registry and the target directory (std built from source, ESP-IDF built by
-      # esp-idf-sys, the downloaded components). Saved even when a step below fails, so a
+      # esp-idf-sys, the downloaded components). The key's prefix names the patched ESP-IDF
+      # (ADR 0015): a build tree made with the unpatched one is never restored into it. Saved even when a step below fails, so a
       # failing run does not throw the slow part away.
       - name: Restore cargo and the build
         id: cache
@@ -66,9 +69,9 @@ jobs:
             ~/.cargo/git
             crates/shrimp-firmware/target
             crates/shrimp-firmware/.embuild
-          key: firmware-build-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}
+          key: firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}
           restore-keys: |
-            firmware-build-${{ runner.os }}-
+            firmware-build-idf-patched-${{ runner.os }}-
 
       - name: Clippy (-D warnings)
         run: nix develop -c cargo clippy --release -- -D warnings
@@ -79,8 +82,27 @@ jobs:
           ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
           df -h /
 
-      # Not uploaded (yet): a proof that the firmware compiles and links. It holds no secrets,
-      # so it could become an artifact once releases are decided (ADR 0015).
+      # The app image a shrimp takes over the air (ADR 0015): its app description names the
+      # project and carries no version, commit or date; its size and SHA-256 go to the log.
+      # Not uploaded (yet): release CI is epic #174's task 9.
+      - name: The update image
+        run: nix develop -c ./image.sh "$RUNNER_TEMP/shrimp-firmware.bin"
+
+      # The TEST release key (#186) must never reach a release: this development build trusts it
+      # (the default feature `insecure-test-release-key`), so both release checks must refuse it,
+      # each with its own words (not just any failure).
+      - name: The release checks refuse the TEST release key
+        run: |
+          if SHRIMP_RELEASE=1 nix develop -c ./image.sh "$RUNNER_TEMP/release.bin" > "$RUNNER_TEMP/image-release.log" 2>&1; then
+            echo "image.sh took a TEST-key image under SHRIMP_RELEASE=1"; exit 1
+          fi
+          cat "$RUNNER_TEMP/image-release.log"
+          grep -q "the TEST release key 5bb8534e5eeee865 is in the image" "$RUNNER_TEMP/image-release.log"
+          if SHRIMP_RELEASE=1 nix develop -c cargo build --release > "$RUNNER_TEMP/build-release.log" 2>&1; then
+            echo "a release build with the TEST release key succeeded"; exit 1
+          fi
+          grep -q "a release must not trust the TEST release key" "$RUNNER_TEMP/build-release.log"
+          echo "both refuse it"
 
       - name: Save cargo and the build
         if: always() && steps.cache.outputs.cache-hit != 'true'
@@ -91,4 +113,4 @@ jobs:
             ~/.cargo/git
             crates/shrimp-firmware/target
             crates/shrimp-firmware/.embuild
-          key: firmware-build-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}
+          key: firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}

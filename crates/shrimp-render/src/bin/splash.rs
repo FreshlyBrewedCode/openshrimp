@@ -1,6 +1,6 @@
 //! `splash <out-dir> [name]`: the device's own moments of design round 7 (#147) as the device
 //! draws them, against `R7Splash`, `R7Pair`, `R7Empty` and `R7Build`: the title card in its nine
-//! states and safe mode (#105), the way into the scene, the pairing screens (P2 with a real QR code of the pairing
+//! states, safe mode (#105) and an update over the air (ADR 0015), the way into the scene, the pairing screens (P2 with a real QR code of the pairing
 //! address, larger, checking, a wrong code, paused, the celebration, the hand-over, "Can't verify
 //! the hub"), the empty state, and the control centre's "This shrimp", "Forget studio?" and the
 //! tiles with the device's name. One PNG per screen (`<name>.png`) and `board.png` (four
@@ -14,6 +14,8 @@ use shrimp_core::overlay::{self, Overlay};
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::splash::{self, Card, Handover, Pair, Qr};
+use shrimp_core::update::lifeline::{self, HubImage, Lifeline};
+use shrimp_core::update::Running;
 use shrimp_core::widget::Widget;
 use shrimp_render::{render, rgb, write_png, Cut};
 
@@ -58,7 +60,7 @@ fn status(link: Link) -> Status {
         link,
         bars: 3,
         key: "7c2e-91ab-40d3".into(),
-        version: "0.1.0".into(),
+        version: "0.3.0+5c25cc2".into(),
         time: Some("14:32".into()),
         name: Some("kitchen".into()),
         hub: Some(HUB.into()),
@@ -143,6 +145,61 @@ fn main() {
         compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
     };
 
+    // "Trust firmware from <hub>?" (ADR 0015, epic #174's task 4): at pairing, and a new key.
+    let trust = |hub: &str, changed: bool| {
+        // An example key: its fingerprint is what the CLI prints for it.
+        let id = shrimp_core::update::manifest::key_id(&[7; 32]);
+        let w = control::trust_widget(hub, changed, &id);
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+
+    // "Your hub is older" (ADR 0015, section 5; epic #174's task 5): with the way back to the hub's
+    // firmware, without one, and a shrimp older than its hub.
+    let older = |hub_v: u32, images: Vec<HubImage>, release: Option<&str>, question: bool| {
+        let l = Lifeline {
+            v: hub_v,
+            oldest: hub_v - 1,
+            hub: "0.2.0".into(),
+            images,
+        };
+        let running = Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, release, 0);
+        let w = if question {
+            control::go_back_widget(&o).expect("a way back")
+        } else {
+            control::older_widget(&o)
+        };
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+    // The statement again after the hub turned the Yes down, in its words.
+    let refused = |words: &str| {
+        let l = Lifeline {
+            v: 3,
+            oldest: 2,
+            hub: "0.2.0".into(),
+            images: vec![],
+        };
+        let running = Running {
+            order: 9,
+            sha256: [0x5c; 32],
+        };
+        let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, Some("0.3.0"), 0).refused(words);
+        let w = control::older_widget(&o);
+        let f = control::confirm_frame_of(&w);
+        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+    };
+    let hub_image = HubImage {
+        board: "c6-amoled-2.16".into(),
+        version: "0.2.0".into(),
+        order: 4,
+        image: [1; 32],
+    };
+
     let cases: Vec<(&str, DisplayList)> = vec![
         ("1-boot", card(Card::Boot)),
         ("2-wifi", card(Card::Wifi)),
@@ -160,6 +217,26 @@ fn main() {
         ("9-low-battery", card(Card::LowBattery)),
         ("10-safe-mode", card(Card::Safe { asked: false })),
         ("10-safe-mode-asked", card(Card::Safe { asked: true })),
+        (
+            "11-updating",
+            card(Card::Updating {
+                percent: 42,
+                from_to: "0.2.4 to 0.3.0".into(),
+            }),
+        ),
+        (
+            "11-updating-cable-image",
+            card(Card::Updating {
+                percent: 3,
+                from_to: "5c25cc2 to 0.3.0".into(),
+            }),
+        ),
+        (
+            "12-restarting",
+            card(Card::Restarting {
+                from_to: "0.2.4 to 0.3.0".into(),
+            }),
+        ),
         ("arrival-half", arriving(&card(Card::Connected), 0.5)),
         ("arrival-end", arriving(&card(Card::Connected), 1.0)),
         (
@@ -195,6 +272,34 @@ fn main() {
         ("cc-this-shrimp", shrimp),
         ("cc-this-shrimp-cant-verify", shrimp_cant),
         ("cc-forget-confirm", forget),
+        ("cc-trust-firmware", trust(HUB, false)),
+        ("cc-trust-firmware-new-key", trust(HUB, true)),
+        (
+            "cc-trust-firmware-long-name",
+            trust("Den hub on the desk by the window", true),
+        ),
+        (
+            "cc-trust-firmware-release-name",
+            trust("OpenShrimp Releases", false),
+        ),
+        (
+            "cc-hub-older",
+            older(3, vec![hub_image.clone()], Some("0.3.0"), false),
+        ),
+        (
+            "cc-hub-older-go-back",
+            older(3, vec![hub_image.clone()], Some("0.3.0"), true),
+        ),
+        (
+            "cc-hub-older-cable-image",
+            older(3, vec![hub_image.clone()], None, false),
+        ),
+        ("cc-shrimp-older", older(9, vec![], Some("0.1.0"), false)),
+        ("cc-hub-older-refused", refused("Hub's key not trusted")),
+        (
+            "cc-hub-older-refused-busy",
+            refused("Being updated already"),
+        ),
         ("cc-tiles-name", tiles),
         ("empty-0", empty_at(0)),
         ("empty-48", empty_at(48)),

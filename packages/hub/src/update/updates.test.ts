@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   decodeImageChunk,
   UPDATE_REASONS,
+  type FirmwareKeyOffer,
   type UpdateCancel,
   type UpdateOffer,
 } from "@openshrimp/protocol";
@@ -29,7 +30,7 @@ function setup() {
   const clock = new ManualClock();
   const log: string[] = [];
   const updates = new Updates(clock, (l) => log.push(l), memoryRecords(), 7);
-  const sent: (UpdateOffer | UpdateCancel)[] = [];
+  const sent: (UpdateOffer | UpdateCancel | FirmwareKeyOffer)[] = [];
   const chunks: { id: number; offset: number; length: number }[] = [];
   const peer = (connection: number): UpdatePeer => ({
     connection,
@@ -155,6 +156,28 @@ describe("the hub's update sessions", () => {
     e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "gap" });
     e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "gap" });
     expect(s.events.at(-1)).toMatchObject({ kind: "failed", reason: "gap" });
+  });
+
+  test("a device short of memory: refused `memory` in words; mid-transfer, offered again", () => {
+    const r = setup();
+    r.start();
+    r.updates.state(1, { t: "update-state", id: 7, state: "refused", reason: "memory" });
+    expect(r.updates.session(7)!.events.at(-1)).toMatchObject({
+      kind: "refused",
+      reason: "memory",
+      message: expect.stringContaining("memory for the transfer"),
+    });
+    const e = setup();
+    e.start();
+    e.updates.state(1, pull(0));
+    e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "memory" });
+    const s = e.updates.session(7)!;
+    expect(s.over).toBe(false);
+    expect(e.sent.filter((m) => m.t === "update")).toHaveLength(2);
+    expect(s.events.at(-2)).toEqual({ kind: "from-start", attempt: 2, n: expect.any(Number) });
+    e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "memory" });
+    e.updates.state(1, { t: "update-state", id: 7, state: "failed", reason: "memory" });
+    expect(s.events.at(-1)).toMatchObject({ kind: "failed", reason: "memory" });
   });
 
   test("a newer shrimp's words still work: a larger credit, another reason, another state", () => {

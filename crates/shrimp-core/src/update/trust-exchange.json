@@ -1,0 +1,270 @@
+{
+  "steps": [
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": {
+        "changed": false,
+        "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+      },
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "asking",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": {
+        "changed": false,
+        "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+      },
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "asking",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": {
+        "changed": false,
+        "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+      },
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "busy",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "press",
+      "kept": null,
+      "question": null,
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "declined",
+          "t": "firmware-trust"
+        }
+      ],
+      "yes": false
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "declined-earlier",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": null,
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "declined-earlier",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [],
+      "via": "other"
+    },
+    {
+      "do": "restart",
+      "kept": null,
+      "question": null,
+      "says": []
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": {
+        "changed": false,
+        "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+      },
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "asking",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "press",
+      "kept": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "trusted",
+          "t": "firmware-trust"
+        }
+      ],
+      "yes": true
+    },
+    {
+      "do": "offer",
+      "kept": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "trusted",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": {
+        "changed": true,
+        "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
+      },
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "asking",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "press",
+      "kept": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "declined",
+          "t": "firmware-trust"
+        }
+      ],
+      "yes": false
+    },
+    {
+      "do": "offer",
+      "kept": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": null,
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "declined-earlier",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [
+        {
+          "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "state": "trusted",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    },
+    {
+      "do": "forget",
+      "kept": null,
+      "question": null,
+      "says": []
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "question": null,
+      "says": [],
+      "via": "pinned"
+    },
+    {
+      "do": "offer",
+      "kept": null,
+      "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": {
+        "changed": false,
+        "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
+      },
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "asking",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pairing"
+    },
+    {
+      "do": "press",
+      "kept": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": null,
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "trusted",
+          "t": "firmware-trust"
+        }
+      ],
+      "yes": true
+    },
+    {
+      "do": "offer",
+      "kept": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+      "question": null,
+      "says": [
+        {
+          "key": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+          "state": "trusted",
+          "t": "firmware-trust"
+        }
+      ],
+      "via": "pinned"
+    }
+  ]
+}

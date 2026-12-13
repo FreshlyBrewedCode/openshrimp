@@ -15,13 +15,18 @@ function storage(): Storage | null {
 /**
  * A device client for `url` for as long as the component is mounted. It speaks protocol
  * version 3 (encrypted): to the hub it paired with, else (a hub under `--dev`) without pairing,
- * else it pairs: its screen shows the six digits to type on the hub (#125).
+ * else it pairs: its screen shows the six digits to type on the hub (#125). `protocol`: the message
+ * version it pretends to speak (the page's `?protocol=`; lifeline.ts).
  */
-export function useDevice(url: string): { client: DeviceClient; state: DeviceState } {
+export function useDevice(
+  url: string,
+  protocol?: number,
+): { client: DeviceClient; state: DeviceState } {
   const [client] = useState(() => {
     const kept = storage();
     return new DeviceClient({
       url,
+      ...(protocol !== undefined ? { protocol } : {}),
       secure: {
         link: loadLink,
         seed: simulatorSeed(kept),

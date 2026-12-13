@@ -7,7 +7,7 @@ import {
   FakeBrain,
   FakeSpeech,
   MAX_UTTERANCE_MS,
-  NOTE_MS,
+  noteMs,
   replyAwaitsMs,
   serve,
   TokenStore,
@@ -163,7 +163,7 @@ function start() {
       device.said.push(e);
       if (e.kind === "listen-start") return listenStart();
       if (e.kind === "listen-end") return raw({ kind: "listen-end" });
-      client.answerTalk(e.answer, e.approval, e.rev);
+      client.answerTalk(e.answer, e.approval, e.rev, "why" in e ? e.why : undefined);
     };
     let last = JSON.stringify(client.getState().talk);
     let stopped = client.getState().stopped;
@@ -281,8 +281,9 @@ describe("the device and the hub together: the first spoken playtest's listens",
     // Nothing but the listen's start went out: no listen-end, no dismiss.
     expect(device.said.map((e) => e.kind)).toEqual(["listen-start"]);
     expect(spoken(brain().sent)).toEqual(["a long story"]);
-    // No silence timer runs after it.
-    expect(poll(device.o, clock.now() + SILENCE_MS * 2)[1]).toBe(null);
+    // No silence timer runs after it (the reply's own clock only says it was shown).
+    const late = poll(device.o, clock.now() + SILENCE_MS * 2)[1];
+    expect(late === null || (late.kind === "talk" && late.answer === "shown")).toBe(true);
     // The next listen works, once the turn is over (a listen while it runs is refused as busy).
     await until("the brain's turn ended", () => !serving.talk.busy);
     hear.text = "and then";
@@ -316,7 +317,7 @@ describe("two devices on one hub: whose exchange it is (#100)", () => {
     other.act((o) => begin(o, clock.now()));
     await until("the calm bubble", () => other.device.o.talk.text === BUBBLES.elsewhere);
     expect(other.client.getState().stopped?.reason).toBe("busy");
-    clock.advance(NOTE_MS);
+    clock.advance(noteMs(BUBBLES.elsewhere));
     await until("the reply again", () => other.device.o.talk.state === "reply");
     // The reply's time: the hub listens; only the owner's microphone opens.
     clock.advance(replyAwaitsMs("Which one?"));

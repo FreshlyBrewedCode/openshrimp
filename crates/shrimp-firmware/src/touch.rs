@@ -330,6 +330,7 @@ fn feed(
             s.y
         );
     }
+    let was_down = rec.down();
     if let Some(out) = rec.feed(s, ms) {
         if let shrimp_core::touch::Touch::Down { x, y } = out {
             DOWNS.fetch_add(1, Ordering::Relaxed);
@@ -340,5 +341,9 @@ fn feed(
             );
         }
         let _ = tx.send(Event::Touch(out, t));
+    }
+    // The last finger left (after its gesture): a reply it held goes on (design round 8).
+    if was_down && !rec.down() {
+        let _ = tx.send(Event::TouchLift(t));
     }
 }

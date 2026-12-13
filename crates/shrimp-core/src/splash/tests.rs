@@ -273,8 +273,9 @@ fn the_hand_over_celebrates_then_the_shrimp_says_here_i_am() {
     assert_eq!(h.talk(3999).state, TalkState::Idle);
     let t = h.talk(4000);
     assert_eq!((t.state, t.text.as_deref()), (TalkState::Reply, Some(HERE)));
-    // It rises in 640 ms, stays 4 s, sinks in 640 ms.
-    assert_eq!(h.sinks(), 1000 + 3000 + 640 + 4000);
+    // It rises in 640 ms, stays its words' time (2 s, design round 8), sinks in 640 ms.
+    assert_eq!(HERE_MS, crate::overlay::show_ms(HERE));
+    assert_eq!(h.sinks(), 1000 + 3000 + 640 + 2000);
     assert_eq!(h.talk(h.sinks() - 1).state, TalkState::Reply);
     assert_eq!(h.talk(h.sinks()).state, TalkState::Idle);
     assert_eq!(h.ends(), h.sinks() + 640);
@@ -443,4 +444,66 @@ fn safe_mode_says_what_happened_and_what_to_do_within_the_line() {
             }
         )));
     }
+}
+
+#[test]
+fn an_update_shows_its_percent_from_to_and_a_bar() {
+    let m = FontMeasure;
+    let bars = |l: &DisplayList| -> Vec<(Fx, Color)> {
+        l.cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Fill { rect, color, .. } if rect.y == u(BAR_TOP) => Some((rect.w, *color)),
+                _ => None,
+            })
+            .collect()
+    };
+    let c = Card::Updating {
+        percent: 42,
+        from_to: "0.2.4 to 0.3.0".into(),
+    };
+    assert_eq!(
+        c.lines(&m),
+        ("Updating 42 %".into(), "0.2.4 to 0.3.0".into())
+    );
+    let l = card(&c, &m);
+    // The track (40 wide) and the done part (42 % of it); no dots.
+    assert_eq!(bars(&l), vec![(u(40.0), OFF), (u(40.0 * 0.42), W)]);
+    assert_eq!(c.dots(), 0);
+    assert!(!c.yours());
+    // Every line on the grid, within the card's width.
+    for t in texts(&l).iter().filter(|t| t.0 != "ShrimpOS") {
+        assert!([u(168.0), u(190.0)].contains(&t.2), "{:?}", t.0);
+    }
+    // Nothing done yet: the track alone; over 100 reads as 100.
+    let zero = card(
+        &Card::Updating {
+            percent: 0,
+            from_to: String::new(),
+        },
+        &m,
+    );
+    assert_eq!(bars(&zero), vec![(u(40.0), OFF)]);
+    assert_eq!(
+        texts(&zero).len(),
+        2,
+        "the word and one line: no empty second line"
+    );
+    let over = Card::Updating {
+        percent: 250,
+        from_to: String::new(),
+    };
+    assert_eq!(over.lines(&m).0, "Updating 100 %");
+    // Restarting: the bar full, the same from → to.
+    let r = Card::Restarting {
+        from_to: "0.2.4 to 0.3.0".into(),
+    };
+    assert_eq!(r.lines(&m), ("Restarting".into(), "0.2.4 to 0.3.0".into()));
+    assert_eq!(bars(&card(&r, &m)), vec![(u(40.0), OFF), (u(40.0), W)]);
+    // A from → to too wide for the card is left out rather than cut.
+    let wide = Card::Updating {
+        percent: 5,
+        from_to: "a-very-long-development-release to another-long-one".into(),
+    };
+    assert_eq!(wide.lines(&m).1, "");
 }

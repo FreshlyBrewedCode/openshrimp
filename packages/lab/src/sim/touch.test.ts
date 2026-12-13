@@ -200,12 +200,12 @@ describe("the overlay takes every touch", () => {
       no: "No",
       yes: "Yes",
     });
-    expect(touch(approval, tap(10, 40), 900)[1]).toEqual({
+    expect(touch(approval, tap(10, 40), 1100)[1]).toEqual({
       kind: "talk",
       answer: "no",
       approval: "q1",
     });
-    expect(touch(approval, tap(230, 5), 900)[1]).toEqual({
+    expect(touch(approval, tap(230, 5), 1100)[1]).toEqual({
       kind: "talk",
       answer: "yes",
       approval: "q1",

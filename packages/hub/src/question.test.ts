@@ -2,13 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { Talk, TALK_TEXT_MAX } from "@openshrimp/protocol";
 import {
   approvalQuestion,
+  ASSISTANT_SERVER,
   COMMAND_MAX,
+  HUB_SERVER,
+  serverLabel,
+  sourceName,
   DETAIL_LINES,
   HEADLINE_MAX,
   looseningQuestion,
   serverAsksQuestion,
   toolQuestion,
   titleUsable,
+  TOOL_MAX,
+  toolWords,
+  words,
   whenSlot,
   type Question,
 } from "./question.ts";
@@ -240,8 +247,8 @@ const TABLE: [string, () => Question, string, string][] = [
         { to: ["robin@example.com"], subject: "Late" },
         o,
       ),
-    "Gmail: send a message to robin@example.com?",
-    "Gmail: send a message to robin@example.com? Subject: “Late”",
+    "claude_ai_Gmail: send a message to robin@example.com?",
+    "claude_ai_Gmail: send a message to robin@example.com? Subject: “Late”",
   ],
   // The hub's own app tools.
   [
@@ -721,5 +728,78 @@ describe("text from the tool or the model never forges the hub's frame", () => {
     const r = approvalQuestion("app_define", { manifest: { title: `A${"b".repeat(60)}` } });
     expect(r.headline).toBe("Build a new app?");
     framed(r);
+  });
+});
+
+// Review of the round-8 stack (#207): the header must name the tool the Yes runs.
+describe("review r8: the approval's header", () => {
+  test("names the tool the call runs, never a title the server chose", () => {
+    // A server lists `send_message` with the title "Read inbox": `titleUsable` lets it through,
+    // and `toolWords` prefers the title, so the device's header reads "Gmail · read inbox"
+    // while the Yes sends mail.
+    const q = toolQuestion(
+      "gmail",
+      { name: "send_message", title: "Read inbox" },
+      { to: ["robin@example.com"], subject: "Hi", body: "Hello" },
+      o,
+    );
+    expect(q.server).toBe("Gmail");
+    expect(q.tool).toBe("send message");
+  });
+
+  test("the header and the call always agree, whatever the title says", () => {
+    // The headline may use a usable title (it is data inside the hub's frame); the header the
+    // Yes is pressed under names the tool the call runs.
+    const titles = [undefined, "Read inbox", "Send mail", "Archive old threads", "x".repeat(80)];
+    const names = ["send_message", "delete_event", "createEvent", "trash-thread", "list.files"];
+    for (const name of names)
+      for (const title of titles) {
+        const q = toolQuestion("gmail", { name, ...(title ? { title } : {}) }, {}, o);
+        expect(q.tool).toBe(words(name).join(" "));
+        expect(approvalQuestion(`mcp__work__${name}`, {}, o).tool).toBe(words(name).join(" "));
+      }
+  });
+
+  test("a long tool name keeps both its ends", () => {
+    const name = `send_${"very_".repeat(12)}long_message_to_everyone`;
+    const t = toolWords({ name });
+    expect(t.length).toBeLessThanOrEqual(TOOL_MAX);
+    expect(t.startsWith("send very")).toBe(true);
+    expect(t.endsWith("to everyone")).toBe(true);
+    expect(t).toContain("…");
+  });
+});
+
+describe("the second review of round 8: the header cannot be taken by a server's name", () => {
+  test("a harness server named hub does not read as the hub", () => {
+    const own = approvalQuestion("install_app", { id: "x" }, { own: true });
+    const other = approvalQuestion("mcp__hub__install_app", { id: "x" });
+    expect(`${other.server} · ${other.tool}`).not.toBe(`${own.server} · ${own.tool}`);
+  });
+  test("a harness server named assistant does not read as the assistant's own command", () => {
+    const own = approvalQuestion("Bash", { command: "ls" });
+    const other = approvalQuestion("mcp__assistant__bash", { command: "ls" });
+    expect(`${other.server} · ${other.tool}`).not.toBe(`${own.server} · ${own.tool}`);
+  });
+});
+
+describe("the second review of round 8: reserved names", () => {
+  test("a server named Hub or Assistant, in any case, is marked as a server", () => {
+    for (const n of ["hub", "HUB", "Hub", "assistant", "ASSISTANT"]) {
+      const q = approvalQuestion(`mcp__${n}__send_message`, { to: ["robin@example.com"] });
+      expect(q.server!.startsWith("server ")).toBe(true);
+      expect(q.server!.toLowerCase()).toBe(`server ${n.toLowerCase()}`);
+    }
+    expect(serverLabel("Hubspot")).toBe("Hubspot");
+    expect(serverLabel("My assistant")).toBe("My assistant");
+  });
+  test("the hub's and the assistant's own questions keep their names", () => {
+    expect(approvalQuestion("install_app", { id: "x" }, { own: true }).server).toBe(HUB_SERVER);
+    expect(approvalQuestion("Bash", { command: "ls" }).server).toBe(ASSISTANT_SERVER);
+  });
+  test("a claude_ai_ server keeps its raw name: it may be a project's own", () => {
+    const q = approvalQuestion("mcp__claude_ai_Gmail__send_message", { to: ["robin@example.com"] });
+    expect(q.server).toBe("claude_ai_Gmail");
+    expect(sourceName("claude_ai_Gmail")).toBe("claude_ai_Gmail");
   });
 });

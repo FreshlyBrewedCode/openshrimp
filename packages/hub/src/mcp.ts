@@ -12,7 +12,7 @@ import type { Actor, Hub, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
 import { CONNECTION_TOOLS } from "./connections/proxy.ts";
-import { REPLY_AIM, REPLY_LIMIT } from "./talk.ts";
+import { QUESTION_LIMIT, REPLY_AIM, REPLY_LIMIT } from "./talk.ts";
 
 /** Claude Code shows the tools as `mcp__openshrimp__<tool>`. */
 export const MCP_SERVER_NAME = "openshrimp";
@@ -157,7 +157,7 @@ const BUBBLE_SCHEMA = {
 /** `reply`: the hub's own brain answers in the speech bubble (talk.ts). Only its token sees it. */
 export const REPLY_TOOL = {
   name: "reply",
-  description: `Answer the user in the speech bubble on their desk screen: a few words, aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). No pleasantries or offers, and never repeat what the user asked. When the result goes on the screen or the work takes a moment, reply first (done true) and do the work after; never repeat what a widget shows. Before the work "On it." is enough; "Done." only after the tools succeeded. If the work then fails, tell the user with say. done true ends the conversation (the bubble closes by itself, or the user closes it; you keep working); false waits for the user's next sentence: only when you need their answer.`,
+  description: `Answer the user in the speech bubble on their desk screen: a few words, aim for ${REPLY_AIM} characters or fewer (one bubble); at most ${REPLY_LIMIT} (longer is refused). No pleasantries or offers, and never repeat what the user asked. When the result goes on the screen or the work takes a moment, reply first (done true) and do the work after; never repeat what a widget shows. Before the work "On it." is enough; "Done." only after the tools succeeded. If the work then fails, tell the user with say. done true ends the conversation (the bubble closes by itself, or the user closes it; you keep working); false waits for the user's next sentence: only when you need their answer, and then at most ${QUESTION_LIMIT} characters. When a widget you showed is the whole answer, reply with empty text and done true: the shrimp nods.`,
   inputSchema: BUBBLE_SCHEMA,
 };
 

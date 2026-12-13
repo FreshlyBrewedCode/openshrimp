@@ -435,12 +435,22 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
   sends (`listen-end`, with the typed sentence in the simulator); left dismisses (`talk`
   `dismiss`). **Timers:** the device owns the short ones: the double press's window (250 ms),
   closing a listening overlay after 8 s without speech (only on the device that opened it or
-  sent last; it says `dismiss`), closing an error bubble after 5 s (it says nothing) and turning
+  sent last; it says `dismiss`), closing an error bubble after its time on screen (at least 3 s; it says nothing), the link
+  drop's two steps (it waits 10 s for the hub, then asks again or says the link is still down) and turning
   the pages of a long text. The hub owns the exchange: how long a reply stays, when a reply that
   awaits turns to listening, the approval's time-out. A device that may not talk (`mayTalk`:
   a clear-text LAN link, or an unpaired device behind a proxy, without `--remote-talk`;
   docs/agents/hub.md) gets the `error` and, to it alone, a calm error bubble ("I can't talk over this link
   yet."), so its overlay never hangs.
+- **Who holds the device's screen** is one order in the core (`shrimp_core::screen`): safe
+  mode, an update under way, an overlay approval, the trust question, "Your hub is older" and
+  "Downgrade?" (each gives way unanswered to what ranks above it and comes back), the rest of the
+  overlay, the widgets. While
+  anything covers the overlay (`screen::cover`: those cards, the splash, pairing, the control
+  centre and its questions, a dark panel) a listen ends with `dismiss`, none starts, nothing
+  streams and no input reaches it; an approval under safe mode or an update says `talk`
+  `unshown` (`why`), and the hub points the person to the phone app and the CLI and names the
+  reason if the approval times out (the brain itself only hears No: ACP has no reason).
 - **One exchange at a time:** a sentence while the user's turn runs is refused ("busy"); no
   queue for sentences. The next sentence continues the session from any other state.
 - **The bubble comes from `reply(text, done)`,** a tool the hub's MCP server offers only to its
@@ -503,7 +513,7 @@ leaves the hub and is never written to disk.
   reply answers starts capture for it by itself (`listen-start`, as for a double press); every
   other device shows the bubble and keeps its microphone shut. **The cap:** at 30 s of audio the
   hub says `stop` (`cap`) and hears what it has at once, without the press; the brain is told the
-  sentence was cut, and the device shows the cap coming (the level's bars go pale in its last 5 s). The board keeps the
+  sentence was cut, and the device shows the cap coming (a bar fills in its last 5 s). The board keeps the
   first 500 ms of a listen out of the speech check (the codec settling) and sends nothing before
   the hub's `ack` of its `listen-start` ([the protocol README](../packages/protocol/README.md#voice),
   [agents/firmware.md](agents/firmware.md#voice-capture-123)).

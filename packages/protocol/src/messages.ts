@@ -16,7 +16,16 @@ import {
 import { z } from "zod";
 import { AUDIO_FORMATS, AUDIO_RATE } from "./audio.ts";
 import { Scene, WidgetId } from "./scene.ts";
-import { UpdateCancel, UpdateOffer, UpdateState } from "./update.ts";
+import {
+  FirmwareKeyOffer,
+  FirmwareTrust,
+  ImageHash,
+  Lifeline,
+  UpdateCancel,
+  UpdateOffer,
+  UpdateRequest,
+  UpdateState,
+} from "./update.ts";
 import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
 
 /**
@@ -37,6 +46,8 @@ import { Base64url, HUB_ID_BYTES, KEY_BYTES, NONCE_BYTES, SIGNATURE_BYTES } from
  *   so a reconnect needs no resume logic: the device drops what it held on `welcome`.
  * - Additions inside a version are new optional fields or new message types, which an older
  *   peer ignores. `PROTOCOL_VERSION` moves only when a field changes meaning or goes away.
+ * - The hub serves `PROTOCOL_VERSION` and the one before fully, and keeps the encrypted link
+ *   open for the lifeline (the update messages) for any other version (lifeline.ts).
  */
 
 /**
@@ -104,8 +115,33 @@ export const Hello = z.strictObject({
   key: Base64url(KEY_BYTES).optional(),
   /** Ed25519 signature (64 bytes, unpadded base64url) of the sign-in payload for this connection. */
   sig: Base64url(SIGNATURE_BYTES).optional(),
+  /**
+   * The running image's SHA-256 (lowercase hex) and its order (its kept manifest's; 0 for an
+   * image flashed by cable). Sent only to a hub whose `hub` message carried `lifeline`: an
+   * older hub's `hello` is strict and would refuse them (lifeline.ts).
+   */
+  image: ImageHash.optional(),
+  order: z.number().int().min(0).max(0xffff_ffff).optional(),
 });
 export type Hello = z.infer<typeof Hello>;
+
+/**
+ * The frozen head of `hello`, read leniently (any other field is ignored), so that a hub can put
+ * a device of any protocol version on the lifeline (lifeline.ts): `v`, who it is (`device`,
+ * `key`, `sig`) and what it runs (`firmware` in words, `image` and `order`). The full `hello` of a
+ * version the hub serves is then read strictly ({@link Hello}).
+ */
+export const HelloHead = z.looseObject({
+  t: z.literal("hello"),
+  v: z.number().int().positive(),
+  device: DeviceId,
+  firmware: z.string().min(1).max(32),
+  key: Base64url(KEY_BYTES).optional(),
+  sig: Base64url(SIGNATURE_BYTES).optional(),
+  image: ImageHash.optional(),
+  order: z.number().int().min(0).max(0xffff_ffff).optional(),
+});
+export type HelloHead = z.infer<typeof HelloHead>;
 
 /**
  * Something the user did. `n` (optional) numbers events so a device can re-send the ones the hub
@@ -183,13 +219,21 @@ export const SayEvent = z.strictObject({
 /**
  * The person answered the talk overlay: `yes` / `no` an approval (`approval` names the one the
  * `talk` message showed, so a late press can't answer a newer one), `dismiss` closes the
- * overlay and cancels what the shrimp is working on.
+ * overlay and cancels what the shrimp is working on. Only to a hub that sends `paced` replies
+ * (design round 8): `shown`, the reply's bar ran out (each part shown once; the bubble closes,
+ * or one that awaits listens next), and `hold`, the person holds the bubble (a finger on the
+ * glass, the middle button): the hub waits longer. `unshown` (ADR 0015 with design round 8): the
+ * approval `approval` came while a card above approvals shows (`why`: `safe` mode, an `update`
+ * under way), so this device cannot show it until that goes; the hub lets the phone or the CLI
+ * answer it. Once per approval; an older hub answers a non-fatal `invalid`.
  */
 export const TalkEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("talk"),
-  answer: z.enum(["yes", "no", "dismiss"]),
+  answer: z.enum(["yes", "no", "dismiss", "shown", "hold", "unshown"]),
   approval: z.string().min(1).max(32).optional(),
+  /** With `unshown`: what stands above the approval on the device. */
+  why: z.enum(["safe", "update"]).optional(),
   /** The `rev` of the hub's `talk` the device showed (see `Rev`). */
   rev: Rev.optional(),
 });
@@ -234,7 +278,13 @@ export const Event = z.discriminatedUnion("kind", [
 ]);
 export type Event = z.infer<typeof Event>;
 
-export const DeviceMessage = z.discriminatedUnion("t", [Hello, Event, UpdateState]);
+export const DeviceMessage = z.discriminatedUnion("t", [
+  Hello,
+  Event,
+  UpdateState,
+  FirmwareTrust,
+  UpdateRequest,
+]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
 // ---------- hub → device ----------
@@ -266,6 +316,8 @@ export type Challenge = z.infer<typeof Challenge>;
  * - `thinking`: the sentence is with the brain (the dots).
  * - `reply`: the shrimp answers, `text`; `awaits` true: it waits for the person's next sentence
  *   (listening again), else the overlay closes by itself a moment later (the hub sends `idle`).
+ *   With `paced` the device keeps the time: its bar runs, a hold stops it, and it says `shown`
+ *   when the reply has been read (the hub's own timer stays as a backstop).
  * - `approval`: the shrimp asks before it acts: `text` is the question, `no` / `yes` the two
  *   labels, `approval` the id a `talk` event's answer names. The hub writes every question
  *   itself (never the model): `text` is the bubble's (a short headline, then what the Yes rests
@@ -284,6 +336,11 @@ export const TALK_HEADLINE_MAX = 80;
 /** An approval's detail: at most this many lines, each a label and a value. */
 export const TALK_DETAIL_LINES = 8;
 export const TALK_DETAIL_VALUE_MAX = 600;
+/** An approval's server and tool (`talk.server`, `talk.tool`): the device cuts each to fit. */
+export const TALK_SERVER_MAX = 32;
+export const TALK_TOOL_MAX = 40;
+/** An error's dim line (`talk.note`). */
+export const TALK_NOTE_MAX = 60;
 export const TalkDetailLine = z.strictObject({
   label: z.string().min(1).max(24),
   value: z.string().min(1).max(TALK_DETAIL_VALUE_MAX),
@@ -299,8 +356,26 @@ export const Talk = z.strictObject({
   headline: z.string().min(1).max(TALK_HEADLINE_MAX).optional(),
   /** An approval's arguments as labelled lines (untrusted data, one line each). */
   detail: z.array(TalkDetailLine).max(TALK_DETAIL_LINES).optional(),
+  /**
+   * Who asks for an approval (design round 8, S2), the device's header "Gmail · send mail": the
+   * server or connection and its tool in plain words. Absent from an older hub; an older device
+   * ignores them.
+   */
+  server: z.string().min(1).max(TALK_SERVER_MAX).optional(),
+  tool: z.string().min(1).max(TALK_TOOL_MAX).optional(),
+  /**
+   * An error's dim line under its words (design round 8): where to fix it ("openshrimp voice
+   * setup"). Absent from an older hub; an older device ignores it.
+   */
+  note: z.string().min(1).max(TALK_NOTE_MAX).optional(),
   no: z.string().min(1).max(10).optional(),
   yes: z.string().min(1).max(10).optional(),
+  /**
+   * A `reply` on the device's clock (design round 8): the device shows it for its time (1 s and
+   * 70 ms a character, at least 2 s, each part its own), with a bar, and says `shown` and `hold`
+   * (`talk` events). Absent from an older hub: the device keeps its bar but says neither.
+   */
+  paced: z.boolean().optional(),
   /**
    * Whether this device owns the exchange (talk ownership, #100): only the owner's listen,
    * audio and answers count, and only the owner's microphone opens by itself (a reply that
@@ -352,15 +427,23 @@ export type Welcome = z.infer<typeof Welcome>;
 /**
  * Version 3: the payload of the hub's handshake message (frame 2), never a transport message.
  * The device signs `hello` with this `hubId` (in connect mode it must be the id it pinned).
+ * Frozen (the lifeline, lifeline.ts) and read leniently: a field a device does not know is
+ * ignored.
  */
-export const HubIntro = z.strictObject({
+export const HubIntro = z.looseObject({
   t: z.literal("hub"),
-  /** The protocol version the hub speaks (3). */
+  /** The newest protocol version the hub speaks (`PROTOCOL_VERSION`); it serves the one before too. */
   v: z.number().int().positive(),
   /** This hub's id (16 bytes, unpadded base64url), fixed for the hub's config dir. */
   hubId: Base64url(HUB_ID_BYTES),
   /** The hub's name, for the pairing screen and the control centre. */
   name: z.string().min(1).max(64),
+  /**
+   * The lifeline's revision (`LIFELINE_VERSION`): this hub serves N and N−1 fully, keeps the link
+   * open for the lifeline for any other version, and reads `hello`'s `image` and `order`.
+   * Absent from an older hub (a device then sends neither).
+   */
+  lifeline: z.number().int().positive().optional(),
 });
 export type HubIntro = z.infer<typeof HubIntro>;
 
@@ -488,7 +571,11 @@ export const PairingNotice = z.strictObject({
 export type PairingNotice = z.infer<typeof PairingNotice>;
 
 export const ERROR_CODES = [
-  /** The device speaks another protocol version. Fatal. */
+  /**
+   * The device speaks a protocol version this hub does not serve fully. On the encrypted link
+   * not fatal: the link stays open for the lifeline (lifeline.ts), and every other message is
+   * answered with it. Fatal on the clear-text version 2 link.
+   */
   "version",
   /** Unknown form-factor profile. Fatal. */
   "profile",
@@ -510,10 +597,19 @@ export const ERROR_CODES = [
    * the key's fingerprint and nothing secret; a device shows "not paired". Fatal.
    */
   "not-paired",
+  /**
+   * The hub will not offer the firmware a device asked for (`update-request`, the owner's Yes to
+   * "Downgrade to <version>?"). Not fatal; the message says why in a few words, for the
+   * device's screen. Added with the lifeline: a reader shows a code it does not know as words.
+   */
+  "update",
 ] as const;
 
-/** Something went wrong. With `fatal`, the hub closes the connection after sending it. */
-export const ErrorMessage = z.strictObject({
+/**
+ * Something went wrong. With `fatal`, the hub closes the connection after sending it. Read
+ * leniently (a lifeline message, lifeline.ts): a field a device does not know is ignored.
+ */
+export const ErrorMessage = z.looseObject({
   t: z.literal("error"),
   code: z.enum(ERROR_CODES),
   message: z.string().max(200),
@@ -535,10 +631,14 @@ export const HubMessage = z.discriminatedUnion("t", [
   PairingNotice,
   UpdateOffer,
   UpdateCancel,
+  FirmwareKeyOffer,
+  Lifeline,
 ]);
 export type HubMessage =
+  | Lifeline
   | UpdateOffer
   | UpdateCancel
+  | FirmwareKeyOffer
   | Talk
   | StopMessage
   | PairingNotice

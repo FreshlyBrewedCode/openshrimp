@@ -52,6 +52,19 @@ pub enum Effect {
     Stop(StopReason),
     /// A pairing window opened (true) or closed on the hub (#132; sent on version 2 only).
     Pairing(bool),
+    /// A firmware update offered (ADR 0015): the main loop hands it to `ota.rs`.
+    Update(shrimp_core::update::Offer),
+    /// The hub withdrew update `id`.
+    UpdateCancel(u32),
+    /// The hub offers its firmware key (ADR 0015): the main loop hands it to the trust question
+    /// (`shrimp_core::update::trust`), from the pinned hub's encrypted link only.
+    FirmwareKey([u8; 32]),
+    /// The hub keeps this shrimp on the lifeline (ADR 0015, section 5): updates only, and the
+    /// firmware it can offer. The main loop shows "Your hub is older …".
+    Lifeline(shrimp_core::update::lifeline::Lifeline),
+    /// The hub turned the owner's Yes to going back to its firmware down (a non-fatal `error`
+    /// `update`, after `update-request`): its words, for "Your hub is older …".
+    UpdateRefused(String),
     /// A non-fatal `error` (the code): the link stays. A listen the hub has not taken yet ends
     /// on it (a hub that does not know voice answers `listen-start` this way).
     Error(String),
@@ -244,9 +257,10 @@ impl Hub {
             HubMessage::Talk(t) => Effect::Talk(t),
             HubMessage::Stop(r) => Effect::Stop(r),
             HubMessage::Pairing { open } => Effect::Pairing(open),
-            // Updates over the air (ADR 0015): the receiver on the board is epic #174's next
-            // task; until then an offer is ignored like a message this firmware does not know.
-            HubMessage::Update(_) | HubMessage::UpdateCancel { .. } => Effect::None,
+            HubMessage::Update(o) => Effect::Update(o),
+            HubMessage::UpdateCancel { id } => Effect::UpdateCancel(id),
+            HubMessage::FirmwareKey(k) => Effect::FirmwareKey(k),
+            HubMessage::Lifeline(l) => Effect::Lifeline(l),
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,
@@ -260,6 +274,8 @@ impl Hub {
                 );
                 if fatal {
                     Effect::Refused(code)
+                } else if code == "update" {
+                    Effect::UpdateRefused(message)
                 } else {
                     Effect::Error(code)
                 }

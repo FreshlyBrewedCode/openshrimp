@@ -43,7 +43,8 @@ async function cliServe(env: Record<string, string>, config: string, data: strin
   });
   const reader = p.stdout.getReader();
   let out = "";
-  while (!/ {2}agents /.test(out)) {
+  // Up to the whole `data` line: the test reads it, and under load it can come in a later chunk.
+  while (!/ {2}data {4}.*\n/.test(out)) {
     const { value, done } = await reader.read();
     if (done) break;
     out += new TextDecoder().decode(value);

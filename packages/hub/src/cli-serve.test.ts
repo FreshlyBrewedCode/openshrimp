@@ -43,8 +43,9 @@ async function cliServe(env: Record<string, string>, config: string, data: strin
   });
   const reader = p.stdout.getReader();
   let out = "";
-  // Up to the whole `data` line: the test reads it, and under load it can come in a later chunk.
-  while (!/ {2}data {4}.*\n/.test(out)) {
+  // Until the banner's lines this test reads are out whole: the output comes in pieces, and the
+  // `data` line follows the `agents` line (reading up to `agents` only failed in CI).
+  while (!/\n {2}agents .*\n(.*\n)*? {2}data .*\n/.test(out)) {
     const { value, done } = await reader.read();
     if (done) break;
     out += new TextDecoder().decode(value);

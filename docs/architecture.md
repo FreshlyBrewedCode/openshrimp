@@ -63,7 +63,7 @@
 A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 
 - **Envelope:** a json-render spec using our **device catalog**: a `Widget` root with a
-  **flat, ordered** list of elements from the 17-element catalog
+  **flat, ordered** list of elements from the 18-element catalog
   ([design/README.md](design/README.md#element-catalog)), plus `schemaVersion` (2 since design
   round 5, [ADR 0002](adr/0002-widget-format.md) amendment 2). Root props: `status`
   (`calm | working | notice | needs-you`), an optional `surface`, and what the OS draws in the

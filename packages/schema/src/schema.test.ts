@@ -6,7 +6,7 @@ import { resolveWidget } from "./resolve.ts";
 import { applyStep, validateScenario, type LiveWidgets, type Scenario } from "./scenario.ts";
 import { scenarios } from "./scenarios.ts";
 import { bakedFontSizes, PANE_NAMES, profile, tokens, TokensSchema } from "./tokens.ts";
-import { guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
+import { BRIEF_SKIPS, guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
 import { formatIssues, validateWidget } from "./widget.ts";
 
 const pkg = new URL("../", import.meta.url);
@@ -117,6 +117,7 @@ describe("tokens", () => {
       ShortCode: "half",
       Handoff: "strip",
       PhoneOption: "third",
+      Entities: "strip",
     });
   });
 
@@ -129,8 +130,8 @@ describe("tokens", () => {
 });
 
 describe("catalog", () => {
-  test("17 elements plus the root, each with a fallback that exists", () => {
-    expect(ELEMENT_TYPES).toHaveLength(17);
+  test("18 elements plus the root, each with a fallback that exists", () => {
+    expect(ELEMENT_TYPES).toHaveLength(18);
     expect(catalog.componentNames).toEqual(["Widget", ...ELEMENT_TYPES]);
     for (const t of ELEMENT_TYPES) {
       const fb = ELEMENTS[t].fallback;
@@ -147,7 +148,9 @@ describe("catalog", () => {
 
   test("the brief (show's description) names every element with its props and text limits", () => {
     const brief = widgetBrief();
-    for (const t of ELEMENT_TYPES) expect(brief).toContain(`${t}{`);
+    for (const t of ELEMENT_TYPES)
+      if (BRIEF_SKIPS.includes(t)) expect(brief).not.toContain(`${t}{`);
+      else expect(brief).toContain(`${t}{`);
     expect(brief).toContain("Label{text≤24}");
     expect(brief).toContain("Headline{text≤40}");
     expect(brief).toContain("Widget{status, kind?: agent|timer|reminder|mail|battery|device|app");

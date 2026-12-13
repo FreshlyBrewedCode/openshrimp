@@ -348,7 +348,8 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
         .elements
         .iter()
         .enumerate()
-        .filter(|(_, e)| !matches!(e.kind, Kind::Other(_)))
+        // Entities is parsed but not laid out yet (the roster, #215).
+        .filter(|(_, e)| !matches!(e.kind, Kind::Other(_) | Kind::Entities { .. }))
         .filter_map(|(i, e)| {
             let form = crate::tokens::drop_form(e.kind.type_name(), step)?;
             Some(El {

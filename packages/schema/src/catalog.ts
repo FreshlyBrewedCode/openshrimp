@@ -5,7 +5,7 @@ import { Elapsed } from "./time.ts";
 import { Status, SurfaceName, smallestPane, type PaneName } from "./tokens.ts";
 
 /**
- * The device catalog: the 17 elements a widget may use, plus the `Widget` root. Each element has
+ * The device catalog: the 18 elements a widget may use, plus the `Widget` root. Each element has
  * Zod props (plain values only; which props take bindings is in `dynamic`), a description for
  * the LLM, the element it falls back to on a profile that lacks it, and the events it reports.
  * Where an element drops out comes from the profile's drop table in `tokens.json`.
@@ -68,6 +68,7 @@ export const ELEMENT_TYPES = [
   "ShortCode",
   "Handoff",
   "PhoneOption",
+  "Entities",
 ] as const;
 export type ElementType = (typeof ELEMENT_TYPES)[number];
 
@@ -100,6 +101,44 @@ export const MARK_STATUSES: Record<Mark, readonly Status[]> = {
 
 /** Most characters of a Headline: a short phrase in plain words. */
 export const HEADLINE_MAX = 40;
+
+/** The byline's time: an `$elapsed` binding (it ticks) or a short text such as `now`. */
+export const Since = z.union([text(8), Elapsed]);
+
+/**
+ * Most items of an Entities element. The roster shows 18 places at full screen (17 icons and
+ * "+N" in the last); the items past them are reached by stepping right through the hero, one by
+ * one, so the list must hold more than it shows. 32 keeps that walk short enough to be worth
+ * taking and a define under 8 KB (an item is at most about 200 bytes); past it, one grid per
+ * project is the better form (the integration's setting, round 5's "What each grid needs").
+ */
+export const ENTITIES_MAX = 32;
+
+/**
+ * An item's id: stable for the life of the entity (an agent's session, a device), unique in its
+ * element. The OS keys an icon's morph by it (icons move when the roster re-sorts or grows) and
+ * finds by it which item changed last (the pointer starts there). Long enough for a UUID.
+ */
+export const ENTITY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,35}$/;
+
+/**
+ * One entity of the grid: a widget folded to its fields. The same words as the Widget root
+ * (`status`, `mark`, `since`, `kind`) and a Label (`name`) and a Headline (`headline`), so the OS
+ * opens it full screen as the ordinary single-entity widget without a round trip, and the hub
+ * ranks items by the rule it ranks widgets by (`attentionTier`). The five states of the order
+ * (round 5): asks = `needs-you` (the OS adds the question badge), failed = `notice` with `cross`,
+ * done = `notice` with `check`, at work = `working`, quiet = `calm`.
+ */
+export const EntityItem = z.strictObject({
+  id: z.string().regex(ENTITY_ID, "an id is 1 to 36 letters, digits, dashes or underscores"),
+  name: text(24),
+  headline: text(HEADLINE_MAX),
+  status: Status,
+  mark: Mark.optional(),
+  since: Since.optional(),
+  kind: Kind.optional(),
+});
+export type EntityItem = z.infer<typeof EntityItem>;
 
 export const ELEMENTS: Record<ElementType, ElementDef> = {
   Label: {
@@ -274,13 +313,20 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
     max: 1,
     hint: "A PhoneOption has two options and exactly one of them has phone: true.",
   },
+  Entities: {
+    props: z.strictObject({ items: z.array(EntityItem).min(1).max(ENTITIES_MAX) }),
+    description:
+      "Several entities of a kind in one widget (agents, devices): up to 32 items { id, name, headline, status, mark?, since?, kind? }, each a widget folded to its fields (id: stable and unique; name: as a Label; headline: as a Headline; status, mark, since, kind: as on the Widget root, kind defaulting to the root's). Asks: needs-you; failed: notice with cross; done: notice with check; at work: working; quiet: calm. The sender orders the items (most urgent first); the OS shows one as the hero and all as a roster of icons. It is the widget's only element.",
+    fallback: null,
+    events: [],
+    dynamic: {},
+    max: 1,
+    hint: "Entities holds up to 32 items, each { id, name, headline, status, mark?, since?, kind? }, and is the widget's only element.",
+  },
 };
 
 /** Surfaces a widget may ask for; calm2 is only the OS's alternation for calm panes. */
 export const WidgetSurface = SurfaceName.exclude(["calm2"]);
-
-/** The byline's time: an `$elapsed` binding (it ticks) or a short text such as `now`. */
-export const Since = z.union([text(8), Elapsed]);
 
 export const WidgetProps = z.strictObject({
   status: Status,

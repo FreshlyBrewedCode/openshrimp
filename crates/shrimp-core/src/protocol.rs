@@ -1194,6 +1194,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_entities_and_drops_an_item_it_cannot_read() {
+        let HubMessage::Define(w) = HubMessage::parse(
+            r#"{"t":"define","id":"agents","rev":1,"status":"working","kind":"agent","elements":[{"key":"agents","type":"Entities","props":{"items":[
+              {"id":"s-1","name":"docs","headline":"Delete the dist folder?","status":"needs-you","since":"40s"},
+              {"id":"s-2","name":"infra","headline":"Deploy stopped at migrate","status":"notice","mark":"cross","kind":"device","since":{"$elapsed":"2026-12-04T17:56:48Z"}},
+              {"id":"s-3","name":"web","headline":"Updating the dependencies","status":"busy"}
+            ]}}]}"#,
+        )
+        .unwrap() else {
+            panic!("not a define")
+        };
+        let Kind::Entities { items } = &w.elements[0].kind else {
+            panic!("not Entities")
+        };
+        assert_eq!(w.elements[0].kind.type_name(), "Entities");
+        assert_eq!(items.len(), 2, "the item with an unknown status is dropped");
+        assert_eq!(items[0].id, "s-1");
+        assert_eq!(items[0].status, Status::NeedsYou);
+        assert_eq!(items[0].mark, None);
+        assert_eq!(items[0].kind, None);
+        assert_eq!(items[1].mark, Some(Badge::Cross));
+        assert_eq!(items[1].kind, Some(WidgetKind::Device));
+        assert!(matches!(
+            items[1].since,
+            Some(Text::Time(TimeText::Elapsed { .. }))
+        ));
+        assert!(w.next_change(0).is_some(), "an item's time ticks");
+        assert!(HubMessage::parse(
+            r#"{"t":"define","id":"a","rev":1,"status":"calm","elements":[{"key":"a","type":"Entities","props":{"items":[]}}]}"#
+        )
+        .is_err());
+    }
+
+    #[test]
     fn applies_a_patch_to_its_rev_only() {
         let HubMessage::Define(mut w) = HubMessage::parse(
             r#"{"t":"define","id":"w","rev":1,"status":"calm","elements":[{"key":"v","type":"Value","props":{"text":"21"}}]}"#,

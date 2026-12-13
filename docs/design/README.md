@@ -895,29 +895,76 @@ with them two more sizes the device need not bake.
 
 ## Element catalog
 
-Seventeen elements (catalog version 2, [ADR 0002](../adr/0002-widget-format.md), amendment 2),
-plus the root.
+Eighteen elements (catalog version 2, [ADR 0002](../adr/0002-widget-format.md), amendments 2
+and 3), plus the root.
 
-| Element      | Rule                                                                                         | Touch                                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Widget       | the root: `status`, `surface?`, `kind?` (the icon), `mark?` (the badge), `since?` (the time) | its pane navigates: a tap opens it (then full screen, then back); a notice flicked to the side is dismissed |
-| label        | the byline's name, beside the icon at every size; cut last                                   | — (the pane's)                                                                                              |
-| headline     | a phrase (≤ 40); the hero of a widget without a value; steps down, cut last, never drops     | — (the pane's)                                                                                              |
-| value        | a number, a time or a one-word measurement (≤ 12); never drops, only scales                  | — (the pane's)                                                                                              |
-| unit         | rides on the value, smaller above the strip                                                  | —                                                                                                           |
-| detail       | one dim line; full screen only                                                               | —                                                                                                           |
-| bar          | thins at a third; becomes the pane's bottom edge below that                                  | —                                                                                                           |
-| edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          | —                                                                                                           |
-| steps        | up to seven segments; ends in a check; drops below a third                                   | —                                                                                                           |
-| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     | not yet (rows of 26; ticking by touch needs 44)                                                             |
-| toggle       | becomes the words on / off below a half                                                      | not yet (as list rows)                                                                                      |
-| choice       | two buttons, down to a third; long left / right answer it, so does a tap                     | a tap answers at once (hit area ≥ 44: as drawn at 46, into the padding at 40 and 34)                        |
-| trend        | up to twelve bars; full and half only                                                        | —                                                                                                           |
-| celebrate    | happy shrimp and confetti; full screen only, ends a flow                                     | —                                                                                                           |
-| code to scan | QR, always black on white; full screen only                                                  | —                                                                                                           |
-| short code   | up to six characters to compare; full and half                                               | —                                                                                                           |
-| handoff      | device-to-phone glyph; a phone mark below a half                                             | —                                                                                                           |
-| phone option | either choice button can send the step to the phone; as choice                               | as choice                                                                                                   |
+| Element      | Rule                                                                                                    | Touch                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Widget       | the root: `status`, `surface?`, `kind?` (the icon), `mark?` (the badge), `since?` (the time)            | its pane navigates: a tap opens it (then full screen, then back); a notice flicked to the side is dismissed |
+| label        | the byline's name, beside the icon at every size; cut last                                              | — (the pane's)                                                                                              |
+| headline     | a phrase (≤ 40); the hero of a widget without a value; steps down, cut last, never drops                | — (the pane's)                                                                                              |
+| value        | a number, a time or a one-word measurement (≤ 12); never drops, only scales                             | — (the pane's)                                                                                              |
+| unit         | rides on the value, smaller above the strip                                                             | —                                                                                                           |
+| detail       | one dim line; full screen only                                                                          | —                                                                                                           |
+| bar          | thins at a third; becomes the pane's bottom edge below that                                             | —                                                                                                           |
+| edge gauge   | the screen border as a gauge; full screen only, an occasional touch                                     | —                                                                                                           |
+| steps        | up to seven segments; ends in a check; drops below a third                                              | —                                                                                                           |
+| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that                | not yet (rows of 26; ticking by touch needs 44)                                                             |
+| toggle       | becomes the words on / off below a half                                                                 | not yet (as list rows)                                                                                      |
+| choice       | two buttons, down to a third; long left / right answer it, so does a tap                                | a tap answers at once (hit area ≥ 44: as drawn at 46, into the padding at 40 and 34)                        |
+| trend        | up to twelve bars; full and half only                                                                   | —                                                                                                           |
+| celebrate    | happy shrimp and confetti; full screen only, ends a flow                                                | —                                                                                                           |
+| code to scan | QR, always black on white; full screen only                                                             | —                                                                                                           |
+| short code   | up to six characters to compare; full and half                                                          | —                                                                                                           |
+| handoff      | device-to-phone glyph; a phone mark below a half                                                        | —                                                                                                           |
+| phone option | either choice button can send the step to the phone; as choice                                          | as choice                                                                                                   |
+| entities     | the grid: up to 32 items, a hero and a roster of icons; alone in its widget. **Layout follows in #215** | not yet (left and right step the pointer; see below)                                                        |
+
+### Entities: the multi-entity grid (round 5, G2 · Hero and roster)
+
+> **Catalog, tokens and scenarios only; the layout follows in #215.** The OS does not draw it yet
+> (the lab and the core skip it). The pick and its boards: [round-5-grid-overlay.md](rounds/round-5-grid-overlay.md)
+> ("What holds now", `R5cGrid2Hero.png`, `R5dGridOverflow.png`).
+
+- **Props:** `items`, 1 to 32 of `{ id, name, headline, status, mark?, since?, kind? }`. Each item
+  is a widget folded to its fields, in the root's words: `name` (≤ 24, as a Label), `headline`
+  (≤ 40, as a Headline, no state word), `status` (`calm`, `working`, `notice`, `needs-you`),
+  `mark` (checked against `status` by the table above), `since` (a short text or an `$elapsed`)
+  and `kind` (default: the root's). `id` (1 to 36 letters, digits, `-`, `_`) is unique and
+  stable for the life of the entity: the OS keys an icon's morph by it and finds by it which
+  item changed last.
+- **The five states** of the roster's order and how an item says each: **asks** `needs-you` (the
+  OS adds the question badge; the icon turns orange), **failed** `notice` + `cross` (pale, the
+  cross on the orange disc), **done** `notice` + `check`, **at work** `working` (text colour, no
+  badge), **quiet** `calm` (muted, `#5A5652`). A `warning` mark is the triangle in the text
+  colour. Round 5's table spelt quiet `quiet`; it is `calm`, so an item and a widget say a state
+  with the same words (ADR 0002, amendment 3).
+- **The order of `items` is the sender's.** The hub sorts by attention: asks, failed, done, at
+  work, quiet; among equals the older first. The OS draws them in that order and re-sorts
+  nothing; a re-sort arrives as a new order of the same ids.
+- **Alone in its widget:** no other element beside it; the root never asks (an asking item's
+  question is an ask widget of its own, beside the grid in a split) and sets no `mark`, `since`
+  or `surface`: the grid's pane is always black, whatever its status.
+- **The forms** (`metrics.Entities`, `drop.Entities`: `roster` at full and half, `count` below):
+  - **one to three** (two in a half, `textUpTo`): rows with text, the state shrimp beside the
+    name and the headline (`textIcon` 104, 64, 48; names 28, 20, 17; headlines 17, 15, 14 on
+    2, 2, 1 lines);
+  - **four to eighteen at full:** the pointed item as the hero, laid out as a half pane's headline
+    widget (`heroHeight` 87: the byline, the headline at 32, 28 or 22 on two lines; at 22 only
+    once a third roster row is needed), then `rosterGap` 16, then the **roster**: icons of 22 with
+    the 12 badge, six to a row in columns of 30, rows 5 apart; under each icon the room for the
+    **pointer bar** (16 × 3, 6 below the icon) on the pointed one;
+  - **in a half:** up to six, the hero as a third's (`heroHeight` 58: byline and a one-line
+    headline) and one roster row; seven to twelve, the byline alone (26) and two rows; 9 between;
+  - **more than fit** (18 places at full, 12 in a half): the last place holds **"+N"** (14, weight
+    600, the dim colour) for the end of the order; right steps on past the last icon through the
+    items without one (the bar sits under "+N", the hero shows each in turn);
+  - **below a half** (`count`): one row: the kind icon, "N agents", and a badge of 14 with a
+    number of 15 per state that matters (asks, failed, done).
+- **Buttons** (in a focused grid): left and right step the pointer along the order and fall
+  through to the previous or next widget at the ends; middle opens the pointed item full screen
+  as the ordinary single-entity widget, middle again returns. Scenarios: `entities-counts` (2,
+  3, 4, 7, 12, 18, 25 at full screen) and `entities-ask` (12, then 25, beside an ask in a split).
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and
 **result** (it is the root's `mark`, with warning and info added).

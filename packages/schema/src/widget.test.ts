@@ -685,3 +685,111 @@ describe("time values bound to state (#96)", () => {
     expectError(w, "/elements/lastTool", 'write "last-tool"');
   });
 });
+
+describe("Entities (the multi-agent grid, #215)", () => {
+  type Item = Record<string, unknown>;
+  const item = (i: number, extra: Item = {}): Item => ({
+    id: `s-${i}`,
+    name: `agent-${i}`,
+    headline: "Running the tests",
+    status: "working",
+    ...extra,
+  });
+  const grid = (items: unknown, rootProps: Record<string, unknown> = { status: "working" }) => ({
+    schemaVersion: 2,
+    root: "widget",
+    elements: {
+      widget: { type: "Widget", props: { kind: "agent", ...rootProps }, children: ["agents"] },
+      agents: { type: "Entities", props: { items } },
+    },
+  });
+
+  test("the five states of the order, an elapsed time and another kind validate", () => {
+    const r = validateWidget(
+      grid([
+        item(1, { status: "needs-you", headline: "Delete the dist folder?", since: "40s" }),
+        item(2, { status: "notice", mark: "cross", headline: "Deploy stopped at migrate" }),
+        item(3, { status: "notice", mark: "check", headline: "Tests pass" }),
+        item(4, { since: { $elapsed: "2026-12-04T09:12:30Z" } }),
+        item(5, { status: "calm", kind: "device", headline: "Off since noon" }),
+      ]),
+    );
+    expect(formatIssues(r.issues)).toBe("");
+    expect(r.ok).toBe(true);
+  });
+
+  test("up to 32 items; 33 is too many, none is too few", () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => item(i));
+    expect(validateWidget(grid(many(32))).ok).toBe(true);
+    expectError(
+      grid(many(33)),
+      "/elements/agents/props/items",
+      "items has 33 items; the limit is 32",
+    );
+    expectError(grid([]), "/elements/agents/props/items", "it needs at least 1");
+  });
+
+  test("an item: a missing id, a bad id, an unknown status, an unknown field", () => {
+    const { id: _, ...noId } = item(1);
+    expectError(grid([noId]), "/elements/agents/props/items/0/id", "items[0].id is missing");
+    expectError(grid([item(1, { id: "a b" })]), "/elements/agents/props/items/0/id", "an id is");
+    expectError(
+      grid([item(1, { status: "quiet" })]),
+      "/elements/agents/props/items/0/status",
+      'use one of: "calm", "working", "notice", "needs-you"',
+    );
+    expectError(
+      grid([item(1, { color: "red" })]),
+      "/elements/agents/props/items/0",
+      'unknown prop "color"',
+    );
+  });
+
+  test("ids are unique, headlines say what happens, marks go with their status", () => {
+    expectError(
+      grid([item(1), item(2, { id: "s-1" })]),
+      "/elements/agents/props/items/1/id",
+      'items[1].id "s-1" is also the id of items[0]',
+    );
+    expectError(
+      grid([item(1, { headline: "Done" })]),
+      "/elements/agents/props/items/0/headline",
+      "only says a state",
+    );
+    expectError(
+      grid([item(1, { mark: "check" })]),
+      "/elements/agents/props/items/0/mark",
+      'mark "check" does not go with status "working"',
+    );
+  });
+
+  test("Entities is the widget's only element", () => {
+    const w = grid([item(1)]);
+    (w.elements as Record<string, unknown>).name = { type: "Label", props: { text: "Agents" } };
+    w.elements.widget.children.push("name");
+    expectError(w, "/elements/widget/children", "Entities is the widget's only element");
+  });
+
+  test("the root never asks, and leaves mark, time and surface to the items", () => {
+    expectError(
+      grid([item(1)], { status: "needs-you" }),
+      "/elements/widget/props/status",
+      "a grid never asks",
+    );
+    expectError(
+      grid([item(1)], { status: "notice", mark: "check" }),
+      "/elements/widget/props/mark",
+      "Set mark on the items instead",
+    );
+    expectError(
+      grid([item(1)], { status: "working", since: "now" }),
+      "/elements/widget/props/since",
+      "Set since on the items instead",
+    );
+    expectError(
+      grid([item(1)], { status: "calm", surface: "black" }),
+      "/elements/widget/props/surface",
+      "always black",
+    );
+  });
+});

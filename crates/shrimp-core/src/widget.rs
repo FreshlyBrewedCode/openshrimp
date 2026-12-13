@@ -14,7 +14,7 @@ use crate::time::{parse_timestamp, Ms, Progress, TimeFormat, TimeText};
 use crate::tokens::{Status, Surface};
 
 /// The catalog's element types (`ELEMENT_TYPES` in `packages/schema`, catalog version 2).
-pub const ELEMENT_TYPES: [&str; 17] = [
+pub const ELEMENT_TYPES: [&str; 18] = [
     "Label",
     "Headline",
     "Value",
@@ -32,6 +32,7 @@ pub const ELEMENT_TYPES: [&str; 17] = [
     "ShortCode",
     "Handoff",
     "PhoneOption",
+    "Entities",
 ];
 
 /// The catalog version this core implements (`SCHEMA_VERSION` in `packages/schema`): the
@@ -88,6 +89,40 @@ pub enum RowState {
     Done,
     Current,
     Todo,
+}
+
+/// One item of an Entities element (`EntityItem` in `packages/schema`): a widget folded to its
+/// fields. Its five states: asks (`NeedsYou`), failed (`Notice` with a cross), done (`Notice`
+/// with a check), at work (`Working`), quiet (`Calm`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntityItem {
+    /// Stable for the life of the entity, unique in its element: the key of its icon's morph.
+    pub id: String,
+    pub name: String,
+    pub headline: String,
+    pub status: Status,
+    pub mark: Option<Badge>,
+    /// Its byline time: a short text or an `$elapsed`.
+    pub since: Option<Text>,
+    /// Its icon; None: the widget's kind.
+    pub kind: Option<WidgetKind>,
+}
+
+impl EntityItem {
+    /// An item as the wire spells it, or None when a field it cannot be drawn without does not
+    /// read (the hub validated it; a newer hub's status or kind drops the item, not the widget).
+    fn parse(v: &Value) -> Option<EntityItem> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str);
+        Some(EntityItem {
+            id: s("id")?.to_string(),
+            name: s("name")?.to_string(),
+            headline: s("headline")?.to_string(),
+            status: Status::from_name(s("status")?)?,
+            mark: s("mark").and_then(Badge::from_mark),
+            since: text_of(v.get("since")),
+            kind: s("kind").and_then(WidgetKind::from_name),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +214,11 @@ pub enum Kind {
         options: Vec<ChoiceOption>,
         primary: usize,
     },
+    /// Several entities in one widget, in the sender's order (most urgent first). Parsed, not
+    /// yet laid out: the layout skips it until the roster lands (#215).
+    Entities {
+        items: Vec<EntityItem>,
+    },
     /// An element the core does not draw (yet), by its type name.
     Other(String),
 }
@@ -194,6 +234,7 @@ impl Kind {
             Kind::Bar { .. } => "Bar",
             Kind::List { .. } => "List",
             Kind::Choice { .. } => "Choice",
+            Kind::Entities { .. } => "Entities",
             Kind::Other(t) => t,
         }
     }
@@ -272,6 +313,17 @@ impl Kind {
                     options,
                     primary: primary.min(1),
                 }
+            }
+            "Entities" => {
+                let items: Vec<EntityItem> = props
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(EntityItem::parse).collect())
+                    .unwrap_or_default();
+                if items.is_empty() {
+                    return Err("Entities needs items".into());
+                }
+                Kind::Entities { items }
             }
             other => Kind::Other(other.to_string()),
         })
@@ -443,6 +495,13 @@ impl Widget {
                 Kind::Detail { parts } => {
                     for p in parts {
                         if let Text::Time(tt) = p {
+                            at(tt.next_change(now));
+                        }
+                    }
+                }
+                Kind::Entities { items } => {
+                    for i in items {
+                        if let Some(Text::Time(tt)) = &i.since {
                             at(tt.next_change(now));
                         }
                     }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  BRIEF_SKIPS,
   catalog,
   ELEMENT_TYPES,
   SCHEMA_VERSION,
@@ -236,7 +237,8 @@ describe("show's brief and the guide", () => {
       description: "The widget, as above.",
     });
     expect(show.description).toContain(widgetBrief());
-    for (const t of ELEMENT_TYPES) expect(show.description).toContain(`${t}{`);
+    for (const t of ELEMENT_TYPES)
+      if (!BRIEF_SKIPS.includes(t)) expect(show.description).toContain(`${t}{`);
     // Version 2 names the root's props (kind, mark, since) too: 1836 bytes (1800 before).
     expect(JSON.stringify(show).length).toBeLessThan(1900);
   });

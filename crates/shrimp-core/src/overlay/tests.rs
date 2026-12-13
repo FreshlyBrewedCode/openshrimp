@@ -3096,3 +3096,66 @@ fn an_older_hubs_question_past_three_parts_is_whole_in_the_detail() {
     // Every part shown, the detail too: Yes.
     assert!(o.press(Button::Bottom, 60_000).is_some());
 }
+
+// ---------- the review of the OTA stack's combination with round 8 (failing on purpose) ----------
+
+// An older hub's question in parts that came while something covered it (the control centre,
+// "Updating", a dark panel): its parts turned by the clock, not on screen, so none of them was
+// seen. The rule ("Yes answers only once the last part has been on show") must hold across a
+// cover: once the cover goes and the guard has passed, the person has seen one part at most.
+#[test]
+fn review_ota_a_question_in_parts_covered_from_its_arrival_counts_no_part_as_seen() {
+    let text = "Calendar asks (maybe for longer than once): \u{201c}Allow the hub to use createevent?\u{201d} For: add to Calendar: Dentist, Fri 15:00";
+    let ask = Talk {
+        approval: Some("q1".into()),
+        no: Some("No".into()),
+        yes: Some("Yes".into()),
+        ..Talk::with_text(TalkState::Approval, text)
+    };
+    let mut o = Overlay::default();
+    o.cover(Cover::Hidden, 0);
+    o.hub(ask, 0, &M);
+    assert!(o.parts() > 1);
+    for t in (0..=60_000).step_by(100) {
+        o.cover(Cover::Hidden, t);
+    }
+    o.cover(Cover::Seen, 60_000);
+    let after_guard = 60_000 + QuestionGuard::MS;
+    assert!(
+        !o.seen_all(after_guard),
+        "its parts turned while nobody could see them"
+    );
+    assert_eq!(
+        o.press_from(Button::Bottom, Some(after_guard), after_guard + 50),
+        None,
+        "Yes on a question in parts whose last part was never on screen"
+    );
+}
+
+// The automatic listen after a link drop (`LINK_BACK`) waits while covered, with no bound: a
+// press, the link drops, the person puts the shrimp to sleep (the Sleep tile: a dark panel), the
+// link is back within the wait. The bubble waits in the dark all night; the morning's wake shows
+// it and, a second later, the microphone opens by itself on a press made hours before.
+#[test]
+fn review_ota_the_automatic_listen_does_not_outlive_the_night() {
+    let mut o = Overlay::default();
+    o.begin(0);
+    o.lost(1000, &M);
+    o.cover(Cover::Hidden, 2000);
+    o.welcome(Some(owned(Talk::idle(), false, 9)), 3000, &M);
+    assert_eq!(o.talk().text.as_deref(), Some(LINK_BACK));
+    const NIGHT: Ms = 8 * 3600 * 1000;
+    for t in (3000..NIGHT).step_by(1000) {
+        o.cover(Cover::Hidden, t);
+        assert_eq!(o.poll(t), None);
+    }
+    o.cover(Cover::Seen, NIGHT);
+    for t in (NIGHT..NIGHT + 30_000).step_by(50) {
+        assert_ne!(
+            o.poll(t),
+            Some(Event::ListenStart { audio: None }),
+            "the microphone opened by itself {} h after the press that armed it",
+            t / 3_600_000
+        );
+    }
+}

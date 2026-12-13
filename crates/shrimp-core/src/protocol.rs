@@ -6,10 +6,11 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::tokens::{Status, Step, Surface};
-use crate::widget::{text_of, Badge, Element, PatchSet, Widget, WidgetKind, WireProps};
+use crate::widget::{json_error, text_of, Badge, Element, PatchSet, Widget, WidgetKind, WireProps};
 
 /// The protocol version this core speaks (`PROTOCOL_VERSION`).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -122,7 +123,7 @@ pub struct Scene {
 
 impl Scene {
     pub fn parse(json: &str) -> Result<Scene, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+        serde_json::from_str(json).map_err(json_error)
     }
 
     /// The widget the screen shows alone, full screen, with nothing rising over it: where a
@@ -140,20 +141,21 @@ impl Scene {
 // Hub → device
 
 #[derive(Deserialize)]
-struct RawElement {
+struct RawElement<'a> {
     key: String,
     #[serde(rename = "type")]
     ty: String,
-    /// JSON text until the type says how to read it ([`Element::from_wire`]).
-    #[serde(default)]
-    props: Option<WireProps>,
+    /// JSON text until the type says how to read it ([`Element::from_wire`]), borrowed from the
+    /// message (no copy).
+    #[serde(default, borrow)]
+    props: Option<&'a RawValue>,
 }
 
 /// A `define` as the wire has it. `define` and `patch` (the large messages) are read as plain
 /// structs: through the tagged [`Raw`] serde would first copy the whole message into a buffer
 /// of its own (the device's heap, #215).
 #[derive(Deserialize)]
-struct RawDefine {
+struct RawDefine<'a> {
     id: String,
     rev: u32,
     status: Status,
@@ -165,7 +167,8 @@ struct RawDefine {
     mark: Option<String>,
     #[serde(default)]
     since: Option<Value>,
-    elements: Vec<RawElement>,
+    #[serde(borrow)]
+    elements: Vec<RawElement<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -526,7 +529,7 @@ pub enum HubMessage {
 
 impl HubMessage {
     /// A `define` from the wire: each element read for its type ([`Element::from_wire`]).
-    fn define(d: RawDefine) -> Result<HubMessage, String> {
+    fn define(d: RawDefine<'_>) -> Result<HubMessage, String> {
         let RawDefine {
             id,
             rev,
@@ -537,17 +540,14 @@ impl HubMessage {
             since,
             elements,
         } = d;
+        let empty = WireProps::from_json("{}")?;
         let mut els = Vec::with_capacity(elements.len());
         for e in elements {
-            let empty;
-            let props = match &e.props {
-                Some(p) => &*p.0,
-                None => {
-                    empty = WireProps::from_json("{}")?;
-                    &*empty.0
-                }
-            };
-            els.push(Element::from_wire(e.key, &e.ty, props)?);
+            els.push(Element::from_wire(
+                e.key,
+                &e.ty,
+                e.props.unwrap_or(&empty.0),
+            )?);
         }
         Ok(HubMessage::Define(Widget {
             id,
@@ -570,20 +570,19 @@ impl HubMessage {
 
     /// Parses one frame from the hub.
     pub fn parse(json: &str) -> Result<HubMessage, String> {
-        let tag: Tag = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let tag: Tag = serde_json::from_str(json).map_err(json_error)?;
         match &*tag.t {
             "define" => {
-                let d: RawDefine = serde_json::from_str(json).map_err(|e| e.to_string())?;
+                let d: RawDefine = serde_json::from_str(json).map_err(json_error)?;
                 return HubMessage::define(d);
             }
             "patch" => {
-                let RawPatch { id, rev, set } =
-                    serde_json::from_str(json).map_err(|e| e.to_string())?;
+                let RawPatch { id, rev, set } = serde_json::from_str(json).map_err(json_error)?;
                 return Ok(HubMessage::Patch { id, rev, set });
             }
             _ => {}
         }
-        let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let raw: Raw = serde_json::from_str(json).map_err(json_error)?;
         Ok(match raw {
             Raw::Challenge { v, hub_id, nonce } => HubMessage::Challenge { v, hub_id, nonce },
             Raw::Welcome {
@@ -971,7 +970,7 @@ pub enum PairHubMessage {
 
 impl PairHubMessage {
     pub fn parse(json: &str) -> Result<PairHubMessage, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+        serde_json::from_str(json).map_err(json_error)
     }
 }
 

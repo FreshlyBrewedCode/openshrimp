@@ -229,6 +229,8 @@ impl Hub {
                 let before = w.before();
                 match w.patch(rev, &set) {
                     Err(e) => {
+                        // The error names a category and a place, never the hub's content
+                        // (`widget::json_error`), as the `error` branch below logs no message.
                         log::warn!("hub: patch for {id} ignored: {e}");
                         return Effect::None;
                     }

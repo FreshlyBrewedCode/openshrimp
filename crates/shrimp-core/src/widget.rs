@@ -310,7 +310,7 @@ struct WireEntities {
 
 impl WireEntities {
     fn read(props: &RawValue) -> Result<Option<Vec<EntityItem>>, String> {
-        let w: WireEntities = serde_json::from_str(props.get()).map_err(|e| e.to_string())?;
+        let w: WireEntities = serde_json::from_str(props.get()).map_err(json_error)?;
         Ok(w.items.map(|v| v.into_iter().filter_map(|i| i.0).collect()))
     }
 }
@@ -534,8 +534,7 @@ impl Kind {
             }
             return Ok(Kind::Entities { items, pointer: 0 });
         }
-        let props: Map<String, Value> =
-            serde_json::from_str(props.get()).map_err(|e| e.to_string())?;
+        let props: Map<String, Value> = serde_json::from_str(props.get()).map_err(json_error)?;
         Kind::parse(ty, &props)
     }
 
@@ -544,6 +543,10 @@ impl Kind {
     /// Choice's `primary` when only its `options` change). A grid's pointer is carried to the
     /// item that changed last ([`Widget::carry_pointer`]).
     pub fn patched(&self, props: &RawValue) -> Result<Option<Kind>, String> {
+        // Props that are not an object set nothing (as a patch always read them).
+        if !props.get().trim_start().starts_with('{') {
+            return Ok(None);
+        }
         if let Kind::Entities { items, pointer } = self {
             let Some(new) = WireEntities::read(props)? else {
                 return Ok(None);
@@ -567,8 +570,7 @@ impl Kind {
             | Kind::Value { .. }
             | Kind::Detail { .. } => &["text"],
         };
-        let mut set: Map<String, Value> =
-            serde_json::from_str(props.get()).map_err(|e| e.to_string())?;
+        let mut set: Map<String, Value> = serde_json::from_str(props.get()).map_err(json_error)?;
         if !names.iter().any(|n| set.contains_key(*n)) {
             return Ok(None);
         }
@@ -615,6 +617,24 @@ fn text_rows_up_to() -> usize {
         .map(|s| t.get(*s) as usize)
         .max()
         .unwrap_or(0)
+}
+
+/// A JSON error as the device may log it: its category and where, never the hub's content
+/// (serde's own words can quote it: `invalid type: string "…"`). A missing field names only one
+/// of ours, so it stays.
+pub(crate) fn json_error(e: serde_json::Error) -> String {
+    use serde_json::error::Category;
+    let what = match e.classify() {
+        Category::Io => "unreadable",
+        Category::Syntax => "not JSON",
+        Category::Eof => "cut short",
+        Category::Data => "not the shape expected",
+    };
+    let text = e.to_string();
+    if text.starts_with("missing field") {
+        return text;
+    }
+    alloc::format!("{what} (line {}, column {})", e.line(), e.column())
 }
 
 /// A plain value as JavaScript's `String()` writes it (whole numbers without a fraction).
@@ -706,7 +726,7 @@ impl WireProps {
     pub fn from_json(json: &str) -> Result<WireProps, String> {
         RawValue::from_string(json.to_string())
             .map(WireProps)
-            .map_err(|e| e.to_string())
+            .map_err(json_error)
     }
 }
 
@@ -886,23 +906,27 @@ impl Widget {
     }
 
     /// Applies a `patch` (`set[elementKey][prop]` = new whole value) in place: true when the
-    /// widget changed. A patch for another rev is ignored (a define follows). Values that do not
-    /// read leave the element as it was.
+    /// widget changed. A patch for another rev is ignored (a define follows). All or nothing: when
+    /// a value does not read the widget stays as it was. An element the widget does not have, or
+    /// props that are not an object, set nothing.
     pub fn patch(&mut self, rev: u32, set: &PatchSet) -> Result<bool, String> {
         if rev != self.rev {
             return Ok(false);
         }
-        let mut changed = false;
+        let mut next = Vec::new();
         for (key, props) in set {
-            let Some(el) = self.elements.iter_mut().find(|e| &e.key == key) else {
+            let Some(i) = self.elements.iter().position(|e| &e.key == key) else {
                 continue;
             };
-            if let Some(kind) = el.kind.patched(&props.0)? {
-                if kind != el.kind {
-                    el.kind = kind;
-                    changed = true;
+            if let Some(kind) = self.elements[i].kind.patched(&props.0)? {
+                if kind != self.elements[i].kind {
+                    next.push((i, kind));
                 }
             }
+        }
+        let changed = !next.is_empty();
+        for (i, kind) in next {
+            self.elements[i].kind = kind;
         }
         Ok(changed)
     }
@@ -1285,6 +1309,61 @@ mod tests {
         let three = with_time(3);
         assert!(three.next_change(0).is_none(), "text rows everywhere");
         assert!(three.next_change_in(0, size(240.0, 240.0)).is_none());
+    }
+
+    /// Props that are not an object set nothing, and the rest of the patch applies (as before
+    /// the props were read typed); a value that does not read leaves the whole widget as it was.
+    #[test]
+    fn a_patch_skips_what_is_not_props_and_is_all_or_nothing() {
+        let define = r#"{"t":"define","id":"w","rev":1,"status":"working","elements":[{"key":"a","type":"Label","props":{"text":"api"}},{"key":"e","type":"Headline","props":{"text":"On it"}},{"key":"l","type":"Label","props":{"text":"web"}}]}"#;
+        let HubMessage::Define(mut w) = HubMessage::parse(define).unwrap() else {
+            panic!("not a define")
+        };
+        let set = |json: &str| match HubMessage::parse(json).unwrap() {
+            HubMessage::Patch { set, .. } => set,
+            other => panic!("not a patch: {other:?}"),
+        };
+        let text = |w: &Widget, i: usize| match &w.elements[i].kind {
+            Kind::Label { text } => text.clone(),
+            Kind::Headline { text } => text.at(0),
+            other => panic!("{other:?}"),
+        };
+        // `e` is not an object: skipped; `l` applies.
+        let s = set(r#"{"t":"patch","id":"w","rev":1,"set":{"e":5,"l":{"text":"x"}}}"#);
+        assert_eq!(w.patch(1, &s), Ok(true));
+        assert_eq!((text(&w, 1), text(&w, 2)), ("On it".into(), "x".into()));
+        for odd in [r#""text""#, "[1]", "null", "true"] {
+            let s = set(&format!(
+                r#"{{"t":"patch","id":"w","rev":1,"set":{{"e":{odd}}}}}"#
+            ));
+            assert_eq!(w.patch(1, &s), Ok(false), "{odd}");
+        }
+        // `a` (first in key order) reads, `e` does not: nothing changes, `a` included.
+        let s = set(
+            r#"{"t":"patch","id":"w","rev":1,"set":{"a":{"text":"cli"},"e":{"text":{"bad":1}}}}"#,
+        );
+        assert!(w.patch(1, &s).is_err());
+        assert_eq!(text(&w, 0), "api");
+        assert_eq!(text(&w, 1), "On it");
+    }
+
+    /// An error never quotes the hub's content (the device logs it): its category and place.
+    #[test]
+    fn a_json_error_names_no_content() {
+        let set = r#"{"t":"patch","id":"w","rev":1,"set":{"g":{"items":"secret words"}}}"#;
+        let HubMessage::Patch { set, .. } = HubMessage::parse(set).unwrap() else {
+            panic!()
+        };
+        let mut g = grid(&FIVE);
+        g.id = "w".into();
+        let mut s = PatchSet::new();
+        s.insert("g".into(), set["g"].clone());
+        let e = g.patch(1, &s).unwrap_err();
+        assert!(!e.contains("secret"), "{e}");
+        let e = HubMessage::parse(r#"{"t":"define","id":"w","rev":"secret words"}"#).unwrap_err();
+        assert!(!e.contains("secret"), "{e}");
+        let e = HubMessage::parse(r#"{"t":"define","id":"w"}"#).unwrap_err();
+        assert!(e.starts_with("missing field"), "{e}");
     }
 
     impl Widget {

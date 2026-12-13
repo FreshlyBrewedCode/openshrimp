@@ -989,8 +989,15 @@ and 3), plus the root.
     or words, so the roster alone, as many cells to a row as fit (the last cell's trailing gap
     may reach into the padding: two in a column of two, one in a column of three), centred, in
     as many rows as the column holds, rows a column apart (square cells, no bar), "+N" in the
-    last place. No round drew this pane; it replaces a half's roster cut off at the column's
-    edge.
+    last place, **even with one to three items** (their text rows need 106 to 180 units of text
+    beside the icon; a column has at most about 80 inside its padding). No round drew this pane: it is a
+    design change of the build (#219, its second review), in place of a half's roster cut off
+    at the column's edge. Its render (the build's, not a board):
+    [`builds/entities-columns.png`](builds/entities-columns.png) (twelve alone; beside a timer;
+    twenty-five beside a timer; three columns). **Today no grid reaches it on a device:** the
+    hub's scene policy starts every stack vertical (`createState` in `packages/os`) and nothing
+    in it sets the direction; only a scenario's `sceneHint` (the lab, the renders) makes a
+    horizontal stack. It is drawn so that one never cuts a grid off.
   - The colours are the base's on the calm surface: asks `accent` with the question on the
     accent disc, failed `dim` with the cross on the accent disc, done and warning the text colour
     with their badge, at work the text colour, quiet `muted` (#5A5652).

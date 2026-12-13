@@ -1,7 +1,9 @@
-//! What the device's heap pays for a widget (#215, the review of layer 2): the bytes the hub
+//! What the device's heap pays for a widget (#215, the reviews of layer 2): the bytes the hub
 //! state keeps for a widget, and the extra bytes at the peak of a `patch` and of a `define`,
 //! counted by a counting allocator around the same calls the firmware's main loop makes
-//! (`HubMessage::parse`, `Hub::apply`, then `Hub::take_kept` once the morph took the "before").
+//! (`HubMessage::parse`, `Hub::apply`, then `Hub::take_kept` and the content morph prepared
+//! from the version kept). Parsing and applying are measured apart, so a copy `apply` makes
+//! does not hide under the parse's peak.
 //!
 //! The message's text is in the baseline (the link already holds it). The host is 64-bit, so
 //! every pointer, `String` and `Vec` counts twice what it costs on the C6 (32-bit): the budgets
@@ -13,8 +15,15 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use std::collections::BTreeMap;
+
+use shrimp_core::font::FontMeasure;
 use shrimp_core::hub::Hub;
+use shrimp_core::layout::Answer;
+use shrimp_core::morph::{Content, Morph, Options};
 use shrimp_core::protocol::HubMessage;
+use shrimp_core::tokens::motion;
+use shrimp_core::widget::Widget;
 
 struct Counting;
 
@@ -132,40 +141,119 @@ const ASK_PATCH: &str =
 fn apply(hub: &mut Hub, text: &str) {
     let msg = HubMessage::parse(text).expect("a message");
     hub.apply(msg);
-    // The main loop takes the "before" for the morph (or drops it) at the next frame.
 }
 
-/// One widget's numbers: kept (after the first define), the patch's peak, the define's peak
-/// (a new rev of the same widget while the old one is held), each with the morph's "before".
+/// The widget's id in its define.
+fn id_of(define: &str) -> String {
+    match HubMessage::parse(define).expect("a define") {
+        HubMessage::Define(w) => w.id,
+        other => panic!("not a define: {other:?}"),
+    }
+}
+
+/// The content morph's two ends, as the firmware's main loop gives them: the kept versions
+/// before, the hub's widgets after.
+struct Ends<'a> {
+    kept: Option<&'a BTreeMap<String, (Widget, Option<Answer>)>>,
+    hub: &'a Hub,
+}
+
+impl Content for Ends<'_> {
+    fn widget(&self, id: &str) -> Option<&Widget> {
+        self.kept
+            .and_then(|k| k.get(id).map(|(w, _)| w))
+            .or_else(|| self.hub.widget(id))
+    }
+    fn answer(&self, id: &str) -> Option<Answer> {
+        self.hub.answer(id)
+    }
+}
+
+/// One widget's numbers, the message's text and its parse outside every peak but the first:
+/// - `kept`: what the hub state holds after the first define;
+/// - `patch`: the extra at the peak of `Hub::apply` for a patch (the version before included);
+/// - `before`: the version before the patch the hub keeps for the morph;
+/// - `morph`: the extra at the peak of preparing the content morph from it (the kept version
+///   held, as in the firmware's main loop);
+/// - `define`: the extra at the peak of `Hub::apply` for a define of a new rev while the old
+///   one is held, and `define_before` the version before it keeps;
+/// - `parse`: the extra at the peak of parsing the patch (the message's own cost).
 struct Row {
     name: String,
     kept: isize,
     patch: isize,
+    before: isize,
+    morph: isize,
     define: isize,
+    define_before: isize,
+    parse: isize,
 }
 
 fn measure(name: &str, define: &dyn Fn(u32) -> String, patch: &str) -> Row {
-    let mut hub = Hub::default();
     let first = define(1);
     let second = define(2);
+    let id = id_of(&first);
+    let mut hub = Hub::default();
+    apply(
+        &mut hub,
+        &format!(
+            r#"{{"t":"scene","scene":{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"black"}}]}}}}"#
+        ),
+    );
     let base = now();
     apply(&mut hub, &first);
     drop(hub.take_kept());
     let kept = now() - base;
-    let (_, patch_peak) = peak_of(|| {
-        apply(&mut hub, patch);
-        drop(hub.take_kept());
+
+    let (msg, parse) = peak_of(|| HubMessage::parse(patch).expect("a patch"));
+    let (_, patch_peak) = peak_of(|| hub.apply(msg));
+    let held = now();
+    let before_map = hub.take_kept();
+    assert!(
+        before_map.contains_key(&id),
+        "{name}: the patch changed the widget"
+    );
+    let frame = hub.frame.clone().expect("a frame");
+    let (morph, morph_peak) = peak_of(|| {
+        let ends = Ends {
+            kept: Some(&before_map),
+            hub: &hub,
+        };
+        Morph::new(
+            frame.clone(),
+            frame.clone(),
+            motion::CONTENT_MS,
+            &ends,
+            &Ends {
+                kept: None,
+                hub: &hub,
+            },
+            0,
+            &FontMeasure,
+            Options::default(),
+            None,
+        )
     });
-    let (_, define_peak) = peak_of(|| {
-        apply(&mut hub, &second);
-        drop(hub.take_kept());
-    });
+    assert!(morph.morphs(&id), "{name}: the change morphs");
+    drop(morph);
+    drop(before_map);
+    let before = held - now();
+
+    let msg = HubMessage::parse(&second).expect("a define");
+    let (_, define_peak) = peak_of(|| hub.apply(msg));
+    let held = now();
+    drop(hub.take_kept());
+    let define_before = held - now();
     drop(hub);
     Row {
         name: name.to_string(),
         kept,
         patch: patch_peak,
+        before,
+        morph: morph_peak,
         define: define_peak,
+        define_before,
+        parse,
     }
 }
 
@@ -200,38 +288,54 @@ fn a_widget_costs_the_heap_little() {
             &patch,
         ));
     }
-    println!("| widget | kept | patch: extra at the peak | define: extra at the peak |");
-    println!("|---|---|---|---|");
+    let kb = |b: isize| format!("{:.1} KB", b as f64 / 1024.0);
+    println!(
+        "| widget | kept | patch: parse | patch: apply | its before | morph | define: apply | its before |"
+    );
+    println!("|---|---|---|---|---|---|---|---|");
     for r in &rows {
         println!(
-            "| {} | {:.1} KB | {:.1} KB | {:.1} KB |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
             r.name,
-            r.kept as f64 / 1024.0,
-            r.patch as f64 / 1024.0,
-            r.define as f64 / 1024.0
+            kb(r.kept),
+            kb(r.parse),
+            kb(r.patch),
+            kb(r.before),
+            kb(r.morph),
+            kb(r.define),
+            kb(r.define_before)
         );
     }
     // The budgets, host bytes (64-bit; the C6 pays less). Before #215's review a grid of 32
-    // kept 53 KB and its patch peaked 189 KB over that here; an agent widget kept 4.3 KB.
+    // kept 53 KB and its patch peaked 189 KB over that here; an agent widget kept 4.3 KB. The
+    // version a change keeps for the morph is what the move needs: for a grid of more items
+    // than text rows hold, every item's state and the pointed item's words, a fraction of the
+    // grid (a whole copy is caught here: `before` would be about what `kept` is).
     const KB: isize = 1024;
     for r in &rows {
-        let (kept, peak) = if r.name.starts_with("grid") {
-            (14 * KB, 28 * KB)
+        let grid = r.name.starts_with("grid");
+        let (kept, peak, morph) = if grid {
+            (14 * KB, 28 * KB, 40 * KB)
         } else {
-            (3 * KB, 5 * KB)
+            (3 * KB, 5 * KB, 24 * KB)
         };
-        assert!(r.kept <= kept, "{}: keeps {} bytes", r.name, r.kept);
-        assert!(
-            r.patch <= peak,
-            "{}: a patch peaks {} bytes over",
-            r.name,
-            r.patch
-        );
-        assert!(
-            r.define <= peak,
-            "{}: a define peaks {} bytes over",
-            r.name,
-            r.define
-        );
+        let check = |what: &str, v: isize, max: isize| {
+            assert!(v <= max, "{}: {what} is {v} bytes, over {max}", r.name);
+        };
+        check("kept", r.kept, kept);
+        check("the patch's parse", r.parse, peak);
+        check("the patch's apply", r.patch, peak);
+        check("the define's apply", r.define, peak);
+        check("the morph", r.morph, morph);
+        if grid {
+            // The kept version is lean: every item's state is about 0.6 of the grid, a whole
+            // copy about 1.0. A define's apply holds little but that (its parse is outside); a
+            // patch's holds that and the new items (about the grid again).
+            let part = |x: f64| (r.kept as f64 * x) as isize;
+            check("the patch's before", r.before, part(0.7));
+            check("the define's before", r.define_before, part(0.7));
+            check("the define's apply", r.define, part(0.7));
+            check("the patch's apply", r.patch, part(1.5));
+        }
     }
 }

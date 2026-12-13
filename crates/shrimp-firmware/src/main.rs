@@ -3675,6 +3675,14 @@ fn main() -> anyhow::Result<()> {
                         if capture.sink().is_none() && capture.start(audio::Sink::Null, Some(2)) {
                             log::info!("NUM|capture|warm|first_press");
                         }
+                    } else if matches!(showing, Showing::Hub(_))
+                        && b != Button::Middle
+                        && hub.step_pointer(b == Button::Bottom)
+                    {
+                        // A grid alone full screen: left and right step its pointer here; at
+                        // its ends the press goes to the hub (the next branch), #215.
+                        log::info!("input: {} steps the grid's pointer", b.name());
+                        dirty = true;
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
                     } else if matches!(showing, Showing::NoHub(Why::PairCode(..)))

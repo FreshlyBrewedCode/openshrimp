@@ -124,6 +124,16 @@ impl Scene {
     pub fn parse(json: &str) -> Result<Scene, String> {
         serde_json::from_str(json).map_err(|e| e.to_string())
     }
+
+    /// The widget the screen shows alone, full screen, with nothing rising over it: where a
+    /// grid's pointer takes left and right (#215). A focus shows one pane; so does a widget
+    /// alone.
+    pub fn alone_full(&self) -> Option<&str> {
+        match self.panes.as_slice() {
+            [p] if p.size == Step::Full && self.peek.is_none() => Some(&p.widget),
+            _ => None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1195,7 +1205,7 @@ mod tests {
 
     #[test]
     fn parses_entities_and_drops_an_item_it_cannot_read() {
-        let HubMessage::Define(w) = HubMessage::parse(
+        let HubMessage::Define(mut w) = HubMessage::parse(
             r#"{"t":"define","id":"agents","rev":1,"status":"working","kind":"agent","elements":[{"key":"agents","type":"Entities","props":{"items":[
               {"id":"s-1","name":"docs","headline":"Delete the dist folder?","status":"needs-you","since":"40s"},
               {"id":"s-2","name":"infra","headline":"Deploy stopped at migrate","status":"notice","mark":"cross","kind":"device","since":{"$elapsed":"2026-12-04T17:56:48Z"}},
@@ -1205,7 +1215,7 @@ mod tests {
         .unwrap() else {
             panic!("not a define")
         };
-        let Kind::Entities { items } = &w.elements[0].kind else {
+        let Kind::Entities { items, pointer } = &w.elements[0].kind else {
             panic!("not Entities")
         };
         assert_eq!(w.elements[0].kind.type_name(), "Entities");
@@ -1220,7 +1230,15 @@ mod tests {
             items[1].since,
             Some(Text::Time(TimeText::Elapsed { .. }))
         ));
-        assert!(w.next_change(0).is_some(), "an item's time ticks");
+        assert_eq!(*pointer, 0, "a first version points at the first item");
+        assert!(
+            w.next_change(0).is_none(),
+            "only the pointed item's time is on screen"
+        );
+        if let Kind::Entities { pointer, .. } = &mut w.elements[0].kind {
+            *pointer = 1;
+        }
+        assert!(w.next_change(0).is_some(), "the pointed item's time ticks");
         assert!(HubMessage::parse(
             r#"{"t":"define","id":"a","rev":1,"status":"calm","elements":[{"key":"a","type":"Entities","props":{"items":[]}}]}"#
         )
@@ -1376,9 +1394,9 @@ mod tests {
         let h = Hello::new("desk", "0.0.0").to_json();
         assert!(h.starts_with(r#"{"t":"hello","v":2,"device":"desk","profile":"square-240""#));
         assert!(h.contains(r#""catalog":2"#));
-        assert!(
-            h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","List","Choice"]"#)
-        );
+        assert!(h.contains(
+            r#""elements":["Label","Headline","Value","Detail","Bar","List","Choice","Entities"]"#
+        ));
         assert!(
             !h.contains("key") && !h.contains("sig"),
             "unsigned: no key, no sig"

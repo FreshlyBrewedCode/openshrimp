@@ -60,9 +60,22 @@ export interface LayoutOptions {
   step?: PaneName;
   /** The surface the OS gives the pane (e.g. calm 2 in an alternating stack). */
   surface?: SurfaceName;
+  /**
+   * The grid's pointer (#215): the index of the item the hero shows and the bar sits under.
+   * Device state, never in the spec. Default: the first item.
+   */
+  pointer?: number;
 }
 
-export type Arrangement = "column" | "row" | "outcome" | "ask" | "narrow" | "celebrate" | "scan";
+export type Arrangement =
+  | "column"
+  | "row"
+  | "outcome"
+  | "ask"
+  | "narrow"
+  | "celebrate"
+  | "scan"
+  | "entities";
 
 /** The forms of an ask by its room (round 5): full, an opened pane, a half, a third. */
 export type AskForm = "full" | "opened" | "half" | "third";
@@ -222,8 +235,10 @@ export function layoutWidget(
   const has = (t: ElementType) => els.some((e) => e.type === t);
   const choice = els.find((e) => e.type === "Choice" || e.type === "PhoneOption");
   const hero = has("Headline") || has("Value");
+  const grid = els.find((e) => e.type === "Entities");
   let result: { arrangement: Arrangement; shown: El[]; draws: Draw[] };
-  if (narrow) result = layoutNarrow(ctx, els);
+  if (grid) result = layoutEntities(ctx, grid, opts.pointer ?? 0);
+  else if (narrow) result = layoutNarrow(ctx, els);
   else if (step === "full" && has("Celebrate")) result = layoutCelebrate(ctx, els);
   else if (step === "full" && has("ScanCode")) result = layoutScan(ctx, els);
   else if (choice && (hero || step === "third")) result = layoutAsk(ctx, els, choice);
@@ -1889,4 +1904,570 @@ function layoutScan(ctx: Ctx, all: El[]) {
     }
   }
   return { arrangement: "scan" as const, shown, draws };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entities: the multi-entity grid (#215; round 5, G2 · Hero and roster). The core's
+// `layout/entities.rs` is a port: text rows up to `textUpTo`, else the hero and the roster at
+// full and half, the count below. Every number is a token (`metrics.Entities`).
+
+/** One item of an Entities element, as the props carry it (resolved). */
+interface EntityItem {
+  id: string;
+  name: string;
+  headline: string;
+  status: Status;
+  mark?: Mark;
+  since?: string;
+  kind?: Kind;
+}
+
+const E = (key: string, step?: PaneName) => metric("Entities", key, step);
+const EL = (key: string) => metricList("Entities", key);
+
+/** The badge an item wears: its mark, or the question of one that needs you. */
+function entityBadge(item: EntityItem): BadgeMark | undefined {
+  return item.mark ?? (item.status === "needs-you" ? "question" : undefined);
+}
+
+/** An item's ink: asks orange, failed dim, quiet muted, else the text colour; its badge's. */
+function entityInk(ctx: Ctx, item: EntityItem) {
+  const c = ctx.colors;
+  const badge = entityBadge(item);
+  const body =
+    item.status === "needs-you"
+      ? c.accent
+      : badge === "cross"
+        ? c.dim
+        : item.status === "calm"
+          ? c.muted
+          : c.text;
+  const loud = badge === "question" || badge === "cross";
+  return {
+    body,
+    badge,
+    fill: loud ? c.accent : c.text,
+    ink: loud ? c.onAccent : c.background,
+  };
+}
+
+/** A badge's glyph: the core `b` at (x, y) with its ring around it. */
+function entityBadgeDraw(
+  ctx: Ctx,
+  key: string,
+  mark: BadgeMark,
+  fill: string,
+  ink: string,
+  b: number,
+  x: number,
+  y: number,
+): Draw {
+  const ring = (b * 6) / 48;
+  return {
+    kind: "glyph",
+    key,
+    glyph: BADGE_GLYPH[mark],
+    x: x - ring,
+    y: y - ring,
+    w: b + 2 * ring,
+    h: b + 2 * ring,
+    colors: { ring: ctx.colors.background, badge: fill, ink },
+  };
+}
+
+/** An item's kind icon in its ink, the badge at its lower right, keyed as given. */
+function entityIcon(
+  ctx: Ctx,
+  item: EntityItem,
+  x: number,
+  y: number,
+  size: number,
+  badge: number,
+  keys: [string, string],
+): Draw[] {
+  const i = entityInk(ctx, item);
+  const out: Draw[] = [
+    {
+      kind: "glyph",
+      key: keys[0],
+      glyph: kindGlyph(item.kind ?? ctx.root.kind, size),
+      x,
+      y,
+      w: size,
+      h: size,
+      colors: { body: i.body, cut: ctx.colors.background },
+    },
+  ];
+  if (i.badge) {
+    const below = metric("Badge", "below", ctx.step);
+    const right = metric("Badge", "right");
+    out.push(
+      entityBadgeDraw(
+        ctx,
+        keys[1],
+        i.badge,
+        i.fill,
+        i.ink,
+        badge,
+        x + size + right - badge,
+        y + size + below - badge,
+      ),
+    );
+  }
+  return out;
+}
+
+function countWords(kind: Kind, n: number): string {
+  const word =
+    kind === "agent" ? "agent" : kind === "device" || kind === "battery" ? "device" : "item";
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function layoutEntities(ctx: Ctx, el: El, pointer: number) {
+  const items = (el.props.items ?? []) as EntityItem[];
+  const n = items.length;
+  const p = Math.max(0, Math.min(pointer, n - 1));
+  // The pointed item's time ticks: measured in its widest form, its short form too.
+  const since = items[p]?.since;
+  if (since && ctx.times.includes(since)) {
+    ctx.times = [...new Set([...ctx.times, ...timeForms(since).slice(1)])].sort(
+      (a, b) => b.length - a.length,
+    );
+  }
+  let draws: Draw[];
+  if (el.form === "roster") {
+    draws =
+      n <= E("textUpTo", ctx.step)
+        ? entityRows(ctx, el.key, items)
+        : entityRoster(ctx, el.key, items, p);
+  } else draws = entityCount(ctx, el.key, items);
+  return { arrangement: "entities" as const, shown: [el], draws };
+}
+
+/**
+ * The state shrimp of an agent (`shrimpStates`' bodies and eyes), or another kind's icon at
+ * 0.62 of the box (at most `Icon.large`), centred; the badge in the box's lower right corner.
+ */
+function entityBigIcon(
+  ctx: Ctx,
+  key: string,
+  item: EntityItem,
+  x: number,
+  y: number,
+  size: number,
+): Draw[] {
+  const c = ctx.colors;
+  const i = entityInk(ctx, item);
+  const kind = item.kind ?? ctx.root.kind;
+  const out: Draw[] = [];
+  let g = { x, y, s: size };
+  if (kind === "agent") {
+    const [body, eye] =
+      item.status === "needs-you"
+        ? [c.accent, "shrimpEyeAsks"]
+        : i.badge === "cross"
+          ? [c.dim, "shrimpEyeOpen"]
+          : i.badge === "check"
+            ? [c.text, "shrimpEyeHappy"]
+            : item.status === "calm"
+              ? [c.muted, "shrimpEyeAsleep"]
+              : [c.text, "shrimpEyeOpen"];
+    out.push(
+      {
+        kind: "glyph",
+        key: `${key}/icon`,
+        glyph: "shrimp",
+        x,
+        y,
+        w: size,
+        h: size,
+        colors: { body },
+      },
+      {
+        kind: "glyph",
+        key: `${key}/eye`,
+        glyph: eye,
+        x,
+        y,
+        w: size,
+        h: size,
+        colors: { eye: c.background },
+      },
+    );
+  } else {
+    const s = Math.min(metric("Icon", "large"), Math.round(size * 0.62));
+    g = { x: x + (size - s) / 2, y: y + (size - s) / 2, s };
+    out.push({
+      kind: "glyph",
+      key: `${key}/icon`,
+      glyph: kindGlyph(kind, s),
+      x: g.x,
+      y: g.y,
+      w: s,
+      h: s,
+      colors: { body: i.body, cut: c.background },
+    });
+  }
+  if (i.badge) {
+    const large = metric("Badge", "large");
+    // In the icon's box (its lower right corner), so it never reaches the text beside it.
+    const core = Math.min(large, Math.round((g.s * large) / metric("Icon", "large")));
+    out.push(
+      entityBadgeDraw(
+        ctx,
+        `${key}/badge`,
+        i.badge,
+        i.fill,
+        i.ink,
+        core,
+        g.x + g.s - core,
+        g.y + g.s - core,
+      ),
+    );
+  }
+  return out;
+}
+
+/** The name (one line, cut) and the dim headline (its lines, the last cut) of text form `f`. */
+function entityTexts(ctx: Ctx, item: EntityItem, f: number) {
+  const width = EL("textWidth")[f]!;
+  const name = fit(ctx, run("entityName", EL("textName")[f]!, ctx.colors.text, item.name), width);
+  const size = EL("textHeadline")[f]!;
+  const got = fitText(
+    ctx,
+    "entityText",
+    item.headline,
+    [{ size, lines: EL("textHeadlineLines")[f]! }],
+    width,
+  );
+  const lines = got.lines.map((l) => l.map((r) => ({ ...r, color: ctx.colors.dim })));
+  return { name, lines, nlh: lineHeight("entityName", name.size), hlh: got.lh, width };
+}
+
+function entityRows(ctx: Ctx, key: string, items: EntityItem[]): Draw[] {
+  const n = items.length;
+  const x = ctx.padX;
+  // At full screen by the count; in a half one takes the two-row size, two the half's own.
+  const f = ctx.step === "full" ? n - 1 : n === 1 ? 1 : 3;
+  const size = EL("textIcon")[f]!;
+  const blocks: Block[] = [];
+  if (f === 0) {
+    const item = items[0]!;
+    const t = entityTexts(ctx, item, f);
+    blocks.push(
+      {
+        h: size,
+        above: 0,
+        below: 0,
+        render: (y) => entityBigIcon(ctx, `${key}/item0`, item, x, y, size),
+      },
+      {
+        h: t.nlh,
+        above: E("textNameGap"),
+        below: 0,
+        render: (y) => [
+          { ...textDraw(x, y, t.width, t.nlh, [[t.name]]), key: `${key}/item0/name` },
+        ],
+      },
+      {
+        h: t.hlh * t.lines.length,
+        above: E("textHeadlineGap"),
+        below: 0,
+        render: (y) => [{ ...textDraw(x, y, t.width, t.hlh, t.lines), key: `${key}/item0/text` }],
+      },
+    );
+  } else {
+    const tx = x + size + E("textIconGap");
+    items.forEach((item, i) => {
+      const t = entityTexts(ctx, item, f);
+      const th = t.nlh + t.hlh * t.lines.length;
+      const h = Math.max(size, th);
+      const ty = (h - th) / 2;
+      blocks.push({
+        h,
+        above: EL("textRowGap")[f]!,
+        below: 0,
+        render: (y) => [
+          ...entityBigIcon(ctx, `${key}/item${i}`, item, x, y + (h - size) / 2, size),
+          { ...textDraw(tx, y + ty, t.width, t.nlh, [[t.name]]), key: `${key}/item${i}/name` },
+          { ...textDraw(tx, y + ty + t.nlh, t.width, t.hlh, t.lines), key: `${key}/item${i}/text` },
+        ],
+      });
+    });
+  }
+  return place(ctx, blocks);
+}
+
+/**
+ * The hero's byline for `item`: its icon (keyed as the byline's), its name and its time (the
+ * short form, then none; the name cut last). `strip`: the headline after the name when ten of
+ * its characters show, else the time.
+ */
+function entityByline(
+  ctx: Ctx,
+  key: string,
+  item: EntityItem,
+  y: number,
+  h: number,
+  strip: boolean,
+): Draw[] {
+  const c = ctx.colors;
+  const x = ctx.padX;
+  const w = ctx.size.w - 2 * ctx.padX;
+  const isz = metric("Icon", "size");
+  const gap = metric("Icon", "gap");
+  const out = entityIcon(ctx, item, x, y + (h - isz) / 2, isz, metric("Badge", "size"), [
+    "byline/icon",
+    "byline/badge",
+  ]);
+  const room = w - isz - gap;
+  let name = run("label", typeSizes("label", ctx.step)[0] ?? 15, c.text, item.name);
+  const nw = width(ctx, name);
+  let tail: { r: Run; key: string } | undefined;
+  if (nw > room) name = fit(ctx, name, room);
+  else {
+    const left = room - nw;
+    if (strip) {
+      const head = run("headlineSmall", 15, c.text, item.headline);
+      const l2 = left - metric("Headline", "stripGap");
+      const cut = fit(ctx, head, l2);
+      if (width(ctx, head) <= l2 || cut.text.length > metric("Headline", "stripMinChars"))
+        tail = { r: cut, key };
+    }
+    if (!tail) {
+      const tg = metric("Byline", "timeGap");
+      for (const t of timeForms(item.since)) {
+        const r = run("time", typeSizes("time", ctx.step)[0] ?? 14, c.dim, t);
+        if (width(ctx, r) + tg <= left) {
+          tail = { r, key: "byline/time" };
+          break;
+        }
+      }
+    }
+  }
+  const lh = lineHeight("label", name.size);
+  out.push({
+    ...textDraw(x + isz + gap, y + (h - lh) / 2, width(ctx, name) + 1, lh, [[name]]),
+    key: `${key}/name`,
+  });
+  if (tail) {
+    const tlh = Math.round(
+      tail.r.size * (tail.key === key ? typeSpec("headlineSmall") : typeSpec("time")).lineHeight,
+    );
+    const tw = width(ctx, tail.r);
+    out.push({
+      ...textDraw(x + w - tw - 1, y + (h - tlh) / 2, tw + 1, tlh, [[tail.r]], "right"),
+      key: tail.key,
+    });
+  }
+  return out;
+}
+
+/** The hero: the byline, then the headline at the first size it fits whole (each size at most
+ * as many lines as fit the hero's height), else cut at the last. */
+function entityHero(
+  ctx: Ctx,
+  key: string,
+  item: EntityItem,
+  h: number,
+  gap: number,
+  sizes: number[],
+  lines: number,
+) {
+  const bh = metric("Byline", "height");
+  const room = h - bh - gap;
+  const w = ctx.size.w - 2 * ctx.padX;
+  const f = fitText(
+    ctx,
+    "headline",
+    item.headline,
+    sizes.map((size) => ({
+      size,
+      lines: Math.max(1, Math.min(lines, Math.floor(room / lineHeight("headline", size)))),
+    })),
+    w,
+  );
+  return (y: number): Draw[] => [
+    ...entityByline(ctx, key, item, y, bh, false),
+    { ...textDraw(ctx.padX, y + bh + gap, w, f.lh, f.lines), key },
+  ];
+}
+
+function entityRoster(ctx: Ctx, key: string, items: EntityItem[], pointer: number): Draw[] {
+  const n = items.length;
+  const places = E("places", ctx.step);
+  const perRow = E("perRow");
+  const item = items[pointer]!;
+  const gapBelow = (s: PaneName) => metric("Byline", "gapBelow", s);
+  let head: Block;
+  if (ctx.step === "full") {
+    const rows = Math.ceil(Math.min(n, places) / perRow);
+    const lines = E("heroLines", "full");
+    if (rows >= 3) {
+      const sizes = EL("heroSizesThreeRows");
+      const h =
+        metric("Byline", "height") +
+        gapBelow("half") +
+        lines * lineHeight("headline", sizes.at(-1)!);
+      head = {
+        h,
+        above: 0,
+        below: 0,
+        render: entityHero(ctx, key, item, h, gapBelow("half"), sizes, lines),
+      };
+    } else {
+      const h = E("heroHeight", "full");
+      const sizes = metricList("Entities", "heroSizes", "full");
+      head = {
+        h,
+        above: 0,
+        below: 0,
+        render: entityHero(ctx, key, item, h, gapBelow("half"), sizes, lines),
+      };
+    }
+  } else if (n <= E("halfHeadlineUpTo")) {
+    const h = E("heroHeight", "half");
+    const sizes = metricList("Entities", "heroSizes", "half");
+    head = {
+      h,
+      above: 0,
+      below: 0,
+      render: entityHero(ctx, key, item, h, gapBelow("third"), sizes, E("heroLines", "half")),
+    };
+  } else {
+    const h = E("heroStripHeight");
+    head = { h, above: 0, below: 0, render: (y) => entityByline(ctx, key, item, y, h, true) };
+  }
+  // The roster: an icon per item, "+N" in the last place when more come; the bar under the
+  // pointed one (under "+N" for an item without an icon).
+  const more = n > places;
+  const icons = more ? places - 1 : n;
+  const cells = more ? places : n;
+  const rows = Math.ceil(cells / perRow);
+  const icon = E("icon");
+  const col = E("column");
+  const rowH = icon + E("pointerGap") + E("pointerHeight");
+  const cell = (i: number, y: number) => ({
+    x: ctx.padX + (i % perRow) * col,
+    y: y + Math.floor(i / perRow) * (rowH + E("rowGap")),
+  });
+  const roster: Block = {
+    h: rows * rowH + Math.max(0, rows - 1) * E("rowGap"),
+    above: E("rosterGap", ctx.step),
+    below: 0,
+    render: (y) => {
+      const out: Draw[] = [];
+      items.slice(0, icons).forEach((it, i) => {
+        const c = cell(i, y);
+        out.push(
+          ...entityIcon(ctx, it, c.x + (col - icon) / 2, c.y, icon, E("badge"), [
+            `${key}/item${i}/icon`,
+            `${key}/item${i}/badge`,
+          ]),
+        );
+      });
+      if (more) {
+        const c = cell(places - 1, y);
+        const r = run("entityMore", E("more"), ctx.colors.dim, `+${n - icons}`);
+        const lh = lineHeight("entityMore", r.size);
+        out.push({
+          ...textDraw(c.x, c.y + (icon - lh) / 2, col, lh, [[r]], "center"),
+          key: `${key}/more`,
+        });
+      }
+      const c = cell(Math.min(pointer, cells - 1), y);
+      out.push({
+        kind: "rect",
+        key: `${key}/pointer`,
+        x: c.x + (col - E("pointerWidth")) / 2,
+        y: c.y + icon + E("pointerGap"),
+        w: E("pointerWidth"),
+        h: E("pointerHeight"),
+        r: E("pointerRadius"),
+        fill: ctx.colors.text,
+      });
+      return out;
+    },
+  };
+  return place(ctx, [head, roster]);
+}
+
+/** Below a half: the kind icon, "N agents", a badge with a number per state that matters. */
+function entityCount(ctx: Ctx, key: string, items: EntityItem[]): Draw[] {
+  const c = ctx.colors;
+  const x = ctx.padX;
+  const w = ctx.size.w - 2 * ctx.padX;
+  const isz = metric("Icon", "size");
+  const y = (ctx.size.h - isz) / 2 + ctx.shift;
+  const out: Draw[] = [
+    {
+      kind: "glyph",
+      key: "byline/icon",
+      glyph: kindGlyph(ctx.root.kind, isz),
+      x,
+      y,
+      w: isz,
+      h: isz,
+      colors: { body: c.text, cut: c.background },
+    },
+  ];
+  const states: [BadgeMark, string, string][] = [
+    ["question", c.accent, c.onAccent],
+    ["cross", c.accent, c.onAccent],
+    ["check", c.text, c.background],
+  ];
+  const pairs = states
+    .map(([b, fill, ink]) => ({
+      b,
+      fill,
+      ink,
+      k: items.filter((i) => entityBadge(i) === b).length,
+    }))
+    .filter((p) => p.k > 0)
+    .map((p) => ({ ...p, r: run("headlineSmall", E("countNumber"), c.text, String(p.k)) }));
+  const cb = E("countBadge");
+  const ring = (cb * 6) / 48;
+  const pairW = (r: Run) => cb + ring + E("countPairGap") + width(ctx, r);
+  const all =
+    pairs.reduce((s, p) => s + pairW(p.r), 0) + Math.max(0, pairs.length - 1) * E("countGap");
+  let px = x + w - all;
+  pairs.forEach((p, i) => {
+    out.push(
+      entityBadgeDraw(
+        ctx,
+        `${key}/count${i}/badge`,
+        p.b,
+        p.fill,
+        p.ink,
+        cb,
+        px,
+        y + (isz - cb) / 2,
+      ),
+    );
+    const nx = px + cb + ring + E("countPairGap");
+    const lh = lineHeight("headlineSmall", p.r.size);
+    const nw = width(ctx, p.r);
+    out.push({
+      ...textDraw(nx, y + (isz - lh) / 2, nw + 1, lh, [[p.r]]),
+      key: `${key}/count${i}/number`,
+    });
+    px = nx + nw + E("countGap");
+  });
+  const nx = x + isz + metric("Icon", "gap");
+  const room = x + w - all - (pairs.length ? E("countGap") : 0) - nx;
+  // "6 agents"; where that does not fit beside the badges, the number alone, then cut.
+  const words = run(
+    "label",
+    typeSizes("label", ctx.step)[0] ?? 15,
+    c.text,
+    countWords(ctx.root.kind, items.length),
+  );
+  const name =
+    width(ctx, words) <= room ? words : fit(ctx, { ...words, text: String(items.length) }, room);
+  const lh = lineHeight("label", name.size);
+  out.push({
+    ...textDraw(nx, y + (isz - lh) / 2, width(ctx, name) + 1, lh, [[name]]),
+    key: `${key}/count`,
+  });
+  return out;
 }

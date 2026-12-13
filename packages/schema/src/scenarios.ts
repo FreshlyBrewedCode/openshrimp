@@ -2,6 +2,7 @@ import accordionInMotion from "../scenarios/accordion-in-motion.json" with { typ
 import agentsAndTimer from "../scenarios/agents-and-timer.json" with { type: "json" };
 import entitiesAsk from "../scenarios/entities-ask.json" with { type: "json" };
 import entitiesCounts from "../scenarios/entities-counts.json" with { type: "json" };
+import entitiesForms from "../scenarios/entities-forms.json" with { type: "json" };
 import handoff from "../scenarios/handoff.json" with { type: "json" };
 import ladderAgent from "../scenarios/ladder-agent.json" with { type: "json" };
 import ladderChecklist from "../scenarios/ladder-checklist.json" with { type: "json" };
@@ -32,4 +33,5 @@ export const scenarios: Record<string, unknown> = {
   "todo-list": todoList,
   "entities-counts": entitiesCounts,
   "entities-ask": entitiesAsk,
+  "entities-forms": entitiesForms,
 };

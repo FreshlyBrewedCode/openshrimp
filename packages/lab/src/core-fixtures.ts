@@ -50,6 +50,7 @@ export const CORE_ELEMENTS: ReadonlySet<ElementType> = new Set<ElementType>([
   "Bar",
   "List",
   "Choice",
+  "Entities",
 ]);
 
 /** Where the fixtures go, from the repository root. */

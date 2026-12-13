@@ -183,9 +183,13 @@ impl Hub {
                 self.fresh_scene = false;
                 Effect::Welcome(now, utc_offset, name, talk)
             }
-            HubMessage::Define(w) => {
+            HubMessage::Define(mut w) => {
                 if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {
                     return Effect::None; // the same define twice is a no-op
+                }
+                // A grid's pointer goes to the item that changed last (#215).
+                if let Some(old) = self.widget(&w.id) {
+                    w.carry_pointer(old);
                 }
                 if let Some(old) = self.widget(&w.id).filter(|old| **old != w).cloned() {
                     let answer = self.answer(&w.id);
@@ -212,6 +216,7 @@ impl Hub {
                     log::warn!("hub: patch for {id} ignored: {e}");
                     return Effect::None;
                 }
+                w.carry_pointer(&old);
                 if *w != old {
                     self.keep(&id, old, answer);
                 }
@@ -281,6 +286,31 @@ impl Hub {
                 }
             }
         }
+    }
+
+    /// Left (`forward` false) or right on a grid shown alone full screen: steps its pointer on
+    /// this device (#215), the version before kept for the content morph (the bar slides, the
+    /// hero changes). False when nothing stepped (no such grid, or at its first or last item, or
+    /// text rows): the press goes to the hub as before, which pages to the neighbouring widget.
+    pub fn step_pointer(&mut self, forward: bool) -> bool {
+        let Some(id) = self
+            .scene
+            .as_ref()
+            .and_then(|s| s.alone_full())
+            .map(str::to_string)
+        else {
+            return false;
+        };
+        let answer = self.answer(&id);
+        let Some(w) = self.widgets.get_mut(&id) else {
+            return false;
+        };
+        let old = w.clone();
+        if !w.step_pointer(forward) {
+            return false;
+        }
+        self.keep(&id, old, answer);
+        true
     }
 
     /// Answers widget `id`'s Choice on this device (drawn confirmed at once).

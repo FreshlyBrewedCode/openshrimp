@@ -67,6 +67,14 @@ const SPLASH_SIZES: &[(&str, u32)] = &[
     ("badgeWarning", 98),
     ("kindAgent", 72),
 ];
+/// The state shrimps of the grid's text form (#215): the body and the eyes of `shrimpStates`.
+const ENTITY_SHRIMP: &[&str] = &[
+    "shrimp",
+    "shrimpEyeOpen",
+    "shrimpEyeAsks",
+    "shrimpEyeAsleep",
+    "shrimpEyeHappy",
+];
 const DEVICE_LADDER_MAX: f64 = 192.0;
 const DEVICE_LADDER_MIN: f64 = 16.0;
 /// Supersampling per axis for the glyphs.json shapes.
@@ -326,6 +334,17 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
             .filter(|(g, _)| *g == glyph)
             .map(|(_, px)| *px),
     );
+    // The grid's one to three entities (#215): the state shrimp (its body and its eye) at the
+    // sizes of the text form (`Entities.textIcon`).
+    if ENTITY_SHRIMP.contains(&glyph) {
+        out.extend(
+            m["Entities"]["textIcon"]
+                .as_array()
+                .expect("bake: metrics.Entities.textIcon is a list")
+                .iter()
+                .map(|s| up(s.as_f64().unwrap())),
+        );
+    }
     out.sort();
     out.dedup();
     out

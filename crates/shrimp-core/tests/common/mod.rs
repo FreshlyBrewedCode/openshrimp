@@ -66,6 +66,17 @@ pub fn lab_key(w: &Widget, k: &Key) -> String {
         Part::ButtonCheck(i) => format!("{el}/option{i}/check"),
         Part::RowDot(i) => format!("{el}/row{i}/dot"),
         Part::RowText(i) => format!("{el}/row{i}/text@0"),
+        Part::ItemIcon(i) => format!("{el}/item{i}/icon"),
+        Part::ItemBadge(i) => format!("{el}/item{i}/badge"),
+        Part::ItemEye(i) => format!("{el}/item{i}/eye"),
+        Part::ItemName(i) => format!("{el}/item{i}/name@0"),
+        Part::ItemText(i, l) => format!("{el}/item{i}/text@{l}"),
+        Part::More => format!("{el}/more@0"),
+        Part::Pointer => format!("{el}/pointer"),
+        Part::Name => format!("{el}/name@0"),
+        Part::Count => format!("{el}/count@0"),
+        Part::CountBadge(i) => format!("{el}/count{i}/badge"),
+        Part::CountNumber(i) => format!("{el}/count{i}/number@0"),
     }
 }
 
@@ -250,5 +261,16 @@ pub fn item_key(k: &shrimp_core::morph::ItemKey) -> String {
         Part::ButtonCheck(i) => format!("{el}/option{i}/check"),
         Part::RowDot(i) => format!("{el}/row{i}/dot"),
         Part::RowText(i) => format!("{el}/row{i}/text"),
+        Part::ItemIcon(i) => format!("{el}/item{i}/icon"),
+        Part::ItemBadge(i) => format!("{el}/item{i}/badge"),
+        Part::ItemEye(i) => format!("{el}/item{i}/eye"),
+        Part::ItemName(i) => format!("{el}/item{i}/name"),
+        Part::ItemText(i, _) => format!("{el}/item{i}/text"),
+        Part::More => format!("{el}/more"),
+        Part::Pointer => format!("{el}/pointer"),
+        Part::Name => format!("{el}/name"),
+        Part::Count => format!("{el}/count"),
+        Part::CountBadge(i) => format!("{el}/count{i}/badge"),
+        Part::CountNumber(i) => format!("{el}/count{i}/number"),
     }
 }

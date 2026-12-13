@@ -1,8 +1,18 @@
-import { profile, type ProfileId, type Status, type SurfaceName } from "@openshrimp/schema";
+import {
+  profile,
+  type ProfileId,
+  type Status,
+  type SurfaceName,
+  type WidgetSpec,
+} from "@openshrimp/schema";
 import type { Direction } from "@openshrimp/protocol";
 
-/** The surfaces a widget may ask for itself (calm 2 is the OS's, for alternation only). */
-export type WidgetSurface = Exclude<SurfaceName, "calm2">;
+/**
+ * The surfaces a widget may ask for itself (calm 2 is the OS's, for alternation only), and
+ * `calm`: the calm surface whatever the status, black or calm 2 as calm panes alternate (the
+ * multi-entity grid's pane, always black: #215; see {@link osSurface}).
+ */
+export type WidgetSurface = Exclude<SurfaceName, "calm2"> | "calm";
 
 /**
  * What the OS knows about a widget. Only what the policy needs: the status (priority and
@@ -131,4 +141,17 @@ export function focusTarget(s: OsState): string | null {
   if (s.focus && isVisible(s, s.focus.widget)) return s.focus.widget;
   const vis = visible(s);
   return vis.length === 1 ? vis[0]!.id : null;
+}
+
+/**
+ * The surface override the OS is told for a widget spec: the root's own `surface`, else `calm`
+ * for the multi-entity grid (an `Entities` element; its pane is always black, whatever its
+ * status, #215), else none (the status decides).
+ */
+export function osSurface(spec: WidgetSpec): WidgetSurface | undefined {
+  const root = spec.elements[spec.root];
+  const own = (root?.props as { surface?: WidgetSurface } | undefined)?.surface;
+  if (own) return own;
+  const children = root?.type === "Widget" ? root.children : [];
+  return children.some((k) => spec.elements[k]?.type === "Entities") ? "calm" : undefined;
 }

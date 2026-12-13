@@ -554,6 +554,12 @@ What a press does, in this order:
 2. **The control centre is open:** short presses are its own (below); nothing goes to the hub.
 3. **The hub's scene:** short presses go to the hub as
    `{"t":"event","kind":"button","button":…,"press":"short","n":…}`; long presses as above.
+   **Except on a grid shown alone full screen** (#215, the core's `Scene::alone_full`): a short
+   left or right steps the grid's pointer on the device (`Hub::step_pointer`,
+   `input: … steps the grid's pointer`), the hero and the bar morph in place; at the first or
+   last item, or when the grid shows text rows (up to three), the press goes to the hub as
+   above, which pages to the neighbouring widget. The pointer is the device's (never on the
+   wire): a `define` or `patch` puts it on the item that changed last (`Widget::carry_pointer`).
 4. **No hub on screen** (boot, "no hub", a refusal): short presses are only logged; the middle
    hold still opens the control centre.
 

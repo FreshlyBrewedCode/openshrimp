@@ -41,8 +41,8 @@ pub const CATALOG: u32 = 2;
 
 /// The elements this core draws, for the device's `hello`: what agent status and asks use. The
 /// byline (kind icon, badge, time) is the root's and needs no element.
-pub const DRAWN: [&str; 7] = [
-    "Label", "Headline", "Value", "Detail", "Bar", "List", "Choice",
+pub const DRAWN: [&str; 8] = [
+    "Label", "Headline", "Value", "Detail", "Bar", "List", "Choice", "Entities",
 ];
 
 /// A text prop that may tick.
@@ -214,10 +214,13 @@ pub enum Kind {
         options: Vec<ChoiceOption>,
         primary: usize,
     },
-    /// Several entities in one widget, in the sender's order (most urgent first). Parsed, not
-    /// yet laid out: the layout skips it until the roster lands (#215).
+    /// Several entities in one widget, in the sender's order (most urgent first; the OS never
+    /// re-sorts). `pointer` is device state, never on the wire: the item the hero shows and the
+    /// bar sits under (an index into `items`). It starts on the item that changed last
+    /// ([`Widget::carry_pointer`]) and steps with left and right ([`Widget::step_pointer`]).
     Entities {
         items: Vec<EntityItem>,
+        pointer: usize,
     },
     /// An element the core does not draw (yet), by its type name.
     Other(String),
@@ -323,7 +326,7 @@ impl Kind {
                 if items.is_empty() {
                     return Err("Entities needs items".into());
                 }
-                Kind::Entities { items }
+                Kind::Entities { items, pointer: 0 }
             }
             other => Kind::Other(other.to_string()),
         })
@@ -453,6 +456,82 @@ impl Widget {
         (choice && asks).then_some(Badge::Question)
     }
 
+    /// The Entities element's items and pointer, if the widget is a grid (#215).
+    pub fn entities(&self) -> Option<(&[EntityItem], usize)> {
+        self.elements.iter().find_map(|e| match &e.kind {
+            Kind::Entities { items, pointer } => Some((items.as_slice(), *pointer)),
+            _ => None,
+        })
+    }
+
+    fn pointer_mut(&mut self) -> Option<(&[EntityItem], &mut usize)> {
+        self.elements.iter_mut().find_map(|e| match &mut e.kind {
+            Kind::Entities { items, pointer } => Some((items.as_slice(), pointer)),
+            _ => None,
+        })
+    }
+
+    /// Where the grid's pointer goes now that `old` (the version on screen) became this one: on
+    /// the item that changed last (round 5, G2). An item changed when it is new or its status,
+    /// mark, name, headline or kind differs (its time ticks by itself and is no change); of
+    /// several, the first in the sender's order (the most urgent). Nothing changed: the pointer
+    /// stays on the item it was on (by `id`, so a re-sort does not move it to another one); that
+    /// item gone: the first. A first version (no grid before) starts on the first item.
+    pub fn carry_pointer(&mut self, old: &Widget) {
+        let before = old.entities();
+        let Some((items, pointer)) = self.pointer_mut() else {
+            return;
+        };
+        let to = match before {
+            None => 0,
+            Some((was, at)) => {
+                let changed = items.iter().position(|i| {
+                    was.iter().find(|w| w.id == i.id).is_none_or(|w| {
+                        (w.status, w.mark, &w.name, &w.headline, w.kind)
+                            != (i.status, i.mark, &i.name, &i.headline, i.kind)
+                    })
+                });
+                changed
+                    .or_else(|| {
+                        let id = &was.get(at)?.id;
+                        items.iter().position(|i| &i.id == id)
+                    })
+                    .unwrap_or(0)
+            }
+        };
+        *pointer = to.min(items.len().saturating_sub(1));
+    }
+
+    /// Left (`forward` false) or right steps the grid's pointer along the items, past the last
+    /// icon through the items without one ("+N"). False at either end, and when the grid shows
+    /// its items as text rows (up to `Entities.textUpTo` at full screen: every name is on
+    /// screen, there is nothing to point at): the press then goes on to the hub, which pages to
+    /// the previous or next widget.
+    pub fn step_pointer(&mut self, forward: bool) -> bool {
+        let up_to = crate::tokens::metrics::ENTITIES
+            .text_up_to
+            .get(crate::tokens::Step::Full) as usize;
+        let Some((items, pointer)) = self.pointer_mut() else {
+            return false;
+        };
+        if items.len() <= up_to {
+            return false;
+        }
+        let to = if forward {
+            *pointer + 1
+        } else {
+            match pointer.checked_sub(1) {
+                Some(p) => p,
+                None => return false,
+            }
+        };
+        if to >= items.len() {
+            return false;
+        }
+        *pointer = to;
+        true
+    }
+
     /// Applies a `patch` (`set[elementKey][prop]` = new whole value). A patch for another rev
     /// is ignored (a define follows). Values that do not read leave the element as it was.
     pub fn patch(&mut self, rev: u32, set: &Map<String, Value>) -> Result<(), String> {
@@ -499,11 +578,11 @@ impl Widget {
                         }
                     }
                 }
-                Kind::Entities { items } => {
-                    for i in items {
-                        if let Some(Text::Time(tt)) = &i.since {
-                            at(tt.next_change(now));
-                        }
+                // Only the pointed item's time is on screen (the hero's byline).
+                Kind::Entities { items, pointer } => {
+                    if let Some(Text::Time(tt)) = items.get(*pointer).and_then(|i| i.since.as_ref())
+                    {
+                        at(tt.next_change(now));
                     }
                 }
                 Kind::Bar {
@@ -517,5 +596,134 @@ impl Widget {
             }
         }
         next
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::HubMessage;
+    use alloc::format;
+
+    /// A grid of `items` given as (id, status, mark).
+    fn grid(items: &[(&str, &str, Option<&str>)]) -> Widget {
+        let items: Vec<String> = items
+            .iter()
+            .map(|(id, status, mark)| {
+                let mark = mark.map_or(String::new(), |m| format!(r#","mark":"{m}""#));
+                format!(
+                    r#"{{"id":"{id}","name":"{id}","headline":"On it","status":"{status}"{mark}}}"#
+                )
+            })
+            .collect();
+        let json = format!(
+            r#"{{"t":"define","id":"g","rev":1,"status":"working","kind":"agent","elements":[{{"key":"g","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+            items.join(",")
+        );
+        match HubMessage::parse(&json).unwrap() {
+            HubMessage::Define(w) => w,
+            other => panic!("not a define: {other:?}"),
+        }
+    }
+
+    fn pointed(w: &Widget) -> &str {
+        let (items, p) = w.entities().unwrap();
+        &items[p].id
+    }
+
+    const FIVE: [(&str, &str, Option<&str>); 5] = [
+        ("a", "notice", Some("check")),
+        ("b", "working", None),
+        ("c", "working", None),
+        ("d", "working", None),
+        ("e", "calm", None),
+    ];
+
+    #[test]
+    fn the_pointer_starts_on_the_item_that_changed_last() {
+        let mut first = grid(&FIVE);
+        assert!(first.step_pointer(true));
+        first.carry_pointer(&grid(&FIVE).clone_without_grid());
+        assert_eq!(pointed(&first), "a", "no grid before: the first item");
+
+        // c starts to ask: the hub sorts it to the front; the pointer follows it.
+        let mut next = grid(&[
+            ("c", "needs-you", None),
+            ("a", "notice", Some("check")),
+            ("b", "working", None),
+            ("d", "working", None),
+            ("e", "calm", None),
+        ]);
+        next.carry_pointer(&first);
+        assert_eq!(pointed(&next), "c");
+
+        // A new item (f) is a change too.
+        let mut more = grid(&[
+            ("c", "needs-you", None),
+            ("a", "notice", Some("check")),
+            ("b", "working", None),
+            ("d", "working", None),
+            ("f", "working", None),
+            ("e", "calm", None),
+        ]);
+        more.carry_pointer(&next);
+        assert_eq!(pointed(&more), "f");
+    }
+
+    #[test]
+    fn without_a_change_the_pointer_stays_on_its_item_by_id() {
+        let mut w = grid(&FIVE);
+        assert!(w.step_pointer(true) && w.step_pointer(true));
+        assert_eq!(pointed(&w), "c");
+        // The same items in another order (nothing changed): still on c.
+        let mut again = grid(&[
+            ("c", "working", None),
+            ("a", "notice", Some("check")),
+            ("b", "working", None),
+            ("d", "working", None),
+            ("e", "calm", None),
+        ]);
+        again.carry_pointer(&w);
+        assert_eq!(pointed(&again), "c");
+        // c gone, nothing else changed: the first.
+        let mut gone = grid(&[
+            ("a", "notice", Some("check")),
+            ("b", "working", None),
+            ("d", "working", None),
+            ("e", "calm", None),
+        ]);
+        gone.carry_pointer(&again);
+        assert_eq!(pointed(&gone), "a");
+    }
+
+    #[test]
+    fn left_and_right_step_along_the_order_and_stop_at_the_ends() {
+        let mut w = grid(&FIVE);
+        assert!(
+            !w.step_pointer(false),
+            "left of the first: the press goes on"
+        );
+        for id in ["b", "c", "d", "e"] {
+            assert!(w.step_pointer(true));
+            assert_eq!(pointed(&w), id);
+        }
+        assert!(
+            !w.step_pointer(true),
+            "right of the last: the press goes on"
+        );
+        assert!(w.step_pointer(false));
+        assert_eq!(pointed(&w), "d");
+        // Three or fewer are text rows: nothing to point at, every press goes on.
+        let mut few = grid(&FIVE[..3]);
+        assert!(!few.step_pointer(true) && !few.step_pointer(false));
+    }
+
+    impl Widget {
+        /// The widget with its grid taken out (a widget that was not a grid before).
+        fn clone_without_grid(&self) -> Widget {
+            let mut w = self.clone();
+            w.elements.clear();
+            w
+        }
     }
 }

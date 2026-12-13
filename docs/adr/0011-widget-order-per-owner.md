@@ -80,8 +80,16 @@ queue below it.
 
 With `serve --agents-view grid` the agents are one widget, an `Entities` grid, plus an ask
 widget per open question (docs/agents/hub.md, "The agents grid"). The grid's items are ordered by
-the hub too (the element's order is the sender's, ADR 0002 amendment 3), and three things the
+the hub too (the element's order is the sender's, ADR 0002 amendment 3), and four things the
 design round does not settle were decided here:
+
+- **12 shown for now, because of the device's memory; 32 once the firmware patches in place.**
+  The element takes 32 items, but the firmware keeps the grid's JSON beside the parsed items
+  and copies the widget on every patch and define: at a patch's peak 51 KB more heap for 12
+  items, 75 KB for 18, 99 KB for 24 and 132 KB for 32, against 105 to 128 KB free on the
+  ESP32-C6, where a failed allocation restarts the device. So the hub shows the 12 that need the
+  user most (`GRID_SHOWN_MAX` in agents.ts); the others wait, kept and timed, with their asks
+  shown, and move in as places free up.
 
 - **The order inside the grid** follows round 5 ("among equals the older first"), not this
   ADR's widget order: news is older first too, not newest first. The tiers are the same

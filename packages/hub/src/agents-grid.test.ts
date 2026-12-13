@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTITIES_MAX, validateWidget, type EntityItem } from "@openshrimp/schema";
+import { compile } from "./compile.ts";
 import { NOTICE_CALM_MS } from "@openshrimp/os";
 import {
   AGENT_TTL_MS,
@@ -11,6 +12,8 @@ import {
   DONE_AFTER_MS,
   entityId,
   GRID_ID,
+  GRID_SHOWN_MAX,
+  gridWidget,
 } from "./agents.ts";
 import { agentsView } from "./config.ts";
 import { MAX_AGENT_BYTES } from "./data.ts";
@@ -151,65 +154,85 @@ describe("the grid", () => {
     expect(agents.status("w")!.widget).toBe(GRID_ID);
   });
 
-  test("eighteen agents, in the order: among equals the older first", () => {
+  test("eighteen agents: the 12 that need the user most, in the order; among equals the older first", () => {
+    expect(GRID_SHOWN_MAX).toBe(12);
+    expect(GRID_SHOWN_MAX).toBeLessThanOrEqual(ENTITIES_MAX);
     const { hub, agents, clock } = setup();
     for (let i = 0; i < 18; i++) {
       const state = ["working", "done", "failed", "needs-you"][i % 4]!;
       ok(agents.report(`s${i}`, { project: `p${i}`, state, headline: `Task number ${i}` }));
       clock.advance(1000);
     }
-    expect(items(hub)).toHaveLength(18);
     const by = (s: number) =>
       Array.from({ length: 18 }, (_, i) => i)
         .filter((i) => i % 4 === s)
         .map((i) => `s${i}`);
-    expect(order(hub)).toEqual([...by(3), ...by(2), ...by(1), ...by(0)]);
+    // 4 asks, 4 failed, 5 done, 5 at work: the newest done and every working agent wait.
+    expect(order(hub)).toEqual([...by(3), ...by(2), ...by(1).slice(0, 4)]);
+    expect(agents.status("s17")).toMatchObject({ state: "done", shown: false });
+    expect(agents.status("s0")).toMatchObject({ state: "working", shown: false });
+    // Every ask shows, in the grid or not.
     expect(asks(hub)).toHaveLength(by(3).length);
     expectValid(hub);
   });
 
-  test("forty agents: the 32 that need the user most; the others move in as places free up", () => {
+  test("thirteen agents: 12 shown, the 13th waits and moves in as a place frees up", () => {
     const { hub, agents, clock } = setup({ doneAfterMs: MIN });
+    for (let i = 0; i < 13; i++) {
+      ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
+      clock.advance(1000);
+    }
+    // All at work: the older first, so the newest waits.
+    expect(order(hub)).toEqual(Array.from({ length: 12 }, (_, i) => `s${i}`));
+    expect(agents.status("s11")).toMatchObject({ widget: GRID_ID, shown: true });
+    expect(agents.status("s12")).toMatchObject({ widget: GRID_ID, shown: false });
+    // The 13th finishes: done ranks above at work, so it moves in and the 12th oldest waits.
+    ok(agents.report("s12", { project: "p12", state: "done" }));
+    expect(order(hub)[0]).toBe("s12");
+    expect(order(hub)).not.toContain("s11");
+    expect(agents.status("s11")).toMatchObject({ shown: false });
+    expectValid(hub);
+    // It leaves after its minute: s11 is back.
+    clock.advance(MIN);
+    expect(order(hub)).not.toContain("s12");
+    expect(order(hub).at(-1)).toBe("s11");
+    expect(agents.status("s11")).toMatchObject({ shown: true });
+  });
+
+  test("forty agents: 12 shown; the others move in as places free up", () => {
+    const { hub, agents, clock } = setup();
     for (let i = 0; i < 40; i++) {
       ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
       clock.advance(1000);
     }
-    expect(items(hub)).toHaveLength(ENTITIES_MAX);
-    // All at work: the older first, so the eight newest wait.
-    expect(order(hub)).toEqual(Array.from({ length: 32 }, (_, i) => `s${i}`));
-    expect(agents.status("s31")).toMatchObject({ widget: GRID_ID, shown: true });
-    expect(agents.status("s39")).toMatchObject({ widget: GRID_ID, shown: false });
-    // The newest finishes: done ranks above at work, so it moves in and the 32nd oldest waits.
-    ok(agents.report("s39", { project: "p39", state: "done" }));
+    expect(items(hub)).toHaveLength(GRID_SHOWN_MAX);
+    // One of the waiting ones asks: it moves in at the top, its ask beside the grid.
+    ok(agents.report("s39", { project: "p39", state: "needs-you", question: "Go on?" }));
     expect(order(hub)[0]).toBe("s39");
-    expect(order(hub)).not.toContain("s31");
+    expect(asks(hub)).toEqual(["agent-s39"]);
+    // Thirty go: everybody left has a place.
+    for (let i = 0; i < 30; i++) agents.remove(`s${i}`);
+    expect(order(hub)).toEqual(["s39", ...Array.from({ length: 9 }, (_, i) => `s${i + 30}`)]);
     expectValid(hub);
-    // It leaves after its minute: s31 is back.
-    clock.advance(MIN);
-    expect(order(hub)).not.toContain("s39");
-    expect(order(hub).at(-1)).toBe("s31");
-    // Eight go: everybody has a place.
-    for (let i = 0; i < 8; i++) agents.remove(`s${i}`);
-    expect(order(hub)).toEqual(Array.from({ length: 31 }, (_, i) => `s${i + 8}`));
   });
 
-  test("the grid dismissed with more than 32: only the shown ones are put away", () => {
+  test("the grid dismissed with more than 12: only the shown ones are put away", () => {
     const { hub, agents, clock } = setup();
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 14; i++) {
       ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
       clock.advance(1000);
     }
     // An assistant dismisses it (a working grid is not flicked away on the device).
     ok(hub.dismiss(GRID_ID, { owner: "assistant", compose: true }));
     // The two that waited were never seen: they come in now.
-    expect(order(hub)).toEqual(["s32", "s33"]);
+    expect(order(hub)).toEqual(["s12", "s13"]);
     expect(agents.status("s0")).toMatchObject({ shown: false });
-    expect(agents.status("s33")).toMatchObject({ shown: true });
+    expect(agents.status("s13")).toMatchObject({ shown: true });
   });
 
   test("a full grid's define, in the longest texts, fits the link's message", () => {
     const { hub, agents, clock } = setup();
-    for (let i = 0; i < ENTITIES_MAX; i++) {
+    for (let i = 0; i < GRID_SHOWN_MAX; i++) {
       const id = `${String(i).padStart(2, "0")}${"a".repeat(34)}`; // 36: the longest item id
       // Three bytes a character (the longest the texts take: CJK), every field at its limit.
       ok(
@@ -221,15 +244,24 @@ describe("the grid", () => {
       );
       clock.advance(1000);
     }
-    expect(items(hub)).toHaveLength(ENTITIES_MAX);
+    expect(items(hub)).toHaveLength(GRID_SHOWN_MAX);
     // What a device that connects now gets: the whole grid in one define.
     const late = new FakeDevice(hub);
     late.send(hello());
     const define = late.of("define").find((m) => m.id === GRID_ID)!;
-    const bytes = new TextEncoder().encode(JSON.stringify(define)).length;
-    expect(bytes).toBeGreaterThan(10_000);
-    expect(bytes).toBeLessThan(16 * 1024);
-    expect(bytes).toBeLessThan(linkSync().maxBody());
+    const size = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).length;
+    expect(size(define)).toBeGreaterThan(3_500);
+    expect(size(define)).toBeLessThan(6 * 1024);
+    // At the element's 32 (once the firmware patches in place): about 10.5 KB, still well
+    // inside the link's message.
+    const all = items(hub);
+    const full = Array.from({ length: ENTITIES_MAX }, (_, i) => ({
+      ...all[i % all.length]!,
+      id: `${String(i).padStart(2, "0")}${"b".repeat(34)}`,
+    }));
+    const compiled = compile(gridWidget(full, "working"), {});
+    expect(size(compiled)).toBeGreaterThan(10_000);
+    expect(size(compiled)).toBeLessThan(linkSync().maxBody());
   });
 
   test("a change of state re-sorts; working agents never swap among themselves", () => {

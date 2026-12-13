@@ -1686,6 +1686,8 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   holds across a restart. `--agents-order` with another value refuses to start; a bad
   `OPENSHRIMP_AGENTS_ORDER` logs a warning and falls back to `attention` (unlike the hub's other
   variables, which refuse: the order of the agents must not put a service into a restart loop).
+- **One grid for all agents** (#215, `serve --agents-view grid`, env `OPENSHRIMP_AGENTS_VIEW`;
+  the default `each` is one widget per agent, as above). See [The agents grid](#the-agents-grid).
 - An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
   removed: a session that died without saying goodbye does not stay on the screen for ever.
   With a data dir the agents survive a restart, and the six hours count the downtime too
@@ -1694,6 +1696,55 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 - The headline and the question are the user's words: the hub shows them on the screen (and so
   to `list` and every paired device) but never logs them. The prompt is not shown, logged or kept
   at all: it goes to the cheap role's headline job and is dropped.
+
+### The agents grid
+
+`serve --agents-view each|grid` (env `OPENSHRIMP_AGENTS_VIEW`; the flag wins): `each` (the
+default) shows one widget per agent; `grid` shows all of them in **one widget**, id `agents`,
+with one `Entities` element (round 5, G2 · Hero and roster; the element in the
+[design README](../design/README.md#entities-the-multi-entity-grid-round-5-g2--hero-and-roster)),
+and the banner says `view    agents in one grid`. Any other value refuses to start, from the flag
+and from the environment alike (`grid-per-project`, one grid per project, is the next value and
+is refused as not built yet). The agents API, the documents in the data dir and every rule above
+stay the same; only what goes on the screen changes (`render` in `agents.ts`):
+
+- **An item per agent** that would have a widget: `id` (the agent's id, or `x-` and a digest of
+  it when it is longer than 36 or has a dot), `name` (the project), `headline` (the short one
+  from the cheap role when there is one, the question while it asks, the choice once answered),
+  `status`, `mark` and `since` as its widget's root has them: asks `needs-you`, failed `notice` +
+  cross, done `notice` + check, at work `working`; an answered ask is `notice` + check (the
+  choice) but ranks with the quiet ones, as its widget does.
+- **The order:** asks, failed, done, at work, quiet; among equals the older first (by when its
+  state began, then by arrival), so working agents never swap. `--agents-order fixed` keeps them
+  by arrival.
+- **More than 32 agents:** the 32 that need the user most are shown; the others are still kept,
+  timed and saved, and move in as places free up (an agent leaves, or one of them finishes or
+  asks and so outranks the last shown). Their asks show either way.
+- **Asks:** an agent that needs the user also has its own ask widget, `agent-<id>`, beside the
+  grid: the same widget as with `each` (its question, its buttons), answered the same way
+  (`GET /api/agents/:id` gives the answer). After the device's got-it second the ask widget
+  closes and the agent's item shows the choice with the check. Every `needs-you` gets one, a
+  permission prompt without a question too ("Waiting for your answer").
+- **The grid's status:** `notice` while it holds a finished agent (done or failed, not an
+  answered ask), else `working` while an agent works or asks, else `calm`. Never `needs-you`.
+- **Waking:** a change to the grid is news (the OS restarts its notice and wakes it if it went
+  quiet; the device wakes on a rising status) **only when an agent newly finished**. A new
+  headline, an agent arriving, leaving or moving is not news. So the grid wakes the screen at
+  most once per finish, as each agent's own widget did, and asks wake it through their own
+  widgets as before. (`Hub.show`'s `news` option says it.)
+- **One agent** is a grid of one item. The grid comes with the first agent and goes with the
+  last. A finished agent leaves on time even while the grid is full screen (only its item goes),
+  unless it is the last: that one waits until the user moves on, as a widget does.
+- **Dismissing the grid** (a notice flicked away, an assistant's `dismiss`) takes its agents off
+  the screen until they report again; the finished ones stay away for another `done`. An agent
+  with an open ask keeps its ask widget and its item, so the grid comes back with it.
+- **Restart and switching:** the agents' documents do not depend on the view, and the screen is
+  not saved: at start the stored agents come back as one grid (and their open asks) or as one
+  widget each, whichever the hub was started with. Switching needs nothing but a restart with
+  the other value, in either direction; nothing is left over.
+- **Not yet:** a device that does not draw `Entities` (its `hello` lists elements without it)
+  gets the grid as an empty pane: the hub does not fall back to one widget per agent for such a
+  device. Use `each` until the firmware draws the grid (#215, layer 2).
 
 ## A device on catalog version 1 (firmware from before #68)
 

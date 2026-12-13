@@ -640,11 +640,21 @@ export class Hub {
    * moment after its answer stays. `since` (a new widget only): when its status began, if before
    * now (a widget put back after a restart: a notice keeps its age). `quiet`: a notice that is
    * settled from the start (an answered ask): drawn and ranked calm at once, never news, still
-   * dismissible on the device; the hub's own widgets only (the agents), not a tool's.
+   * dismissible on the device; the hub's own widgets only (the agents), not a tool's. `news`
+   * (replacing only): whether the change is news (a notice starts its five minutes again, a quiet
+   * one wakes); by default any other spec is. The agents' grid says it itself (agents.ts: only a
+   * newly finished agent is news), so a working agent's new headline does not wake its notice.
    */
   show(
     input: unknown,
-    opts: { id?: string; owner?: Owner; compose?: boolean; since?: number; quiet?: boolean } = {},
+    opts: {
+      id?: string;
+      owner?: Owner;
+      compose?: boolean;
+      since?: number;
+      quiet?: boolean;
+      news?: boolean;
+    } = {},
   ): Result<{ id: string; warnings: string }> {
     const owner = opts.owner ?? "hub";
     const live = opts.id !== undefined ? this.widgets.get(opts.id) : undefined;
@@ -657,7 +667,7 @@ export class Hub {
     const id = opts.id ?? this.newId();
     if (this.widgets.has(id)) {
       const quiet = opts.quiet === true;
-      const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state, quiet);
+      const r = this.replace(this.widgets.get(id)!, checked.spec, checked.state, quiet, opts.news);
       // Dismissed but still held for its got-it beat: shown again, it stays (an `add` calls the
       // dismissal off; an `update` alone would let it go at the end of the beat).
       if (r.ok && this.os.widgets.some((x) => x.id === id && x.leaving !== undefined)) {
@@ -804,11 +814,13 @@ export class Hub {
     spec: WidgetSpec,
     state: Record<string, unknown>,
     quiet = false,
+    isNews?: boolean,
   ): Result<object> {
     const shape = shapeOf(spec);
     const structural = shape !== w.shape;
-    // A different widget (not just new state values) is news: a notice starts its five minutes again.
-    const news = JSON.stringify(spec) !== JSON.stringify(w.spec);
+    // A different widget (not just new state values) is news: a notice starts its five minutes
+    // again. Unless the caller says (`show`'s `news`).
+    const news = isNews ?? JSON.stringify(spec) !== JSON.stringify(w.spec);
     // An ask's widget gets a new `rev` with every change (a define, not a patch), so a `choose`
     // that names the rev it answered tells a late answer from one to what shows now (#100).
     const renewed =

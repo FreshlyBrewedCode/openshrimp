@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
-import { Agents, AGENTS_OWNER } from "./agents.ts";
+import { Agents, AGENTS_OWNER, type AgentsView } from "./agents.ts";
 import { Headlines, headlineSource, JOBS_FILE } from "./headlines.ts";
 import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
@@ -175,6 +175,8 @@ export interface ServeOptions {
   agentsDoneAfterMs?: number;
   /** How the agents are ordered (order.ts; default `attention`, ADR 0011). */
   agentsOrder?: WidgetOrder;
+  /** One widget per agent (`each`, the default) or one grid for all (`grid`; agents.ts, #215). */
+  agentsView?: AgentsView;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
   /** `show` with the whole widget schema in the tool list (config.ts `mcpFullSchema`). */
@@ -325,6 +327,8 @@ export function serve(opts: ServeOptions): Serving {
     log,
     store: data?.agents,
     headlines,
+    view: opts.agentsView,
+    order: opts.agentsOrder,
   });
   // Apps come back first (their schedule handlers too), then the scheduler fires what is due,
   // including what came due while the hub was down (once, late).

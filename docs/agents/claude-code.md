@@ -10,6 +10,9 @@ screen ten minutes later. The plugin in
 the hub builds the widget (see [the agents API](hub.md#the-agents-api-for-harness-integrations)),
 so every harness looks the same. As the **shrimp assistant**, Claude can also compose the screen on
 purpose through the hub's MCP tools ([ADR 0006](../adr/0006-assistant-and-agent-roles.md)).
+With `openshrimp serve --agents-view grid` (env `OPENSHRIMP_AGENTS_VIEW=grid`) the sessions share
+**one grid widget** instead, and a session that needs you gets its ask widget beside it
+([the agents grid](hub.md#the-agents-grid)).
 
 ## Two roles
 

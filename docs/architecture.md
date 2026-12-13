@@ -43,7 +43,8 @@
 - **Watched agents:** agents doing their own work (coding agents first) **report** their status
   (working, needs you, done, failed), their project and a headline (what they are doing, in plain
   words) through a thin integration per harness to the hub's agents API
-  (`PUT /api/agents/:id`); the hub builds the agent widget, so every harness looks the same, and
+  (`PUT /api/agents/:id`); the hub builds the agent widget (or, with `serve --agents-view grid`,
+  one grid of all agents and an ask widget per open question), so every harness looks the same, and
   asks the cheap role for a short headline when the reported one is too long for a pane. They
   don't compose the screen. The first is the Claude Code plugin (`integrations/claude-code/`:
   hooks, one POSIX shell script, no runtime to install; `openshrimp connect claude-code` sets it

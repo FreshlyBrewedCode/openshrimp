@@ -491,7 +491,10 @@ overlay.next_at(now)                                     // the next frame: rise
   `LINK_BACK`'s automatic listen lapses unless it is seen within `LINK_WAIT_MS` of the link's
   return (`listen_by`); after a dark panel the firmware calls `visible_from(idle.visible_from(t))`
   right after `Idle::shown`, so a guard and the parts count from the end of the fade up.
-  The order of who holds the screen (`screen::Layer::ORDER`) is written there too, once.
+  The order of who holds the screen (`screen::Layer::ORDER`) is written there too, once, and
+  who takes a press, a hold's set-up or a touch (`screen::takes`): the control centre whenever
+  it is open (the trust question over an open overlay takes its Yes), else the overlay, else
+  the scene.
 - **An approval's words** (`Ask`): the header cut with `cut_mid` (the tool keeps both ends),
   the question under it cut to its head and tail (`fit_ends`), and the detail's rows: every
   `detail` value as received, wrapped, then the cut question whole, four rows a page.

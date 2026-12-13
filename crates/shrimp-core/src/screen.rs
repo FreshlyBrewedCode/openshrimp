@@ -67,6 +67,31 @@ pub fn first(wanted: &[Layer]) -> Option<Layer> {
     Layer::ORDER.into_iter().find(|l| wanted.contains(l))
 }
 
+/// Who takes a press, a hold or a touch this round ([`takes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    /// The control centre: its tiles, its pages, its questions (the trust question).
+    Control,
+    /// The shrimp overlay.
+    Overlay,
+    /// The hub's scene (or the splash's own screens, which the caller routes).
+    Scene,
+}
+
+/// Who takes the person's input: the control centre whenever it is open (its pages and its
+/// questions cover the overlay, which waits under them), else the overlay while it is open,
+/// else the scene. One rule for a press, a hold's set-up and a touch, so a question of the
+/// device's own up over an open overlay takes its Yes (the review of the OTA stack).
+pub fn takes(control_open: bool, overlay_open: bool) -> Takes {
+    if control_open {
+        Takes::Control
+    } else if overlay_open {
+        Takes::Overlay
+    } else {
+        Takes::Scene
+    }
+}
+
 /// A card that stands above an approval ([`Layer::Safe`], [`Layer::Updating`]): an approval that
 /// comes while it shows cannot be shown until it goes, and the hub is told so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,6 +226,23 @@ mod tests {
         ] {
             assert_eq!(cover(&p), Cover::Hidden, "{p:?}");
         }
+    }
+
+    // The control centre, open over the overlay (the trust question over a reply), takes the
+    // input; the overlay takes it only when nothing of the control centre is open.
+    #[test]
+    fn the_control_centre_takes_input_over_an_open_overlay() {
+        assert_eq!(takes(true, true), Takes::Control);
+        assert_eq!(takes(true, false), Takes::Control);
+        assert_eq!(takes(false, true), Takes::Overlay);
+        assert_eq!(takes(false, false), Takes::Scene);
+        // It agrees with the cover: what takes the input is what is seen.
+        let p = Panel {
+            control: true,
+            lit: true,
+            ..Panel::default()
+        };
+        assert!(cover(&p).covered());
     }
 
     // Every card of the splash covers the overlay; safe mode and an update stand above approvals.

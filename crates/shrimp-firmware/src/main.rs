@@ -2107,8 +2107,15 @@ fn main() -> anyhow::Result<()> {
                             swallow = Some(b);
                             continue;
                         }
-                        // While the overlay is open a hold on left or right answers nothing.
-                        if b != Button::Middle && !woke && power_at.is_none() && !talk.open() {
+                        // While the overlay takes the input a hold on left or right answers
+                        // nothing; the control centre over it (the trust question) takes its
+                        // holds (`screen::takes`).
+                        let to = shrimp_core::screen::takes(cc.open, talk.open());
+                        if b != Button::Middle
+                            && !woke
+                            && power_at.is_none()
+                            && to != shrimp_core::screen::Takes::Overlay
+                        {
                             new_side = if cc.open && cc.page == Page::Shrimp {
                                 Some(Side::Shrimp)
                             } else if cc.open {
@@ -3010,8 +3017,8 @@ fn main() -> anyhow::Result<()> {
                             // Live: the scene stood still before the finger landed (`ms`).
                             let live = touch_live(ms, moving.is_some(), t_still, None);
                             if live
-                                && !cc.open
-                                && !talk.open()
+                                && shrimp_core::screen::takes(cc.open, talk.open())
+                                    == shrimp_core::screen::Takes::Scene
                                 && !presses.busy()
                                 && matches!(showing, Showing::Hub(_))
                             {
@@ -4071,7 +4078,12 @@ fn main() -> anyhow::Result<()> {
             // The trust question is on the panel: seen now, or once the fade up of a screen
             // that was dark is over. Its guard counts from there (`Control::trust_seen`).
             if kind == "confirm" && cc.trusting() && cc.seen.is_none() {
-                let at = ms_now() + if woke_now { idle.settings.fade } else { 0 };
+                // One "visible since" with the overlay (`Idle::visible_from`).
+                let at = if woke_now {
+                    idle.visible_from(ms_now())
+                } else {
+                    ms_now()
+                };
                 cc.trust_seen(at);
                 log::info!("trust: the question is seen from {at} ms");
             }

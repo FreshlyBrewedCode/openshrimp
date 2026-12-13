@@ -5,7 +5,7 @@
 //! **The order, highest first:** safe mode's card, an update under way ("Updating", "Restarting"),
 //! an overlay approval (something waits on it, with a time limit), the trust question (the
 //! control centre's "Trust firmware key … from <hub>?", which waits for its answer however long),
-//! "Your hub is older …" and "Go back to the hub's firmware?" (the lifeline's screens), the rest
+//! "Your hub is older …" and "Downgrade to <version>?" (the lifeline's screens), the rest
 //! of the overlay (listening, thinking, a reply, an error), the hub's scene. One higher up takes the screen; the
 //! ones under it wait: the overlay is covered ([`Cover`]: it takes no input, starts no listen,
 //! ends its listen and pauses its clock), a question of the device's own closes unanswered and

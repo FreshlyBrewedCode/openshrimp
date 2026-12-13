@@ -310,7 +310,7 @@ export class FakeReceiver {
         ? `Your hub is older (${hub}) than this shrimp${shrimp}`
         : `This shrimp${shrimp} is older than your hub (${hub})`,
       detail: hubBehind ? "Update the hub" : "Your hub updates it",
-      question: back ? `Go back to the hub's firmware (${plainVersion(back.version)})?` : null,
+      question: back ? `Downgrade to ${plainVersion(back.version)}?` : null,
       back,
       shown: at,
     };

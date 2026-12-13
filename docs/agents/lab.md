@@ -213,7 +213,7 @@ overrides it. `?bare` shows just the screen.
   `device/lifeline.ts`, the core's rules and widgets). The simulator then shows the device's own
   "Your hub is older (x) than this shrimp" full screen. A short middle press or a tap dismisses
   it. With an image in the hub's `<data dir>/firmware/` that the simulator will take (signed
-  by the hub's key only after its Yes to that key), "Go back to the hub's firmware (x)?"
+  by the hub's key only after its Yes to that key), "Downgrade to <version>?"
   follows. The question is guarded like the trust question: nothing begun before it appeared
   plus 500 ms counts. A long press of the right button (the whole hold) sends `update-request`.
   A tap may say No but never Yes. The long middle press or a flick up says No. An overlay approval

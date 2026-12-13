@@ -245,7 +245,7 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   then "Restarting". The question, the progress and "Your hub is older" need a design round.
 - **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
   an update under way ("Updating", "Restarting") > an overlay approval > the trust question >
-  "Your hub is older" / "Go back?" > the rest of the overlay > the widgets. These questions
+  "Your hub is older" / "Downgrade?" > the rest of the overlay > the widgets. These questions
   never expire, so an approval that arrives while one is up takes the screen: the question
   closes unanswered (never a No) and
   shows again once the overlay has closed, its guard counting from when it is seen again; the
@@ -459,7 +459,7 @@ field, a requirement or a constant changes. A decision changes that one place. D
   function, `shrimp_core::update::outgoing::gate` (send, hold or drop). The firmware calls it.
   The lab mirrors it and checks every case against the core's shared vectors, so a gap like the
   trust answer the board kept back on the lifeline fails the gate.
-- **Who may say Yes to going back** (after #197's review): "Go back to the hub's firmware?" is a
+- **Who may say Yes to going back** (after #197's review): "Downgrade to <version>?" is a
   question that matters, guarded like the trust question (`Page::matters`). A tap may say No but
   never Yes (`QUESTION_YES_BY_TAP`: **the driver's choice, awaiting the user's**). The hub takes
   `update-request` only on the lifeline of a shrimp newer than it. It lists only images that

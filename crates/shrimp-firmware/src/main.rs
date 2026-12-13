@@ -563,7 +563,7 @@ struct Locals {
     /// "Trust firmware key <fingerprint> from <hub>?" (or "… new firmware key …") for the hub
     /// and the page (its key) it names.
     trust: (String, Page, Widget),
-    /// "Your hub is older …" or "Go back to the hub's firmware (x)?", as the control centre
+    /// "Your hub is older …" or "Downgrade to <version>?", as the control centre
     /// last asked it ([`Control::question`]).
     older: Option<Widget>,
     /// What [`Locals::older`] was made from: the page and the screen it says (a new `lifeline`
@@ -1658,7 +1658,7 @@ fn main() -> anyhow::Result<()> {
                     log::info!("control: Pair: looking for a pairing window");
                     deferred = Some(CcEffect::Pair);
                 }
-                // "Go back to the hub's firmware?" answered on the device: Yes asks the hub for it
+                // "Downgrade to <version>?" answered on the device: Yes asks the hub for it
                 // (sent once the presses are handled); No changes nothing.
                 // The answer is about the screen it was given on (`cc.older`), not a newer one.
                 CcEffect::GoBack(yes) => {
@@ -3494,7 +3494,10 @@ fn main() -> anyhow::Result<()> {
                 && !matches!(cc.page, Page::Confirm | Page::Forget)
             {
                 if olders.at_question {
-                    log::info!("lifeline: asks again \"Go back to the hub's firmware?\"");
+                    log::info!(
+                        "lifeline: asks again \"{}\"",
+                        o.question().unwrap_or_default()
+                    );
                     cc.ask_go_back(o.clone(), now_ms);
                 } else {
                     log::info!("lifeline: shows \"{}\"", o.headline());

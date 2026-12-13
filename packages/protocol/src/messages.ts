@@ -599,7 +599,7 @@ export const ERROR_CODES = [
   "not-paired",
   /**
    * The hub will not offer the firmware a device asked for (`update-request`, the owner's Yes to
-   * "Go back to the hub's firmware?"). Not fatal; the message says why in a few words, for the
+   * "Downgrade to <version>?"). Not fatal; the message says why in a few words, for the
    * device's screen. Added with the lifeline: a reader shows a code it does not know as words.
    */
   "update",

@@ -92,7 +92,7 @@ export interface DeviceState {
   /** "Trust firmware from <hub>?" on screen (trust.ts; the client keeps it); null: none. */
   trust: TrustQuestion | null;
   /**
-   * "Your hub is older …" (or "Go back to the hub's firmware?") on screen: the hub keeps this
+   * "Your hub is older …" (or "Downgrade to <version>?") on screen: the hub keeps this
    * simulator on the lifeline (lifeline.ts; the client keeps it); null: none.
    */
   older: OlderShown | null;

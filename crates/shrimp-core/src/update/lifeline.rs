@@ -174,14 +174,11 @@ impl Older {
         }
     }
 
-    /// The question after it ([`crate::control::go_back_widget`]): "Go back to the hub's firmware
-    /// (0.2.0)?"; None without a way back.
+    /// The question after it ([`crate::control::go_back_widget`]): "Downgrade to 0.2.0?" (design
+    /// round 10, the user's words); None without a way back.
     pub fn question(&self) -> Option<String> {
         let b = self.back.as_ref()?;
-        Some(format!(
-            "Go back to the hub's firmware ({})?",
-            plain_version(&b.version)
-        ))
+        Some(format!("Downgrade to {}?", plain_version(&b.version)))
     }
 
     /// The same screen after the hub turned the owner's Yes to going back down (a non-fatal

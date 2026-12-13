@@ -1413,7 +1413,7 @@ loop in `main.rs`):
   - the link status says `refused: version`;
   - a short middle press or a tap dismisses it;
   - when the hub lists an image for `BOARD_C6` at or above the floor that is not the one running,
-    `Page::GoBack` follows: "Go back to the hub's firmware (x)?". It matters like the trust
+    `Page::GoBack` follows: "Downgrade to <version>?". It matters like the trust
     question (`Page::matters`, `Control::guarded`). It is seen when drawn (`question_seen`), and
     only input begun 500 ms after that counts. A short press does nothing. A tap may say No,
     never Yes. A second button cancels a hold. Closed by itself, it shows again at that step.

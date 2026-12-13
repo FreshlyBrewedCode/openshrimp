@@ -19,7 +19,7 @@ import { QUESTION_GUARD_MS, QUESTION_YES_BY_TAP } from "./trust.ts";
  * - A hub that does not serve that version fully answers with a non-fatal `version` error and a
  *   `lifeline` message: the simulator shows "Your hub is older (x) than this shrimp" (or "This
  *   shrimp is older …"), full screen. Dismissed (a short middle press, a tap, leaving it), it
- *   asks "Go back to the hub's firmware (x)?" when the hub has an image for its board at or
+ *   asks "Downgrade to <version>?" when the hub has an image for its board at or
  *   above its floor that is not the one running.
  * - That question matters as the trust question does (`Page::matters`): nothing that began
  *   before it appeared (plus {@link QUESTION_GUARD_MS}) answers it, a short press does nothing,
@@ -138,7 +138,7 @@ export function olderDetail(o: OlderView): string {
 
 /** The question after it (`Older::question`); null without a way back. */
 export function olderQuestion(o: OlderView): string | null {
-  return o.back ? `Go back to the hub's firmware (${plainVersion(o.back.version)})?` : null;
+  return o.back ? `Downgrade to ${plainVersion(o.back.version)}?` : null;
 }
 
 /** An input on the screen: a short `press` (the middle button), a whole `hold` (left: No,
@@ -229,7 +229,7 @@ export function olderDefine(o: OlderView): Define {
   ]);
 }
 
-/** "Go back to the hub's firmware (x)?" (`control::go_back_widget`); null without a way back. */
+/** "Downgrade to <version>?" (`control::go_back_widget`); null without a way back. */
 export function goBackDefine(o: OlderView): Define | null {
   const question = olderQuestion(o);
   if (!question) return null;

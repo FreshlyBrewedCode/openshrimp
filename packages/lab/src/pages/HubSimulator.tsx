@@ -104,7 +104,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // screen over the hub's scene until a press answers it, as on the board.
   const trust = state.trust;
   // The device's own question on screen now (the trust question, or "Your hub is older" and
-  // "Go back?"), in the core's one order (`shrimp_core::screen::Layer`): one opens only while
+  // "Downgrade?"), in the core's one order (`shrimp_core::screen::Layer`): one opens only while
   // the overlay is closed and nothing above it wants the screen, and gives way (unanswered) to
   // what outranks it, an overlay approval included (`Control::give_way`), coming back with its
   // guard restarted. The tick below decides it.
@@ -116,7 +116,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       trust ? renderable(trustDefine(trust.hub, trust.changed, trust.fingerprint ?? "…")) : null,
     [trust],
   );
-  // "Your hub is older …", then "Go back to the hub's firmware?" (ADR 0015, section 5;
+  // "Your hub is older …", then "Downgrade to <version>?" (ADR 0015, section 5;
   // device/lifeline.ts): the device's own screens, full screen until dismissed or answered, when
   // the order gives them the screen (`up`, above): the trust question and an approval go first.
   const older = up === "older" ? state.older : null;
@@ -309,7 +309,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       d.swallow = false;
       return;
     }
-    // "Your hub is older": a short middle dismisses it. "Go back to the hub's firmware?" as the
+    // "Your hub is older": a short middle dismisses it. "Downgrade to <version>?" as the
     // trust question: a whole hold begun a guard after it appeared answers (left No, right Yes,
     // a middle hold leaves it: No); a short press does nothing. Nothing else reaches the hub.
     if (older) {

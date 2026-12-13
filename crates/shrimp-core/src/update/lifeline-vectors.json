@@ -242,7 +242,7 @@
         "t": "lifeline",
         "v": 1
       },
-      "question": "Go back to the hub's firmware (0.2.0)?",
+      "question": "Downgrade to 0.2.0?",
       "running": {
         "board": "c6-amoled-2.16",
         "floor": 0,
@@ -275,7 +275,7 @@
         "t": "lifeline",
         "v": 1
       },
-      "question": "Go back to the hub's firmware (0.2.0)?",
+      "question": "Downgrade to 0.2.0?",
       "running": {
         "board": "c6-amoled-2.16",
         "floor": 0,
@@ -335,7 +335,7 @@
         "t": "lifeline",
         "v": 1
       },
-      "question": "Go back to the hub's firmware (0.1.9)?",
+      "question": "Downgrade to 0.1.9?",
       "running": {
         "board": "c6-amoled-2.16",
         "floor": 0,

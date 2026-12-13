@@ -297,7 +297,7 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
 - **Who holds the screen, and when the overlay is covered** (one order, written once in
   `shrimp_core::screen`; the lab's `sim/screen.ts` follows by vectors): safe mode, an update
   under way ("Updating", "Restarting"), an overlay approval, the trust question, "Your hub
-  is older" and "Go back?" (each gives way to what ranks above it, unanswered, and comes back
+  is older" and "Downgrade?" (each gives way to what ranks above it, unanswered, and comes back
   once the overlay closes), the rest of the overlay, the widgets. The device's own screens (the splash's cards, pairing, the control centre and its
   questions, the hold's screens, a preview, a dark panel) also cover the overlay while they
   show: they are the person's, and close by themselves. **While it is covered nothing listens

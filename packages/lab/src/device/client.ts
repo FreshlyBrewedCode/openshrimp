@@ -642,7 +642,7 @@ export class DeviceClient {
     if (q && q.shown !== at) this.set({ ...this.state, trust: { ...q, shown: at } });
   }
 
-  /** "Your hub is older" or "Go back?" is on screen again from `at` (it gave way and came
+  /** "Your hub is older" or "Downgrade?" is on screen again from `at` (it gave way and came
    * back): its guard counts from there, as on the device. */
   olderSeen(at: number) {
     const o = this.state.older;
@@ -663,7 +663,7 @@ export class DeviceClient {
   }
 
   /**
-   * An input on "Your hub is older …" or "Go back to the hub's firmware?" (lifeline.ts
+   * An input on "Your hub is older …" or "Downgrade to <version>?" (lifeline.ts
    * `answerOlder`): `began` on `performance.now()`'s clock. Only the right button's whole hold
    * on the question, begun a guard after it appeared, sends `update-request`. False when it did
    * nothing.

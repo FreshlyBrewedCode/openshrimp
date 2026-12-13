@@ -941,7 +941,7 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
 - **On the shrimp: "Your hub is older (0.2.0) than this shrimp (0.3.0)"**, full screen. The way
   out is in words: "Update the hub". A short middle press or a tap dismisses it. When the hub
   lists an image for this board that is at or above the floor and is not the one running, a
-  question follows: "Go back to the hub's firmware (0.2.0)?", No and Yes. That question matters
+  question follows: "Downgrade to 0.2.0?", No and Yes. That question matters
   as the trust question does (the core's `Page::matters`). Nothing begun before it appeared plus
   500 ms answers it, and a short press does nothing. Only the right button's whole hold says Yes
   and sends `update-request`. A tap may say No but never Yes (`QUESTION_YES_BY_TAP`, the

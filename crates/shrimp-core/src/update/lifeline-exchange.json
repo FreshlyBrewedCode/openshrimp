@@ -53,7 +53,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": true
     },
@@ -66,7 +66,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": true
     },
@@ -79,7 +79,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": true
     },
@@ -92,7 +92,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": true
     },
@@ -105,7 +105,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": false
     },
@@ -210,7 +210,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": false
     },
@@ -307,7 +307,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       },
       "yes": false
     },
@@ -338,7 +338,7 @@
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.0)?"
+        "question": "Downgrade to 0.2.0?"
       }
     },
     {
@@ -375,7 +375,7 @@
       "screen": {
         "back": "3333333333333333333333333333333333333333333333333333333333333333",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.1)?"
+        "question": "Downgrade to 0.2.1?"
       },
       "yes": true
     },
@@ -388,7 +388,7 @@
       "screen": {
         "back": "3333333333333333333333333333333333333333333333333333333333333333",
         "page": "go-back",
-        "question": "Go back to the hub's firmware (0.2.1)?"
+        "question": "Downgrade to 0.2.1?"
       },
       "yes": true
     },

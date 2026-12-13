@@ -38,7 +38,7 @@ pub struct Peer {
 pub enum Outgoing {
     /// `firmware-trust`: an answer to the hub's firmware key ([`super::trust`]).
     TrustAnswer,
-    /// `update-request`: the owner's Yes to "Go back to the hub's firmware?"
+    /// `update-request`: the owner's Yes to "Downgrade to <version>?"
     /// ([`super::lifeline::request_json`]).
     UpdateRequest,
     /// `update-state` about an offer under way: its answer, a pull, a failure.

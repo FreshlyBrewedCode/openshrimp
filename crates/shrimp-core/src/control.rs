@@ -80,10 +80,10 @@ pub const FORGET: &str = "~forget";
 pub const TRUST: &str = "~trust-firmware";
 /// The id of the OS's own screen "Your hub is older …" (`crate::update::lifeline`).
 pub const OLDER: &str = "~older";
-/// The id of the OS's own question "Go back to the hub's firmware (x)?".
+/// The id of the OS's own question "Downgrade to <version>?".
 pub const GO_BACK: &str = "~go-back";
-/// A question that matters ([`Page::matters`]: the trust question, "Go back to the hub's
-/// firmware?") takes an answer only from a press or a touch that began this long after it was
+/// A question that matters ([`Page::matters`]: the trust question, "Downgrade to <version>?")
+/// takes an answer only from a press or a touch that began this long after it was
 /// first seen on a lit screen ([`Control::question_seen`], [`Control::accepts`]): one that began
 /// before (on another page, as it opened under the finger, the tap that dismissed the screen
 /// before it, or the press that woke the screen) never answers it, neither Yes nor No.
@@ -149,14 +149,14 @@ pub enum Page {
     /// "Your hub is older (x) than this shrimp (y)" (or the other way round), the OS's own
     /// full screen while the hub keeps the shrimp on the lifeline ([`Control::older`] says it).
     Older,
-    /// "Go back to the hub's firmware (x)?", the OS's own question after [`Page::Older`] when the
+    /// "Downgrade to <version>?", the OS's own question after [`Page::Older`] when the
     /// hub has firmware to go back to.
     GoBack,
 }
 
 impl Page {
     /// A question that matters: its Yes changes the firmware (the trust question hands the hub
-    /// a key; "Go back to the hub's firmware?" asks for a downgrade). Only these take the
+    /// a key; "Downgrade to <version>?" asks for a downgrade). Only these take the
     /// guard ([`QUESTION_GUARD_MS`]), never a Yes by a tap ([`QUESTION_YES_BY_TAP`]), no short
     /// press, and a second button cancels a hold ([`Control::button_down`]). The firmware opens
     /// them, and "Your hub is older" before the second, only while no button is down and no
@@ -167,7 +167,7 @@ impl Page {
     }
 
     /// An OS question with two answers (a Choice answered like every ask: hold left, hold
-    /// right): the confirm, Forget, Trust, and "Go back to the hub's firmware?".
+    /// right): the confirm, Forget, Trust, and "Downgrade to <version>?".
     pub fn asks(self) -> bool {
         matches!(
             self,
@@ -236,7 +236,7 @@ pub enum Effect {
     /// "Trust firmware from <hub>?" answered: Yes (true) or No. Only a press or a tap on the
     /// device gives it (`crate::update::trust::Trust::answer`).
     Trust(bool),
-    /// "Go back to the hub's firmware (x)?" answered: Yes (the right button's whole hold) asks
+    /// "Downgrade to <version>?" answered: Yes (the right button's whole hold) asks
     /// the hub for its firmware (`update-request`, [`crate::update::lifeline::request_json`]);
     /// No (the left hold, a tap on No, leaving it on purpose) changes nothing. Closed any other
     /// way it is not answered: the firmware opens it again ([`Control::ask_go_back`]).
@@ -333,7 +333,7 @@ impl Control {
         };
     }
 
-    /// Opens "Go back to the hub's firmware (x)?" again after it was closed unanswered (the
+    /// Opens "Downgrade to <version>?" again after it was closed unanswered (the
     /// screen went off, something else was put up), as [`Control::ask_trust`] does; its guard
     /// counts again from when it is seen. Nothing when there is no way back.
     pub fn ask_go_back(&mut self, o: crate::update::lifeline::Older, now: Ms) {
@@ -568,7 +568,7 @@ impl Control {
             // a way back).
             Page::Older if b == Button::Middle => self.older_seen(),
             Page::Older => Effect::None,
-            // "Go back to the hub's firmware?", like the trust question: a hold (or a tap on No)
+            // "Downgrade to <version>?", like the trust question: a hold (or a tap on No)
             // only, so a press meant for something else never answers it.
             Page::GoBack => Effect::None,
         }
@@ -808,7 +808,7 @@ pub fn older_widget(o: &crate::update::lifeline::Older) -> Widget {
     }
 }
 
-/// "Go back to the hub's firmware (0.2.0)?": the OS's own question on orange after
+/// "Downgrade to 0.2.0?": the OS's own question on orange after
 /// [`older_widget`], No and Yes, answered like every ask (hold left for No, hold right for Yes).
 /// None when there is no way back.
 pub fn go_back_widget(o: &crate::update::lifeline::Older) -> Option<Widget> {
@@ -1912,7 +1912,13 @@ mod tests {
         assert_eq!(c.press(Button::Middle, 2, &s), Effect::None);
         assert_eq!(c.page, Page::GoBack);
         assert!(c.guarded());
-        assert_eq!(c.question(None).expect("the question").id, GO_BACK);
+        let q = c.question(None).expect("the question");
+        assert_eq!(q.id, GO_BACK);
+        // Its words (design round 10, the user's): "Downgrade to <version>?".
+        assert_eq!(
+            c.older.as_ref().and_then(|o| o.question()).as_deref(),
+            Some("Downgrade to 0.2.0?")
+        );
         // A short press on the question does nothing (like the trust question).
         assert_eq!(c.press(Button::Middle, 3, &s), Effect::None);
         assert_eq!(c.page, Page::GoBack);
@@ -2085,7 +2091,7 @@ mod tests {
             Effect::Trust(true)
         );
 
-        // Trust | Older: "Go back?" gives way to the trust question; neither takes the other's.
+        // Trust | Older: "Downgrade?" gives way to the trust question; neither takes the other's.
         let mut c = Control::default();
         c.ask_go_back(older(true), 1000);
         c.question_seen(1000);
@@ -2108,7 +2114,7 @@ mod tests {
             Effect::GoBack(true)
         );
 
-        // Older | Talk: a reply that comes while "Go back?" is up waits covered and takes nothing
+        // Older | Talk: a reply that comes while "Downgrade?" is up waits covered and takes nothing
         // begun on the question; the question, back once the overlay closed, takes nothing begun
         // on the reply.
         let mut c = Control::default();
@@ -2188,7 +2194,7 @@ mod tests {
         assert!(w.iter().any(|t| t == "5c25cc2"));
     }
 
-    /// Review of #197: "Go back to the hub's firmware?" appears on a press (a short middle or a
+    /// Review of #197: "Downgrade to <version>?" appears on a press (a short middle or a
     /// tap dismisses "Your hub is older"), so like the trust question (#194's review) it must
     /// take no answer from a hold that began before it appeared: a hold that fires 1 ms after
     /// the question appeared began a whole hold (`press::SIDE_MS`) before it, on the other page.
@@ -2211,7 +2217,7 @@ mod tests {
     // The lifeline's question meets round 8's overlay (as the trust question does,
     // `an_input_begun_on_an_overlay_approval_never_answers_the_trust_question`): "Your hub is
     // older" opens only once the overlay is closed, and a hold or a touch begun while an
-    // approval was on screen never answers "Go back to the hub's firmware?".
+    // approval was on screen never answers "Downgrade to <version>?".
     #[test]
     fn an_input_begun_on_an_overlay_approval_never_answers_go_back() {
         use crate::press::SIDE_MS;

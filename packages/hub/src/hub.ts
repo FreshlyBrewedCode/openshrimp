@@ -1545,8 +1545,8 @@ export class Hub {
   }
 
   /**
-   * The shrimp asks for the hub's firmware (the owner's Yes on its panel to "Go back to the
-   * hub's firmware?"): only on the lifeline of a shrimp newer than the hub, paired, encrypted.
+   * The shrimp asks for the hub's firmware (the owner's Yes on its panel to "Downgrade to
+   * <version>?"): only on the lifeline of a shrimp newer than the hub, paired, encrypted.
    * Every refusal reaches the shrimp in words (a non-fatal `error` `update`), so its screen says
    * why the Yes did nothing.
    */

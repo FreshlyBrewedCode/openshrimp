@@ -237,7 +237,8 @@ export function layoutWidget(
   const hero = has("Headline") || has("Value");
   const grid = els.find((e) => e.type === "Entities");
   let result: { arrangement: Arrangement; shown: El[]; draws: Draw[] };
-  if (grid) result = layoutEntities(ctx, grid, opts.pointer ?? 0);
+  // The pointer: the option, else the device state the simulator draws with (`sim/grid.ts`).
+  if (grid) result = layoutEntities(ctx, grid, opts.pointer ?? pointerProp(grid));
   else if (narrow) result = layoutNarrow(ctx, els);
   else if (step === "full" && has("Celebrate")) result = layoutCelebrate(ctx, els);
   else if (step === "full" && has("ScanCode")) result = layoutScan(ctx, els);
@@ -474,7 +475,9 @@ function iconDraws(ctx: Ctx, x: number, y: number, large = false): Draw[] {
     const below = large ? metric("Badge", "largeBelow") : metric("Badge", "below", ctx.step);
     // The glyph is the badge's core (48) with its ring (6 a side) around it: 60 / 48.
     const ring = (b * 6) / 48;
-    const cross = mark === "cross";
+    // The cross, and the question off the orange surface (a grid's opened item that asks,
+    // #222), take the orange disc, as in the grid's roster (`byline.rs`).
+    const loud = mark === "cross" || (mark === "question" && c.accent !== c.background);
     out.push({
       kind: "glyph",
       key: "badge",
@@ -485,8 +488,8 @@ function iconDraws(ctx: Ctx, x: number, y: number, large = false): Draw[] {
       h: b + 2 * ring,
       colors: {
         ring: c.background,
-        badge: cross ? c.accent : c.text,
-        ink: cross ? c.onAccent : c.background,
+        badge: loud ? c.accent : c.text,
+        ink: loud ? c.onAccent : c.background,
       },
     });
   }
@@ -2021,6 +2024,12 @@ function countWords(kind: Kind, n: number): string {
   const word =
     kind === "agent" ? "agent" : kind === "device" || kind === "battery" ? "device" : "item";
   return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** The simulator's pointer on a grid as drawn (`POINTER_PROP` in `sim/grid.ts`), else 0. */
+function pointerProp(el: El): number {
+  const p = el.props["~pointer"];
+  return typeof p === "number" ? p : 0;
 }
 
 function layoutEntities(ctx: Ctx, el: El, pointer: number) {

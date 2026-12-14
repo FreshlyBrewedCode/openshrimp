@@ -619,6 +619,17 @@ fn text_rows_up_to() -> usize {
         .unwrap_or(0)
 }
 
+/// The most items a grid shows as text rows at full screen: past this it has a pointer.
+fn full_text_rows() -> usize {
+    crate::tokens::metrics::ENTITIES
+        .text_up_to
+        .get(crate::tokens::Step::Full) as usize
+}
+
+/// The key of an opened grid item's name ([`Widget::opened`]): the device's own (`~`), so it
+/// never meets a key the hub chose.
+pub const OPENED_NAME: &str = "~name";
+
 /// A JSON error as the device may log it: its category and where, never the hub's content
 /// (serde's own words can quote it: `invalid type: string "…"`). A missing field names only one
 /// of ours, so it stays.
@@ -875,15 +886,99 @@ impl Widget {
         }
     }
 
+    /// The grid's pointed item, when it has a pointer at full screen: more items than text rows
+    /// (`Entities.textUpTo` at full; up to that every name is on screen and nothing is pointed
+    /// at). What the middle button opens (#222).
+    pub fn pointed(&self) -> Option<&EntityItem> {
+        let (items, pointer) = self.entities()?;
+        (items.len() > full_text_rows()).then(|| items.get(pointer))?
+    }
+
+    /// Puts the grid's pointer on the item `id` (an opened item holds it, #222): false when no
+    /// item has that id.
+    pub fn point_at(&mut self, id: &str) -> bool {
+        let Some((items, pointer)) = self.pointer_mut() else {
+            return false;
+        };
+        match items.iter().position(|i| i.id == id) {
+            Some(i) => {
+                *pointer = i;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Puts the grid's pointer on the item at `index` (a tap on the roster, #223): false when
+    /// the grid has no pointer (text rows), no such item, or the pointer is there already.
+    pub fn point_to(&mut self, index: usize) -> bool {
+        let up_to = full_text_rows();
+        let Some((items, pointer)) = self.pointer_mut() else {
+            return false;
+        };
+        if items.len() <= up_to || index >= items.len() || index == *pointer {
+            return false;
+        }
+        *pointer = index;
+        true
+    }
+
+    /// Whether [`Widget::point_to`] would move the pointer.
+    pub fn points_to(&self, index: usize) -> bool {
+        self.entities().is_some_and(|(items, pointer)| {
+            items.len() > full_text_rows() && index < items.len() && index != pointer
+        })
+    }
+
+    /// The pointed item opened full screen (#222; round 5, G2: "the ordinary single-agent
+    /// widget"; ADR 0002 amendment 3: an item is the root's vocabulary, so the device opens it
+    /// without a round trip): a widget of this id and rev with the item's status, kind, mark and
+    /// since, and its headline (keyed as the grid's element, so the hero's lines morph into it)
+    /// and its name (a Label, [`OPENED_NAME`]). An item that asks wears the question badge, as
+    /// in the roster and the hero. None without a pointed item ([`Widget::pointed`]).
+    pub fn opened(&self) -> Option<Widget> {
+        let item = self.pointed()?;
+        let key = self
+            .elements
+            .iter()
+            .find(|e| matches!(e.kind, Kind::Entities { .. }))?
+            .key
+            .clone();
+        let mark = item
+            .mark
+            .or((item.status == Status::NeedsYou).then_some(Badge::Question));
+        Some(Widget {
+            id: self.id.clone(),
+            rev: self.rev,
+            status: item.status,
+            surface: None,
+            kind: item.kind.unwrap_or(self.kind),
+            mark,
+            since: item.since.clone(),
+            elements: alloc::vec![
+                Element {
+                    key,
+                    kind: Kind::Headline {
+                        text: Text::Plain(item.headline.clone()),
+                    },
+                },
+                Element {
+                    key: OPENED_NAME.to_string(),
+                    kind: Kind::Label {
+                        text: item.name.clone(),
+                    },
+                },
+            ],
+        })
+    }
+
     /// Left (`forward` false) or right steps the grid's pointer along the items, past the last
     /// icon through the items without one ("+N"). False at either end, and when the grid shows
     /// its items as text rows (up to `Entities.textUpTo` at full screen: every name is on
     /// screen, there is nothing to point at): the press then goes on to the hub, which pages to
     /// the previous or next widget.
     pub fn step_pointer(&mut self, forward: bool) -> bool {
-        let up_to = crate::tokens::metrics::ENTITIES
-            .text_up_to
-            .get(crate::tokens::Step::Full) as usize;
+        let up_to = full_text_rows();
         let Some((items, pointer)) = self.pointer_mut() else {
             return false;
         };

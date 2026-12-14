@@ -560,6 +560,14 @@ What a press does, in this order:
    last item, or when the grid shows text rows (up to three), the press goes to the hub as
    above, which pages to the neighbouring widget. The pointer is the device's (never on the
    wire): a `define` or `patch` puts it on the item that changed last (`Widget::carry_pointer`).
+   **The middle button there opens the pointed item** (#222, `Hub::toggle_open`, `input: middle
+opens the grid's item`): the single press, once the double press's window has passed, goes
+   to `Hub::press` first. The item shows full screen as an ordinary agent widget built on the
+   device from its fields (`Widget::opened`; `Hub::drawn` gives it to the drawing in the grid's
+   place), on the grid's calm surface; left and right open the neighbouring item (at the ends
+   they go to the hub as above), and middle again goes back to the grid. A scene that does not
+   show the grid alone full screen, the item leaving, or the grid falling to text rows closes
+   it. Holds, the idle rules and touch still see the grid as sent (`Hub::widget`).
 4. **No hub on screen** (boot, "no hub", a refusal): short presses are only logged; the middle
    hold still opens the control centre.
 
@@ -610,6 +618,14 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   left or right does not answer an ask that changed while it was held either. A gesture goes to the tiles (`touch::rules::control`), the overlay
   (`Overlay::touch`) or the scene (`touch::rules::scene`: `tap`, `choose` with "got it",
   `button top|bottom`, `dismiss`); a flick down from the top band opens the tiles from anywhere.
+- **The grid's roster** (#223): on a grid alone full screen with a pointer
+  (`Hub::pointer_grid`, given to the rules as `Scene::grid`) a tap on a roster icon or "+N"
+  points at its item on the device (`TouchAction::Point`, `Hub::point`: the bar and the hero
+  morph as after a step), a tap on the pointed place or on the opened item is the grid's middle
+  (`TouchAction::Open`, `Hub::press(Middle)`). A flick goes to `Hub::press` first, as a short
+  left or right does, and to the hub only when that is false. None of it reaches the hub. The
+  hit test lays the grid out once per tap and reads the icons' places off its draws
+  (`touch::target::roster_at`): nothing per frame, no list of places.
 - **The hold's word:** left held on a notice shows "Dismiss" where its byline's time was
   (`control::push_hold_word`), from 0.3 s, as `control-centre.md` drew "Seen".
 - **Serial:** `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge` inject a

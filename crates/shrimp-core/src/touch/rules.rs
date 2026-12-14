@@ -5,9 +5,10 @@
 //! | Gesture                       | Does                                                                     | The same on the buttons            |
 //! | ----------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
 //! | tap a pane, a strip, a peek   | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch     |
+//! | tap a roster icon, "+N"       | points at it; on the pointed one, opens it; on the opened item, back to the grid | left or right to it; middle   |
 //! | tap an option, a pill         | answers, at once (no hold)                                               | hold left or right; in the overlay a short press |
 //! | tap a tile                    | presses it; the ring goes with the finger                                | left or right to it, then middle   |
-//! | flick up / down               | the next / the previous widget or pane                                   | right / left                       |
+//! | flick up / down               | the next / the previous widget, pane or agent of a grid                  | right / left                       |
 //! | flick to the side             | dismisses what is finished (a notice, a settled answer, a quiet outcome) | hold left                          |
 //! | flick down from the top edge  | opens the tiles; a flick up closes them                                  | hold middle                        |
 //! | flick down on the overlay     | the shrimp sinks ([`crate::overlay::Overlay::touch`])                    | left                               |
@@ -30,13 +31,21 @@
 //!   tap on Back or Forget (each half of the screen's bottom 63 units) answers, as a hold of left
 //!   or right does; on "Power off?" and "Forget <hub>?" a tap on an option answers; a flick up
 //!   closes the control centre from any page; other gestures there do nothing.
+//! - **The grid's roster** (#223; round 7: "the nearest icon wins"): only on a grid alone full
+//!   screen with a pointer ([`Scene::grid`]); in a stack, a split or a column the grid is one
+//!   pane and a tap opens it. A tap on an icon points at its item (on "+N", at the first item
+//!   without an icon); on the place the bar is under, it opens the item as middle does; on the
+//!   opened item it goes back to the grid. A tap on the hero is a tap on the pane, as before.
+//!   Like an option, the roster and the opened item take taps only on a scene at rest
+//!   (`live`): during a move they do nothing.
+//!   Pointing is the device's own, as the buttons' steps are: the hub never hears of it.
 //! - **The device's own moments** (#147, [`splash`]): a tap on the QR code's pane shows the code
 //!   alone, larger, and any tap there goes back; on "Can't verify the hub" a tap opens "This
 //!   shrimp"; on "Pairing paused" a tap asks again; the splash and the empty state take none.
 
 use alloc::string::String;
 
-use super::target::{self, Target};
+use super::target::{self, Roster, Target};
 use super::{Dir, Gesture};
 use crate::buttons::Button;
 use crate::control::{self, Control, Effect, Page, Status, TILES};
@@ -62,6 +71,12 @@ pub enum Action {
     Dismiss(String),
     /// A flick down from the top edge: the control centre.
     Tiles,
+    /// A tap on a roster place of the grid alone full screen: point at that item
+    /// ([`crate::hub::Hub::point`]); on the device only.
+    Point(usize),
+    /// A tap on the pointed place, or on the opened item: the grid's middle press, which opens
+    /// the item or goes back to the grid ([`crate::hub::Hub::toggle_open`]); on the device only.
+    Open,
 }
 
 /// What is on screen for [`scene`]: the frame drawn (a pane can be touched all through its
@@ -74,6 +89,9 @@ pub struct Scene<'a, 'w> {
     pub live: bool,
     pub now: Ms,
     pub measure: &'a dyn Measure,
+    /// The grid shown alone full screen with a pointer, and whether one of its items is open
+    /// ([`crate::hub::Hub::pointer_grid`]): its roster takes taps.
+    pub grid: Option<(&'a str, bool)>,
 }
 
 /// A gesture on the hub's scene.
@@ -91,7 +109,9 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
         Gesture::Tap { .. } => match hit() {
             Target::Option { choice, index } if s.live => Action::Answer(choice, index),
             Target::Option { .. } | Target::Nothing => Action::None,
-            Target::Pane { widget, .. } => Action::Tap(widget),
+            Target::Pane { widget, .. } => {
+                roster_tap(s, &widget, x, y).unwrap_or(Action::Tap(widget))
+            }
         },
         Gesture::Flick { dir: Dir::Up, .. } => Action::Step(Button::Bottom),
         Gesture::Flick { dir: Dir::Down, .. } => Action::Step(Button::Top),
@@ -107,6 +127,35 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
             }
         }
     }
+}
+
+/// A tap on pane `widget` that the grid's roster takes ([`Scene::grid`]): None for any other.
+fn roster_tap(s: &Scene, widget: &str, x: f32, y: f32) -> Option<Action> {
+    let (grid, open) = s.grid.filter(|g| g.0 == widget)?;
+    // As an option: only on a scene at rest (`live`). During a move the frame's places are the
+    // old scene's while the grid is the new one's; a tap then does nothing, not a wrong item.
+    if open {
+        return Some(if s.live { Action::Open } else { Action::None });
+    }
+    let w = (s.widget)(widget)?;
+    let (items, pointer) = w.entities()?;
+    let p = s.frame.panes.iter().find(|p| p.widget == grid)?;
+    match target::roster_at(p, w, s.now, s.measure, x, y) {
+        Roster::Outside => None,
+        _ if !s.live => Some(Action::None),
+        Roster::StepOn => Some(Action::Step(Button::Bottom)),
+        // "+N" is the place of every item without an icon: the bar under it is "pointed".
+        Roster::Icon(i) if i == pointer.min(roster_last(items.len())) => Some(Action::Open),
+        Roster::Icon(i) => Some(Action::Point(i)),
+    }
+}
+
+/// The last place of a full screen roster of `n` items ("+N" when more come than places).
+fn roster_last(n: usize) -> usize {
+    let places = crate::tokens::metrics::ENTITIES
+        .places
+        .get(crate::tokens::Step::Full) as usize;
+    n.min(places).saturating_sub(1)
 }
 
 /// The tile under `(x, y)`: each answers from its cell (54 with 9 between: a cell of 63).

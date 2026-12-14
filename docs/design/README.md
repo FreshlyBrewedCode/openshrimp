@@ -555,15 +555,15 @@ means up** (the pane above, the previous widget, the first option), **right mean
 pane below, the next widget, the second option). The reducer calls them `top` and `bottom`; they
 are names for the directions, left = `top`, right = `bottom`.
 
-| Button           | Stack or accordion                                                                                                                                | Focus                       | While a peek rises       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
-| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen     | settle it into the split |
-| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open  | look at it (focus)       |
-| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                    | the same, on the peek    |
-| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                    | the same                 |
-| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                    | the same                 |
+| Button           | Stack or accordion                                                                                                                                | Focus                                                                                                                                  | While a peek rises       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen                                                                                                            | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen                                                                                                                | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open; on a grid of more than three items: opens the pointed item, again back to the grid ([Entities](#entities)) | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                                                                                                                               | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                                                                                                                               | the same, on the peek    |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                                                                                                                               | the same                 |
+| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                                                                                                                               | the same                 |
 
 **From an even split one button steps through everything** (the user's rule, 2026-12-11): right
 opens the first pane and every further right press the next one, until past the last the panes
@@ -642,7 +642,8 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
 | tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
 | tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
 | tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
-| flick up / down              | the next / the previous widget or pane                                     | right / left                                     |
+| tap a roster icon, "+N"      | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
+| flick up / down              | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
 | flick to the side            | dismisses what is finished (a notice, a settled answer, a quiet outcome)   | hold left ("Dismiss")                            |
 | flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
 | flick down on the overlay    | the shrimp sinks                                                           | left                                             |
@@ -666,6 +667,19 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
   from its half of the top band, 120 × 46), the bubble sends while the shrimp listens, a flick
   down dismisses, a tap anywhere sends away a reply that ends and closes an error. Opening it
   stays on the button (the double press: the microphone opens from a button you can feel).
+- **The grid's roster** (#223; a grid alone full screen in its hero-and-roster form, where the
+  buttons step the pointer): a tap on an icon points at its item (the nearest icon wins: each
+  answers from its cell of 30 × 36, from half a row gap above the icon to half one below its
+  bar); a tap on "+N" points at the first item without an icon. A tap on the place the bar is
+  under opens the item, as middle does, and a tap anywhere on the opened item goes back to the
+  grid. Like an option, the roster and the opened item take a tap only on a scene at rest for
+  0.4 s; during a move (the grid growing into focus, the bar sliding) a tap there does nothing.
+  A tap that opens while a middle press waits for its double-press window is that press: one
+  toggle, not two. A tap on the hero is a tap on the pane, as before. Flicks step the pointer as left and
+  right do, and page on at its ends. In a stack, a split or a column the grid is one pane, and a
+  tap opens it. Pointing is the device's own, as the buttons' steps are: the hub never hears of
+  it. The map of the hit areas and three taps: the build's `touch.png` (`cargo run -p
+shrimp-render --bin grid`).
 - **In the tiles:** a tap on a tile rings and presses it (each answers from its cell of 63 × 63);
   a tap on the battery's detail or "This shrimp" goes back to the tiles; on "Power off?" a tap on
   Cancel or Turn off answers; a flick up closes the control centre from any page.
@@ -710,18 +724,18 @@ larger than the picture, and two neighbours meet in the middle of their gap. **A
 navigates** may be as low as **30 units at the full width**: a miss is the wrong pane, which shows
 at once and costs one tap. Nothing is drawn larger for touch.
 
-| Element                               | Drawn (units)    | On the panel  | Touch                                                                                                     |
-| ------------------------------------- | ---------------- | ------------- | --------------------------------------------------------------------------------------------------------- |
-| choice buttons, full                  | 85 × 46          | 13.7 × 7.4 mm | a target as drawn                                                                                         |
-| choice buttons, opened pane and half  | 85 × 40          | 13.7 × 6.5 mm | hit area down into the padding to the pane's bottom (≥ 44), split in the middle                           |
-| choice buttons, a third               | 86 × 34, 8 apart | 13.9 × 5.5 mm | hit area: the pane's lower 44 (or more), split in the middle                                              |
-| a tile                                | 54, 9 apart      | 8.7 mm        | a target; cell 63 × 63                                                                                    |
-| the overlay's pills                   | 56 × 28          | 9.1 × 4.5 mm  | hit area 120 × 46 each (half the top band)                                                                |
-| a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                                                                                 |
-| a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                                                                            |
-| a roster icon (the grid)              | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins; to be tried (fallback: a tap on the roster steps on, `ROSTER_STEPS_ON`) |
-| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44                                                           |
-| position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                            |
+| Element                               | Drawn (units)    | On the panel  | Touch                                                                                                            |
+| ------------------------------------- | ---------------- | ------------- | ---------------------------------------------------------------------------------------------------------------- |
+| choice buttons, full                  | 85 × 46          | 13.7 × 7.4 mm | a target as drawn                                                                                                |
+| choice buttons, opened pane and half  | 85 × 40          | 13.7 × 6.5 mm | hit area down into the padding to the pane's bottom (≥ 44), split in the middle                                  |
+| choice buttons, a third               | 86 × 34, 8 apart | 13.9 × 5.5 mm | hit area: the pane's lower 44 (or more), split in the middle                                                     |
+| a tile                                | 54, 9 apart      | 8.7 mm        | a target; cell 63 × 63                                                                                           |
+| the overlay's pills                   | 56 × 28          | 9.1 × 4.5 mm  | hit area 120 × 46 each (half the top band)                                                                       |
+| a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                                                                                        |
+| a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                                                                                   |
+| a roster icon, "+N" (the grid)        | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins (#223); to be tried (fallback: a tap on the roster steps on, `ROSTER_STEPS_ON`) |
+| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44                                                                  |
+| position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                                   |
 
 The numbers are `metrics.Touch` in `tokens.json`: `tapTravel` 12, `tapMs` 500, `flickTravel` 24,
 `flickMs` 400, `straight` 2, `palmQuietMs` 500, `edgeBand` 24, `liveMs` 400, `target` 44,
@@ -782,7 +796,11 @@ ellipsis. A ticking time reserves its widest form, in both forms.
   app; the user may override it later.
 
 - **Badges** (`badgeCheck`, `badgeCross`, `badgeWarning`, `badgeInfo`, `badgeQuestion`): told
-  apart by shape: three discs (check, cross, question), a triangle, a ring.
+  apart by shape: three discs (check, cross, question), a triangle, a ring. In a byline the
+  cross is always the loud one, on the orange disc; **the question is the orange disc on every
+  surface that is not orange** (calm, working, notice: an opened ask of the grid, a quiet widget
+  that still asks), and the text-coloured disc on orange, where the surface already says it
+  (#222, the core's `layout::byline` and the lab's `layout.ts` alike).
 - **The shrimp in a byline** is the plain glyph with no states. State shrimps belong to the
   multi-entity grid (not approved yet); the assistant's own orange shrimp to the celebration and
   the toast.
@@ -1033,9 +1051,30 @@ and 3), plus the root.
 - **Buttons** (a grid alone full screen, focused or the only widget): left and right step the
   pointer along the order, on the device, without the hub; at the first and the last item, and
   while the grid shows text rows, the press goes to the hub as before and pages to the previous
-  or next widget. In a split or a stack the buttons move between panes as always. Middle is
-  unchanged for now (it focuses and goes back); opening the pointed item full screen as the
-  ordinary single-entity widget, and touch on the roster, are not built yet.
+  or next widget. In a split or a stack the buttons move between panes as always.
+- **Opening an item** (#222; round 5: "Middle opens the pointed entity full screen as the
+  ordinary single-agent widget; middle again returns to the grid"): on a grid alone full screen
+  with a pointer (more items than text rows), **middle opens the pointed item**, on the device,
+  without a round trip (ADR 0002, amendment 3). It shows as the ordinary widget built from the
+  item's fields: the root's status, kind, mark and since, its headline and its name (a done or
+  failed item takes the outcome form at full screen, an item that asks wears the question on the
+  orange disc, as in the roster). It is drawn **on the grid's calm surface**, not its status's:
+  it is the hero grown to full screen, a view inside the grid; an orange screen without buttons
+  would read as something to answer, and the ask keeps its own widget with the buttons beside
+  the grid. The content morphs from the grid to the item and back. **While open,** left and
+  right open the previous and next item (the pointer steps; at either end the press pages on as
+  before), and a new version of the grid keeps the pointer on the open item. **Middle again
+  goes back to the grid.** The item closes by itself when the grid is no longer alone full
+  screen (a peek rises, the scene splits, a press pages away), when it leaves the grid, or when
+  the grid falls to text rows. Its render (the build's, not a board):
+  [`builds/entities-opened.png`](builds/entities-opened.png) (the grid, two steps, opened, the
+  next two, back, an ask opened, the ask rising). **Cost, to be judged in daily use:** in a
+  focus among other widgets, middle on the grid no longer goes back to the stack. With the
+  buttons, back to the stack from a focused grid is stepping past an end of the roster (left
+  past the first item, right past the last), which shows the neighbouring widget full screen,
+  still in focus, and then middle there; with touch, a tap on the hero (#223). The alternative
+  for that judgement, not built: middle opens the pointed item only once the user has stepped
+  the pointer (with a button or a tap), and otherwise goes back to the stack as before.
   Accepted for now: the steps the device keeps never reach the hub, so they do not refresh the
   OS's order hold (`orderHold`, 60 s after the last press the hub saw). After a minute of
   stepping only through the roster the stack may reorder behind the focused grid, and the
@@ -1047,8 +1086,8 @@ and 3), plus the root.
   slides when the pointer steps). The device keeps of the version before only what that move
   needs (`Widget::before`: every item's state, the words of the pointed one), so a grid of 32
   costs its heap a few KB, not a second copy (`tests/memory.rs` holds the budget).
-- **Not built yet:** middle opening the pointed item, touch on the roster, a morph of re-sorted
-  icons by `id`. In focus, leaving a grid of many agents takes one press per agent to its end
+- **Touch** on the roster points and opens (#223): see the Touch section above.
+- **Not built yet:** a morph of re-sorted icons by `id` (#224). In focus, leaving a grid of many agents takes one press per agent to its end
   (the press past the last item pages on); holding left dismisses the whole grid.
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and

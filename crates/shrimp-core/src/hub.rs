@@ -15,6 +15,12 @@
 //! - A widget that a `define` or `patch` changes keeps its previous version (and answer) in
 //!   `kept` until the main loop takes them for the content morph (the move's "before") or
 //!   draws the change without one.
+//! - A grid shown alone full screen opens its pointed item with the middle button (#222):
+//!   [`Hub::drawn`] then gives the item as an ordinary widget in the grid's place, until the
+//!   middle button again, a scene that does not show the grid alone full screen, or the item
+//!   leaving closes it. Everything but the drawing (holds, idle, touch) still sees the grid.
+//! - Touch on that grid's roster (#223) points at an item ([`Hub::point`]) or opens it as
+//!   middle does; flicks step it as left and right do ([`Hub::press`]).
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -104,6 +110,19 @@ pub struct Hub {
     /// The widgets a `define` or `patch` changed since the last [`Hub::take_changed`] (the
     /// main loop stamps them: an option of a widget that just changed answers nothing yet).
     changed: Vec<String>,
+    /// A grid's item opened full screen (#222).
+    opened: Option<Opened>,
+}
+
+/// A grid's item opened full screen with the middle button (#222): device state, never on the
+/// wire, like the grid's pointer.
+struct Opened {
+    /// The grid widget's id.
+    grid: String,
+    /// The opened item's id: it holds the grid's pointer while open.
+    item: String,
+    /// What is drawn in the grid's place ([`Widget::opened`]).
+    view: Widget,
 }
 
 impl Hub {
@@ -119,6 +138,21 @@ impl Hub {
             .get(id)
             .or_else(|| self.stale.get(id))
             .or_else(|| self.gone.get(id).map(|g| &g.0))
+    }
+
+    /// What the screen draws for widget `id`: the widget, or for a grid with an opened item that
+    /// item as an ordinary widget (#222). Only the drawing asks this; holds, the idle rules and
+    /// touch see the widget as the hub sent it ([`Hub::widget`]).
+    pub fn drawn(&self, id: &str) -> Option<&Widget> {
+        match &self.opened {
+            Some(o) if o.grid == id => Some(&o.view),
+            _ => self.widget(id),
+        }
+    }
+
+    /// The grid whose item is open, if any (#222).
+    pub fn opened(&self) -> Option<&str> {
+        self.opened.as_ref().map(|o| o.grid.as_str())
     }
 
     pub fn answer(&self, id: &str) -> Option<Answer> {
@@ -196,6 +230,7 @@ impl Hub {
                     w.carry_pointer(old);
                 }
                 let answer = self.answer(&w.id);
+                let open = self.open_view(&w.id);
                 // The old version leaves the map: no third copy of a large grid while the new
                 // one is in hand (#215). Kept for the morph as what it needs of it.
                 let before = match self.widgets.remove(&w.id) {
@@ -205,14 +240,13 @@ impl Hub {
                         .filter(|old| **old != w)
                         .map(Widget::before),
                 };
-                if let Some(before) = before {
-                    self.keep(&w.id, before, answer);
-                }
                 if self.answers.get(&w.id).is_some_and(|a| a.rev != w.rev) {
                     self.answers.remove(&w.id);
                 }
                 let shown = self.visible(&w.id);
-                self.widgets.insert(w.id.clone(), w);
+                let id = w.id.clone();
+                self.widgets.insert(id.clone(), w);
+                self.changed_with_open(&id, before, open, answer);
                 if shown {
                     Effect::Redraw
                 } else {
@@ -221,6 +255,7 @@ impl Hub {
             }
             HubMessage::Patch { id, rev, set } => {
                 let answer = self.answer(&id);
+                let open = self.open_view(&id);
                 let Some(w) = self.widgets.get_mut(&id) else {
                     return Effect::None;
                 };
@@ -234,7 +269,7 @@ impl Hub {
                         log::warn!("hub: patch for {id} ignored: {e}");
                         return Effect::None;
                     }
-                    Ok(true) => self.keep(&id, before, answer),
+                    Ok(true) => self.changed_with_open(&id, Some(before), open, answer),
                     Ok(false) => {}
                 }
                 // A patch to the answered Choice itself is a new question.
@@ -260,6 +295,15 @@ impl Hub {
                     self.answers.retain(|id, _| widgets.contains_key(id));
                 }
                 self.frame = Some(frame_of(&s));
+                // An opened item lives only while its grid is alone full screen (#222): a peek
+                // rising, a split, a press that paged away close it (the move shows it close).
+                if self
+                    .opened
+                    .as_ref()
+                    .is_some_and(|o| s.alone_full() != Some(o.grid.as_str()))
+                {
+                    self.close();
+                }
                 self.scene = Some(s);
                 Effect::Redraw
             }
@@ -267,6 +311,14 @@ impl Hub {
                 let shown = self.visible(&id);
                 if let Some(w) = self.widgets.remove(&id) {
                     let a = self.answers.remove(&id);
+                    // An opened item leaves as it is drawn.
+                    let w = match self.opened.take() {
+                        Some(o) if o.grid == id => o.view,
+                        o => {
+                            self.opened = o;
+                            w
+                        }
+                    };
                     self.gone.insert(id, (w, a));
                 }
                 if shown {
@@ -309,11 +361,149 @@ impl Hub {
     /// took it itself, the press then goes nowhere else. Top (left) and bottom (right) step the
     /// pointer of a grid shown alone full screen ([`Hub::step_pointer`]); every other press, and
     /// these at the grid's ends, goes to the hub as before.
+    /// Middle opens the pointed item of such a grid, and closes it again ([`Hub::toggle_open`]).
     pub fn press(&mut self, b: Button) -> bool {
         match b {
             Button::Top => self.step_pointer(false),
             Button::Bottom => self.step_pointer(true),
-            Button::Middle => false,
+            Button::Middle => self.toggle_open(),
+        }
+    }
+
+    /// The middle button on a grid shown alone full screen (#222; round 5, G2: "Middle opens the
+    /// pointed entity full screen as the ordinary single-agent widget; middle again returns to
+    /// the grid"): opens its pointed item, or closes the one open. False when there is no such
+    /// grid or it has no pointer (text rows): the press goes to the hub as before.
+    pub fn toggle_open(&mut self) -> bool {
+        // Open: middle goes back, also between `welcome` and the grid's next `define` (the grid
+        // only `stale` then, still drawn with its item open).
+        let alone = self.scene.as_ref().and_then(|s| s.alone_full());
+        if self
+            .opened
+            .as_ref()
+            .is_some_and(|o| alone == Some(o.grid.as_str()))
+        {
+            self.close();
+            return true;
+        }
+        let Some(id) = self.alone_full_grid() else {
+            return false;
+        };
+        let answer = self.answer(&id);
+        let Some(w) = self.widgets.get(&id) else {
+            return false;
+        };
+        let (Some(item), Some(view)) = (w.pointed().map(|i| i.id.clone()), w.opened()) else {
+            return false;
+        };
+        let before = w.before();
+        self.close();
+        self.keep(&id, before, answer);
+        self.opened = Some(Opened {
+            grid: id,
+            item,
+            view,
+        });
+        true
+    }
+
+    /// Closes the opened item, if any: the grid shows again (the view kept for the morph).
+    fn close(&mut self) {
+        if let Some(o) = self.opened.take() {
+            let answer = self.answer(&o.grid);
+            self.keep(&o.grid, o.view, answer);
+        }
+    }
+
+    /// The grid the scene shows alone full screen with a pointer, and whether one of its items
+    /// is open: its roster takes taps (#223, [`crate::touch::rules::Scene::grid`]).
+    pub fn pointer_grid(&self) -> Option<(&str, bool)> {
+        let id = self.scene.as_ref()?.alone_full()?;
+        self.widgets.get(id)?.pointed()?;
+        Some((id, self.opened.as_ref().is_some_and(|o| o.grid == id)))
+    }
+
+    /// A tap on the roster of the grid alone full screen points at the item at `index` (#223):
+    /// the pointer moves as a step does (and morphs the same way). False with an item open, on
+    /// any other screen, or when the pointer is there already.
+    pub fn point(&mut self, index: usize) -> bool {
+        let Some(id) = self.alone_full_grid() else {
+            return false;
+        };
+        if self.opened.is_some() {
+            return false;
+        }
+        let answer = self.answer(&id);
+        let Some(w) = self.widgets.get_mut(&id).filter(|w| w.points_to(index)) else {
+            return false;
+        };
+        let before = w.before();
+        w.point_to(index);
+        self.keep(&id, before, answer);
+        true
+    }
+
+    /// The id of the grid the scene shows alone full screen.
+    fn alone_full_grid(&self) -> Option<String> {
+        let id = self.scene.as_ref()?.alone_full()?;
+        self.widgets
+            .get(id)
+            .filter(|w| w.entities().is_some())
+            .map(|_| id.to_string())
+    }
+
+    /// The view drawn for grid `id` while one of its items is open (what is on screen, for the
+    /// morph's "before").
+    fn open_view(&self, id: &str) -> Option<Widget> {
+        self.opened
+            .as_ref()
+            .filter(|o| o.grid == id)
+            .map(|o| o.view.clone())
+    }
+
+    /// Widget `id` changed (a define or a patch; `before`: what the morph needs of the old
+    /// version, None when nothing changed). With an item open, the pointer stays on that item
+    /// and the view follows it; the item gone, or the grid down to text rows, closes it. What
+    /// is kept for the morph is what was on screen: the open view, or the grid.
+    fn changed_with_open(
+        &mut self,
+        id: &str,
+        before: Option<Widget>,
+        open: Option<Widget>,
+        answer: Option<Answer>,
+    ) {
+        let Some(open) = open else {
+            if let Some(b) = before {
+                self.keep(id, b, answer);
+            }
+            return;
+        };
+        let item = self
+            .opened
+            .as_ref()
+            .map(|o| o.item.clone())
+            .unwrap_or_default();
+        let view =
+            self.widgets.get_mut(id).and_then(
+                |w| {
+                    if w.point_at(&item) {
+                        w.opened()
+                    } else {
+                        None
+                    }
+                },
+            );
+        match (view, self.opened.as_mut()) {
+            (Some(v), Some(o)) => {
+                if v != open {
+                    o.view = v;
+                    self.keep(id, open, answer);
+                }
+            }
+            _ => {
+                self.opened = None;
+                self.keep(id, open, answer);
+            }
         }
     }
 
@@ -321,6 +511,8 @@ impl Hub {
     /// this device (#215), the version before kept for the content morph (the bar slides, the
     /// hero changes). False when nothing stepped (no such grid, or at its first or last item, or
     /// text rows): the press goes to the hub as before, which pages to the neighbouring widget.
+    /// With an item open, the next or previous item opens in its place (the pointer steps the
+    /// same way, #222).
     pub fn step_pointer(&mut self, forward: bool) -> bool {
         let Some(id) = self
             .scene
@@ -331,13 +523,26 @@ impl Hub {
             return false;
         };
         let answer = self.answer(&id);
+        let open = self.opened.as_mut().filter(|o| o.grid == id);
         let Some(w) = self.widgets.get_mut(&id) else {
             return false;
         };
-        let before = w.before();
+        let lean = open.is_none().then(|| w.before());
         if !w.step_pointer(forward) {
             return false;
         }
+        let before = match (lean, open) {
+            (Some(b), _) => b,
+            (None, Some(o)) => {
+                let (Some(item), Some(view)) = (w.pointed().map(|i| i.id.clone()), w.opened())
+                else {
+                    return false;
+                };
+                o.item = item;
+                core::mem::replace(&mut o.view, view)
+            }
+            (None, None) => return false,
+        };
         self.keep(&id, before, answer);
         true
     }
@@ -362,7 +567,7 @@ impl Hub {
         frame
             .panes
             .iter()
-            .filter_map(|p| self.widget(&p.widget)?.next_change_in(now, p.layout_size()))
+            .filter_map(|p| self.drawn(&p.widget)?.next_change_in(now, p.layout_size()))
             .min()
     }
 }
@@ -370,6 +575,8 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tokens::Status;
+    use crate::widget::Kind;
     use alloc::format;
 
     fn grid(n: usize) -> String {
@@ -418,10 +625,6 @@ mod tests {
     fn left_and_right_step_a_grid_alone_full_screen_and_fall_through_at_its_ends() {
         let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
         assert!(!h.press(Button::Top), "left of the first item: to the hub");
-        assert!(
-            !h.press(Button::Middle),
-            "the middle always goes to the hub"
-        );
         assert!(!h.changed());
         for to in 1..5 {
             assert!(h.press(Button::Bottom), "right steps");
@@ -441,6 +644,31 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_points_at_an_item_as_a_step_would_and_only_on_a_grid_alone_full_screen() {
+        let mut h = hub(&[&grid(12), &scene(&[("g", "full")])]);
+        assert_eq!(h.pointer_grid(), Some(("g", false)));
+        assert!(h.point(7));
+        assert_eq!(pointer(&h), 7);
+        // Kept for the morph, as a step is.
+        let kept = h.take_kept();
+        assert_eq!(kept["g"].0.entities().unwrap().1, 0);
+        assert_eq!(h.take_changed(), ["g"]);
+        assert!(!h.point(7), "already there");
+        assert!(!h.point(12), "no such item");
+        assert!(!h.changed());
+        // Open, a tap on the opened item goes back (middle); pointing waits until then.
+        assert!(h.press(Button::Middle));
+        assert_eq!(h.pointer_grid(), Some(("g", true)));
+        assert!(!h.point(2));
+        assert!(h.press(Button::Middle));
+        assert!(h.point(2));
+        // In a stack: no grid for touch.
+        h.apply(HubMessage::parse(&scene(&[("g", "half"), ("t", "half")])).unwrap());
+        assert_eq!(h.pointer_grid(), None);
+        assert!(!h.point(3));
+    }
+
+    #[test]
     fn a_grid_in_a_stack_or_of_text_rows_leaves_every_press_to_the_hub() {
         // In a stack the grid is one widget: the presses page as they always did.
         let mut h = hub(&[&grid(5), TIMER, &scene(&[("g", "half"), ("t", "half")])]);
@@ -456,6 +684,256 @@ mod tests {
         // Not a grid at all.
         let mut h = hub(&[TIMER, &scene(&[("t", "full")])]);
         assert!(!h.press(Button::Bottom) && !h.press(Button::Top));
+    }
+
+    fn opened(h: &Hub) -> Option<(String, String)> {
+        let w = h.drawn("g")?;
+        let headline = w.elements.iter().find_map(|e| match &e.kind {
+            Kind::Headline { text } => Some(text.at(0)),
+            _ => None,
+        })?;
+        Some((h.opened()?.to_string(), headline))
+    }
+
+    fn item(id: &str, status: &str, headline: &str) -> String {
+        format!(r#"{{"id":"{id}","name":"{id}","headline":"{headline}","status":"{status}"}}"#)
+    }
+
+    fn patch(items: &[String]) -> String {
+        format!(
+            r#"{{"t":"patch","id":"g","rev":1,"set":{{"g":{{"items":[{}]}}}}}}"#,
+            items.join(",")
+        )
+    }
+
+    /// #222: middle opens the pointed item as an ordinary widget, middle again goes back; the
+    /// grid as sent stays what everything but the drawing sees.
+    #[test]
+    fn middle_opens_the_pointed_item_and_middle_again_goes_back() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Bottom) && h.press(Button::Bottom));
+        let _ = h.take_kept();
+        assert!(h.press(Button::Middle), "the device takes the press");
+        assert_eq!(opened(&h), Some(("g".into(), "On it".into())));
+        let view = h.drawn("g").unwrap();
+        assert_eq!(
+            view.elements[0].key, "g",
+            "the headline keyed as the grid's element"
+        );
+        assert!(matches!(&view.elements[1].kind, Kind::Label { text } if text == "s2"));
+        assert_eq!(view.status, Status::Working);
+        assert!(
+            h.widget("g").unwrap().entities().is_some(),
+            "the grid as sent"
+        );
+        // The grid was on screen: the morph starts from it.
+        let kept = h.take_kept();
+        assert!(kept["g"].0.entities().is_some());
+        // Middle again: back to the grid, from the opened view.
+        assert!(h.press(Button::Middle));
+        assert_eq!(h.opened(), None);
+        assert!(h.drawn("g").unwrap().entities().is_some());
+        assert!(h.take_kept()["g"].0.entities().is_none());
+        assert_eq!(pointer(&h), 2, "the pointer where it was");
+    }
+
+    #[test]
+    fn left_and_right_open_the_neighbouring_item_and_fall_through_at_the_ends() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Middle));
+        let name = |h: &Hub| match &h.drawn("g").unwrap().elements[1].kind {
+            Kind::Label { text } => text.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(name(&h), "s0");
+        assert!(!h.press(Button::Top), "left of the first: to the hub");
+        let _ = h.take_kept();
+        assert!(h.press(Button::Bottom));
+        assert_eq!(name(&h), "s1");
+        let kept = h.take_kept();
+        assert!(
+            matches!(&kept["g"].0.elements[1].kind, Kind::Label { text } if text == "s0"),
+            "the item before is kept for the morph"
+        );
+        for _ in 2..5 {
+            assert!(h.press(Button::Bottom));
+        }
+        assert_eq!(name(&h), "s4");
+        assert!(!h.press(Button::Bottom), "right of the last: to the hub");
+        assert_eq!(h.opened(), Some("g"), "still open until the scene changes");
+    }
+
+    #[test]
+    fn an_opened_item_needs_a_pointer_and_the_grid_alone_full_screen() {
+        // Text rows: every name is on screen; middle goes to the hub.
+        let mut h = hub(&[&grid(3), &scene(&[("g", "full")])]);
+        assert!(!h.press(Button::Middle));
+        // In a stack: the middle focuses as before.
+        let mut h = hub(&[&grid(5), TIMER, &scene(&[("g", "half"), ("t", "half")])]);
+        assert!(!h.press(Button::Middle));
+        // Not a grid.
+        let mut h = hub(&[TIMER, &scene(&[("t", "full")])]);
+        assert!(!h.press(Button::Middle));
+        assert_eq!(h.opened(), None);
+    }
+
+    #[test]
+    fn a_scene_that_does_not_show_the_grid_alone_closes_it() {
+        let mut h = hub(&[&grid(5), TIMER, &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Middle));
+        let _ = h.take_kept();
+        // The same scene again: it stays.
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert_eq!(h.opened(), Some("g"));
+        // An ask peeks over it: closed, the move starts from the view.
+        let peek = r#"{"t":"scene","scene":{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{"widget":"g","size":"full","length":240,"surface":"black"}],"peek":{"widget":"t","edge":"bottom","size":"strip","length":58,"surface":"orange"}}}"#;
+        h.apply(HubMessage::parse(peek).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(h.take_kept()["g"].0.entities().is_none());
+    }
+
+    #[test]
+    fn an_open_item_holds_the_pointer_and_closes_when_it_leaves() {
+        let five: Vec<String> = (0..5)
+            .map(|i| item(&format!("s{i}"), "working", "On it"))
+            .collect();
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Bottom) && h.press(Button::Middle));
+        let _ = h.take_kept();
+        // s3 finishes and moves to the front: the pointer would go to it; the open s1 holds it.
+        let mut next = five.clone();
+        next[3] = item("s3", "notice", "Done");
+        next.swap(0, 3);
+        h.apply(HubMessage::parse(&patch(&next)).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "On it");
+        assert_eq!(pointer(&h), 1, "s1 is still at 1");
+        assert!(
+            !h.changed(),
+            "the open view did not change: nothing to morph"
+        );
+        // s1's headline changes: the view follows, the old view kept.
+        next[1] = item("s1", "working", "Tests");
+        h.apply(HubMessage::parse(&patch(&next)).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "Tests");
+        assert_eq!(h.take_kept()["g"].0.elements.len(), 2);
+        // s1 leaves: closed, back to the grid.
+        next.remove(1);
+        h.apply(HubMessage::parse(&patch(&next)).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(h.drawn("g").unwrap().entities().is_some());
+        // Open again, then the grid falls to text rows: closed.
+        assert!(h.press(Button::Middle));
+        h.apply(HubMessage::parse(&patch(&next[..3])).unwrap());
+        assert_eq!(h.opened(), None);
+    }
+
+    /// A whole new version of the grid (a `define`, as the hub sends it after a re-sort).
+    fn define(items: &[String], rev: u32) -> String {
+        format!(
+            r#"{{"t":"define","id":"g","rev":{rev},"status":"working","kind":"agent","elements":[{{"key":"g","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+            items.join(",")
+        )
+    }
+
+    fn named(n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| item(&format!("s{i}"), "working", &format!("H{i}")))
+            .collect()
+    }
+
+    #[test]
+    fn a_define_while_open_keeps_the_same_item_open_or_closes_when_it_left() {
+        let items = named(5);
+        let mut h = hub(&[&define(&items, 1), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Bottom) && h.press(Button::Bottom) && h.press(Button::Middle));
+        assert_eq!(opened(&h).unwrap().1, "H2");
+        let _ = h.take_kept();
+        // A new rev, re-sorted: s4 to the front. The open item stays s2, now at 3.
+        let mut next = items.clone();
+        next.rotate_right(1);
+        h.apply(HubMessage::parse(&define(&next, 2)).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "H2");
+        assert_eq!(pointer(&h), 3);
+        // A define without s2: closed, the grid drawn again (and kept for the morph: the view).
+        next.retain(|i| !i.contains("\"s2\""));
+        h.apply(HubMessage::parse(&define(&next, 3)).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(h.drawn("g").unwrap().entities().is_some());
+        assert!(h.take_kept()["g"].0.entities().is_none());
+    }
+
+    #[test]
+    fn a_reconnect_while_open_keeps_it_drawn_and_middle_still_goes_back() {
+        const WELCOME: &str = r#"{"t":"welcome","v":1,"hub":"0.1","now":5}"#;
+        let items = named(5);
+        let mut h = hub(&[&define(&items, 1), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Bottom) && h.press(Button::Middle));
+        // The link drops and comes back: the grid is stale until its define; the item stays
+        // drawn open, and middle (on the device) closes it instead of going to the hub.
+        h.apply(HubMessage::parse(WELCOME).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "H1");
+        assert!(
+            h.press(Button::Middle),
+            "middle closes the stale grid's item"
+        );
+        assert_eq!(h.opened(), None);
+        assert!(h.drawn("g").unwrap().entities().is_some());
+        // Steps wait for the define (a stale grid is not this connection's): to the hub.
+        assert!(!h.press(Button::Bottom));
+        // Opened again across a whole reconnect (the resent define and scene): it stays open.
+        h.apply(HubMessage::parse(&define(&items, 1)).unwrap());
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert!(h.press(Button::Middle));
+        h.apply(HubMessage::parse(WELCOME).unwrap());
+        h.apply(HubMessage::parse(&define(&items, 1)).unwrap());
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "H1");
+    }
+
+    #[test]
+    fn a_split_or_a_page_away_while_open_closes_it() {
+        let items = named(5);
+        // The scene splits (another widget arrives): closed, the move starts from the view.
+        let mut h = hub(&[&define(&items, 1), TIMER, &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Middle));
+        let _ = h.take_kept();
+        h.apply(HubMessage::parse(&scene(&[("g", "half"), ("t", "half")])).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(h.take_kept()["g"].0.entities().is_none());
+        // Back alone, opened, then a press past the end pages away to the timer: closed.
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert!(h.press(Button::Middle));
+        assert!(!h.press(Button::Top), "past the first item: to the hub");
+        h.apply(HubMessage::parse(&scene(&[("t", "full")])).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(!h.press(Button::Middle), "on the timer middle is the hub's");
+    }
+
+    #[test]
+    fn an_item_that_asks_opens_with_the_question_badge() {
+        let mut items: Vec<String> = (0..4)
+            .map(|i| item(&format!("s{i}"), "working", "On it"))
+            .collect();
+        items[0] = item("s0", "needs-you", "Delete the dist folder?");
+        let mut h = hub(&[&grid(4), &scene(&[("g", "full")])]);
+        h.apply(HubMessage::parse(&patch(&items)).unwrap());
+        assert_eq!(pointer(&h), 0);
+        assert!(h.press(Button::Middle));
+        let v = h.drawn("g").unwrap();
+        assert_eq!(v.status, Status::NeedsYou);
+        assert_eq!(v.badge(), Some(crate::widget::Badge::Question));
+    }
+
+    #[test]
+    fn a_forgotten_grid_leaves_as_drawn() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Middle));
+        h.apply(HubMessage::parse(r#"{"t":"forget","id":"g"}"#).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(
+            h.widget("g").unwrap().entities().is_none(),
+            "the view leaves"
+        );
     }
 
     /// A patch and a define keep what the morph needs of the version on screen, once.

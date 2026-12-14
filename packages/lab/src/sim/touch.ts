@@ -1,8 +1,9 @@
 import { resolveWidget, type Status, type WidgetSpec } from "@openshrimp/schema";
 import { layoutWidget, type Hit } from "../render/layout.ts";
 import type { Measure } from "../render/measure.ts";
-import { P } from "../render/tokens.ts";
+import { metric, P } from "../render/tokens.ts";
 import { cornersOf, type Frame, type FramePane, type Rect } from "./frame.ts";
+import { entitiesOf, type GridTouch } from "./grid.ts";
 
 /**
  * Touch (#145, design round 7's "B · direct, as flicks") as the simulator does it: the device's
@@ -236,6 +237,58 @@ export function targetAt(
   return { kind: "pane", widget: pane.widget, peek: pane.peek !== undefined };
 }
 
+/**
+ * What a tap at `(x, y)` picks in the roster of grid `spec` drawn in pane `p`
+ * (`shrimp_core::touch::target::roster_at`, #223; round 7: "the nearest icon wins"): the place
+ * whose centre is nearest, if the point is in the roster's area (each place's cell, a column
+ * wide, from half a row gap above the icon to half one below its pointer bar). A place is an
+ * item's index: the icons are the first items, "+N" holds the first item without one. Null
+ * outside the roster.
+ */
+export function rosterAt(
+  p: FramePane,
+  spec: WidgetSpec,
+  now: number,
+  measure: Measure,
+  x: number,
+  y: number,
+): number | null {
+  const size = p.layout ?? { w: p.rect.w, h: p.rect.h };
+  const l = layoutWidget(resolveWidget(spec, now), size, {
+    measure,
+    corners: p.corners ?? cornersOf(p.rect),
+    surface: p.surface,
+  });
+  const places: { i: number; x: number; y: number }[] = [];
+  for (const d of l.draws) {
+    const m = /\/item(\d+)\/icon$/.exec(d.key ?? "");
+    if (m && d.kind === "glyph")
+      places.push({ i: Number(m[1]), x: d.x + d.w / 2, y: d.y + d.h / 2 });
+  }
+  const icons = places.length;
+  for (const d of l.draws)
+    if (d.kind === "text" && d.key?.endsWith("/more"))
+      places.push({ i: icons, x: d.x + d.w / 2, y: d.y + d.lineHeight / 2 });
+  if (places.length === 0) return null;
+  const E = (k: string) => metric("Entities", k);
+  const above = E("icon") / 2 + E("rowGap") / 2;
+  const below = E("icon") / 2 + E("pointerGap") + E("pointerHeight") + E("rowGap") / 2;
+  const half = E("column") / 2;
+  const px = x - (p.rect.x + (p.rect.w - size.w) / 2);
+  const py = y - (p.rect.y + (p.rect.h - size.h) / 2);
+  const inside =
+    px >= Math.min(...places.map((c) => c.x - half)) &&
+    px < Math.max(...places.map((c) => c.x + half)) &&
+    py >= Math.min(...places.map((c) => c.y - above)) &&
+    py < Math.max(...places.map((c) => c.y + below));
+  if (!inside) return null;
+  const d = (c: { x: number; y: number }) => (c.x - px) ** 2 + (c.y - py) ** 2;
+  return places.reduce((a, b) => (d(b) < d(a) ? b : a)).i;
+}
+
+/** The last place of a full screen roster of `n` items ("+N" when more come than places). */
+const rosterLast = (n: number) => Math.min(n, metric("Entities", "places", "full")) - 1;
+
 // ---------- the rule set ----------
 
 export type Action =
@@ -244,7 +297,11 @@ export type Action =
   | { kind: "answer"; widget: string; element: string; value: string }
   | { kind: "step"; button: "top" | "bottom" }
   | { kind: "dismiss"; widget: string }
-  | { kind: "tiles" };
+  | { kind: "tiles" }
+  /** A tap on a roster place of the grid alone full screen: point at that item (#223). */
+  | { kind: "point"; index: number }
+  /** A tap on the pointed place, or on the opened item: the grid's middle press. */
+  | { kind: "open" };
 
 function statusOf(spec: WidgetSpec | undefined): Status | undefined {
   const root = spec?.elements[spec.root];
@@ -255,7 +312,9 @@ function statusOf(spec: WidgetSpec | undefined): Status | undefined {
  * A gesture on the scene (`shrimp_core::touch::rules::scene`): a tap on a pane goes to the OS
  * (`tap`), a tap on a live option answers, flick up / down step (right / left), a sideways
  * flick dismisses a notice, a flick down from the top edge opens the tiles (on the device; the
- * simulator has no control centre). `live`: the scene at rest for `LIVE_MS`.
+ * simulator has no control centre). `live`: the scene at rest for `LIVE_MS`. `grid`: the grid
+ * alone full screen with a pointer (`gridTouch`), whose roster takes taps: a tap on an icon
+ * points at it, on the pointed one opens it, on the opened item goes back (#223).
  */
 export function sceneAction(
   g: Gesture,
@@ -266,6 +325,7 @@ export function sceneAction(
   measure: Measure,
   /** A widget's status (default: its spec's; the local simulator asks its OS). */
   status: (id: string) => Status | undefined = (id) => statusOf(widgets[id]),
+  grid: GridTouch | null = null,
 ): Action {
   if (g.kind === "flick" && g.dir === "down" && g.edge) return { kind: "tiles" };
   if (g.kind === "flick" && g.dir === "up") return { kind: "step", button: "bottom" };
@@ -279,7 +339,38 @@ export function sceneAction(
     return live
       ? { kind: "answer", widget: id, element: hit.hit.key, value: String(hit.hit.value) }
       : { kind: "none" };
-  return { kind: "tap", widget: id };
+  return (
+    rosterTap(frame, widgets, live, now, measure, grid, id, g.x, g.y) ?? {
+      kind: "tap",
+      widget: id,
+    }
+  );
+}
+
+/** A tap on pane `id` that the grid's roster takes (`rules::roster_tap`): null for any other. */
+function rosterTap(
+  frame: Frame,
+  widgets: Record<string, WidgetSpec>,
+  live: boolean,
+  now: number,
+  measure: Measure,
+  grid: GridTouch | null,
+  id: string,
+  x: number,
+  y: number,
+): Action | null {
+  if (!grid || grid.id !== id) return null;
+  // As an option: only on a scene at rest (during a move the places are the old frame's).
+  if (grid.open) return live ? { kind: "open" } : { kind: "none" };
+  const spec = widgets[id];
+  const pane = frame.panes.find((p) => p.widget === id);
+  const n = entitiesOf(spec)?.items.length ?? 0;
+  const i = spec && pane ? rosterAt(pane, spec, now, measure, x, y) : null;
+  if (i === null) return null;
+  if (!live) return { kind: "none" };
+  return i === Math.min(grid.pointer, rosterLast(n))
+    ? { kind: "open" }
+    : { kind: "point", index: i };
 }
 
 /** The overlay's pills' hit areas: each half of the top band, No then Yes. */

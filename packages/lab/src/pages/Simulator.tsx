@@ -7,12 +7,15 @@ import {
   endOf,
   put,
   remove,
+  point,
   sceneNow,
   seek,
   send,
   setStatus,
+  sentSpecs,
   specsNow,
   startPlayback,
+  touchGrid,
   type Playback,
 } from "../sim/playback.ts";
 import { ANSWERED_MS } from "@openshrimp/os";
@@ -230,10 +233,12 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
     const tr = sim.motion.transition;
     const live = sim.anim >= tr.start + tr.ms + LIVE_MS;
-    const specs = specsNow(sim.pb);
+    // Touch sees the widgets as sent (a grid, never its opened item: `grid.ts`).
+    const specs = sentSpecs(sim.pb);
     const status = (id: string) => sim.pb.state.widgets.find((w) => w.id === id)?.status;
     const frameNow = frameAt(tr, sim.anim);
-    const a = sceneAction(t, frameNow, specs, live, clockOf(sim.pb), canvasMeasure, status);
+    const grid = touchGrid(sim.pb);
+    const a = sceneAction(t, frameNow, specs, live, clockOf(sim.pb), canvasMeasure, status, grid);
     switch (a.kind) {
       case "none":
         return setTouchNote(`${what}: nothing`);
@@ -251,6 +256,12 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
         return update((s) => ({ ...s, pb: remove(s.pb, a.widget) }));
       case "tiles":
         return setTouchNote(`${what} from the top edge: the tiles (on the device)`);
+      case "point":
+        setTouchNote(`${what}: points at item ${a.index + 1} of the grid`);
+        return update((s) => ({ ...s, pb: point(s.pb, a.index) }));
+      case "open":
+        setTouchNote(`${what}: ${grid?.open ? "back to the grid" : "opens the pointed item"}`);
+        return onButton("middle", "short");
     }
   };
   const choose = (next: string) => {

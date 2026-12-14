@@ -35,6 +35,12 @@ import { FIRMWARE_HELP, FIRMWARE_USAGE, firmwareCommand } from "./update/cli-fir
 import { FIRMWARE_KEY_LOCK } from "./update/firmware-key.ts";
 import { loopbackCaller, updateCommand } from "./update/cli-update.ts";
 import { trustFirmwareCommand } from "./update/cli-trust.ts";
+import {
+  runningHub,
+  UPDATE_HELP,
+  UPDATE_USAGE,
+  updateCommand as releaseCommand,
+} from "./update/cli-updates.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
@@ -75,7 +81,7 @@ ${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
                                  Answer an app's open ask for a connection's tool that asks first
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${FIRMWARE_HELP}${CONNECTION_HELP}
+${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${FIRMWARE_HELP}${UPDATE_HELP}${CONNECTION_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -183,6 +189,14 @@ async function main(argv: string[]): Promise<number> {
     if (failed.length === 0)
       console.log(`${versionLine(version)}: all ${parts.length} parts are in place.`);
     return failed.length === 0 ? 0 : 1;
+  }
+  // A release key never comes from the command line into anything but `update` (verify-dir and
+  // the in-memory development check; update/release-keys.ts): serve and the rest refuse it.
+  if ((values.from !== undefined || values.key !== undefined) && command !== "update") {
+    console.error(
+      "--from and --key belong to openshrimp update (check --dev, verify-dir): a hub trusts only the release keys built into it",
+    );
+    return 2;
   }
   const tokens = new TokenStore(configDir(values["config-dir"]));
   // `device setup --port /dev/ttyACM0`: a path is the shrimp's serial port, not the hub's port.
@@ -462,6 +476,29 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  if (command === "update") {
+    const code = await releaseCommand(action, positionals.slice(2), {
+      configDir: configDir(values["config-dir"]),
+      stateDir: stateDir(),
+      hubId: () => new DeviceStore(configDir(values["config-dir"])).hubId,
+      version: hubVersion(),
+      hub: port === 0 ? null : runningHub(port, dataDir(values["data-dir"])),
+      flags: {
+        dev: values.dev,
+        ...(values.from !== undefined ? { from: values.from } : {}),
+        ...(values.key !== undefined ? { key: values.key } : {}),
+        ...(values.check !== undefined ? { check: values.check } : {}),
+        ...(values.at !== undefined ? { at: values.at } : {}),
+        ...(values.automatic !== undefined ? { automatic: values.automatic } : {}),
+        ...(values.channel !== undefined ? { channel: values.channel } : {}),
+        dirsGiven: values["config-dir"] !== undefined || values["data-dir"] !== undefined,
+      },
+    });
+    if (code !== null) return code;
+    console.error(UPDATE_USAGE);
+    return 2;
+  }
+
   if (command === "secret") {
     const code = await secretCommand(action, positionals.slice(2), {
       configDir: configDir(values["config-dir"]),
@@ -599,6 +636,7 @@ async function main(argv: string[]): Promise<number> {
       secrets,
       ...(publicUrl ? { publicUrl } : {}),
       appPlainHttp: values["app-plain-http"],
+      updates: { stateDir: stateDir(), version: hubVersion() },
     });
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
@@ -642,6 +680,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  brain   ${serving.brains.summary()}`);
     console.log(`  secrets ${secretsSaid}`);
     console.log(`  connect ${serving.connections.summary()}`);
+    if (serving.updates) console.log(`  updates ${serving.updates.startLine()}`);
     console.log(
       `  voice   ${serving.voice.state() === "not-set-up" ? "not set up (openshrimp voice setup)" : "set up: speech to text loads when a device listens"}`,
     );

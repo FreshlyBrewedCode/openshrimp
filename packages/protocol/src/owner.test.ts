@@ -125,6 +125,8 @@ describe("owner messages", () => {
       { op: "sign-in-finish", attempt: "a", address: "http://127.0.0.1/oauth/callback?code=1" },
       { op: "sign-in-cancel", attempt: "a" },
       { op: "set-role", role: "assistant", provider: "claude-code", model: "opus" },
+      { op: "updates-check" },
+      { op: "updates-settings", channel: "prerelease", at: null, check: true, automatic: false },
     ];
     for (const r of ok)
       expect(parseOwnerMessage(JSON.stringify({ t: "req", id: 1, ...r })).ok).toBe(true);

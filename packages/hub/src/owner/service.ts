@@ -16,6 +16,7 @@ import {
   type OwnerHubMessage,
   type OwnerRequest,
   type Topic,
+  type UpdatesState,
 } from "@openshrimp/protocol";
 import type { AppRuntime } from "../apps/runtime.ts";
 import type { Brains } from "../brain/index.ts";
@@ -29,6 +30,7 @@ import type { Pairing } from "../pairing.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { OwnerHandle, OwnerLinkIo, OwnerRole } from "../secure-link.ts";
 import type { TalkFlow } from "../talk.ts";
+import { SettingsError, type ReleaseChecks } from "../update/checks.ts";
 import { OwnerAsks } from "./asks.ts";
 import { OwnerPairFlow } from "./pair-flow.ts";
 import { setRole } from "./roles.ts";
@@ -87,6 +89,8 @@ export interface OwnerServiceOptions {
   configDir: string;
   /** `http://127.0.0.1:<port>`: where a sign-in's redirect lands (the hub's loopback callback). */
   redirectBase: () => string;
+  /** The release check (the `updates` topic and requests); null: this hub does not check. */
+  updates?: ReleaseChecks | null;
   clock: Clock;
   log: Log;
   /** How long a failed sign-in waits before its answer (the hub's `signInFailDelayMs`). */
@@ -394,6 +398,8 @@ class OwnerSession {
         return this.svc.asks.list();
       case "settings":
         return st.settings();
+      case "updates":
+        return this.o.updates?.state() ?? noUpdates(this.o.hub.version);
       default:
         return st.screen(topic.slice("screen:".length));
     }
@@ -665,6 +671,35 @@ class OwnerSession {
         if (p) o.connections.signIns.logins.end(p, false, "given up on the phone");
         return ok();
       }
+      case "updates-check": {
+        const u = o.updates;
+        if (!u)
+          return fail("unavailable", "no update check", "This hub does not check for updates.");
+        this.say("asked to check for updates");
+        return ok({ ...(await u.check(`phone ${phone.name}`)) });
+      }
+      case "updates-settings": {
+        const u = o.updates;
+        if (!u)
+          return fail("unavailable", "no update check", "This hub does not check for updates.");
+        const { op: _op, t: _t, id: _id, ...patch } = m;
+        // ADR 0014: a phone set to not trusted may tighten, not loosen. Following pre-release
+        // builds and installing without asking loosen; the stable channel, automatic off, and
+        // the daily check's switch and time do not.
+        if (!this.trusted && (patch.channel === "prerelease" || patch.automatic === true))
+          return fail(
+            "refused",
+            `${phone.name} is not trusted for loosening`,
+            `This phone is set to not trusted for loosening, so it cannot switch to pre-release or turn on automatic updates (openshrimp device trust ${phone.name} on).`,
+          );
+        try {
+          const r = u.change(patch, `phone ${phone.name}`);
+          return ok({ settings: u.state().settings, said: r.said });
+        } catch (e) {
+          if (e instanceof SettingsError) return fail("unavailable", e.message, e.message);
+          throw e;
+        }
+      }
       case "set-role": {
         const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);
         if (!r.ok) return fail(r.code, r.message, r.fix);
@@ -673,6 +708,21 @@ class OwnerSession {
       }
     }
   }
+}
+
+/** The `updates` topic of a hub that does not check (started without a data dir, or tests). */
+function noUpdates(version: string): UpdatesState {
+  return {
+    current: { version, kind: "unknown" },
+    installs: false,
+    settings: { check: false, at: "", atDefault: true, channel: "stable", automatic: false },
+    channels: [],
+    next: null,
+    checking: false,
+    last: null,
+    available: null,
+    summary: "This hub does not check for updates.",
+  };
 }
 
 function hostOf(url: string): string {

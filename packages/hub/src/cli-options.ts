@@ -64,6 +64,13 @@ export const CLI_OPTIONS = {
   order: { type: "string" },
   floor: { type: "string" },
   "min-order": { type: "string" },
+  // The release check (epic #227): update check / settings / verify-dir.
+  from: { type: "string" },
+  key: { type: "string", multiple: true },
+  check: { type: "string" },
+  at: { type: "string" },
+  automatic: { type: "string" },
+  channel: { type: "string" },
   version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;

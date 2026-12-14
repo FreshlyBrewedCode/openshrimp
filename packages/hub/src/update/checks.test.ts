@@ -243,7 +243,7 @@ describe("what a check says", () => {
     publish(r, "0.4.0-pre.3", 3);
     r.clock.advance(CHECK_NOW_MS);
     expect((await pre(RELEASE).check("test3")).text).toBe(
-      "Update available: 0.4.0-pre.3. This hub cannot install it by itself yet.",
+      "Update available: 0.4.0-pre.3. This hub does not install it by itself yet: `openshrimp hub install` does.",
     );
   });
 

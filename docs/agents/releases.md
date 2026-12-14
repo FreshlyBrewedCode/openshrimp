@@ -286,12 +286,9 @@ data and state dirs, no brain and no speech model; the temp dir is removed (`--k
 **CI** runs it on every PR and push (`ci.yml`, job `hub-pack`, linux-x64) on a tarball packed
 with a stand-in version (`0.0.0-pre.1`); the release workflow packs with the real one.
 
-**For the install task** (a later subtask of the epic): `connect claude-code` from a release
-install registers the plugin from the hub's root, and Bun resolves `import.meta.dir` through the
-`current` link, so the registered path is the **versioned** folder (`releases/<version>/`), not
-`current`. Pruning that release later would leave Claude Code's plugin pointing at nothing. The
-installer must register `<install root>/current` (or move the registration at each switch) before
-it prunes.
+**The plugin path:** Bun resolves `import.meta.dir` through the `current` link, so a release's
+own idea of its root is the versioned folder; `connect claude-code` registers
+`<install root>/current` instead ([Installing a release](#installing-a-release)).
 
 ## Guardrails
 
@@ -469,8 +466,8 @@ Code: `packages/hub/src/update/` (`releases.ts` finds and checks, `checks.ts` ru
 and keeps the state, `settings.ts` the files, `fetch-verify.ts` every download, `verified.ts` what
 only a verified index can vouch for, `release-keys.ts` the keys, `cli-updates.ts` the commands).
 Commands, settings and files: [hub.md](hub.md#updates-openshrimp-update). It **finds and checks**
-releases; it installs nothing (installing the hub and staging the firmware are later tasks of
-the epic).
+releases; it installs nothing by itself (`openshrimp hub install` installs, [below](#installing-a-release);
+deciding when a hub updates itself and staging the firmware are later tasks of the epic).
 
 - **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` and `PRERELEASE_KEYS`,
   **both empty** until the owner makes a key. With no key for its channel a hub trusts no
@@ -503,8 +500,8 @@ the epic).
   release tag it is based on (its version, `0.4.0-pre.12+3.abc1234-dev`, names it): a release
   newer than that tag is "update available: …, update it your way" (ADR 0015, open point 8);
   with no release tag behind it (`0.0.0-dev`), the hub says that a release exists and that how
-  old this checkout is cannot be told. A release install is told that it cannot install it by
-  itself yet.
+  old this checkout is cannot be told. A release install is told that it does not install it
+  by itself yet, and that `openshrimp hub install` does.
 - **The daily check** is on by default (ADR 0015, open point 12) and runs in the hub's scheduler
   (`schedules/hub.updates.json` in the data dir) at `04:00` plus a number of minutes from the
   hub's id (the same every day, different per hub, so hubs do not all call at once), or at the
@@ -537,3 +534,157 @@ the epic).
   a folder (a workflow artifact) or at an address (plain http only on loopback) with a key of
   your own. It reads no setting, keeps no state and reaches no running hub, and refuses
   `--config-dir` and `--data-dir`.
+
+## Installing a release
+
+Code: `packages/hub/src/update/` (`install.ts` the steps, `install-root.ts` the layout, the trial
+and launch records and pruning, `zip.ts` Bun's zip, `health.ts` the health mark, `cli-hub.ts` the
+command). **One path for every install:** the first one (`openshrimp hub install`, from a
+checkout or from any hub) and, later, a release hub's own update take the same steps. The
+command, the unit and its output: [hub.md](hub.md#installing-the-hub-from-a-release-openshrimp-hub-install).
+
+**The install root** (`OPENSHRIMP_HOME`, else `~/.local/share/openshrimp-hub`,
+`$XDG_DATA_HOME/openshrimp-hub`); it holds code and runtimes only, never the owner's config,
+data or state:
+
+```
+<install root>/
+  launcher                  the launcher (POSIX sh), copied from the current release at each switch
+  releases/<version>/       one unpacked release each, with its node_modules (about 930 MB)
+  runtimes/bun-<version>/bun  Bun's official binary for this machine, from the release index
+  current -> releases/<v>   the release the launcher starts (a relative link)
+  previous -> releases/<v>  the release to go back to
+  trial                     version=, from=, crashes= while `current` is on trial (key=value: sh reads it)
+  launch.json               the launcher's last outcome: {"v":1,"writtenBy":"launcher","outcome",
+                            "version","from","why","at"}; `at` in seconds
+  health/<version>.ok       written by the hub once it is healthy; only the hub writes it
+  install.lock              one install at a time (the process id; a dead process's lock is taken over)
+```
+
+**The steps**, in this order; a failure at any of them leaves the running hub and `current` as
+they were, removes what the install made, and names its step (`check`, `lock`, `download`,
+`runtime`, `unpack`, `dependencies`, `selfcheck`, `switch`):
+
+1. **A verified index only.** `installRelease` takes a `VerifiedIndex` (`verified.ts`) and
+   fetches every file as a `VerifiedAsset` made from it. It refuses a release that is current
+   already, one whose folder exists (it went back, or was replaced: never installed over), one
+   not newer (by order) than the current, and one whose `minHubOrder` is above the current's
+   order ("install the releases between first").
+2. **Download** the tarball (`downloadVerified`: size and SHA-256 against the index before
+   anything reads it) and, when `runtimes/bun-<v>/bun` is not there yet, **Bun's official zip**
+   for this target (`linux-x64`, `linux-arm64`) from the index, checked the same way. Bun's
+   archive support reads no zip, so `zip.ts` reads it (one stored or deflated entry, its CRC-32
+   and size checked; multi-part, zip64 and encrypted zips refused): the one `<folder>/bun`
+   becomes `runtimes/bun-<v>/bun` (0755) only once its `--version` is the index's.
+   `OPENSHRIMP_BUN=<path>` names another Bun of the same version (one from Nix, say) and nothing
+   is downloaded; another version is refused, in words.
+3. **Unpack** with `Bun.Archive` into a new folder, `releases/.new-<version>-<random>`, never
+   over an existing one. Every entry must lie under the one top folder
+   `openshrimp-hub-<version>/` (no `..`, no absolute path, no other top folder): one that does
+   not refuses the whole tarball. Each file is written by the install itself (create-only),
+   so a link in the tarball is never followed; at most 20,000 files and 256 MB. The stamp
+   (`RELEASE.json`) must name the index's version, order and Bun.
+4. **Install the dependencies** with the release's Bun and exactly the flags the install test
+   proves: `bun install --frozen-lockfile --production --ignore-scripts --filter @openshrimp/hub`
+   (15 minutes at most), in the hub's environment without any `OPENSHRIMP_*` variable.
+5. **`selfcheck`** with that Bun: it must pass and say `(release)`.
+6. **Switch:** the folder becomes `releases/<version>`; when a release ran before, `previous`
+   names it and `trial` is written (`version`, `from`, `crashes=0`); the launcher is copied from
+   the new release (0755); `current` is pointed at the new release with a rename of a new link
+   (atomic: `current` is always one release or the other). A release hub then exits 75 ("start
+   the new current", [The launcher](#the-launcher)); `hub install` says how to start it.
+7. **Prune:** the newest two releases are kept, plus `current` and `previous` (so the running
+   one stays), with the runtimes they name; older releases, unused runtimes, their health marks
+   and any leftover from an interrupted install go.
+
+**Measured** (linux-x64, 2026-12-14, on the NixOS machine): a first install with an empty Bun
+cache about 40 s (Bun's 37 MB zip, then the dependencies in about 30 s); the next release a
+second or two (Bun is there, the packages are hard-linked from Bun's cache).
+
+**The plugin path:** `connect claude-code` run through the launcher (`<install root>/launcher
+connect claude-code`) registers `<install root>/current`, unresolved: the launcher passes
+`OPENSHRIMP_HOME` and `OPENSHRIMP_LAUNCHER=1`, and the hub takes the root from there, not from
+`import.meta.dir` (which Bun resolves through the link to `releases/<version>`). So the
+registration follows each switch and survives pruning.
+
+**Only the `release` kind installs itself** (ADR 0015): a checkout, a Nix build or an install
+the hub cannot place is updated the owner's way. Deciding when a release hub updates itself
+(the daily check, automatic updates, "Update now") is the next task of the epic; today
+`openshrimp hub install` is the way in, and the way to the next release.
+
+## The launcher
+
+[`packages/hub/launcher/launcher.sh`](../../packages/hub/launcher/launcher.sh), plain POSIX sh
+(shellcheck runs on it in the gate, and its tests run it under `sh` and under `dash`): a broken
+release or a broken runtime cannot break the way back. The unit runs
+`<install root>/launcher serve <the owner's flags>`.
+
+- **It runs `current`** with its runtime as a child, passes SIGTERM, SIGINT and SIGHUP through
+  to it, waits for it, and exits with its code. The unit has `KillMode=mixed`: systemd signals
+  the launcher, the launcher the hub.
+- **The runtime:** `runtimes/bun-<v>/bun` for the Bun the release's `RELEASE.json` names, or
+  `OPENSHRIMP_BUN`. A runtime whose `--version` is another one is refused, in words (on a
+  machine where the official binary does not run, the sentence says to set `OPENSHRIMP_BUN`).
+- **Exit 75** from the hub means "start the new current": it starts `current` again at once.
+- **On trial** (`trial` names the release `current` points at): the hub has 3 minutes from each
+  start to write `health/<version>.ok`. A ticker wakes the launcher every second to look.
+  When the mark is there the trial is over: `trial` goes, `launch.json` says `updated`.
+- **Any other command** (`<install root>/launcher update status`, `… connect claude-code`) runs
+  the current release's CLI once, with the same runtime and environment, and no trial logic.
+- **Exit 78** when there is nothing it can run (no `current`, a runtime refused outside a
+  trial, a failed trial with no release to go back to); the unit's `RestartPreventExitStatus=78`
+  keeps systemd from starting it again and again.
+- `OPENSHRIMP_TRIAL_SECONDS` and `OPENSHRIMP_STOP_SECONDS` (20: how long a hub may take to stop
+  before SIGKILL) exist for the tests.
+
+**Healthy** means: `/health` answers on loopback, ok and at the release's version; the data dir
+opened; the brains were made (whether or not one is configured); and the hub has been up 2
+minutes. The hub checks this itself (`health.ts`, `watchHealth`, only when it runs under the
+launcher from a release) and writes the mark; it says so in the log ("release: … is healthy
+(health mark written)").
+
+## Going back
+
+The launcher goes back to `previous` when the release on trial:
+
+- **exits twice before its mark** (a crash; an exit 75 or a stop by a signal does not count:
+  `systemctl stop` during a trial stops the hub, and the trial goes on at the next start);
+- **is not healthy within 3 minutes** of a start (it stops the hub first: SIGTERM, then SIGKILL
+  after 20 s);
+- **cannot run with its runtime** (a missing or other-version Bun).
+
+Going back points `current` at `previous` (a rename), drops `trial`, writes `launch.json` with
+`outcome: "went-back"` and `why` (`crashed`, `no-health`, `runtime`) and starts the release
+before. **That hub says why:** at start in the log and the banner ("Went back from 0.4.0-pre.3
+to 0.4.0-pre.2: it stopped twice before it was healthy."), in `openshrimp update status` ("Last
+hub update: …") and on the phone (`updates` topic, `hubUpdate`). A release that went back stays
+on disk (until pruned) and is never installed over. With no `previous` the launcher records
+`failed` and exits 78. A success says "Updated to … from …; it proved itself healthy." the same
+way.
+
+**Data across a going back:** the release before reads what the new one wrote, so a stored file
+is readable by the version before its writer ([hub.md](hub.md#the-data-dir), "Older readers").
+
+## On NixOS (the trial, 2026-12-14)
+
+What a release install does on the NixOS development machine, tried with a packed pre-release
+(signed with a throwaway key), a temp install root and temp config, data and state dirs, in
+scratch systemd user units:
+
+- **The official Bun binary runs**, from a shell and under a systemd user unit, through nix-ld
+  (`/lib64/ld-linux-x86-64.so.2` is nix-ld's; the user manager has `NIX_LD` and
+  `NIX_LD_LIBRARY_PATH`). It also ran with both unset (nix-ld's default library set). Its
+  `--version` is the flake's 1.4.2 and its zip's SHA-256 the flake's pin.
+- **The speech addon loads** under a user unit (`sherpa-onnx.node`, `libsherpa-onnx-c-api.so` and
+  `libonnxruntime.so` mapped), with nix-ld's variables and without them.
+- **The hub from the release** under `launcher serve --port 7975` answered `/health`, `/` and
+  `/app/` (and the bundles' files), no brain, no speech model; it wrote its health mark 2
+  minutes after start.
+- **An update** (`hub install` of the next release while the first ran): the running hub went on
+  untouched; `systemctl --user restart` started the new one on trial, which proved itself
+  ("updated"). **A going back:** a third release made to crash at start exited twice; the
+  launcher went back within a second, and the hub it went back to said why in its log and in
+  `update status`. A stop through systemd passed SIGTERM through and the hub stopped cleanly.
+- A machine **without nix-ld** cannot run the official binary: `OPENSHRIMP_BUN` names a Bun 1.4.2
+  from Nix (the launcher and the install check its version), and the speech addon would need
+  its libraries the same way.

@@ -59,9 +59,15 @@ export function makeRelease(o: {
   key: FixtureKey;
   /** Change the index after it is built (a test of what is refused). */
   edit?: (index: Record<string, unknown>) => void;
+  /** The hub's tarball (default: a few bytes that are not one). */
+  tarball?: Uint8Array;
+  /** Bun for linux-x64 as the index names it (default: a made-up entry). */
+  runtime?: { url: string; bytes: Uint8Array; bun?: string };
+  /** The files actually served, when they should differ from what the index says (tampered). */
+  served?: Record<string, Uint8Array>;
 }): Record<string, Uint8Array> {
   const channel = o.channel ?? (o.version.includes("-pre.") ? "prerelease" : "stable");
-  const tarball = new TextEncoder().encode(`the hub ${o.version}, packed`);
+  const tarball = o.tarball ?? new TextEncoder().encode(`the hub ${o.version}, packed`);
   const image = buildTestImage({ body: new TextEncoder().encode(`firmware ${o.version}`) });
   const checked = checkImage(image);
   if (!checked.ok) throw new Error(checked.error);
@@ -79,13 +85,15 @@ export function makeRelease(o: {
     minHubOrder: 0,
     hub: { file: hubTarballFile(o.version), size: tarball.length, sha256: sha(tarball) },
     runtime: {
-      bun: "1.4.2",
+      bun: o.runtime?.bun ?? "1.4.2",
       targets: {
-        "linux-x64": {
-          url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip",
-          size: 1000,
-          sha256: "a".repeat(64),
-        },
+        "linux-x64": o.runtime
+          ? { url: o.runtime.url, size: o.runtime.bytes.length, sha256: sha(o.runtime.bytes) }
+          : {
+              url: "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip",
+              size: 1000,
+              sha256: "a".repeat(64),
+            },
       },
     },
     firmware: {
@@ -107,6 +115,7 @@ export function makeRelease(o: {
     [hubTarballFile(o.version)]: tarball,
     [fw.image]: image,
     [fw.manifest]: manifest,
+    ...o.served,
   };
 }
 
@@ -139,6 +148,8 @@ export class FakeGitHub {
   latest: string | null = null;
 
   readonly repo = RELEASE_REPOSITORY;
+  /** Files at other addresses (Bun's own download, `https://github.com/oven-sh/…`). */
+  readonly elsewhere: Record<string, Uint8Array> = {};
 
   add(r: FakeRelease) {
     this.releases.unshift(r);
@@ -217,6 +228,12 @@ export class FakeGitHub {
         headers: { "content-length": String(b.length) },
       });
     }
+    const other = this.elsewhere[input];
+    if (other)
+      return new Response(new Uint8Array(other), {
+        status: 200,
+        headers: { "content-length": String(other.length) },
+      });
     return new Response("not found", { status: 404 });
   };
 }

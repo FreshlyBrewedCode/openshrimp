@@ -242,7 +242,7 @@ export interface ServeOptions {
   updates?: {
     stateDir: string;
     version: HubVersion;
-  } & Partial<Pick<ReleaseChecksOptions, "keys" | "testKeys" | "source" | "fetch">>;
+  } & Partial<Pick<ReleaseChecksOptions, "keys" | "testKeys" | "source" | "fetch" | "installRoot">>;
 }
 
 export interface Serving {
@@ -502,6 +502,7 @@ export function serve(opts: ServeOptions): Serving {
         ...(opts.updates.testKeys ? { testKeys: true } : {}),
         ...(opts.updates.source ? { source: opts.updates.source } : {}),
         ...(opts.updates.fetch ? { fetch: opts.updates.fetch } : {}),
+        ...(opts.updates.installRoot ? { installRoot: opts.updates.installRoot } : {}),
       });
       releaseChecks.start();
     } catch (e) {

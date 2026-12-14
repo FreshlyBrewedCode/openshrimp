@@ -11,6 +11,7 @@ import {
   type Version,
 } from "../version.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
+import { launchWords, readLaunch, readTrial } from "./install-root.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import {
   findRelease,
@@ -87,7 +88,7 @@ export function availableWords(
   if (!a.comparable)
     return `A release exists: ${a.version}. This hub runs from ${KIND_WORDS[hub.kind]} with no release tag behind it, so whether it is older cannot be told: update it your way if it is.`;
   return hub.kind === "release"
-    ? `Update available: ${a.version}. This hub cannot install it by itself yet.`
+    ? `Update available: ${a.version}. This hub does not install it by itself yet: \`openshrimp hub install\` does.`
     : `Update available: ${a.version}, update it your way (this hub runs from ${KIND_WORDS[hub.kind]}).`;
 }
 
@@ -126,6 +127,11 @@ export interface ReleaseChecksOptions {
   keys?: ReleaseKeyLists;
   /** Tests: accept the protocol's test keys when they are in `keys`. */
   testKeys?: boolean;
+  /**
+   * A release install's root, when this hub runs from one under the launcher: its last update
+   * of itself (the trial, `launch.json`) is said at start and in the state.
+   */
+  installRoot?: string | null;
   /** Where releases are found (default: GitHub, with the last ETags). */
   source?: (cache: ListingCaches) => ReleaseSource;
   /** The fetch for the default source (tests: a fake GitHub). */
@@ -169,6 +175,8 @@ export class ReleaseChecks {
    * line in the log, and the hub runs on without the daily check.
    */
   start(): void {
+    const hu = this.hubUpdate();
+    if (hu) this.o.log(`updates: ${hu.text}`);
     try {
       const settings = this.settings();
       const s = this.o.scheduler;
@@ -382,6 +390,34 @@ export class ReleaseChecks {
     return { settings, said: said || "Nothing changed." };
   }
 
+  /** This release install's last update of itself, or null (none, or not a release install). */
+  hubUpdate(): NonNullable<UpdatesState["hubUpdate"]> | null {
+    const root = this.o.installRoot;
+    if (!root) return null;
+    const trial = readTrial(root);
+    if (trial && trial.version === this.o.version.version)
+      return {
+        outcome: "on-trial",
+        version: trial.version,
+        from: trial.from,
+        at: null,
+        text: `On trial: ${trial.version}${trial.from ? ` (updated from ${trial.from})` : ""} must be healthy within 3 minutes of its start, or the launcher goes back${trial.from ? ` to ${trial.from}` : ""}.`,
+      };
+    const r = readLaunch(root);
+    if (typeof r === "string") {
+      this.o.log(`updates: ${r}`);
+      return null;
+    }
+    if (!r) return null;
+    return {
+      outcome: r.outcome,
+      version: r.version,
+      from: r.from,
+      at: r.at,
+      text: launchWords(r),
+    };
+  }
+
   /** The state as the phone and `update status` show it. */
   state(): UpdatesState {
     const settings = this.settings();
@@ -422,6 +458,7 @@ export class ReleaseChecks {
       last,
       available: availItem,
       summary,
+      hubUpdate: this.hubUpdate(),
     };
   }
 

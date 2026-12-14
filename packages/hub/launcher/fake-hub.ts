@@ -1,0 +1,81 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { pointLink, PREVIOUS, CURRENT, writeTrial } from "../src/update/install-root.ts";
+
+/**
+ * Tests only (launcher.test.ts, install-e2e.test.ts): what a release's `cli.ts` is in a fake
+ * install root. The release's `packages/hub/src/cli.ts` imports this file; it reads the
+ * release's `RELEASE.json` and `behavior.json` through the path the launcher started it by
+ * (`<root>/current/…`), and logs what it does to `<root>/hub.log` (`<version> <what>`).
+ *
+ * `behavior.json`: `{"mode": "healthy" | "crash" | "never" | "switch", "afterMs": n, "to": v}`
+ * - healthy: writes its health mark after `afterMs` and runs on;
+ * - crash: exits 1 after `afterMs`;
+ * - never: runs on, never healthy;
+ * - switch: healthy, then after `afterMs` switches `current` to `to` (with a trial record, as
+ *   the installer does) and exits 75.
+ *
+ * Any mode: when `<root>/restart-<version>` appears, it exits 75 (a hub that installed an update).
+ */
+
+const cli = process.argv[1]!;
+const release = resolve(cli, "../../../..");
+const root = process.env.OPENSHRIMP_HOME ?? "";
+const { version } = JSON.parse(readFileSync(join(release, "RELEASE.json"), "utf8")) as {
+  version: string;
+};
+const b = JSON.parse(readFileSync(join(release, "behavior.json"), "utf8")) as {
+  mode: "healthy" | "crash" | "never" | "switch";
+  afterMs?: number;
+  to?: string;
+};
+const log = (what: string) => appendFileSync(join(root, "hub.log"), `${version} ${what}\n`);
+const mark = () => {
+  mkdirSync(join(root, "health"), { recursive: true });
+  writeFileSync(join(root, "health", `${version}.ok`), "{}\n");
+  log("healthy");
+};
+
+const [command, ...rest] = process.argv.slice(2);
+if (command !== "serve") {
+  log(`ran ${[command, ...rest].join(" ")} launcher=${process.env.OPENSHRIMP_LAUNCHER ?? ""}`);
+  process.exit(0);
+}
+log(`start ${rest.join(" ")}`.trim());
+process.on("SIGTERM", () => {
+  log("stopped");
+  process.exit(0);
+});
+const after = b.afterMs ?? 200;
+if (b.mode === "crash")
+  setTimeout(() => {
+    log("crash");
+    process.exit(1);
+  }, after);
+if (b.mode === "healthy") setTimeout(mark, after);
+if (b.mode === "switch") {
+  mark();
+  setTimeout(() => {
+    writeTrial(root, { version: b.to!, from: version, crashes: 0 });
+    pointLink(root, PREVIOUS, version);
+    pointLink(root, CURRENT, b.to!);
+    log(`switch to ${b.to}`);
+    process.exit(75);
+  }, after);
+}
+// `<root>/restart-<version>`: what a hub does after installing an update (task K): exit 75.
+setInterval(() => {
+  const asked = join(root, `restart-${version}`);
+  if (existsSync(asked)) {
+    rmSync(asked);
+    log("restart");
+    process.exit(75);
+  }
+}, 50);

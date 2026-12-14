@@ -179,6 +179,10 @@ export function statusLines(s: UpdatesState): string[] {
   if (s.last) lines.push(`Last check: ${when(s.last.at)}: ${s.last.text}`);
   else lines.push("Last check: none yet");
   if (s.available) lines.push(`Available: ${s.available.version} (${s.available.channel})`);
+  if (s.hubUpdate)
+    lines.push(
+      `Last hub update: ${s.hubUpdate.at !== null ? `${when(s.hubUpdate.at)}: ` : ""}${s.hubUpdate.text}`,
+    );
   lines.push(s.summary);
   return lines;
 }

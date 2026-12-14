@@ -1,0 +1,321 @@
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parseVersion } from "../version.ts";
+
+/**
+ * A release install's root (docs/agents/releases.md, "Installing a release"; epic #227, #236):
+ *
+ * ```
+ * <root>/                     OPENSHRIMP_HOME, else $XDG_DATA_HOME/openshrimp-hub (~/.local/share/openshrimp-hub)
+ *   launcher                  the launcher (POSIX sh), copied from the release that installed last
+ *   runtimes/bun-<v>/bun      Bun's official binary, once per version
+ *   releases/<version>/       an unpacked release with its node_modules (the newest two kept, plus the running one)
+ *   current -> releases/<v>   what the launcher runs
+ *   previous -> releases/<v>  what it goes back to
+ *   trial                     the release on trial (written by the hub at the switch; key=value lines)
+ *   launch.json               what became of the last trial (written by the launcher)
+ *   health/<version>.ok       a release's health mark (written by that hub once healthy; nothing else)
+ * ```
+ *
+ * The config, data and state dirs are elsewhere and stay where they are: a release install uses
+ * the same ones as a checkout did, so pairings, tokens, the secret store and the data move with
+ * no copy.
+ */
+
+export const RELEASES = "releases";
+export const RUNTIMES = "runtimes";
+export const HEALTH = "health";
+export const CURRENT = "current";
+export const PREVIOUS = "previous";
+export const TRIAL_FILE = "trial";
+export const LAUNCH_FILE = "launch.json";
+export const LAUNCHER_FILE = "launcher";
+/** Where the launcher is in a release (and in a checkout). */
+export const LAUNCHER_IN_RELEASE = "packages/hub/launcher/launcher.sh";
+/** What the hub exits with to have the launcher start the new `current`. */
+export const EXIT_RESTART = 75;
+/** The launcher's own exit code when it has nothing it can run (the unit does not restart it). */
+export const EXIT_CANNOT = 78;
+
+/** The install root: `OPENSHRIMP_HOME`, else `$XDG_DATA_HOME/openshrimp-hub`. */
+export function installRoot(env: Record<string, string | undefined> = process.env): string {
+  if (env.OPENSHRIMP_HOME) return env.OPENSHRIMP_HOME;
+  const data = env.XDG_DATA_HOME || join(env.HOME || homedir(), ".local", "share");
+  return join(data, "openshrimp-hub");
+}
+
+/**
+ * The hub runs under a launcher (it set `OPENSHRIMP_LAUNCHER=1` and `OPENSHRIMP_HOME`): the
+ * install root, unresolved (Bun resolves the `current` link for `import.meta.dir`; this path does
+ * not, so what is registered with it survives pruning). Null otherwise.
+ */
+export function launchedFrom(env: Record<string, string | undefined> = process.env): string | null {
+  return env.OPENSHRIMP_LAUNCHER === "1" && env.OPENSHRIMP_HOME ? env.OPENSHRIMP_HOME : null;
+}
+
+/** A release folder's name is its version: a release version, nothing else. */
+export const isReleaseName = (name: string): boolean => parseVersion(name) !== null;
+
+/** The release a link (`current`, `previous`) points at, or null. */
+export function linkedRelease(root: string, link: string): string | null {
+  let target: string;
+  try {
+    target = readlinkSync(join(root, link));
+  } catch {
+    return null;
+  }
+  const m = /^releases\/([^/]+)$/.exec(target);
+  return m && isReleaseName(m[1]!) && existsSync(join(root, RELEASES, m[1]!)) ? m[1]! : null;
+}
+
+/** Points `link` at `releases/<version>` atomically: a new link, renamed over the old one. */
+export function pointLink(root: string, link: string, version: string): void {
+  if (!isReleaseName(version)) throw new Error(`"${version}" is not a release version`);
+  const tmp = join(root, `.${link}.${randomBytes(4).toString("hex")}`);
+  symlinkSync(`${RELEASES}/${version}`, tmp);
+  try {
+    renameSync(tmp, join(root, link));
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+/** Writes a file atomically (temp file, fsync, rename), mode `mode`; no temp file left behind. */
+export function writeAtomic(file: string, text: string | Uint8Array, mode = 0o644): void {
+  const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    const fd = openSync(tmp, "wx", mode);
+    try {
+      writeSync(fd, typeof text === "string" ? Buffer.from(text) : text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+// ---------- the trial and its outcome ----------
+
+export interface Trial {
+  version: string;
+  from: string | null;
+  /** How often it exited before it was healthy (the launcher counts). */
+  crashes: number;
+}
+
+/** The trial record, or null (none, or one that does not read). */
+export function readTrial(root: string): Trial | null {
+  let text: string;
+  try {
+    text = readFileSync(join(root, TRIAL_FILE), "utf8");
+  } catch {
+    return null;
+  }
+  const f = Object.fromEntries(
+    text
+      .split("\n")
+      .map((l) => l.split("="))
+      .filter((p) => p.length === 2) as [string, string][],
+  );
+  if (!f.version || !isReleaseName(f.version)) return null;
+  return {
+    version: f.version,
+    from: f.from && isReleaseName(f.from) ? f.from : null,
+    crashes: /^\d+$/.test(f.crashes ?? "") ? Number(f.crashes) : 0,
+  };
+}
+
+/** Writes the trial record the launcher reads (key=value lines: plain sh reads them). */
+export function writeTrial(root: string, t: Trial): void {
+  writeAtomic(
+    join(root, TRIAL_FILE),
+    `version=${t.version}\nfrom=${t.from ?? ""}\ncrashes=${t.crashes}\n`,
+  );
+}
+
+export type LaunchOutcome = "updated" | "went-back" | "failed";
+export type LaunchWhy = "crashed" | "no-health" | "runtime";
+
+/** `launch.json`: what became of the last trial (the launcher writes it, the hub says it). */
+export interface LaunchRecord {
+  outcome: LaunchOutcome;
+  /** The release that was on trial. */
+  version: string;
+  /** The release it was updated from (and, after going back, runs again). */
+  from: string | null;
+  why: LaunchWhy | null;
+  /** When (ms). */
+  at: number;
+}
+
+/** The format of `launch.json` this hub reads. */
+export const LAUNCH_FORMAT = 1;
+
+/** `launch.json`, or null (none), or a sentence when it is there but does not read. */
+export function readLaunch(root: string): LaunchRecord | null | string {
+  const file = join(root, LAUNCH_FILE);
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return `${file} does not read`;
+  }
+  if (typeof raw.v === "number" && raw.v > LAUNCH_FORMAT)
+    return `${file} is in a newer format (${raw.v}) than this hub reads (${LAUNCH_FORMAT}): left as it is`;
+  const outcome = raw.outcome;
+  const why = raw.why;
+  if (
+    (outcome !== "updated" && outcome !== "went-back" && outcome !== "failed") ||
+    typeof raw.version !== "string" ||
+    !isReleaseName(raw.version) ||
+    typeof raw.at !== "number"
+  )
+    return `${file} does not read`;
+  return {
+    outcome,
+    version: raw.version,
+    from: typeof raw.from === "string" && isReleaseName(raw.from) ? raw.from : null,
+    why: why === "crashed" || why === "no-health" || why === "runtime" ? why : null,
+    // The launcher writes seconds (`date +%s`).
+    at: raw.at * 1000,
+  };
+}
+
+const WHY_WORDS: Record<LaunchWhy, string> = {
+  crashed: "it stopped twice before it was healthy",
+  "no-health": "it was not healthy within 3 minutes",
+  runtime: "its runtime (Bun) does not run here",
+};
+
+/** The last hub update in a sentence (log, `update status`, the phone). */
+export function launchWords(r: LaunchRecord): string {
+  if (r.outcome === "updated")
+    return `Updated to ${r.version}${r.from ? ` from ${r.from}` : ""}; it proved itself healthy.`;
+  const why = r.why ? WHY_WORDS[r.why] : "it did not prove itself healthy";
+  if (r.outcome === "went-back")
+    return `Went back from ${r.version} to ${r.from ?? "the release before"}: ${why}.`;
+  return `${r.version} failed its trial (${why}) and there was no release to go back to.`;
+}
+
+// ---------- the health mark ----------
+
+/** Where a release's health mark is. */
+export const healthMark = (root: string, version: string) => join(root, HEALTH, `${version}.ok`);
+
+/** Writes this hub's health mark (the hub, once healthy: nothing else may). */
+export function writeHealthMark(root: string, version: string, now: number): void {
+  if (!isReleaseName(version)) throw new Error(`"${version}" is not a release version`);
+  mkdirSync(join(root, HEALTH), { recursive: true, mode: 0o755 });
+  writeAtomic(healthMark(root, version), `${JSON.stringify({ v: 1, version, at: now })}\n`);
+}
+
+// ---------- what is installed ----------
+
+export interface InstalledRelease {
+  version: string;
+  order: number;
+  /** The Bun its RELEASE.json names. */
+  bun: string | null;
+}
+
+/** The releases under `releases/` (complete ones: a folder named by its version, with a stamp). */
+export function installedReleases(root: string): InstalledRelease[] {
+  const dir = join(root, RELEASES);
+  if (!existsSync(dir)) return [];
+  const out: InstalledRelease[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!isReleaseName(name)) continue;
+    try {
+      const s = JSON.parse(readFileSync(join(dir, name, "RELEASE.json"), "utf8")) as {
+        version?: unknown;
+        order?: unknown;
+        runtime?: { bun?: unknown };
+      };
+      if (s.version !== name || typeof s.order !== "number") continue;
+      out.push({
+        version: name,
+        order: s.order,
+        bun: typeof s.runtime?.bun === "string" ? s.runtime.bun : null,
+      });
+    } catch {
+      // Not a release (or not a whole one): the prune takes it.
+    }
+  }
+  return out.sort((a, b) => b.order - a.order);
+}
+
+/** How many releases are kept besides the ones running or to go back to. */
+export const KEEP_RELEASES = 2;
+
+/**
+ * Removes what is not needed any more: releases beyond the newest two (by order), except the
+ * ones `current` and `previous` point at (the running one is one of them); what an install cut
+ * short left (`.new-*`, `downloads/`); runtimes no kept release names; health marks of releases
+ * that are gone. Returns what was removed, in words.
+ */
+export function prune(root: string, o: { keep?: number; also?: readonly string[] } = {}): string[] {
+  const removed: string[] = [];
+  const all = installedReleases(root);
+  const keep = new Set<string>(all.slice(0, o.keep ?? KEEP_RELEASES).map((r) => r.version));
+  for (const link of [CURRENT, PREVIOUS]) {
+    const v = linkedRelease(root, link);
+    if (v) keep.add(v);
+  }
+  for (const v of o.also ?? []) keep.add(v);
+  const rel = join(root, RELEASES);
+  if (existsSync(rel))
+    for (const name of readdirSync(rel)) {
+      if (keep.has(name)) continue;
+      rmSync(join(rel, name), { recursive: true, force: true });
+      removed.push(`releases/${name}`);
+    }
+  const bunsKept = new Set(all.filter((r) => keep.has(r.version)).map((r) => `bun-${r.bun}`));
+  const rt = join(root, RUNTIMES);
+  if (existsSync(rt))
+    for (const name of readdirSync(rt)) {
+      if (bunsKept.has(name)) continue;
+      rmSync(join(rt, name), { recursive: true, force: true });
+      removed.push(`runtimes/${name}`);
+    }
+  const health = join(root, HEALTH);
+  if (existsSync(health))
+    for (const name of readdirSync(health))
+      if (!keep.has(name.replace(/\.ok$/, ""))) rmSync(join(health, name), { force: true });
+  if (existsSync(join(root, "downloads")))
+    rmSync(join(root, "downloads"), { recursive: true, force: true });
+  for (const name of readdirSync(root))
+    if (/^\.(current|previous|trial|launch\.json)\./.test(name) && isLeftover(join(root, name)))
+      rmSync(join(root, name), { force: true });
+  return removed;
+}
+
+/** A temp file or link a cut-short switch left (never a folder). */
+function isLeftover(p: string): boolean {
+  try {
+    return !lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}

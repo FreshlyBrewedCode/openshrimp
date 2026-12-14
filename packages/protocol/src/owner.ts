@@ -474,6 +474,18 @@ export interface UpdatesState {
   available: { version: string; channel: ReleaseChannel; text: string } | null;
   /** The whole in one sentence ("Up to date: 0.4.0-pre.3."). */
   summary: string;
+  /**
+   * A release install's last update of itself (the launcher's record): on trial now, updated,
+   * went back (and why), in one sentence. Absent or null: none, or not a release install.
+   */
+  hubUpdate?: {
+    outcome: "on-trial" | "updated" | "went-back" | "failed";
+    version: string;
+    from: string | null;
+    /** When it ended (ms); null while on trial. */
+    at: number | null;
+    text: string;
+  } | null;
 }
 
 /** A shrimp's screen: the scene and the widgets it names (each its spec with its state). */

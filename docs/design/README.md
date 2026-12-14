@@ -175,6 +175,28 @@ draw and time them alike.
 - **A setting, later:** `always` (all of them all the time) and `off` exist on the device as
   `tune dots=brief|always|off` (kept); nothing on the device or the phone offers it yet.
 
+### The shelf and its hint (round 9)
+
+Design round 9 ([round-9-widgets.md](rounds/round-9-widgets.md), "What the user decided"; epic
+#249, [ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md)). **Put away** is the act:
+it **dismisses** what is finished (a notice: gone for good) and **hides** what is alive (to the
+shelf, below the screen; its job runs on and it comes back by itself when it rings, asks,
+finishes or fails). An open question is never put away. Built so far (#250): the scene
+policy, the assistant's one tool (`put_away`, `bring_back`) and the hint. Holding left to hide,
+the shelf screen and the ways to it follow in #251 and #252.
+
+- **The hint** (the round's "a small hint", instead of no mark): a short handle on the **left
+  edge, half-way down**, the side the shelf is pulled from. 4 × 24 units, 6 in from the edge
+  (inside the 30-unit margin, never over content), a pill in the **quiet** ink of the pane under
+  it (black's where there is none). Never a number. It shows while anything is below the screen:
+  put away while alive (the scene's `shelf`) or waiting for room (`overflow`), also on the empty
+  screen. Tokens: `metrics.Shelf`. The device draws it at the end of every frame
+  (`shrimp_core::display::push_shelf_hint`), the simulator alike (`sim/shelf.ts`).
+
+![The hint: three widgets; the timer put away; api finished and put away (dismissed); web put
+away (the empty screen); web brought back; the timer rings and comes back by
+itself](builds/shelf-hint.png)
+
 ### The shrimp overlay (talking)
 
 Round 5's "Stage" (O3, [round 5, grid and overlay](rounds/round-5-grid-overlay.md#decided),

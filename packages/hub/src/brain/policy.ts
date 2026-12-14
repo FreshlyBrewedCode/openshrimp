@@ -56,6 +56,9 @@ export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   app_list: "runs",
   show: "runs",
   update: "runs",
+  put_away: "runs",
+  bring_back: "runs",
+  // The old name of put_away, for a tool list from before it.
   dismiss: "runs",
   ask: "runs",
   app_call: "runs",

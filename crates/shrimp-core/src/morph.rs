@@ -26,7 +26,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::display::{alpha, begin_screen, open_pane, rest_content, Cmd, DisplayList, LayoutCache};
+use crate::display::{
+    alpha, begin_screen, end_screen, open_pane, rest_content, Cmd, DisplayList, LayoutCache,
+};
 use crate::font::Measure;
 use crate::frame::{ease, interpolate, Frame, FramePane};
 use crate::layout::{self, Answer, Corners, Draw, Pane, Part, Size, TextLine};
@@ -1093,7 +1095,7 @@ impl Morph {
             }
             list.cmds.push(Cmd::Unclip);
         }
-        list.cmds.push(Cmd::Unclip);
+        end_screen(list, frame);
     }
 
     /// What a pane of this move's frame at `t` draws as items (in pane coordinates), if it

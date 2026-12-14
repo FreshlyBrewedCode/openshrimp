@@ -466,11 +466,13 @@ export class AppTools {
         if (e.kind === "show" && manifest) {
           const built = buildWidget(manifest, e.template, e.state);
           if (!built.ok) continue;
-          const s = this.hub.show(built.spec, { owner });
+          // A preview is over once seen: putting it away dismisses it (ADR 0017).
+          const s = this.hub.show(built.spec, { owner, finished: true });
           if (s.ok) shown.push(s.id);
         }
       out.previewed = shown;
-      if (shown.length) out.note = "Previews are yours: dismiss them when the user has seen them.";
+      if (shown.length)
+        out.note = "Previews are yours: put them away (put_away) when the user has seen them.";
     }
     return text(JSON.stringify(out), !run.ok);
   }

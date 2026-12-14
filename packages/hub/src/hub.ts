@@ -3,13 +3,17 @@ import { randomBytes } from "node:crypto";
 import {
   createState,
   nextDeadline,
+  onScreen,
   orderHold,
   osSurface,
+  putAwayAs,
   reduce,
   sceneOf,
   type OsInput,
   type Scene,
   type OsState,
+  type PutAway,
+  type WidgetEntry,
 } from "@openshrimp/os";
 import {
   encode,
@@ -341,8 +345,35 @@ export type WidgetEvent = { id: string; owner: Owner } & (
     }
   | { kind: "toggle"; element: string; value: boolean }
   | { kind: "dismiss" }
+  /**
+   * About to go to the shelf (ADR 0017), told before it goes: the owner may reshape it first
+   * (the agents' grid drops its finished agents). It stays live; apps hear nothing of it.
+   */
+  | { kind: "hidden" }
   | { kind: "gone" }
 );
+
+/**
+ * Where a live widget is (ADR 0017): on screen, on the shelf (put away while alive), or waiting
+ * for room (more than six).
+ */
+export type Where = "screen" | "shelf" | "waiting";
+
+/** What `putAway` did, per widget id. */
+export interface PutAwayResult {
+  /** Finished: gone for good. */
+  dismissed: string[];
+  /** The caller's own open questions, named by id: withdrawn (gone, unanswered). */
+  withdrawn: string[];
+  /** Alive: on the shelf now (also those that were there already). */
+  hidden: string[];
+  /** Open questions: never put away. */
+  spared: string[];
+  /** Not live (already gone, or never shown). */
+  missing: string[];
+  /** Not the caller's to change. */
+  refused: { id: string; error: string }[];
+}
 
 /** What the `list` tool reads: the live widgets and the current scene. */
 export interface Snapshot {
@@ -355,6 +386,7 @@ export interface Snapshot {
     state: Record<string, unknown>;
     /** A notice the OS has let go quiet (drawn calm). */
     quiet: boolean;
+    where: Where;
   }[];
 }
 
@@ -374,6 +406,12 @@ interface Live {
   timer: (() => void) | null;
   /** Shown as a settled notice (`show`'s `quiet`): calm at once, at the bottom of the order. */
   settled: boolean;
+  /**
+   * What putting it away does whatever its status (ADR 0017): `finished`, over from the start
+   * (`show`'s `finished`: an app's preview), is dismissed; `alive` (`show`'s `alive`: the agents'
+   * grid while an agent in it is not finished) is hidden. Absent: by its status (`putAwayAs`).
+   */
+  life?: "finished" | "alive";
 }
 
 interface Session {
@@ -628,6 +666,7 @@ export class Hub {
             spec: w.spec,
             state: w.state,
             quiet: quiet.has(id),
+            where: this.where(id)!,
           }),
         );
     }
@@ -655,8 +694,11 @@ export class Hub {
       since?: number;
       quiet?: boolean;
       news?: boolean;
+      finished?: boolean;
+      alive?: boolean;
     } = {},
   ): Result<{ id: string; warnings: string }> {
+    const life = opts.finished ? "finished" : opts.alive ? "alive" : undefined;
     const owner = opts.owner ?? "hub";
     const live = opts.id !== undefined ? this.widgets.get(opts.id) : undefined;
     if (live) {
@@ -673,14 +715,10 @@ export class Hub {
       // again, even with the same spec: a new `rev` (a device drops the answered look of the
       // old one) and news (it wants attention again).
       const held = this.os.widgets.some((x) => x.id === id && x.leaving !== undefined);
-      const r = this.replace(
-        this.widgets.get(id)!,
-        checked.spec,
-        checked.state,
-        quiet,
-        held || opts.news,
-        held,
-      );
+      const existing = this.widgets.get(id)!;
+      if (life) existing.life = life;
+      else delete existing.life;
+      const r = this.replace(existing, checked.spec, checked.state, quiet, held || opts.news, held);
       if (r.ok && held) {
         const root = rootProps(checked.spec);
         this.input({
@@ -704,6 +742,7 @@ export class Hub {
       lastFlush: -Infinity,
       timer: null,
       settled: opts.quiet === true,
+      ...(life ? { life } : {}),
     };
     this.widgets.set(id, w);
     this.flush(w);
@@ -756,6 +795,119 @@ export class Hub {
     if (denied) return denied;
     this.input({ type: "dismiss", widget: id });
     return { ok: true };
+  }
+
+  /** Where a live widget is (ADR 0017), or null if it is not live. */
+  where(id: string): Where | null {
+    const e = this.os.widgets.find((w) => w.id === id);
+    if (!e) return null;
+    return e.hidden !== undefined ? "shelf" : onScreen(e) ? "screen" : "waiting";
+  }
+
+  /**
+   * Put widgets away (ADR 0017): the OS dismisses a finished one (gone for good), hides one that
+   * is alive (the shelf; its job runs on, its owner hears `hidden` and nothing else) and spares
+   * an open question. With `by`, only its owner or an actor with the compose grant may; without,
+   * the caller is the hub itself. `named`: the caller named these ids (not a sweep): its own open
+   * questions among them are withdrawn. A widget already on the shelf counts as hidden.
+   */
+  putAway(ids: string[], by?: Actor, opts: { named?: boolean } = {}): PutAwayResult {
+    const out: PutAwayResult = {
+      dismissed: [],
+      withdrawn: [],
+      hidden: [],
+      spared: [],
+      missing: [],
+      refused: [],
+    };
+    for (const id of new Set(ids)) {
+      const w = this.widgets.get(id);
+      if (!w || !this.os.widgets.some((x) => x.id === id)) {
+        out.missing.push(id);
+        continue;
+      }
+      const denied = by && this.denied(w, by);
+      if (denied) {
+        out.refused.push({ id, error: denied.error });
+        continue;
+      }
+      const withdraw = opts.named === true && by !== undefined && by.owner === w.owner;
+      const did = this.putAwayOne(w, withdraw);
+      (did === "dismiss"
+        ? out.dismissed
+        : did === "withdraw"
+          ? out.withdrawn
+          : did === "hide"
+            ? out.hidden
+            : out.spared
+      ).push(id);
+    }
+    return out;
+  }
+
+  /**
+   * What putting a live widget away does, decided by the hub (ADR 0017): already on the shelf,
+   * hidden; an open question spared; else `life` if the owner set it, else the OS's rule
+   * (`putAwayAs`: a notice is dismissed, the rest hidden). The selection filters use it too.
+   */
+  putAwayOf(id: string): PutAway | null {
+    const w = this.widgets.get(id);
+    const entry = this.os.widgets.find((x) => x.id === id);
+    return w && entry ? this.putAwayAs(w, entry) : null;
+  }
+
+  private putAwayAs(w: Live, entry: WidgetEntry): PutAway {
+    if (entry.hidden !== undefined) return "hide";
+    if (entry.status === "needs-you") return "spare";
+    if (w.life === "finished") return "dismiss";
+    if (w.life === "alive") return "hide";
+    return putAwayAs(entry);
+  }
+
+  /**
+   * Put one widget away and say what happened. `withdraw`: an open question goes (its owner
+   * named it). A hide tells the owner first (`hidden`), so it can reshape the widget; then the
+   * OS's rule decides on the widget as it is (a notice still is one: dismissed).
+   */
+  private putAwayOne(w: Live, withdraw = false): PutAway | "withdraw" {
+    const entry = this.os.widgets.find((x) => x.id === w.id);
+    if (!entry) {
+      this.input({ type: "dismiss", widget: w.id });
+      return "dismiss";
+    }
+    const as = this.putAwayAs(w, entry);
+    if (as === "spare" && withdraw) {
+      this.input({ type: "dismiss", widget: w.id });
+      return "withdraw";
+    }
+    if (as === "spare") return "spare";
+    if (as === "dismiss") {
+      this.input({ type: "dismiss", widget: w.id });
+      return "dismiss";
+    }
+    if (entry.hidden !== undefined) return "hide";
+    this.emit({ kind: "hidden", id: w.id, owner: w.owner });
+    const now = this.os.widgets.find((x) => x.id === w.id);
+    if (!now || !this.widgets.has(w.id)) return "dismiss";
+    const by = putAwayAs(now);
+    if (by === "spare") return "spare";
+    this.input({ type: by === "dismiss" ? "dismiss" : "put-away", widget: w.id });
+    return by;
+  }
+
+  /**
+   * Bring a widget back from the shelf (or from waiting for room) on purpose: full screen
+   * (ADR 0017). Same owner rule as `putAway`. `now`: where it is after (`waiting` when the screen
+   * holds only questions and news, which never give up their place).
+   */
+  bringBack(id: string, by?: Actor): Result<{ was: Where; now: Where }> {
+    const w = this.widgets.get(id);
+    const was = this.where(id);
+    if (!w || !was) return { ok: false, error: `No widget "${id}" is live; show it again.` };
+    const denied = by && this.denied(w, by);
+    if (denied) return denied;
+    this.input({ type: "bring-back", widget: id });
+    return { ok: true, was, now: this.where(id) ?? was };
   }
 
   /** The refusal when `by` may not change `w`, else null. */
@@ -1849,12 +2001,19 @@ export class Hub {
     }
     const w = this.widgets.get(e.widget);
     if (!w) return this.error(d, "unknown-widget", `no widget "${e.widget}"`);
+    // Sent away on the device (a hold of left, a flick to the side): put away (ADR 0017). A
+    // finished widget is dismissed and its owner hears it; one that is alive goes to the shelf
+    // and its owner hears nothing; a question is never put away.
     if (e.kind === "dismiss") {
-      if (rootProps(w.spec).status !== "notice")
-        return this.error(d, "invalid", "only a notice can be dismissed on the device");
-      this.log(`${w.id}: dismissed on device ${describeDevice(d.who!)}`);
-      this.emit({ kind: "dismiss", id: w.id, owner: w.owner });
-      return this.input({ type: "dismiss", widget: w.id });
+      const entry = this.os.widgets.find((x) => x.id === w.id);
+      const as = entry ? this.putAwayAs(w, entry) : "dismiss";
+      if (as === "spare") return this.error(d, "invalid", "a question is answered, never put away");
+      // A dismissal: its owner hears `dismiss` (then `gone`), as before the shelf.
+      if (as === "dismiss") this.emit({ kind: "dismiss", id: w.id, owner: w.owner });
+      const did = this.putAwayOne(w);
+      const where = did === "hide" ? "put on the shelf" : did === "spare" ? "spared" : "dismissed";
+      this.log(`${w.id}: ${where} on device ${describeDevice(d.who!)}`);
+      return;
     }
     // A tap on a pane (touch, #145): the middle button on that pane; the OS decides what opens.
     if (e.kind === "tap") return this.input({ type: "tap", widget: w.id });

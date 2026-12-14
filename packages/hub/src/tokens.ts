@@ -11,10 +11,10 @@ import { z } from "zod";
  * takes effect in a running hub at once.
  *
  * Each token carries its **grants** (ADR 0006). Today there is one, `compose` ("compose the
- * screen": the MCP tools `show`, `update`, `ask`, `dismiss`, `list`). Two roles name the usual
- * sets: the **assistant** (`compose`) and **watched** (no grants: the agents API only). A record
- * without `grants` (written before grants existed) is watched: nothing gains a grant it was not
- * given on purpose.
+ * screen": the MCP tools `show`, `update`, `ask`, `put_away`, `bring_back`, `list`). Two roles
+ * name the usual sets: the **assistant** (`compose`) and **watched** (no grants: the agents API
+ * only). A record without `grants` (written before grants existed) is watched: nothing gains a
+ * grant it was not given on purpose.
  */
 
 export const GRANTS = ["compose"] as const;

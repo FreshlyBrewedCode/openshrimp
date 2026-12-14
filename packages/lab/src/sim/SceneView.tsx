@@ -10,6 +10,7 @@ import { HitButton, Paint, WidgetPane } from "../render/WidgetPane.tsx";
 import { drawsItems, movingContent } from "./content.ts";
 import { dotsAt, type DotDraw } from "./dots.ts";
 import { cornersOf, separatorsOf, type Frame, type FramePane } from "./frame.ts";
+import { shelfHint } from "./shelf.ts";
 import {
   follow,
   frameAt,
@@ -93,7 +94,7 @@ export function useMotion(
 
 /**
  * Draws one frame on the screen: panes (in up to two layers while they cross-fade), lines, and
- * the position dots over them (`dots.ts`).
+ * over them the position dots (`dots.ts`) and the shelf's hint (`shelf.ts`).
  */
 export function FrameView({
   frame,
@@ -120,6 +121,7 @@ export function FrameView({
 }) {
   const { width, height, cornerRadius } = P.canvas;
   const gapColor = color(P.paneGapColor);
+  const hint = shelfHint(frame);
   return (
     <div style={{ width: width * scale, height: height * scale, flex: "none" }}>
       <div
@@ -176,6 +178,21 @@ export function FrameView({
             }}
           />
         ))}
+        {hint && (
+          <div
+            data-shelf-hint
+            style={{
+              position: "absolute",
+              left: hint.x,
+              top: hint.y,
+              width: hint.w,
+              height: hint.h,
+              borderRadius: hint.w / 2,
+              background: hint.color,
+              pointerEvents: "none",
+            }}
+          />
+        )}
       </div>
     </div>
   );

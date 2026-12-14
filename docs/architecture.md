@@ -38,8 +38,8 @@
   user talks to, shaped by our MCP server. Its brain is the agent the user already runs, driven
   by the hub over ACP, or a model through an API, in one of two roles: the assistant, or a
   cheap model for short rewrites ([ADR 0012](adr/0012-the-brain-over-acp.md)). It **composes
-  the screen** (`show`, `update`, `ask`, `dismiss`, apps, reading the screen) through a token
-  with the compose grant.
+  the screen** (`show`, `update`, `ask`, `put_away` and `bring_back`, apps, reading the screen)
+  through a token with the compose grant.
 - **Watched agents:** agents doing their own work (coding agents first) **report** their status
   (working, needs you, done, failed), their project and a headline (what they are doing, in plain
   words) through a thin integration per harness to the hub's agents API
@@ -146,7 +146,8 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   wins). A change of status, surface or structure is a new `rev` and a `define` instead.
 - `scene` (hub → device): which widgets are shown and how (the `Scene` below).
 - `forget` (hub → device): a widget is gone for good.
-- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss`, `tap` (#145: a tap on a pane,
+- `event` (device → hub): `button`, `choose`, `toggle`, `dismiss` (the hub puts the widget away:
+  dismissed if finished, to the shelf if alive, ADR 0017), `tap` (#145: a tap on a pane,
   the middle button on that pane), and for the talk flow `say`
   (a sentence), `talk` (`yes` / `no` to an approval, `dismiss`), `listen-start` (the overlay
   opened listening: the double press, #118) and `listen-end` (the middle button sent what was
@@ -193,7 +194,8 @@ Decides what is on screen. Built as `packages/os`: a pure reducer, `reduce(state
 plus `sceneOf(state)`. It runs in the hub per device and in the lab's simulator, so both behave
 the same; the device animates between the scenes it is sent.
 
-**Inputs** are the scenario step kinds: widget added, updated, status changed, dismissed; button
+**Inputs** are the scenario step kinds: widget added, updated, status changed, dismissed, put
+away, brought back; button
 pressed (short or long); touch input on a widget (a choice, a toggle) and a **tap on a pane**
 (`tap`, #145: the middle button on the thing touched; flicks arrive as the buttons they equal);
 plus `tick` for time rules. A notice the user opened goes quiet when they leave it (round 7:
@@ -207,7 +209,8 @@ re-exported by `packages/os`) is plain JSON:
 the profile; the layout (`focus`, `stack`, `accordion`) and, for stacks, the direction; the panes
 in stack order, each with widget id, size class (`full`, `half`, `third`, `quarter`, `strip`),
 exact length in design units and surface, one of them `open` in an accordion; an optional `peek`
-(widget, edge, size, surface); `overflow`, the count of live widgets with no room; and in focus
+(widget, edge, size, surface); `overflow`, the count of live widgets with no room; `shelf`, the
+count of widgets put away while alive (ADR 0017); and in focus
 with two or more widgets `dots`, the position dots' data (below). A renderer animates by
 matching panes by widget id. No panes is the empty screen.
 
@@ -223,6 +226,20 @@ matching panes by widget id. No panes is the empty screen.
   form one (six at most: one open plus five strips). Its open pane gets what the strips leave;
   an open ask is never left below a third (`stack.askMin`): the strips give way down to 30
   (`stack.minStrip`), so in an accordion of six the ask gets 80.
+- **The shelf** ([ADR 0017](adr/0017-the-shelf-put-away-and-bring-back.md), design round 9):
+  a live widget is in one of three places: on screen, waiting for room (`parked`), or on the
+  shelf (`hidden`). **Putting away** (`put-away`: the device's `dismiss`, the assistant's
+  `put_away`) dismisses what is finished (a notice, quiet or not), hides what is alive (calm,
+  working) and spares an open question. A hidden widget frees its place (a waiting one takes it)
+  and nothing points at it (focus, the open pane, a peek, the dots, stepping). It comes back by
+  itself when it rings, asks, finishes or fails, or with news that wants attention (never for
+  starting work again; the shelf never holds a finished widget), and arrives as any widget does.
+  **Bringing back** (`bring-back`) puts it on screen full screen; with six on screen the
+  lowest-ranked one nobody looks at waits instead, never a question or news (then the widget
+  brought back waits for room). The scene
+  counts the shelf (`shelf`), and the device draws a small handle on the left edge while
+  anything is below the screen (`shelf` or `overflow`). One scene for every device today, so
+  hiding is per hub until scenes are per device; not kept across a hub restart.
 - **Seventh widget** (and beyond): it waits off screen and the scene counts it in `overflow`. A
   newcomer that needs attention takes the place of the lowest-ranked widget on screen (the oldest
   among equals; never the focused or open one). A freed place goes to the waiting widget with the
@@ -658,8 +675,8 @@ agents domain is the first built-in one.
   credentials are encrypted at rest and never enter the sandbox; grants per client and per app
   are the real fence.
 - Widgets have owners (`token:<name>`, `agents`, `app:<id>`; hub state, never sent to a
-  device): `update` and `dismiss` work for the owner and for the compose grant. The assistant
-  reads the screen with the `list` tool; a watched agent cannot.
+  device): `update`, `put_away` and `bring_back` work for the owner and for the compose grant. The
+  assistant reads the screen with the `list` tool; a watched agent cannot.
 - Agent approvals surface as orange "asks" on the device; the harness keeps its own permissions.
 - The brain (when configured) is fenced and checked on every session and turn (see
   [The brain](#the-brain)); its MCP token lives in the hub's memory only, never in `tokens.json`.

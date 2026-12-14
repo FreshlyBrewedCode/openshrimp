@@ -15,7 +15,7 @@ use crate::frame::{corners_of, separators_of, Frame, FramePane, Rect};
 use crate::layout::{self, Answer, Corners, Draw, Pane, PaneLayout, TextLine};
 use crate::num::{round, to_fx};
 use crate::time::Ms;
-use crate::tokens::{profile, Color, GlyphId, Surface};
+use crate::tokens::{metrics::SHELF, profile, Color, ColorRole, GlyphId, Surface};
 use crate::widget::Widget;
 
 /// 1/16 of a device pixel.
@@ -522,8 +522,60 @@ pub fn compose_cached<'w>(
             list.cmds.push(Cmd::Unclip);
         }
     }
-    list.cmds.push(Cmd::Unclip);
+    end_screen(&mut list, frame);
     list
+}
+
+/// How every frame ends: the shelf's hint over the panes ([`push_shelf_hint`]), then the
+/// screen's clip closes.
+pub(crate) fn end_screen(list: &mut DisplayList, frame: &Frame) {
+    push_shelf_hint(list, frame);
+    list.cmds.push(Cmd::Unclip);
+}
+
+/// The shelf's hint (ADR 0017), at rest: `(x, y, w, h)` in design units. A short handle on the
+/// left edge, half-way down: the side the shelf is pulled from (tokens `metrics.Shelf`).
+pub fn shelf_hint_rect() -> (f32, f32, f32, f32) {
+    let (w, h) = (SHELF.hint_width, SHELF.hint_height);
+    (SHELF.hint_inset, (profile::CANVAS_HEIGHT - h) / 2.0, w, h)
+}
+
+/// The shelf's hint `frame` shows: its rectangle (design units) and colour, or None while
+/// nothing is below the screen ([`Frame::below`]: put away while alive, or waiting for room).
+/// The quiet ink of the pane under it, black where there is none (the empty screen); never a
+/// number. A peek rises from the bottom edge and never reaches it.
+pub fn shelf_hint(frame: &Frame) -> Option<((f32, f32, f32, f32), Color)> {
+    if !frame.below() {
+        return None;
+    }
+    let (x, y, w, h) = shelf_hint_rect();
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let surface = frame
+        .panes
+        .iter()
+        .rev()
+        .find(|p| {
+            p.peek.is_none()
+                && cx >= p.rect.x
+                && cx < p.rect.x + p.rect.w
+                && cy >= p.rect.y
+                && cy < p.rect.y + p.rect.h
+        })
+        .map_or(Surface::Black, |p| p.surface);
+    Some(((x, y, w, h), surface.colors().get(ColorRole::Quiet)))
+}
+
+/// Pushes the shelf's hint ([`shelf_hint`]): one opaque fill, a pill.
+pub fn push_shelf_hint(list: &mut DisplayList, frame: &Frame) {
+    let Some(((x, y, w, h), color)) = shelf_hint(frame) else {
+        return;
+    };
+    list.cmds.push(Cmd::Fill {
+        rect: PxRect::from_units(x, y, w, h),
+        radii: [to_fx(w / 2.0, SCALE); 4],
+        color,
+        alpha: 255,
+    });
 }
 
 /// How every frame starts: the screen's rounded clip (closed by the caller's last

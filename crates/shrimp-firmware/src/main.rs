@@ -759,6 +759,7 @@ fn empty_frame() -> Frame {
         direction: None,
         panes: Vec::new(),
         overflow: 0,
+        shelf: 0,
     }
 }
 

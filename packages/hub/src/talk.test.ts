@@ -1491,6 +1491,8 @@ describe("the tool table", () => {
       "app_list",
       "show",
       "update",
+      "put_away",
+      "bring_back",
       "dismiss",
       "ask",
       "app_call",

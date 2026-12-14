@@ -9,9 +9,11 @@ import {
   orderHold,
   osSurface,
   PEEK_MS,
+  putAwayAs,
   reduce,
   Scene,
   sceneOf,
+  shelved,
   type OsInput,
   type OsState,
 } from "./index.ts";
@@ -1044,5 +1046,237 @@ describe("arrange (the hub's attention order, #86)", () => {
     const opened = many(3).at(500).press("bottom");
     expect(opened.state.open).toEqual({ widget: "w1", by: "user" });
     expect(orderHold(opened.state, 500)).toEqual({ until: 500 + ORDER_CALM_MS });
+  });
+});
+
+describe("the shelf: put away and bring back (ADR 0017)", () => {
+  const putAway = (o: ReturnType<typeof os>, widget: string) => o.do({ type: "put-away", widget });
+  const bringBack = (o: ReturnType<typeof os>, widget: string) =>
+    o.do({ type: "bring-back", widget });
+
+  test("putting away decides by the widget's state", () => {
+    expect(putAwayAs({ status: "notice" })).toBe("dismiss");
+    expect(putAwayAs({ status: "calm" })).toBe("hide");
+    expect(putAwayAs({ status: "working" })).toBe("hide");
+    expect(putAwayAs({ status: "needs-you" })).toBe("spare");
+  });
+
+  test("a living widget goes to the shelf: off screen, still live, counted in the scene", () => {
+    const o = many(3, "working");
+    putAway(o, "w2");
+    expect(o.panes).toEqual(["w1:half:grey", "w3:half:grey"]);
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["w1", "w2", "w3"]);
+    expect(shelved(o.state).map((w) => w.id)).toEqual(["w2"]);
+    expect(o.scene.shelf).toBe(1);
+    expect(o.scene.overflow).toBeUndefined();
+  });
+
+  test("a finished widget is dismissed for good; a question is spared", () => {
+    const o = os().add("done", "notice").add("ask", "needs-you").add("run", "working");
+    putAway(o, "done");
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["ask", "run"]);
+    expect(o.scene.shelf).toBeUndefined();
+    const before = o.state;
+    putAway(o, "ask");
+    expect(o.state).toBe(before);
+    putAway(o, "nobody");
+    expect(o.state).toBe(before);
+  });
+
+  test("putting away the last widget leaves the empty screen and the count", () => {
+    const o = os().add("timer", "working");
+    putAway(o, "timer");
+    expect(o.scene.panes).toEqual([]);
+    expect(o.scene.shelf).toBe(1);
+    // Already on the shelf: nothing changes.
+    const before = o.state;
+    putAway(o, "timer");
+    expect(o.state).toBe(before);
+  });
+
+  test("its place goes to a widget waiting for room", () => {
+    const o = many(7);
+    expect(o.scene.overflow).toBe(1);
+    putAway(o, "w2");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w1", "w3", "w4", "w5", "w6", "w7"]);
+    expect(o.scene.overflow).toBeUndefined();
+    expect(o.scene.shelf).toBe(1);
+  });
+
+  test("focus, the open pane and the dots let go of a hidden widget", () => {
+    const o = many(3).press("bottom").press("middle");
+    expect(o.state.focus?.widget).toBe("w1");
+    expect(o.scene.dots?.statuses).toHaveLength(3);
+    putAway(o, "w1");
+    expect(o.state.focus).toBeNull();
+    expect(o.panes).toEqual(["w2:half:black", "w3:half:calm2"]);
+    const opened = many(3).press("bottom");
+    putAway(opened, "w1");
+    expect(opened.state.open).toBeNull();
+    // Stepping skips it.
+    opened.press("bottom");
+    expect(opened.state.open?.widget).toBe("w2");
+  });
+
+  test("hiding the widget a peek rises over settles the peek", () => {
+    const o = os().add("a").add("b").press("bottom").press("middle");
+    o.add("news", "notice");
+    expect(o.scene.peek?.widget).toBe("news");
+    putAway(o, "a");
+    expect(o.scene.peek).toBeUndefined();
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["b", "news"]);
+  });
+
+  test("it comes back by itself when it finishes", () => {
+    const o = os().add("a").add("agent", "working");
+    putAway(o, "agent");
+    o.status("agent", "working");
+    expect(o.scene.shelf).toBe(1);
+    // The agent finishes: news, back in its place.
+    o.status("agent", "notice");
+    expect(o.scene.shelf).toBeUndefined();
+    // As any newcomer over a widget alone on screen: it peeks, then settles into the split.
+    expect(o.scene.peek?.widget).toBe("agent");
+    o.tick(PEEK_MS);
+    expect(o.panes).toEqual(["a:half:black", "agent:half:white"]);
+  });
+
+  test("back by itself over a focus, it peeks as any newcomer does", () => {
+    const o = os().add("a").add("b").add("timer", "working").press("bottom").press("middle");
+    putAway(o, "timer");
+    expect(o.state.focus?.widget).toBe("a");
+    expect(o.scene.layout).toBe("focus");
+    o.status("timer", "needs-you");
+    expect(o.scene.peek?.widget).toBe("timer");
+  });
+
+  test("news while it wants attention brings it back; calm news does not", () => {
+    const o = os().add("a").add("mail", "calm");
+    putAway(o, "mail");
+    o.do({ type: "update", widget: "mail", status: "calm", news: true });
+    expect(o.scene.shelf).toBe(1);
+    o.do({ type: "update", widget: "mail", status: "notice", news: true });
+    expect(o.scene.shelf).toBeUndefined();
+  });
+
+  test("starting work again keeps it on the shelf (calm to working is not news)", () => {
+    const o = os().add("a").add("app", "calm");
+    putAway(o, "app");
+    o.status("app", "working");
+    expect(o.scene.shelf).toBe(1);
+    o.do({ type: "update", widget: "app", status: "working", news: true });
+    expect(o.scene.shelf).toBe(1);
+    o.status("app", "calm");
+    expect(o.scene.shelf).toBe(1);
+    // It fails (a notice with a cross): back.
+    o.status("app", "notice");
+    expect(o.scene.shelf).toBeUndefined();
+  });
+
+  test("the shelf never holds a finished widget: a settled ending comes back, quiet", () => {
+    const o = os().add("a").add("job", "working");
+    putAway(o, "job");
+    o.do({ type: "update", widget: "job", status: "notice", quiet: true });
+    expect(o.scene.shelf).toBeUndefined();
+    expect(o.state.widgets.find((w) => w.id === "job")).toMatchObject({ quiet: true });
+    expect(o.state.widgets.find((w) => w.id === "job")?.hidden).toBeUndefined();
+    // Quiet: no peek, it takes its place.
+    expect(o.scene.peek).toBeUndefined();
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["a", "job"]);
+    // Neither a notice nor a question can be hidden in the first place.
+    putAway(o, "job");
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["a"]);
+  });
+
+  test("a hidden widget the owner ends is gone from the shelf", () => {
+    const o = os().add("a").add("timer", "working");
+    putAway(o, "timer");
+    o.dismiss("timer");
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["a"]);
+    expect(o.scene.shelf).toBeUndefined();
+  });
+
+  test("brought back, it is full screen in its old place; middle gives the stack", () => {
+    const o = many(3);
+    putAway(o, "w2");
+    bringBack(o, "w2");
+    expect(o.scene.shelf).toBeUndefined();
+    expect(o.panes).toEqual(["w2:full:calm2"]);
+    expect(o.scene.dots).toEqual({ at: 1, statuses: ["calm", "calm", "calm"] });
+    expect(o.state.focus).toEqual({ widget: "w2", by: "user" });
+    o.press("middle");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w1", "w2", "w3"]);
+  });
+
+  test("brought back onto a full screen, the lowest-ranked widget waits", () => {
+    const o = os().add("hid", "working");
+    putAway(o, "hid");
+    for (const [id, st] of [
+      ["a", "working"],
+      ["b", "calm"],
+      ["c", "working"],
+      ["d", "working"],
+      ["e", "working"],
+      ["f", "working"],
+    ] as const)
+      o.add(id, st);
+    bringBack(o, "hid");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["hid"]);
+    expect(o.state.widgets.find((w) => w.id === "b")?.parked).toBe(true);
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.dots?.statuses).toHaveLength(6);
+  });
+
+  test("bringing back never sends a question or news away; with only those, it waits", () => {
+    const o = os().add("timer", "working");
+    putAway(o, "timer");
+    for (const id of ["q1", "q2", "q3", "q4", "q5", "q6"]) o.add(id, "needs-you");
+    o.tick(PEEK_MS);
+    bringBack(o, "timer");
+    expect(o.scene.shelf).toBeUndefined();
+    expect(o.state.widgets.find((w) => w.id === "timer")?.parked).toBe(true);
+    expect(o.state.widgets.filter((w) => w.parked).map((w) => w.id)).toEqual(["timer"]);
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.panes.map((p) => p.widget)).not.toContain("timer");
+    // With a calm widget among them, that one waits instead.
+    const p = os().add("timer", "working");
+    putAway(p, "timer");
+    for (const id of ["q1", "q2", "q3", "q4", "q5"]) p.add(id, "needs-you");
+    p.add("calm", "calm").tick(PEEK_MS);
+    bringBack(p, "timer");
+    expect(p.state.widgets.filter((w) => w.parked).map((w) => w.id)).toEqual(["calm"]);
+    expect(p.scene.panes.map((x) => x.widget)).toEqual(["timer"]);
+  });
+
+  test("an owner's order (ADR 0011) keeps a hidden widget's place; brought back, it is there", () => {
+    const o = many(4);
+    putAway(o, "w2");
+    o.do({ type: "arrange", widgets: ["w4", "w2", "w1"] });
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["w4", "w2", "w3", "w1"]);
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w4", "w3", "w1"]);
+    expect(o.scene.shelf).toBe(1);
+    bringBack(o, "w2");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w2"]);
+    o.press("middle");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w4", "w2", "w3", "w1"]);
+  });
+
+  test("bringing back a widget waiting for room, or one on screen, focuses it", () => {
+    const o = many(7);
+    bringBack(o, "w7");
+    expect(o.scene.panes.map((p) => `${p.widget}:${p.size}`)).toEqual(["w7:full"]);
+    expect(o.state.widgets.find((w) => w.id === "w1")?.parked).toBe(true);
+    const p = many(2);
+    bringBack(p, "w2");
+    expect(p.state.focus).toEqual({ widget: "w2", by: "user" });
+  });
+
+  test("every scene with a shelf is a valid scene", () => {
+    const o = many(5, "working");
+    for (const id of ["w1", "w3", "w5"]) {
+      putAway(o, id);
+      expect(Scene.safeParse(sceneOf(o.state)).success).toBe(true);
+    }
+    expect(o.scene.shelf).toBe(3);
   });
 });

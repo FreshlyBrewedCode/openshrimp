@@ -65,6 +65,10 @@ export function toInput(step: ScenarioStep, live: LiveWidgets): OsInput {
       return { type: "status", widget: step.widget, status: step.status };
     case "dismiss":
       return { type: "dismiss", widget: step.widget };
+    case "put-away":
+      return { type: "put-away", widget: step.widget };
+    case "bring-back":
+      return { type: "bring-back", widget: step.widget };
     case "button":
       return { type: "button", button: step.button, press: step.press ?? "short" };
     case "input":

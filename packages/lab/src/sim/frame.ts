@@ -104,7 +104,10 @@ export interface Frame {
   direction: Direction | null;
   /** Panes in stack order; a peek last. */
   panes: FramePane[];
+  /** Widgets waiting for room (the scene's `overflow`). */
   overflow: number;
+  /** Widgets on the shelf (the scene's `shelf`, ADR 0017). */
+  shelf: number;
 }
 
 const EPS = 0.5;
@@ -154,6 +157,7 @@ export function frameOf(scene: Scene): Frame {
     direction,
     panes,
     overflow: scene.overflow ?? 0,
+    shelf: scene.shelf ?? 0,
   };
 }
 
@@ -263,10 +267,11 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
   // In motion, a frame keeps the axis panes are still moving along (focus has none).
   const base = { profile: b.profile, layout: b.layout, direction: b.direction ?? a.direction };
   const overflow = t < 0.5 ? a.overflow : b.overflow;
+  const shelf = t < 0.5 ? a.shelf : b.shelf;
 
   if (a.direction && b.direction && a.direction !== b.direction) {
     const fade = (f: Frame, o: number) => f.panes.map((p) => ({ ...p, opacity: p.opacity * o }));
-    return { ...base, overflow, panes: [...fade(a, 1 - k), ...fade(b, k)] };
+    return { ...base, overflow, shelf, panes: [...fade(a, 1 - k), ...fade(b, k)] };
   }
 
   const panes: FramePane[] = [];
@@ -336,7 +341,7 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
   }
   // Peeks (rising, settling, sinking) draw over the panes.
   panes.sort((x, y) => Number(!isPane(x)) - Number(!isPane(y)));
-  return { ...base, overflow, panes };
+  return { ...base, overflow, shelf, panes };
 }
 
 const sizeOf = (p: FramePane) => p.layout ?? { w: p.rect.w, h: p.rect.h };

@@ -117,6 +117,9 @@ pub struct Scene {
     pub peek: Option<ScenePeek>,
     #[serde(default)]
     pub overflow: Option<u32>,
+    /// Widgets on the shelf (ADR 0017): put away while alive. The hint shows for it.
+    #[serde(default)]
+    pub shelf: Option<u32>,
     #[serde(default, deserialize_with = "lenient_dots")]
     pub dots: Option<SceneDots>,
 }

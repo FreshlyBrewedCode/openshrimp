@@ -7,8 +7,8 @@ import { validateWidget, type Issue, type WidgetSpec } from "./widget.ts";
 /**
  * Scenarios: plain JSON files both renderers play. A scenario holds widget specs, a hint for
  * the scene it starts in, and a timeline of timed steps. The steps are the inputs the OS
- * reducer takes (widget added, updated, status changed, dismissed; button pressed; touch input),
- * so the OS simulator can play them without knowing about scenarios.
+ * reducer takes (widget added, updated, status changed, dismissed, put away, brought back; button
+ * pressed; touch input), so the OS simulator can play them without knowing about scenarios.
  */
 
 const Key = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
@@ -37,6 +37,12 @@ export const ScenarioStep = z.discriminatedUnion("type", [
   }),
   z.strictObject({ at, note, type: z.literal("status"), widget: Key, status: Status }),
   z.strictObject({ at, note, type: z.literal("dismiss"), widget: Key }),
+  z
+    .strictObject({ at, note, type: z.literal("put-away"), widget: Key })
+    .describe("put away (ADR 0017): dismissed if finished, hidden (the shelf) if alive"),
+  z
+    .strictObject({ at, note, type: z.literal("bring-back"), widget: Key })
+    .describe("back from the shelf, full screen"),
   z.strictObject({
     at,
     note,
@@ -122,6 +128,17 @@ export function applyStep(live: LiveWidgets, step: ScenarioStep, scenario: Scena
       const { [step.widget]: _, ...rest } = live;
       return rest;
     }
+    case "put-away": {
+      // A finished widget (a notice) is dismissed; one that is alive stays live, on the shelf.
+      const w = current(step.widget);
+      const root = w.elements[w.root]?.props as { status?: string } | undefined;
+      if (root?.status !== "notice") return live;
+      const { [step.widget]: _, ...rest } = live;
+      return rest;
+    }
+    case "bring-back":
+      current(step.widget);
+      return live;
     default:
       return live;
   }

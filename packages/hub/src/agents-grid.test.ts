@@ -364,17 +364,84 @@ describe("asks beside the grid", () => {
   });
 
   test("the grid dismissed: its agents leave until they report again; an open ask stays", () => {
-    const { hub, agents, d } = setup();
+    const { hub, agents } = setup();
     ok(agents.report("done", { project: "api", state: "done", headline: "Tests pass" }));
     ok(agents.report("work", work("Write the docs")));
     ok(agents.report("ask", { project: "docs", state: "needs-you", question: "Go on?" }));
-    d.send({ t: "event", kind: "dismiss", widget: GRID_ID });
+    // Dismissed outright (the hub's own dismiss; putting it away hides it, below).
+    ok(hub.dismiss(GRID_ID, { owner: "assistant", compose: true }));
     expect(order(hub)).toEqual(["ask"]);
     expect(asks(hub)).toEqual(["agent-ask"]);
     // A finished agent stays away for another "done"; a working one comes back with its report.
     ok(agents.report("done", { project: "api", state: "done" }));
     ok(agents.report("work", work("Write the docs")));
     expect(order(hub)).toEqual(["ask", "work"]);
+  });
+});
+
+describe("the grid put away (ADR 0017)", () => {
+  const assistant = { owner: "token:assistant", compose: true };
+  const shelf = (hub: Hub) => hub.snapshot().scene.shelf ?? 0;
+
+  test("one done, three working: cleared, the grid goes to the shelf and the done one leaves", () => {
+    const { hub, agents, clock } = setup();
+    for (const id of ["w1", "w2", "w3"]) {
+      ok(agents.report(id, work(`Task ${id}`, id)));
+      clock.advance(1000);
+    }
+    ok(agents.report("d", { project: "api", state: "done", headline: "Tests pass" }));
+    expect(gridStatus(hub)).toBe("notice");
+    // "Clear the screen": every widget, a sweep.
+    const r = hub.putAway(hub.ids(), assistant);
+    expect(r).toMatchObject({ hidden: [GRID_ID], dismissed: [], spared: [] });
+    expect(hub.where(GRID_ID)).toBe("shelf");
+    expect(shelf(hub)).toBe(1);
+    expect(hub.snapshot().scene.panes).toEqual([]);
+    // On the shelf: the agents at work, never a finished one.
+    expect(order(hub)).toEqual(["w1", "w2", "w3"]);
+    expect(gridStatus(hub)).toBe("working");
+    expect(agents.status("d")).toMatchObject({ shown: false });
+    expect(agents.status("w1")).toMatchObject({ shown: true });
+    // The done agent starts a turn: it joins the grid, which stays on the shelf.
+    ok(agents.report("d", work("Next task", "api")));
+    expect(order(hub)).toContain("d");
+    expect(hub.where(GRID_ID)).toBe("shelf");
+    // bring_back returns it.
+    expect(ok(hub.bringBack(GRID_ID, assistant))).toMatchObject({ was: "shelf", now: "screen" });
+    expect(hub.snapshot().scene.panes.map((p) => p.widget)).toEqual([GRID_ID]);
+  });
+
+  test("on the shelf: an agent asking brings its ask; one finishing brings the grid", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("w1", work("One", "a")));
+    ok(agents.report("w2", work("Two", "b")));
+    hub.putAway([GRID_ID], assistant, { named: true });
+    expect(hub.where(GRID_ID)).toBe("shelf");
+    // An ask: its own widget comes as always; the grid (working) stays on the shelf.
+    ok(agents.report("w2", { project: "b", state: "needs-you", question: "Go on?" }));
+    expect(hub.where("agent-w2")).toBe("screen");
+    expect(hub.where(GRID_ID)).toBe("shelf");
+    // A finish is news: the grid comes back.
+    ok(agents.report("w1", { project: "a", state: "done", headline: "Done" }));
+    expect(hub.where(GRID_ID)).toBe("screen");
+  });
+
+  test("flicked away on the device with a finished agent in it: hidden too", () => {
+    const { hub, agents, d } = setup();
+    ok(agents.report("done", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("work", work("Write the docs")));
+    d.send({ t: "event", kind: "dismiss", widget: GRID_ID });
+    expect(hub.where(GRID_ID)).toBe("shelf");
+    expect(order(hub)).toEqual(["work"]);
+  });
+
+  test("a grid of only finished agents is dismissed, as any finished widget", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("d1", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d2", { project: "web", state: "failed", headline: "Build broke" }));
+    expect(hub.putAway([GRID_ID], assistant)).toMatchObject({ dismissed: [GRID_ID] });
+    expect(hub.has(GRID_ID)).toBe(false);
+    expect(hub.snapshot().scene.shelf).toBeUndefined();
   });
 });
 

@@ -120,7 +120,8 @@ describe("hub end to end", () => {
       "show",
       "update",
       "ask",
-      "dismiss",
+      "put_away",
+      "bring_back",
       "list",
       "guide",
     ]);
@@ -157,9 +158,14 @@ describe("hub end to end", () => {
       set: { state: { text: "Running the tests" } },
     });
 
-    await client.callTool({ name: "dismiss", arguments: { id } });
-    expect((await device.next("scene")).scene.panes).toEqual([]);
-    expect(await device.next("forget")).toEqual({ t: "forget", id });
+    // Alive (working): put away, it goes to the shelf and stays defined; brought back, it is on
+    // screen again (ADR 0017).
+    await client.callTool({ name: "put_away", arguments: { ids: [id] } });
+    const hidden = (await device.next("scene")).scene;
+    expect(hidden.panes).toEqual([]);
+    expect(hidden.shelf).toBe(1);
+    await client.callTool({ name: "bring_back", arguments: { id } });
+    expect((await device.next("scene")).scene.panes.map((p) => p.widget)).toEqual([id]);
     expect(lines.some((l) => l.startsWith("device test-device (unsigned) connected"))).toBe(true);
     expect(lines).toContain("mcp show by token:test");
   });
@@ -342,8 +348,9 @@ describe("hub end to end", () => {
     const other = await mcp(url, tokens.create("other", { grants: ["compose"] }).token);
     const listed = JSON.parse(textOf(await other.callTool({ name: "list", arguments: {} })));
     expect(listed.widgets[0]).toMatchObject({ id, owner: "token:test", status: "working" });
-    expect(textOf(await other.callTool({ name: "dismiss", arguments: { id } }))).toBe(
-      `Dismissed "${id}".`,
+    // Alive (working): put away, it goes to the shelf (ADR 0017).
+    expect(textOf(await other.callTool({ name: "put_away", arguments: { ids: [id] } }))).toBe(
+      `Hidden (alive, on the shelf; they run on): "${id}".`,
     );
   });
 

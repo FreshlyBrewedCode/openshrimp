@@ -403,7 +403,7 @@ describe("an app built through the tools, end to end", () => {
       would: [{ show: "card", key: "main" }],
     });
     expect(tried.previewed).toHaveLength(1);
-    await h.call("dismiss", { id: tried.previewed[0] });
+    await h.call("put_away", { ids: [tried.previewed[0]] });
 
     // "Keep this": kept by id, the answer says what it may do.
     const kept = await h.call("app_keep", { id: "friday" });

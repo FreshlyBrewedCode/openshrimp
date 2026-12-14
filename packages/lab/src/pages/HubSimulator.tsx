@@ -51,6 +51,7 @@ import {
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
+import { drawnSpecs, gridFollow, gridPress, NO_GRID, type GridLocal } from "../sim/grid.ts";
 
 /**
  * The simulator as a real device: scenes and widgets come from the hub (`../device/`), the
@@ -154,7 +155,26 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // The overlay (below) for drawing: while the shrimp is up, the scene underneath changes as a
   // cut under the dim (the board's cheap path), and moves again once it has sunk.
   const [ov, setOv] = useState<OverlayState>(createOverlay);
-  const motion = useMotion(shownScene, widgets, anim, reduced || shows(ov, wall));
+  // The grids' device state (#222, `sim/grid.ts`): their pointers and an opened item, followed
+  // after every scene and define; drawn in the grid's place, never sent.
+  const [grid, setGrid] = useState<GridLocal>(NO_GRID);
+  const hubSpecs = useMemo(
+    () => Object.fromEntries(Object.entries(state.widgets).map(([id, w]) => [id, w.spec])),
+    [state.widgets],
+  );
+  const gridNow = gridFollow(grid, state.scene, hubSpecs);
+  // Kept as followed (an opened item that closed stays closed): React's adjust-while-rendering
+  // pattern, which settles at once (`gridFollow` returns the same state when nothing changes).
+  if (gridNow !== grid) setGrid(gridNow);
+  const drawn = useMemo(() => drawnSpecs(widgets, gridNow), [widgets, gridNow]);
+  /** A short press the grid takes on the device (`Hub::press`): true when it took it. */
+  const gridTakes = (button: DeviceButton) => {
+    if (shownScene !== state.scene) return false;
+    const g = gridPress(gridNow, state.scene, hubSpecs, button);
+    if (g) setGrid(g);
+    return g !== null;
+  };
+  const motion = useMotion(shownScene, drawn, anim, reduced || shows(ov, wall));
   const [sentence, setSentenceState] = useState("");
   const sentenceRef = useRef("");
   const setSentence = (v: string) => {
@@ -221,7 +241,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       const d = double.current;
       if (windowPassed(d.first, now)) {
         d.first = null;
-        if (!isOpen(ovRef.current)) client.press("middle", "short");
+        if (!isOpen(ovRef.current) && !gridTakes("middle")) client.press("middle", "short");
       }
       // The device's own moments: one step on the device's clock (#147).
       const tr = motion.transition;
@@ -344,6 +364,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       d.first = performance.now();
       return;
     }
+    // A grid alone full screen: left and right step its pointer, middle opens its item (#222).
+    if (kind === "short" && gridTakes(button)) return;
     client.press(button, kind);
   };
   const touchDown = useRef(Number.NEGATIVE_INFINITY);

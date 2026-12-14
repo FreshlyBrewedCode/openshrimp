@@ -11,6 +11,7 @@ import {
   seek,
   send,
   setStatus,
+  sentSpecs,
   specsNow,
   startPlayback,
   type Playback,
@@ -230,7 +231,8 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
     const tr = sim.motion.transition;
     const live = sim.anim >= tr.start + tr.ms + LIVE_MS;
-    const specs = specsNow(sim.pb);
+    // Touch sees the widgets as sent (a grid, never its opened item: `grid.ts`).
+    const specs = sentSpecs(sim.pb);
     const status = (id: string) => sim.pb.state.widgets.find((w) => w.id === id)?.status;
     const frameNow = frameAt(tr, sim.anim);
     const a = sceneAction(t, frameNow, specs, live, clockOf(sim.pb), canvasMeasure, status);

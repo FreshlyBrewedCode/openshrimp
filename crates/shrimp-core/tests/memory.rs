@@ -339,3 +339,45 @@ fn a_widget_costs_the_heap_little() {
         }
     }
 }
+
+/// #222: opening a grid's item keeps one ordinary widget (the view) while it is open, and the
+/// grid's lean "before" for the morph until the frame takes it; stepping while open swaps one
+/// view for the next. Host bytes, CJK at the limits (the item's words the largest they get).
+#[test]
+fn an_opened_item_costs_one_small_widget() {
+    use shrimp_core::buttons::Button;
+    let mut hub = Hub::default();
+    apply(&mut hub, &grid_define(32, 1, "working", true));
+    let id = id_of(&grid_define(32, 1, "working", true));
+    apply(
+        &mut hub,
+        &format!(
+            r#"{{"t":"scene","scene":{{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"black"}}]}}}}"#
+        ),
+    );
+    let _ = hub.take_kept();
+    let base = now();
+    let (opened, peak) = peak_of(|| hub.press(Button::Middle));
+    assert!(opened);
+    let with_before = now() - base;
+    drop(hub.take_kept());
+    let open = now() - base;
+    let (stepped, step_peak) = peak_of(|| hub.press(Button::Bottom));
+    assert!(stepped);
+    drop(hub.take_kept());
+    let after_step = now() - base;
+    println!(
+        "open: {open} B held while open, {with_before} B with the morph's before, peak {peak} B; a step while open: peak {step_peak} B, then {after_step} B"
+    );
+    assert!(open <= 1024, "the open view holds {open} bytes");
+    assert!(
+        after_step <= 1024,
+        "after a step the open view holds {after_step} bytes"
+    );
+    // The grid's lean before (every item's state, the pointed item's words) is the larger part.
+    assert!(with_before <= 8 * 1024, "{with_before}");
+    assert!(
+        peak <= 8 * 1024 && step_peak <= 2 * 1024,
+        "{peak} {step_peak}"
+    );
+}

@@ -353,6 +353,7 @@ nix develop -c cargo run --release -p shrimp-render -- split-in-motion --move 7 
 nix develop -c cargo run --release -p shrimp-render --bin bench                           # time, stack, heap, flash
 nix develop -c cargo run --release -p shrimp-render --bin dots -- /tmp/dots                 # the position dots, against Cc2eDots
 nix develop -c cargo run --release -p shrimp-render --bin overlay -- /tmp/overlay           # the shrimp overlay in every state, against R5dStage / R5dTalkFlow
+nix develop -c cargo run --release -p shrimp-render --bin grid -- /tmp/grid                 # the grid under the buttons through `Hub`: steps, an item opened (#222)
 nix develop -c bun run lab &                                                              # then:
 nix develop -c crates/shrimp-render/scripts/core-vs-lab.sh /tmp/core-vs-lab [scenario…]  # side by side
 nix develop -c crates/shrimp-render/scripts/morph-vs-lab.sh /tmp/morph-vs-lab            # moves, frame by frame

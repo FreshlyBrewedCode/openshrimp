@@ -47,7 +47,8 @@ pub(crate) fn badge_glyph(b: Badge) -> GlyphId {
 /// The kind icon at (x, y) with its state badge at its lower right. The badge is ringed in the
 /// surface colour and overhangs the icon's box by `Badge.right` and `Badge.below`; the large
 /// icon (the full-screen outcome) takes the large badge. With a cross the icon is pale (the dim
-/// colour): it did not make it. All fills are opaque.
+/// colour): it did not make it. The cross's badge is the orange disc, and so is the question's
+/// where the surface is not orange. All fills are opaque.
 pub(crate) fn icon(ctx: &Ctx, x: f32, y: f32, large: bool) -> Vec<Keyed> {
     let size = if large {
         metrics::ICON.large
@@ -83,7 +84,10 @@ pub(crate) fn icon(ctx: &Ctx, x: f32, y: f32, large: bool) -> Vec<Keyed> {
         // The glyph is the badge's core (48) with its ring (6 a side) around it: 60 / 48.
         let ring = b * 6.0 / 48.0;
         let g = badge_glyph(mark);
-        let (fill, ink) = if cross {
+        // The cross, and the question off the orange surface (a grid's opened item that asks,
+        // #222), take the orange disc, as in the grid's roster.
+        let loud = cross || (mark == Badge::Question && ctx.color(ColorRole::Accent) != bg);
+        let (fill, ink) = if loud {
             (ColorRole::Accent, ColorRole::OnAccent)
         } else {
             (ColorRole::Text, ColorRole::Background)

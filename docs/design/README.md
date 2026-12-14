@@ -1011,9 +1011,26 @@ and 3), plus the root.
 - **Buttons** (a grid alone full screen, focused or the only widget): left and right step the
   pointer along the order, on the device, without the hub; at the first and the last item, and
   while the grid shows text rows, the press goes to the hub as before and pages to the previous
-  or next widget. In a split or a stack the buttons move between panes as always. Middle is
-  unchanged for now (it focuses and goes back); opening the pointed item full screen as the
-  ordinary single-entity widget, and touch on the roster, are not built yet.
+  or next widget. In a split or a stack the buttons move between panes as always.
+- **Opening an item** (#222; round 5: "Middle opens the pointed entity full screen as the
+  ordinary single-agent widget; middle again returns to the grid"): on a grid alone full screen
+  with a pointer (more items than text rows), **middle opens the pointed item**, on the device,
+  without a round trip (ADR 0002, amendment 3). It shows as the ordinary widget built from the
+  item's fields: the root's status, kind, mark and since, its headline and its name (a done or
+  failed item takes the outcome form at full screen, an item that asks wears the question on the
+  orange disc, as in the roster). It is drawn **on the grid's calm surface**, not its status's:
+  it is the hero grown to full screen, a view inside the grid; an orange screen without buttons
+  would read as something to answer, and the ask keeps its own widget with the buttons beside
+  the grid. The content morphs from the grid to the item and back. **While open,** left and
+  right open the previous and next item (the pointer steps; at either end the press pages on as
+  before), and a new version of the grid keeps the pointer on the open item. **Middle again
+  goes back to the grid.** The item closes by itself when the grid is no longer alone full
+  screen (a peek rises, the scene splits, a press pages away), when it leaves the grid, or when
+  the grid falls to text rows. Its render (the build's, not a board):
+  [`builds/entities-opened.png`](builds/entities-opened.png) (the grid, two steps, opened, the
+  next two, back, an ask opened, the ask rising). **Cost, accepted, to be tried on the panel:**
+  in a focus among other widgets, middle on the grid no longer goes back to the stack; the ways
+  back are left or right past the ends, and touch (a tap on the grid outside the roster, #223).
   Accepted for now: the steps the device keeps never reach the hub, so they do not refresh the
   OS's order hold (`orderHold`, 60 s after the last press the hub saw). After a minute of
   stepping only through the roster the stack may reorder behind the focused grid, and the
@@ -1025,8 +1042,7 @@ and 3), plus the root.
   slides when the pointer steps). The device keeps of the version before only what that move
   needs (`Widget::before`: every item's state, the words of the pointed one), so a grid of 32
   costs its heap a few KB, not a second copy (`tests/memory.rs` holds the budget).
-- **Not built yet:** middle opening the pointed item, touch on the roster, a morph of re-sorted
-  icons by `id`. In focus, leaving a grid of many agents takes one press per agent to its end
+- **Not built yet:** touch on the roster (#223), a morph of re-sorted icons by `id` (#224). In focus, leaving a grid of many agents takes one press per agent to its end
   (the press past the last item pages on); holding left dismisses the whole grid.
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and

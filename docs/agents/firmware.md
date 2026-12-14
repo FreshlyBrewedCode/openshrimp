@@ -560,6 +560,14 @@ What a press does, in this order:
    last item, or when the grid shows text rows (up to three), the press goes to the hub as
    above, which pages to the neighbouring widget. The pointer is the device's (never on the
    wire): a `define` or `patch` puts it on the item that changed last (`Widget::carry_pointer`).
+   **The middle button there opens the pointed item** (#222, `Hub::toggle_open`, `input: middle
+opens the grid's item`): the single press, once the double press's window has passed, goes
+   to `Hub::press` first. The item shows full screen as an ordinary agent widget built on the
+   device from its fields (`Widget::opened`; `Hub::drawn` gives it to the drawing in the grid's
+   place), on the grid's calm surface; left and right open the neighbouring item (at the ends
+   they go to the hub as above), and middle again goes back to the grid. A scene that does not
+   show the grid alone full screen, the item leaving, or the grid falling to text rows closes
+   it. Holds, the idle rules and touch still see the grid as sent (`Hub::widget`).
 4. **No hub on screen** (boot, "no hub", a refusal): short presses are only logged; the middle
    hold still opens the control centre.
 

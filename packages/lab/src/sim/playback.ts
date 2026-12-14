@@ -9,6 +9,7 @@ import {
   type Scene,
 } from "@openshrimp/os";
 import { withAnswers, type Answer } from "../render/answered.ts";
+import { drawnSpecs, gridFollow, gridPress, NO_GRID, type GridLocal } from "./grid.ts";
 import {
   applyStep,
   type LiveWidgets,
@@ -32,6 +33,8 @@ export interface Playback {
   t: number;
   /** Index of the next timeline step. */
   next: number;
+  /** The grids' device state: their pointers and an opened item (`grid.ts`, #222). */
+  grid: GridLocal;
 }
 
 export function startPlayback(scenario: Scenario): Playback {
@@ -46,6 +49,7 @@ export function startPlayback(scenario: Scenario): Playback {
     widgets: {},
     t: 0,
     next: 0,
+    grid: NO_GRID,
   };
 }
 
@@ -76,7 +80,13 @@ export function advance(pb: Playback, t: number): Playback {
     }
     break;
   }
-  return { ...pb, state, widgets, next, t };
+  return followed({ ...pb, state, widgets, next, t });
+}
+
+/** The grids' device state after the scene or the specs changed (`gridFollow`). */
+function followed(pb: Playback): Playback {
+  const grid = gridFollow(pb.grid, sceneOf(pb.state), pb.widgets);
+  return grid === pb.grid ? pb : { ...pb, grid };
 }
 
 /**
@@ -97,9 +107,18 @@ function held(widgets: LiveWidgets, before: LiveWidgets, state: OsState): LiveWi
 
 /**
  * The specs as the screen draws them: an answered widget's Choice shows its answer confirmed
- * (`render/answered.ts`), from the OS state.
+ * (`render/answered.ts`), from the OS state; a grid with its pointer, or its opened item in its
+ * place (`grid.ts`).
  */
 export function specsNow(pb: Playback): LiveWidgets {
+  return drawnSpecs(sentSpecs(pb), pb.grid);
+}
+
+/**
+ * The specs with their answers but without the grids' device state: what touch hits and holds
+ * see (a grid as sent, never its opened item).
+ */
+export function sentSpecs(pb: Playback): LiveWidgets {
   const answers: Record<string, Answer | undefined> = {};
   for (const w of pb.state.widgets) if (w.answered) answers[w.id] = w.answered;
   return withAnswers(pb.widgets, answers);
@@ -116,9 +135,14 @@ export function seek(pb: Playback, t: number): Playback {
  * the hub drops it when the device reports the dismissal.
  */
 export function send(pb: Playback, input: OsInput): Playback {
+  // A grid alone full screen takes left, right and middle itself, as the board does (#222).
+  if (input.type === "button" && (input.press ?? "short") === "short") {
+    const grid = gridPress(pb.grid, sceneOf(pb.state), pb.widgets, input.button);
+    if (grid) return { ...pb, grid };
+  }
   const state = reduce(pb.state, input, pb.t);
   if (state === pb.state) return pb;
-  return { ...pb, state, widgets: held(pb.widgets, pb.widgets, state) };
+  return followed({ ...pb, state, widgets: held(pb.widgets, pb.widgets, state) });
 }
 
 /**
@@ -131,14 +155,14 @@ export function put(pb: Playback, id: string, spec: WidgetSpec, quiet = false): 
   const input = toInput({ at: pb.t, type, widget: id }, widgets);
   const settled = quiet && (input.type === "add" || input.type === "update");
   const state = reduce(pb.state, settled ? { ...input, quiet: true } : input, pb.t);
-  return { ...pb, widgets, state };
+  return followed({ ...pb, widgets, state });
 }
 
 /** Remove a widget by hand. */
 export function remove(pb: Playback, id: string): Playback {
   if (!pb.widgets[id]) return pb;
   const state = reduce(pb.state, { type: "dismiss", widget: id }, pb.t);
-  return { ...pb, widgets: held(pb.widgets, pb.widgets, state), state };
+  return followed({ ...pb, widgets: held(pb.widgets, pb.widgets, state), state });
 }
 
 export function sceneNow(pb: Playback): Scene {
@@ -160,5 +184,5 @@ export function setStatus(pb: Playback, id: string, status: Status): Playback {
   if (!pb.widgets[id]) return pb;
   const step = { at: pb.t, type: "status" as const, widget: id, status };
   const widgets = applyStep(pb.widgets, step, pb.scenario);
-  return { ...pb, widgets, state: reduce(pb.state, toInput(step, widgets), pb.t) };
+  return followed({ ...pb, widgets, state: reduce(pb.state, toInput(step, widgets), pb.t) });
 }

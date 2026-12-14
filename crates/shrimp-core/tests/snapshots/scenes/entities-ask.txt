@@ -1,0 +1,110 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,218 44x44 #F4EFE8/#2A2826
+  unclip
+unclip
+== scene 1 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,218 44x44 #F4EFE8/#2A2826
+  unclip
+unclip
+== scene 2 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,218 44x44 #F4EFE8/#2A2826
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,421 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,438 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,424 lh38 w71 30@600 #000000 "docs"
+    text 215+14/16,427 lh32 w204+2/16 30@700 #000000 "Delete the di…"
+  unclip
+unclip
+== scene 3 at 5000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,109 44x44 #F4EFE8/#2A2826
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w236+14/16 34@700 #000000 "Delete the dist"
+    text 128,302 lh36 w116+3/16 34@700 #000000 "folder?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 104+1/16,372 lh40 w81+13/16 34@600 #000000 "Keep"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 282+7/16,372 lh40 w105+2/16 34@600 #FF6A3D "Delete"
+  unclip
+unclip
+== scene 4 at 8000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,109 44x44 #F4EFE8/#2A2826
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w236+14/16 34@700 #000000 "Delete the dist"
+    text 128,302 lh36 w116+3/16 34@700 #000000 "folder?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 104+1/16,372 lh40 w81+13/16 34@600 #000000 "Keep"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 282+7/16,372 lh40 w105+2/16 34@600 #FF6A3D "Delete"
+  unclip
+unclip
+== scene 5 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,109 44x44 #F4EFE8/#2A2826
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w236+14/16 34@700 #000000 "Delete the dist"
+    text 128,302 lh36 w116+3/16 34@700 #000000 "folder?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 104+1/16,372 lh40 w81+13/16 34@600 #000000 "Keep"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 282+7/16,372 lh40 w105+2/16 34@600 #FF6A3D "Delete"
+  unclip
+unclip
+== scene 6 at 13000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,218 44x44 #F4EFE8/#2A2826
+  unclip
+unclip
+== scene 7 at 13000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,218 44x44 #F4EFE8/#2A2826
+  unclip
+unclip

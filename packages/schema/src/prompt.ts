@@ -206,6 +206,13 @@ function briefElement(name: string, schema: z.ZodType): string {
   return `${name}{${fields.join(", ")}}`;
 }
 
+/**
+ * Elements the brief leaves out: Entities is the agents integration's widget (the hub builds the
+ * grid from its sessions, #215), not one an assistant writes, and its items would cost every
+ * session about 230 characters. The guide (`catalog.prompt()`) still describes it.
+ */
+export const BRIEF_SKIPS: readonly string[] = ["Entities"];
+
 /** The smallest useful widget, for the brief. */
 const briefExample = () => ({
   schemaVersion: SCHEMA_VERSION,
@@ -229,7 +236,11 @@ export function widgetBrief(): string {
     "- The device draws a byline (kind icon, mark badge, Label, since) over a hero: a Headline (phrase) or a Value (number). No colour, size or layout props: status (calm, working, notice, needs-you: orange, waits for the user) sets the surface.",
     '- Ticking times: {"$countdown": "<ISO time>"} or {"$elapsed": …} in Value.text or Detail.text (since: $elapsed); {"$progress": "<start>", "to": "<end>"} in Bar.value.',
     // The root's shape by hand (its status values are in the rule above), so the brief stays short.
-    `Root: Widget{status, kind?: ${KINDS.join("|")}, mark?: ${MARKS.join("|")}, since?, surface?}. Elements: ${ELEMENT_TYPES.map((t) => briefElement(t, ELEMENTS[t].props)).join(", ")}.`,
+    `Root: Widget{status, kind?: ${KINDS.join("|")}, mark?: ${MARKS.join("|")}, since?, surface?}. Elements: ${ELEMENT_TYPES.filter(
+      (t) => !BRIEF_SKIPS.includes(t),
+    )
+      .map((t) => briefElement(t, ELEMENTS[t].props))
+      .join(", ")}.`,
   ].join("\n");
 }
 

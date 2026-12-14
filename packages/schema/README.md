@@ -29,7 +29,7 @@ Everything is exported from `@openshrimp/schema`:
 - `widgetBrief()` / `widgetGuide()`: what the hub's MCP tools teach, generated from the catalog: the
   brief in `show`'s description (elements, props, text limits, the main rules) and the whole
   prompt plus examples that `guide {"topic": "widget"}` returns.
-- `ELEMENTS`, `ELEMENT_TYPES`, `DROPS_BELOW`: the 17 elements with props, description, fallback,
+- `ELEMENTS`, `ELEMENT_TYPES`, `DROPS_BELOW`: the 18 elements with props, description, fallback,
   events and limits; `KINDS`, `MARKS`, `MARK_STATUSES`: the root's icons and badges, and which
   mark goes with which status.
 - `evaluateTime`, `timeDirectives`: `$countdown`, `$elapsed`, `$progress` (reference version).

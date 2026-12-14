@@ -43,6 +43,9 @@ export {
   DROPS_BELOW,
   ELEMENTS,
   ELEMENT_TYPES,
+  ENTITIES_MAX,
+  ENTITY_ID,
+  EntityItem,
   HEADLINE_MAX,
   Kind,
   KINDS,
@@ -57,7 +60,7 @@ export {
   type ElementDef,
   type ElementType,
 } from "./catalog.ts";
-export { guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
+export { BRIEF_SKIPS, guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
 export { Glyph, GlyphPart, glyphs, GlyphsSchema, type Glyphs } from "./glyphs.ts";
 export { jsonSchemas } from "./json-schema.ts";
 export { resolveWidget, type ResolvedWidget } from "./resolve.ts";

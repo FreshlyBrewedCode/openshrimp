@@ -10,6 +10,7 @@ import {
   type ElementType,
   type Mark,
 } from "./catalog.ts";
+import type { Status } from "./tokens.ts";
 import {
   Countdown,
   CountdownInput,
@@ -640,6 +641,28 @@ function checkProps(
         );
       break;
     }
+    case "Entities": {
+      const list = p.items as { id: string; headline: string; status: Status; mark?: Mark }[];
+      const seen = new Map<string, number>();
+      for (const [i, item] of list.entries()) {
+        const at = `${base}/items/${i}`;
+        const first = seen.get(item.id);
+        if (first !== undefined)
+          error(
+            `${at}/id`,
+            `${label}: items[${i}].id "${item.id}" is also the id of items[${first}]; each item needs its own id, stable for the life of the entity (an agent's session id, a device's id).`,
+          );
+        else seen.set(item.id, i);
+        if (isStateWord(item.headline))
+          error(
+            `${at}/headline`,
+            `${label}: items[${i}].headline "${item.headline}" only says a state; the item's status and mark say it. Write what is happening in plain words (e.g. "Fixing the login redirect").`,
+          );
+        if (item.mark && !MARK_STATUSES[item.mark].includes(item.status))
+          error(`${at}/mark`, `${label}: items[${i}]: ${markRule(item.mark, item.status)}`);
+      }
+      break;
+    }
     case "Value":
     case "Headline": {
       const text = p.text;
@@ -778,7 +801,9 @@ function checkRoot(
       `${base}/children`,
       `The widget has a Headline and a Value; it has one hero. Keep the Headline for a phrase, the Value for a number or a time, and move the other into a Detail.`,
     );
-  if (!counts.has("Label") && !counts.has("Headline") && !counts.has("Value"))
+  if (counts.has("Entities"))
+    checkEntitiesRoot(base, parsed.success ? parsed.data : undefined, counts, error);
+  else if (!counts.has("Label") && !counts.has("Headline") && !counts.has("Value"))
     error(
       `${base}/children`,
       `The widget has no Label, Headline or Value, so nothing would remain when it shrinks to a strip. Add a Label (its name) and a Headline or a Value.`,
@@ -793,6 +818,40 @@ function checkRoot(
       `${base}/props/surface`,
       `White means news (status "notice"); this widget is "${parsed.data.status}". Use white only for news or behind a ScanCode.`,
     );
+}
+
+/**
+ * The root of a widget with Entities (round 5, G2): the grid is the widget's content, its hero
+ * and byline are the pointed item's, and its pane is always black. So it holds nothing else, the
+ * root carries no mark, time or surface of its own, and it never asks: an item that asks has its
+ * own ask widget beside the grid (the item only turns orange in the roster).
+ */
+function checkEntitiesRoot(
+  base: string,
+  root: z.infer<typeof WidgetProps> | undefined,
+  counts: Map<string, number>,
+  error: (p: string, m: string) => void,
+) {
+  const others = [...counts.keys()].filter((t) => t !== "Entities");
+  if (others.length)
+    error(
+      `${base}/children`,
+      `The widget has Entities and ${others.join(", ")}; Entities is the widget's only element (the hero, the byline and the roster all come from its items). Put what ${others.length > 1 ? "they say" : "it says"} into the items, or make ${others.length > 1 ? "them" : "it"} a widget of ${others.length > 1 ? "their" : "its"} own.`,
+    );
+  if (!root) return;
+  if (root.status === "needs-you")
+    error(
+      `${base}/props/status`,
+      `The root Widget of Entities is "needs-you"; a grid never asks. Give the asking item status "needs-you" (it turns orange in the roster) and send its question as a widget of its own (a Headline and a Choice); set the grid's status to "notice" while it has news, else "working" or "calm".`,
+    );
+  for (const k of ["mark", "since", "surface"] as const)
+    if (root[k] !== undefined)
+      error(
+        `${base}/props/${k}`,
+        k === "surface"
+          ? `The root Widget of Entities sets surface; a grid's pane is always black (each item's ink says its state). Remove it.`
+          : `The root Widget of Entities sets ${k}; the byline shows the pointed item's ${k === "mark" ? "mark" : "time"}. Set ${k} on the items instead.`,
+      );
 }
 
 /** Why a mark does not go with a status, and what to do instead. */

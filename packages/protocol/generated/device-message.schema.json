@@ -30,7 +30,7 @@
           "maximum": 9007199254740991
         },
         "elements": {
-          "maxItems": 19,
+          "maxItems": 20,
           "type": "array",
           "items": {
             "type": "string",
@@ -52,6 +52,7 @@
               "ShortCode",
               "Handoff",
               "PhoneOption",
+              "Entities",
               "Shrimp",
               "Result"
             ]

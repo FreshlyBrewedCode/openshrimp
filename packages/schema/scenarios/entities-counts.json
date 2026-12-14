@@ -1,0 +1,794 @@
+{
+  "schemaVersion": 2,
+  "id": "entities-counts",
+  "title": "The agents grid from 2 to 25 agents",
+  "description": "One Entities widget at full screen growing from 2 to 25 agents (round 5, G2 · Hero and roster): rows with text up to three, the hero and the roster from four, three roster rows at 13 to 18, \"+N\" in the eighteenth place past 18. In each, docs asks, infra failed, the rest done, at work or quiet; the items come sorted by attention. The layout follows in #215.",
+  "profile": "square-240",
+  "start": "2026-12-13T09:00:00Z",
+  "sceneHint": {
+    "layout": "focus",
+    "focus": "agents"
+  },
+  "widgets": {
+    "agents-2": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-3": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-4": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "session-04",
+                "name": "web",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "8m"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-7": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-05",
+                "name": "bench",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "10m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "session-07",
+                "name": "billing",
+                "headline": "Migrating the invoices",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:45:38Z"
+                }
+              },
+              {
+                "id": "session-06",
+                "name": "shrimp-site",
+                "headline": "Polishing the landing page",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:47:55Z"
+                }
+              },
+              {
+                "id": "session-04",
+                "name": "web",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "8m"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-12": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-12",
+                "name": "cli",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "26m"
+              },
+              {
+                "id": "session-05",
+                "name": "bench",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "10m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "session-11",
+                "name": "parser",
+                "headline": "Handling empty lines",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:36:30Z"
+                }
+              },
+              {
+                "id": "session-10",
+                "name": "design",
+                "headline": "Exporting the icon set",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:38:47Z"
+                }
+              },
+              {
+                "id": "session-08",
+                "name": "search",
+                "headline": "Tuning the ranking",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:43:21Z"
+                }
+              },
+              {
+                "id": "session-07",
+                "name": "billing",
+                "headline": "Migrating the invoices",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:45:38Z"
+                }
+              },
+              {
+                "id": "session-06",
+                "name": "shrimp-site",
+                "headline": "Polishing the landing page",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:47:55Z"
+                }
+              },
+              {
+                "id": "session-09",
+                "name": "mobile",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "19m"
+              },
+              {
+                "id": "session-04",
+                "name": "web",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "8m"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-18": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-12",
+                "name": "cli",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "26m"
+              },
+              {
+                "id": "session-05",
+                "name": "bench",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "10m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "session-18",
+                "name": "maps",
+                "headline": "Caching the tiles",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:20:31Z"
+                }
+              },
+              {
+                "id": "session-17",
+                "name": "mail",
+                "headline": "Escaping the subject line",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:22:48Z"
+                }
+              },
+              {
+                "id": "session-16",
+                "name": "queue",
+                "headline": "Draining the dead letters",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:25:05Z"
+                }
+              },
+              {
+                "id": "session-15",
+                "name": "charts",
+                "headline": "Drawing the axis labels",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:27:22Z"
+                }
+              },
+              {
+                "id": "session-13",
+                "name": "sync",
+                "headline": "Retrying failed uploads",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:31:56Z"
+                }
+              },
+              {
+                "id": "session-11",
+                "name": "parser",
+                "headline": "Handling empty lines",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:36:30Z"
+                }
+              },
+              {
+                "id": "session-10",
+                "name": "design",
+                "headline": "Exporting the icon set",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:38:47Z"
+                }
+              },
+              {
+                "id": "session-08",
+                "name": "search",
+                "headline": "Tuning the ranking",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:43:21Z"
+                }
+              },
+              {
+                "id": "session-07",
+                "name": "billing",
+                "headline": "Migrating the invoices",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:45:38Z"
+                }
+              },
+              {
+                "id": "session-06",
+                "name": "shrimp-site",
+                "headline": "Polishing the landing page",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:47:55Z"
+                }
+              },
+              {
+                "id": "session-14",
+                "name": "auth",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "30m"
+              },
+              {
+                "id": "session-09",
+                "name": "mobile",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "19m"
+              },
+              {
+                "id": "session-04",
+                "name": "web",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "8m"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-25": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-19",
+                "name": "notes",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "42m"
+              },
+              {
+                "id": "session-12",
+                "name": "cli",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "26m"
+              },
+              {
+                "id": "session-05",
+                "name": "bench",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "10m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "session-22",
+                "name": "recipes",
+                "headline": "Scaling the portions",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:11:23Z"
+                }
+              },
+              {
+                "id": "session-21",
+                "name": "player",
+                "headline": "Seeking past the end",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:13:40Z"
+                }
+              },
+              {
+                "id": "session-20",
+                "name": "photos",
+                "headline": "Resizing the thumbnails",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:15:57Z"
+                }
+              },
+              {
+                "id": "session-18",
+                "name": "maps",
+                "headline": "Caching the tiles",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:20:31Z"
+                }
+              },
+              {
+                "id": "session-17",
+                "name": "mail",
+                "headline": "Escaping the subject line",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:22:48Z"
+                }
+              },
+              {
+                "id": "session-16",
+                "name": "queue",
+                "headline": "Draining the dead letters",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:25:05Z"
+                }
+              },
+              {
+                "id": "session-15",
+                "name": "charts",
+                "headline": "Drawing the axis labels",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:27:22Z"
+                }
+              },
+              {
+                "id": "session-13",
+                "name": "sync",
+                "headline": "Retrying failed uploads",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:31:56Z"
+                }
+              },
+              {
+                "id": "session-11",
+                "name": "parser",
+                "headline": "Handling empty lines",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:36:30Z"
+                }
+              },
+              {
+                "id": "session-10",
+                "name": "design",
+                "headline": "Exporting the icon set",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:38:47Z"
+                }
+              },
+              {
+                "id": "session-08",
+                "name": "search",
+                "headline": "Tuning the ranking",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:43:21Z"
+                }
+              },
+              {
+                "id": "session-07",
+                "name": "billing",
+                "headline": "Migrating the invoices",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:45:38Z"
+                }
+              },
+              {
+                "id": "session-06",
+                "name": "shrimp-site",
+                "headline": "Polishing the landing page",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:47:55Z"
+                }
+              },
+              {
+                "id": "session-25",
+                "name": "wiki",
+                "headline": "Fixing broken links",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:54:32Z"
+                }
+              },
+              {
+                "id": "session-23",
+                "name": "shop",
+                "headline": "Rounding the totals",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:59:06Z"
+                }
+              },
+              {
+                "id": "session-14",
+                "name": "auth",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "30m"
+              },
+              {
+                "id": "session-09",
+                "name": "mobile",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "19m"
+              },
+              {
+                "id": "session-04",
+                "name": "web",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "8m"
+              },
+              {
+                "id": "session-24",
+                "name": "tasks",
+                "headline": "Waiting for the next task",
+                "status": "calm",
+                "since": "3m"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "agents",
+      "spec": "agents-2",
+      "note": "two agents: rows with text"
+    },
+    {
+      "at": 3000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-3",
+      "note": "three: the last count with text"
+    },
+    {
+      "at": 6000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-4",
+      "note": "four: the breakpoint, the hero and a roster of four"
+    },
+    {
+      "at": 9000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-7",
+      "note": "seven: a second roster row"
+    },
+    {
+      "at": 12000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-12",
+      "note": "twelve: two full roster rows"
+    },
+    {
+      "at": 15000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-18",
+      "note": "eighteen: three roster rows, every agent has its icon"
+    },
+    {
+      "at": 18000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-25",
+      "note": "25: \"+8\" in the eighteenth place"
+    }
+  ]
+}

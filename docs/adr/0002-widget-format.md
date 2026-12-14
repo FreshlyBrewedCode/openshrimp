@@ -124,3 +124,35 @@ over a **headline in plain words** or a value. That is a catalog change, so the 
 Consequences: every widget writer (the hub's agent widget, the apps' templates, the MCP guide,
 the scenarios) moves to version 2 in one step; the Rust core and the firmware read the same
 tokens and glyphs and follow; a device and a hub must agree on the catalog version.
+
+## Amendment 3 (2026-12-13): `Entities`, the multi-entity grid (#215)
+
+Round 5's grid (G2 · Hero and roster, [round-5-grid-overlay.md](../design/rounds/round-5-grid-overlay.md))
+needs one widget that holds several entities. It is a new element, **`Entities`**, not a new
+root: the rest of the format (flat, keep-order, the root's status, compile, patch) holds as it
+is. Adding an element is additive, so the catalog stays **version 2**: a widget valid before is
+valid now, and a device that does not draw `Entities` says so in its `hello` (the element has no
+fallback; the hub sends such a device one widget per agent instead).
+
+- **`items`: 1 to 32 of `{ id, name, headline, status, mark?, since?, kind? }`**, each a widget
+  folded to its fields, in the same words: `name` as a Label, `headline` as a Headline (≤ 40, no
+  state word), `status`, `mark`, `since` and `kind` as on the root (`kind` defaults to the
+  root's, `mark` is checked against `status` by the same table). Round 5's table spelt the
+  quiet status `quiet`; it is the root's **`calm`**, so an item is the root's vocabulary word
+  for word: the OS opens an item full screen as the ordinary widget without a round trip, and
+  the hub ranks items by the rule it ranks widgets by (`attentionTier`). The five states of the
+  order: asks `needs-you`, failed `notice` + `cross`, done `notice` + `check`, at work
+  `working`, quiet `calm`.
+- **`id`** (1 to 36 letters, digits, `-`, `_`; unique in the element): stable for the life of the
+  entity. The OS keys an icon's morph by it and finds by it which item changed last (the pointer
+  starts there), so the hub need not name the item.
+- **The cap is 32.** The roster shows 18 places (17 icons and "+N"); the rest are reached by
+  stepping right through the hero. 32 keeps that walk worth taking and a define under 8 KB;
+  past it, one grid per project is the better form.
+- **The order is the sender's.** The hub sorts by attention (asks, failed, done, at work,
+  quiet; among equals the older first); the OS draws the items in the order they come.
+- **`Entities` stands alone:** it is the widget's only element (the hero, the byline and the
+  roster come from its items); the root never asks (an item that asks has its own ask widget
+  beside the grid) and sets no `mark`, `since` or `surface` (the pane is always black).
+- Left out of the `show` tool's brief (`BRIEF_SKIPS`): the grid is the agents integration's
+  widget, not one an assistant writes, and the guide still describes it.

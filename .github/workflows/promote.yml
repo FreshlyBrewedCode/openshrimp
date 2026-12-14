@@ -194,4 +194,6 @@ jobs:
           name: stable-${{ steps.promote.outputs.version }}
           path: ${{ runner.temp }}/stable/
           if-no-files-found: error
-          retention-days: 14
+          # A day: long enough for this run's jobs (and the owner's approval of a stable
+          # release), not a store of releases signed by a throwaway key (releases.md).
+          retention-days: 1

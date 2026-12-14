@@ -835,7 +835,7 @@ scratch systemd user units:
 `.github/workflows/release.yml` (#234) runs on every push to `main`, by hand (`gh workflow run
 release.yml --ref <branch>`), and on pull requests that touch it, `firmware.yml` or
 `scripts/release/`. **Today it is a dry run: it publishes nothing.** Each run that builds leaves
-the artifact `release-<version>` (14 days) and says "Dry run: not published" in its summary.
+the artifact `release-<version>` (one day) and says "Dry run: not published" in its summary.
 
 | Job              | Does                                                                                                                                                                                                                                                                                                               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -897,8 +897,8 @@ run for the same reason.
   `--trusted` takes the keys the hub compiles in (`release-keys.ts`), **both lists, each for its
   own channel**: `STABLE_RELEASE_KEYS` (the primary and the spare) for stable indexes,
   `PRERELEASE_KEYS` for pre-releases (all empty today).
-- `publishable <dir>`: **in order, or not at all.** A run's artifact lives 14 days, and a run can
-  be re-run: run A fails at `publish`, run B publishes a newer release, someone re-runs A. So
+- `publishable <dir>`: **in order, or not at all.** A run's artifact lives a day, and a run can
+  be re-run within it: run A fails at `publish`, run B publishes a newer release, someone re-runs A. So
   `sign` before it signs, and `publish` again inside its group, list **every** release tag of
   the remote (merged into this commit or not), read the newest release's signed index (verified
   with the hub's keys), and refuse unless this release's tag is new, its version is above the
@@ -909,11 +909,19 @@ run for the same reason.
   `refs/tags/`, reads as `v9.9.9`. The workflows list every ref (`git ls-remote --tags --refs
 origin`) and `assemble.ts` (`remoteTagNames`) keeps only `refs/tags/v…` with no further slash;
   main's tip is the line whose name is exactly `refs/heads/main`.
-- **The order cap:** an order more than `RELEASE_ORDER_STEP_MAX` (10 000) above the newest order
-  known is refused, by the hub (its own order, or the highest it has seen) and by the tools (the
-  release before). Releases count up one by one; 10 000 is 27 years of a release a day, and a
-  key that leaked can push the order by at most that much per release a hub takes, not to the
-  end of the counter. ([Rotating a stable key](#rotating-a-stable-key) says what it still can.)
+- **The order cap:** an order more than `RELEASE_ORDER_STEP_MAX` (10 000) above the order
+  counted from is refused: by the hub, **its own installed order only** (`knownOrder`), and by
+  the tools, the release before. Releases count up one by one; 10 000 is 27 years of a release a
+  day, and a key that leaked can push the order by at most that much per release a hub
+  **installs**, not to the end of the counter. Not from the orders a hub has **seen**: a release
+  is remembered when it is found, before anything is installed, so counting from there would let
+  releases step the cap up check by check (some 43 steps to the counter's end); `seen` keeps its
+  own job (an older index is not offered). **A hub that runs no release** (a checkout, a Nix
+  build, an install it cannot place) counts from 0: it takes nothing above order 10 000. Such a
+  hub is not updated by releases (it is told to update its own way), and `openshrimp hub
+install` from a checkout is how a first install is made, so once the releases pass order
+  10 000 (in decades, at today's pace) that first install has to name the release's order or
+  the step has to grow; until then it changes nothing. ([Rotating a stable key](#rotating-a-stable-key) says what it still can.)
 - `same <a> <b>`, `signatures <dir>`, `apply-signatures <dir> --signatures <text>`: the hand-over
   from a signing job to a publishing one. `same` refuses two folders that differ in any byte but
   who signed (the index byte for byte, every file, each manifest's fields); `signatures` prints
@@ -966,17 +974,42 @@ another:
 | `stable.yml` `sign` (environment `release`)                            | `STABLE_SIGNING_KEY`, in the `sign` step only     | `contents: read`  | none              |
 | `release.yml` `publish`, `stable.yml` `publish`                        | none                                              | `contents: write` | `release-publish` |
 
-In both signing jobs the seed reaches only `assemble.ts sign` (as `OPENSHRIMP_SIGNING_SEED`,
-deleted from its environment once read, never printed or written); no action (`uses:`) runs
-from that step to the end of the job, no artifact is uploaded from it, and nothing the job
-builds sees it (it builds nothing). What leaves the job is the signatures (a job output: 72
-bytes for the index and 256 for each manifest, public by nature). A publishing job cannot sign
-anything: it puts those signatures onto the artifact and publishes only what then verifies with
-the keys the hub compiles in. **No workflow names the stable key outside `release`, nor the
+In both signing jobs the seed is in the environment of one step, `assemble.ts sign` (as
+`OPENSHRIMP_SIGNING_SEED`, deleted from its environment once read, never printed or written).
+**What is true and what is not:** pinned actions (checkout, the Nix installer, the artifact
+download) run in the same job **before** that step; **nothing but this repository's scripts
+runs from it to the end of the job**, no artifact is uploaded from the job, and it builds
+nothing. That keeps the seed from any action's code after it was read; it does not make the job
+a sealed room. GitHub gives a job's secrets to its runner when the job starts, so a compromised
+pinned action earlier in the job could read them from the runner (or the signing step's
+environment) all the same; pinning by SHA and Dependabot's reviewed bumps are what guard
+against that. What leaves the job is the signatures (a job output, never printed: 72 bytes for
+the index and 256 for each manifest). A publishing job cannot sign anything: it puts those
+signatures onto the artifact and publishes only what then verifies with the keys the hub
+compiles in.
+
+**The signatures reach `publish` late and in one step.** They are not in the job's `env` (which
+GitHub prints in every step's log); the one step that applies them names them in its own `env`,
+and runs only after the job has checked, inside the group, that the release still comes next
+and that no release or draft holds its tag. That step applies, verifies and publishes in one
+go. **Said plainly, the exposure left:** that step's log shows the signatures (GitHub prints a
+step's `env`), and the release's files are in the run's artifact for a day (readable by any
+signed-in GitHub user, as public repositories' artifacts and logs are). So when that step fails
+after applying them (a `gh` error, a cancelled run), a complete, validly signed, unpublished
+release can be put together from the log and the artifact, for the artifact's day (the signed
+files can also be rebuilt reproducibly later). It is a release that was about to be published
+anyway, and it does nothing on its own: hubs read only this repository's published releases,
+and publishing here is what the gate, the rulesets and `publishable` control (its order and tag
+are taken by the next release that publishes, after which it is "older").
+
+**A draft left behind.** Publishing makes a draft with every file, then publishes it by its id.
+A failed or cancelled job deletes its own draft (by that id). A runner that dies between the
+two leaves a draft; the next run refuses while any release or draft holds the tag ("delete a
+draft left behind by hand"), so the tag is never doubled. **No workflow names the stable key outside `release`, nor the
 pre-release key outside `prerelease`.**
 
 **`scripts/release/workflow-guard.ts` pins this**, in `bun run lint` and tested by
-`workflows.test.ts` on the files and on 36 mutations of them (the security review's three
+`workflows.test.ts` on the files and on 50 mutations of them (the two security reviews' cases
 included), each of which must fail. On every file in `.github/workflows/`, a new one included:
 `permissions: {}` at the top; no `pull_request_target`, no `workflow_run`; no job hands on
 secrets (`secrets:`, `secrets: inherit`) and no called workflow takes any; `secrets` in an
@@ -986,7 +1019,14 @@ publish, never in a signing step; an environment only where listed (`prerelease`
 the two signing jobs; `github-pages` on the website's `deploy`); a `write` permission only where
 listed; the signing and publishing jobs' `if`, exactly; `on:` of `release.yml`, `stable.yml` and
 `promote.yml`, exactly (descriptions aside); every checkout without persisted credentials; no
-`inputs.` or `github.event.` expression in a `run:` line.
+`inputs.` or `github.event.` expression in a `run:` line; **a called workflow only from this
+repository** (`./.github/workflows/…`: one from elsewhere is out of the check's reach and could
+name our environments); **no key given twice** in a mapping (a parser keeps the last, so the
+check would see only that one); in the three release workflows **only the keys they use**, at
+the top, per job and, in the signing and publishing jobs, per step (no `container:`,
+`services:`, `strategy:`, `defaults:`, `continue-on-error:`, `shell:`; `runs-on:
+ubuntu-latest`; a step's `if` only the clean-up's `failure() || cancelled()`); the real
+signatures in one step's `env` of each publishing job, nowhere else.
 
 **Waiting for an approval, and the shared group.** Every publishing job, pre-release and stable,
 is in the concurrency group `release-publish`: each checks the tag and the order just before it
@@ -1166,7 +1206,8 @@ repository, a clipboard or a command line.
    dirs) verifies it.
 8. **The first stable release, when wanted:** the variable `OPENSHRIMP_PUBLISH_STABLE` = `stable`;
    run `stable` on `main` (no input: the newest pre-release); read the `promote` job's summary
-   (the version, the pre-release, the files); approve the `release` deployment. Check:
+   (the version, the pre-release, the files); approve the `release` deployment **within a day** (the
+   artifact `stable-<version>` lives a day; later, run `stable` again). Check:
    `/releases/latest` is it, and a test hub on the stable channel verifies it. Unset the
    variable afterwards if a stray run should stop after `promote`.
 9. **Shrimps and the stable key:** a shrimp trusts the stable keys once it runs firmware that
@@ -1208,7 +1249,8 @@ release that revokes it reaches a hub or a shrimp:
   as any other. A hub's newest-seen order keeps an old index from holding it back, not a new
   one from being offered.
 - **On a hub, the order cap** bounds how far one such release can push the order: at most
-  10 000 above the highest order the hub knows. A release far above every real one would
+  10 000 above the order the hub has installed (releases found but not installed do not move
+  it). A release far above every real one would
   otherwise make every honest release look older for ever; with the cap, the spare's release
   can still come after it (it needs an order above the leaked one's, which is at most 10 000
   further, well inside the counter).

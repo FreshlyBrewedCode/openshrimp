@@ -418,6 +418,167 @@ const MUTATIONS: Mutation[] = [
     change: (f) => ({ "stable.yml": swap(f["stable.yml"]!, "\n  sign:\n", "\n  sign-it:\n") }),
     says: "stable.yml sign: is missing",
   },
+  // The second review of #280.
+  {
+    name: "a workflow called from another repository",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "    uses: ./.github/workflows/firmware.yml\n",
+        "    uses: someone/repo/.github/workflows/x.yml@0000000000000000000000000000000000000000\n",
+      ),
+    }),
+    says: "release.yml firmware: uses: someone/repo/.github/workflows/x.yml",
+  },
+  {
+    name: "the signing job in a container",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "    environment: prerelease\n",
+        "    environment: prerelease\n    container: node:20\n",
+      ),
+    }),
+    says: "release.yml sign: holds container",
+  },
+  {
+    name: "the publishing job's own shell",
+    change: (f) => ({
+      "stable.yml": swap(
+        f["stable.yml"]!,
+        "      cancel-in-progress: false\n",
+        "      cancel-in-progress: false\n    defaults:\n      run:\n        shell: python {0}\n",
+        "\n  publish:\n",
+      ),
+    }),
+    says: "stable.yml publish: holds defaults",
+  },
+  {
+    name: "a publishing job that may fail and still count",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "    runs-on: ubuntu-latest\n",
+        "    runs-on: ubuntu-latest\n    continue-on-error: true\n",
+        RELEASE_PUBLISH,
+      ),
+    }),
+    says: "release.yml publish: holds continue-on-error",
+  },
+  {
+    name: "services beside the signing job",
+    change: (f) => ({
+      "stable.yml": swap(
+        f["stable.yml"]!,
+        "    environment: release\n",
+        "    environment: release\n    services:\n      x:\n        image: redis\n",
+      ),
+    }),
+    says: "stable.yml sign: holds services",
+  },
+  {
+    name: "a matrix on the signing job",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "    environment: prerelease\n",
+        "    environment: prerelease\n    strategy:\n      matrix:\n        n: [1, 2]\n",
+      ),
+    }),
+    says: "release.yml sign: holds strategy",
+  },
+  {
+    name: "a key of a build job the release workflows do not use",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "    runs-on: ubuntu-latest\n",
+        "    runs-on: ubuntu-latest\n    container: node:20\n",
+        "\n  assemble:\n",
+      ),
+    }),
+    says: "release.yml assemble: container: is not a key the release workflows' jobs use",
+  },
+  {
+    name: "the signing job on a self-hosted runner",
+    change: (f) => ({
+      "stable.yml": swap(
+        f["stable.yml"]!,
+        "    runs-on: ubuntu-latest\n",
+        "    runs-on: self-hosted\n",
+        "\n  sign:\n",
+      ),
+    }),
+    says: "stable.yml sign: runs-on must be ubuntu-latest",
+  },
+  {
+    name: "a check of the signing job that may fail",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "      - name: The artifact is this run's, and it comes next\n",
+        "      - name: The artifact is this run's, and it comes next\n        continue-on-error: true\n",
+      ),
+    }),
+    says: "release.yml sign step 4: holds continue-on-error",
+  },
+  {
+    name: "a check of the publishing job skipped",
+    change: (f) => ({
+      "stable.yml": swap(
+        f["stable.yml"]!,
+        "      - name: Still the release that comes next, and no release or draft has its tag\n",
+        "      - name: Still the release that comes next, and no release or draft has its tag\n        if: false\n",
+      ),
+    }),
+    says: "stable.yml publish step 4: if: false",
+  },
+  {
+    name: "the gate given twice (the parser keeps the last)",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "    environment: prerelease\n",
+        "    environment: prerelease\n    if: true\n",
+      ),
+    }),
+    says: ": if is given twice",
+  },
+  {
+    name: "a key given twice in a workflow outside the release ones",
+    change: (f) => ({
+      "ci.yml": swap(
+        f["ci.yml"]!,
+        "    runs-on: ubuntu-latest\n",
+        "    runs-on: ubuntu-latest\n    runs-on: self-hosted\n",
+        "\n  check:\n",
+      ),
+    }),
+    says: "runs-on is given twice",
+  },
+  {
+    name: "the signatures for the whole publishing job (printed in every step's log)",
+    change: (f) => ({
+      "release.yml": swap(
+        f["release.yml"]!,
+        "      TAG: ${{ needs.plan.outputs.tag }}\n",
+        "      TAG: ${{ needs.plan.outputs.tag }}\n      SIGNATURES: ${{ needs.sign.outputs.signatures }}\n",
+        RELEASE_PUBLISH,
+      ),
+    }),
+    says: "release.yml publish: the signatures reach one step only",
+  },
+  {
+    name: "the release workflows' shell changed",
+    change: (f) => ({
+      "promote.yml": swap(
+        f["promote.yml"]!,
+        "defaults:\n  run:\n    shell: bash\n",
+        "defaults:\n  run:\n    shell: sh\n",
+      ),
+    }),
+    says: "promote.yml: defaults: must be run: shell: bash",
+  },
 ];
 
 describe("the workflows hold the release keys as releases.md says", () => {

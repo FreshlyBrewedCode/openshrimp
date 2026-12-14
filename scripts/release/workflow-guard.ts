@@ -176,6 +176,97 @@ const envName = (e: Json | undefined): string | null =>
         : "?";
 
 const same = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The release workflows: every key of theirs, of their jobs and of the signing and publishing
+ * jobs' steps is one listed here (no `container:`, `services:`, `strategy:`, `defaults:`,
+ * `continue-on-error:`, `shell:` or `working-directory:` slipped in). */
+const RELEASE_FILES = new Set(["release.yml", "stable.yml", "promote.yml"]);
+const WORKFLOW_KEYS = new Set([
+  "name",
+  "on",
+  "concurrency",
+  "permissions",
+  "defaults",
+  "env",
+  "jobs",
+]);
+const JOB_KEYS = new Set([
+  "name",
+  "needs",
+  "if",
+  "runs-on",
+  "permissions",
+  "timeout-minutes",
+  "outputs",
+  "env",
+  "steps",
+  "uses",
+  "with",
+]);
+const SIGN_JOB_KEYS = [
+  "env",
+  "environment",
+  "if",
+  "needs",
+  "outputs",
+  "permissions",
+  "runs-on",
+  "steps",
+  "timeout-minutes",
+];
+const PUBLISH_JOB_KEYS = [
+  "concurrency",
+  "env",
+  "if",
+  "needs",
+  "permissions",
+  "runs-on",
+  "steps",
+  "timeout-minutes",
+];
+const KEY_STEP_KEYS = new Set(["name", "id", "uses", "with", "env", "run", "if"]);
+/** The one `if` a step of a signing or publishing job may carry: the clean-up after a failure. */
+const CLEAN_UP_IF = "failure() || cancelled()";
+
+/**
+ * Keys given twice in one mapping, which a YAML parser reads as the last one (so a check of
+ * the parsed tree sees only that). Block mappings, by indentation; block scalars (`run: |`,
+ * `if: >-`) skipped. A flow mapping (`{a: 1}`) is not looked into: the release workflows use
+ * none for a job or a step.
+ */
+export function repeatedKeys(text: string): string[] {
+  const out: string[] = [];
+  const stack: { indent: number; keys: Set<string> }[] = [];
+  let blockAt = -1;
+  for (const [i, line] of text.split("\n").entries()) {
+    if (/^\s*(#.*)?$/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    if (blockAt >= 0) {
+      if (indent > blockAt) continue;
+      blockAt = -1;
+    }
+    const m = /^(\s*)(-\s+)?(.*)$/.exec(line)!;
+    let at = indent;
+    if (m[2]) {
+      at = indent + m[2].length;
+      while (stack.length && stack.at(-1)!.indent >= at) stack.pop();
+      stack.push({ indent: at, keys: new Set() });
+    } else {
+      while (stack.length && stack.at(-1)!.indent > at) stack.pop();
+      if (!stack.length || stack.at(-1)!.indent < at) stack.push({ indent: at, keys: new Set() });
+    }
+    const k = /^("[^"]*"|'[^']*'|[^\s:#'"{[&*!|>%@`-][^:#]*?|-[^\s:#][^:#]*?)\s*:(\s+(.*))?$/.exec(
+      m[3]!,
+    );
+    if (!k) continue;
+    const name = k[1]!.replace(/^["']|["']$/g, "");
+    const top = stack.at(-1)!;
+    if (top.keys.has(name)) out.push(`line ${i + 1}: ${name} is given twice`);
+    top.keys.add(name);
+    if (/^[|>][-+0-9]*\s*(#.*)?$/.test(k[3] ?? "")) blockAt = at;
+  }
+  return out;
+}
 /** `needs: a` is `needs: [a]`. */
 const needsOf = (n: Json | undefined): Json => (typeof n === "string" ? [n] : (n ?? []));
 
@@ -198,6 +289,13 @@ export function checkWorkflows(files: Record<string, string>): string[] {
       continue;
     }
     parsed[file] = w;
+    for (const p of repeatedKeys(text)) say(file, p);
+    if (RELEASE_FILES.has(file)) {
+      for (const k of Object.keys(w))
+        if (!WORKFLOW_KEYS.has(k)) say(file, `${k}: is not a key the release workflows use`);
+      if (w.defaults !== undefined && !same(w.defaults, { run: { shell: "bash" } }))
+        say(file, "defaults: must be run: shell: bash");
+    }
     // YAML 1.1 reads a bare `on` as true; GitHub reads it as `on`.
     const on = (w.on ?? (w as Record<string, Json>)["true"]) as Json;
 
@@ -241,6 +339,38 @@ export function checkWorkflows(files: Record<string, string>): string[] {
       const publishing = PUBLISHING.find((k) => k.file === file && k.job === id);
 
       if (job.secrets !== undefined) say(where, "hands secrets on (`secrets:`); no job does");
+      // A called workflow from another repository is out of this check's reach (its jobs could
+      // name an environment of ours): only this repository's own.
+      if (
+        job.uses !== undefined &&
+        !(typeof job.uses === "string" && job.uses.startsWith("./.github/workflows/"))
+      )
+        say(
+          where,
+          `uses: ${String(job.uses)}: only this repository's workflows (./.github/workflows/) are called`,
+        );
+      if (RELEASE_FILES.has(file))
+        for (const k of Object.keys(job))
+          if (
+            !JOB_KEYS.has(k) &&
+            !(signing && k === "environment") &&
+            !(publishing && k === "concurrency")
+          )
+            say(where, `${k}: is not a key the release workflows' jobs use`);
+      if (signing || publishing) {
+        const want = signing ? SIGN_JOB_KEYS : PUBLISH_JOB_KEYS;
+        const extra = Object.keys(job).filter((k) => !want.includes(k));
+        if (extra.length) say(where, `holds ${extra.join(", ")}, beyond ${want.join(", ")}`);
+        if (job["runs-on"] !== "ubuntu-latest")
+          say(where, "runs-on must be ubuntu-latest (GitHub's runner)");
+        for (const [i, st] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
+          if (!isObj(st)) continue;
+          const odd = Object.keys(st).filter((k) => !KEY_STEP_KEYS.has(k));
+          if (odd.length) say(`${where} step ${i}`, `holds ${odd.join(", ")}`);
+          if (st.if !== undefined && st.if !== CLEAN_UP_IF)
+            say(`${where} step ${i}`, `if: ${String(st.if)} (only the clean-up's ${CLEAN_UP_IF})`);
+        }
+      }
 
       const env = envName(job.environment);
       if (env !== null && ENVIRONMENTS[key] !== env)
@@ -330,6 +460,18 @@ export function checkWorkflows(files: Record<string, string>): string[] {
           say(where, "every publishing job is in the group release-publish");
         if (!same(needsOf(job.needs), [...publishing.needs]))
           say(where, `needs must be ${publishing.needs.join(", ")}`);
+        // The real signatures reach one step only, through its env (a job's env is printed in
+        // every step's log, before any check ran).
+        const handed = strings(job, []).filter(({ s: x }) => x.includes("needs.sign.outputs"));
+        const ok =
+          handed.length === 1 &&
+          /^steps\.\d+\.env\.SIGNATURES$/.test(handed[0]!.path.join(".")) &&
+          handed[0]!.s === "${{ needs.sign.outputs.signatures }}";
+        if (!ok)
+          say(
+            where,
+            `the signatures reach one step only, as env SIGNATURES (found at ${handed.map((h) => h.path.join(".")).join(", ") || "none"})`,
+          );
       }
     }
   }

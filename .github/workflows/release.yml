@@ -295,7 +295,9 @@ jobs:
           name: release-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
-          retention-days: 14
+          # A day: long enough for this run's jobs (and the owner's approval of a stable
+          # release), not a store of releases signed by a throwaway key (releases.md).
+          retention-days: 1
 
   # A stable release from this run's pre-release, as stable.yml makes one from a published
   # pre-release (the same reusable workflow), signed by a second throwaway key and checked as a
@@ -377,6 +379,8 @@ jobs:
 
       # From here to the end of the job no action (`uses:`) runs: only this repository's scripts
       # (and the npm packages its lockfile pins, installed above, before the seed existed). The
+      # pinned actions above ran before it, in this job, and a compromised one could still have
+      # read the job's secrets from the runner (releases.md, "The gate"). The
       # seed is in this one step's environment, read by assemble.ts (as sign.ts: deleted from its
       # environment once read, never printed, never written). `--for prerelease`: a key the hub
       # lists as a stable key is refused.
@@ -414,7 +418,6 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
-      SIGNATURES: ${{ needs.sign.outputs.signatures }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -426,20 +429,17 @@ jobs:
           name: release-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release
 
-      # The signatures `sign` made, on the same files; only a key the hub trusts makes them check.
-      - name: The signed release, checked with the keys the hub trusts
-        run: |
-          nix develop -c bun scripts/release/assemble.ts apply-signatures "$RUNNER_TEMP/release" --signatures "$SIGNATURES"
-          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --trusted
-          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release"
-
-      # In order, or not at all, checked inside the group: a run re-run days later must not
-      # publish older code after newer code, nor an order that is taken. Every release tag of the
-      # remote (exact names), the newest release's signed index, this run's commit as main's tip.
-      - name: Only main's tip, and the release that comes next
+      # Checked inside the group, before the signatures are anywhere in this job: the tag still
+      # new (no release and no draft holds it: a run that died after making its draft is
+      # refused, not doubled), the version above the newest release's, the order one past it.
+      # Every release tag of the remote (exact names) and the newest release's signed index.
+      - name: Still the release that comes next, and no release or draft has its tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag $TAG is not v$VERSION"; exit 1; }
+          held=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.tag_name == env.TAG) | .id')
+          [ -z "$held" ] || { echo "::error::a release or draft already holds $TAG (ids: $held); delete a draft left behind by hand"; exit 1; }
           git ls-remote --tags --refs origin > "$RUNNER_TEMP/remote-tags"
           tip=$(git ls-remote origin | awk '$2 == "refs/heads/main" { print $1 }')
           newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
@@ -450,28 +450,40 @@ jobs:
           nix develop -c bun scripts/release/assemble.ts publishable "$RUNNER_TEMP/release" \
             --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$GITHUB_SHA" --main-tip "$tip" --trusted "$@"
 
-      # A draft first, with every file; publishing it makes the tag, so a release that fails
-      # half-way leaves no tag and the next merge releases its changes.
-      - name: Publish the pre-release (the tag is made when it is published)
+      # The signatures `sign` made reach this one step only, and only now. Put onto the same
+      # files, they must check with a key the hub trusts. Then a draft with every file, published
+      # by its id (publishing makes the tag), so a release that fails half-way leaves no tag and
+      # the next run releases its changes.
+      - name: Sign, check and publish the pre-release (the tag is made when it is published)
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNATURES: ${{ needs.sign.outputs.signatures }}
         run: |
+          nix develop -c bun scripts/release/assemble.ts apply-signatures "$RUNNER_TEMP/release" --signatures "$SIGNATURES"
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --trusted
+          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release"
           nix develop -c bun scripts/release/assemble.ts files "$RUNNER_TEMP/release" \
             | grep "^$RUNNER_TEMP/release/" > "$RUNNER_TEMP/files"
           mapfile -t files < "$RUNNER_TEMP/files"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease \
             --target "$GITHUB_SHA" --title "OpenShrimp $VERSION" \
             --notes "A pre-release, built and signed by the release workflow from $GITHUB_SHA. Only a hub on the pre-release channel takes it." \
-            "${files[@]}"
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+            "${files[@]}" > /dev/null
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.tag_name == env.TAG and .draft) | .id')
+          [ "$(printf '%s\n' "$id" | grep -c .)" = 1 ] || { echo "::error::not one draft for $TAG: $id"; exit 1; }
+          echo "$id" > "$RUNNER_TEMP/draft-id"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false > /dev/null
           echo "Published **$TAG** (a pre-release)." >> "$GITHUB_STEP_SUMMARY"
 
-      # Also when the job is cancelled or times out (a time-out counts as cancelled).
+      # Also when the job is cancelled or times out (a time-out counts as cancelled): the draft
+      # this job made, by its id, if it is still a draft.
       - name: A failed publish leaves no draft behind
         if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then
-            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          [ -s "$RUNNER_TEMP/draft-id" ] || exit 0
+          id=$(cat "$RUNNER_TEMP/draft-id")
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .draft 2>/dev/null)" = true ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           fi

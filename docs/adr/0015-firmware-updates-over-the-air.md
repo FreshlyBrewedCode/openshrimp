@@ -476,10 +476,12 @@ As built in #236, written down in [ADR 0016](0016-hub-releases-and-self-update.m
     newest and no older one); a stable version that exists (a run again after publishing) or is
     not above every release. The stable release's order is the newest release's plus one.
   - **The order cap:** the hub and the release tools refuse an index whose order is more than
-    10 000 (`RELEASE_ORDER_STEP_MAX`) above the newest order they know. **Said plainly, what a
+    10 000 (`RELEASE_ORDER_STEP_MAX`) above the order they count from: the hub, **its own
+    installed order only** (orders it has only seen would let releases step the cap up check by
+    check; a hub that runs no release counts from 0); the tools, the release before. **Said plainly, what a
     leaked release key can still do** until the release that revokes it arrives: sign releases
     and firmware that hubs and shrimps take; on a hub push the order by at most 10 000 per
-    release taken; **on a shrimp, which has no cap yet**
+    release installed; **on a shrimp, which has no cap yet**
     ([#281](https://github.com/FreshlyBrewedCode/openshrimp/issues/281)), sign a manifest whose
     order and floor sit near the counter's end, after which that shrimp takes no update over the
     air until it is flashed by cable. The tools read history only with the keys a hub trusts;

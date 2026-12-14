@@ -44,6 +44,7 @@ import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
 import { SECRET_HELP, SECRET_USAGE, secretCommand } from "./secrets/cli.ts";
 import { CONNECTION_HELP, CONNECTION_USAGE, connectionCommand } from "./connections/cli.ts";
+import { selfcheck } from "./selfcheck.ts";
 import { serve } from "./server.ts";
 import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
 import { buildVersion, hubVersion, versionLine } from "./version.ts";
@@ -52,6 +53,9 @@ const HELP = `Usage: openshrimp <command> [options]
 
 Commands:
   serve                          Run the hub on 127.0.0.1 (Ctrl+C to stop)
+  selfcheck                      Check that this install has every part it runs on (the link,
+                                 the app sandbox, speech, the brain's adapter, the lab and app
+                                 builds), starting none of them: exit 0, or one sentence per part
   token create [--name <name>] [--role assistant|watched]
                                  Create a bearer token (shown once). watched (the default): the
                                  agents API only. assistant: also composes the screen over MCP
@@ -170,6 +174,15 @@ async function main(argv: string[]): Promise<number> {
   if (values.help || !command) {
     console.log(HELP);
     return command || values.help ? 0 : 1;
+  }
+  if (command === "selfcheck" && !action) {
+    // Before anything else: it reads neither the config nor the data dir.
+    const { version, parts } = await selfcheck();
+    const failed = parts.filter((p) => p.problem !== null);
+    for (const p of failed) console.error(p.problem);
+    if (failed.length === 0)
+      console.log(`${versionLine(version)}: all ${parts.length} parts are in place.`);
+    return failed.length === 0 ? 0 : 1;
   }
   const tokens = new TokenStore(configDir(values["config-dir"]));
   // `device setup --port /dev/ttyACM0`: a path is the shrimp's serial port, not the hub's port.

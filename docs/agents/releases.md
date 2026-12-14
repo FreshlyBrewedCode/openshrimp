@@ -82,3 +82,112 @@ version field of the firmware manifests the hub signs (31 bytes). So it is at mo
 characters by construction (`HUB_VERSION_MAX`): a release version is at most 24 (`+dev` makes
 28), and a checkout's drops the count of commits, then the commit, when the long form would not
 fit (`0.10.0-pre.1234+abc1234-dev`, then `0.10.0-pre.1234-dev`).
+
+## The hub's release tarball
+
+**One tarball for every platform** (ADR 0015, section 6): `openshrimp-hub-<version>.tar.gz`,
+made by [`scripts/release/pack-hub.ts`](../../scripts/release/pack-hub.ts). It holds the sources
+the hub runs and the built bundles, no `node_modules`, no test and no native binary; the target
+installs the dependencies itself from the lockfile the tarball carries. So nothing of a third
+party is re-hosted (above all the Claude Code binary the brain's adapter pulls in, 409 MB, under
+Anthropic's terms), and the tarball has no platform part: a new target is a Bun pin and an
+install test.
+
+```sh
+nix develop -c bun run lab:build && nix develop -c bun run app:build
+nix develop -c bun scripts/release/pack-hub.ts --version 0.4.0-pre.1 --order 1 --out dist
+# Packed dist/openshrimp-hub-0.4.0-pre.1.tar.gz: 225 files, 4.6 MB unpacked, 1.5 MB packed; sha256 …
+nix develop -c bun scripts/release/install-test.ts dist/openshrimp-hub-0.4.0-pre.1.tar.gz --port 7975
+```
+
+**What is in it**, under one folder `openshrimp-hub-<version>/`, laid out as in a checkout (so
+`import.meta.dir` lookups, the speech worker and the adapter work unchanged):
+
+- the root `package.json`, `bun.lock` and `LICENSE.md`, and **every workspace's `package.json`**
+  (the lockfile names them all; the lab, app, owner-client and website ship nothing else);
+- the sources of `packages/{hub,os,protocol,schema,link}` as git tracks them (a file that is not
+  committed does not ship), without tests (`*.test.ts`), `fixtures/`, `scripts/`, `eval/`,
+  `tsconfig.json` and `bunfig.toml`, with their data (`generated/`, the scenarios, the tokens,
+  `instructions.md`, the link's WebAssembly) and their `LICENSE` and `NOTICE.md`;
+- **code only when the hub can load it**: the script walks the imports from the hub's entries
+  (`cli.ts`, and `voice/worker.ts`, which it spawns), through relative imports and the
+  workspaces' `exports`. What no entry reaches stays out (today the test helpers: `test-kit.ts`,
+  the `fake-*.ts`, `index.ts`). A bare import must be a `dependencies` entry of the importing
+  workspace, because the target installs with `--production`: a run-time import of a
+  devDependency is refused here, not found broken on the target;
+- `packages/lab/dist` and `packages/app/dist`, as built by the job;
+- `integrations/` and `.claude-plugin/`, so `connect claude-code` takes the plugin from the
+  release, not from the public repository;
+- **`RELEASE.json`, the stamp** (below).
+
+It **refuses** (exit 1, in words) a test file, anything under `node_modules`, the Claude Code SDK,
+a native binary (by name: `.node`, `.so`, …; and by its first bytes: ELF, Mach-O, PE), WebAssembly
+other than the link's (the bundles carry copies of it), a file over 8 MB, an import as above,
+missing bundles, and files that ship but differ from the commit it stamps (`--allow-dirty` for a
+trial). It then unpacks its own tarball with `Bun.Archive`, as a hub will, and checks that it
+reads as a release of that version and order, never trusts the TEST key, and holds exactly the
+files packed. **The tarball is reproducible:** entries sorted by bytes, owner 0, every time the
+commit's, gzip without a name or time; the same commit and bundles make the same bytes.
+
+**The stamp, `RELEASE.json`** (at the root of the unpacked release):
+
+```json
+{
+  "version": "0.4.0-pre.1",
+  "order": 1,
+  "channel": "prerelease",
+  "commit": "<40 hex>",
+  "protocol": 3,
+  "runtime": { "bun": "1.4.2" }
+}
+```
+
+`version.ts` reads `version` and `order` (a root with it is a `release` install, see
+[Versions](#versions)); `selfcheck` reads `runtime.bun`. It is not a copy of the signed index:
+the index names the tarball's SHA-256, which a file inside the tarball cannot know. Its fields
+have the index's names and forms. **A packed release never trusts the TEST release key**:
+`TRUST_TEST_RELEASE_KEY` (`packages/hub/src/update/manifest.ts`) is the development switch
+(`TEST_RELEASE_KEY_SWITCH`, mirrored from the firmware) and no stamp at the hub's root; any
+`RELEASE.json`, even one that does not read, turns it off. The pack step checks this on the
+unpacked tarball, `selfcheck` on the installed one.
+
+**Next to the tarball**, `openshrimp-hub-<version>.json` holds what the release index needs from
+this step: `version`, `order`, `channel`, `commit`, `protocol`, `hub` (`file`, `size`,
+`sha256`) and `runtime`: Bun's version and, per target, the official zip's URL and SHA-256,
+**read from `flake.nix`** (the dev shell's pins: dev shell and releases stay in step; the SRI
+hash becomes hex). Targets: `linux-x64` and `linux-arm64` (Bun's zip is `bun-linux-aarch64`);
+macOS comes with its service manager. The zips' sizes are not in the flake: the release workflow
+adds them when it downloads each zip and checks its hash. It is a workflow artifact, not a
+release asset.
+
+**Installing on the target** (proven by the install test; Bun 1.4.2):
+
+```sh
+cd openshrimp-hub-<version>
+bun install --frozen-lockfile --production --filter @openshrimp/hub
+```
+
+- The frozen lockfile matches with every workspace's `package.json` present and only the
+  shipped sources. (Bun 1.4.2 would also accept a missing workspace, with a note; the tarball
+  carries them all, so the lockfile is matched as it is.)
+- `--filter @openshrimp/hub` installs the hub's 117 packages (308 without it: React, Vite,
+  Astro). `--production` leaves out devDependencies, the owner-client among them. No lifecycle
+  script runs (Bun runs a dependency's only when it is in `trustedDependencies`).
+- It installs the platform's native packages from npm: the speech addon
+  (`sherpa-onnx-linux-x64`, 33 MB) and the Claude Code binary. **Bun has no libc filter**, so on
+  linux-x64 both the glibc (409 MB) and the musl (394 MB) Claude Code binaries are installed.
+- **Measured** (linux-x64, 2026-12-14): the tarball 1.5 MB (4.6 MB unpacked, 225 files);
+  `node_modules` 941 MB of files; the install about 30 s with an empty cache (the download), a
+  fraction of a second from a warm one (files are hard-linked from Bun's cache, so a second
+  release on the same disk costs little).
+- The chain of trust: the signed index names the tarball's SHA-256, the tarball holds
+  `bun.lock`, and `bun.lock` holds each package's integrity hash.
+
+**The install test**, [`scripts/release/install-test.ts`](../../scripts/release/install-test.ts),
+does what a target does, in a temp dir: unpack with `Bun.Archive`, install as above with the Bun
+that runs it, run the unpacked hub's `openshrimp selfcheck` (see
+[hub.md](hub.md#start-it)), then start its `serve` (`--port`, default any free port) and fetch
+`/health` (ok, at the release's version), `/` and `/app/`. Every run of the hub gets temp config,
+data and state dirs, no brain and no speech model; the temp dir is removed (`--keep` keeps it).
+**CI** runs it on every PR and push (`ci.yml`, job `hub-pack`, linux-x64) on a tarball packed
+with a stand-in version (`0.0.0-pre.1`); the release workflow packs with the real one.

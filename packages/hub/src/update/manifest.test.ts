@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { createPrivateKey, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeManifest } from "@openshrimp/protocol";
 import {
   checkManifest,
   RELEASE_KEYS,
+  TEST_RELEASE_KEY_SWITCH,
   TRUST_TEST_RELEASE_KEY,
+  trustsTestKey,
   keyIdOf,
   publicKeyOf,
   signManifest,
@@ -148,7 +151,27 @@ describe("the release keys", () => {
     const defaults = /^default = \[([^\]]*)\]/m.exec(cargo);
     expect(defaults).not.toBeNull();
     const firmwareTrusts = defaults![1]!.includes('"insecure-test-release-key"');
-    expect(TRUST_TEST_RELEASE_KEY).toBe(firmwareTrusts);
+    expect(TEST_RELEASE_KEY_SWITCH).toBe(firmwareTrusts);
     expect(RELEASE_KEYS.map(toHex)).toEqual(TRUST_TEST_RELEASE_KEY ? withTest : without);
+  });
+});
+
+describe("the TEST key in a packed release", () => {
+  const root = () => mkdtempSync(join(tmpdir(), "openshrimp-stamp-"));
+
+  test("a checkout follows the switch", () => {
+    const r = root();
+    expect(trustsTestKey(r, true)).toBe(true);
+    expect(trustsTestKey(r, false)).toBe(false);
+    // This checkout has no stamp: the switch as committed.
+    expect(TRUST_TEST_RELEASE_KEY).toBe(TEST_RELEASE_KEY_SWITCH);
+  });
+
+  test("a stamped root never trusts it, even one whose stamp does not read", () => {
+    const r = root();
+    writeFileSync(join(r, "RELEASE.json"), '{"version":"0.4.0-pre.1","order":1}');
+    expect(trustsTestKey(r, true)).toBe(false);
+    writeFileSync(join(r, "RELEASE.json"), "not json");
+    expect(trustsTestKey(r, true)).toBe(false);
   });
 });

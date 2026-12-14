@@ -1398,8 +1398,8 @@ hub's id and the key, counted only while that hub is the pinned one;
 recommendation for open point 3). **Today `RELEASE_KEYS` holds one TEST key** (key id
 `5bb8534e5eeee865`, its private half off the repository), and only with the cargo feature
 `insecure-test-release-key` (a default feature for now: development builds). The hub mirrors it
-(`TRUST_TEST_RELEASE_KEY` in `packages/hub/src/update/manifest.ts`; a hub test keeps the two the
-same). A release build (`SHRIMP_RELEASE=1 cargo build --release`) fails with the feature on
+(`TEST_RELEASE_KEY_SWITCH` in `packages/hub/src/update/manifest.ts`; a hub test keeps the two the
+same; a packed hub release never trusts the key, see [releases.md](releases.md#the-hubs-release-tarball)). A release build (`SHRIMP_RELEASE=1 cargo build --release`) fails with the feature on
 (`build.rs`), `SHRIMP_RELEASE=1 ./image.sh` refuses an image with the key, and the CI job checks
 that both refuse it. Release CI (task 9) turns it off and brings the real keys. **`h0_fwkey` is written
 only after a Yes on the panel** (task 4 of epic #174; `shrimp_core::update::trust`, the main loop

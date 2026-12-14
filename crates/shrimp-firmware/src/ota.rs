@@ -33,6 +33,11 @@
 //!   fills, "Checking" (drawn before the check runs, [`Ota::verify`]) and "Restarting", built
 //!   only when what they say changes (no allocation per frame), with their place in
 //!   `shrimp_core::screen::Layer::ORDER` ([`Ota::layer`]).
+//! - **After it** (design round 10, moments 3 and 4; `shrimp_core::update::after`): the splash
+//!   of a boot that follows an update names the firmware ([`Ota::splash_version`]); once the
+//!   new image proved itself the "Updated to 0.3.0" strip ([`Ota::strip`]); after a rollback
+//!   "Went back", and "Stopped" for an update the person saw that ended before the restart
+//!   ([`Ota::after_wants`]: the layer `after`, until a press).
 //! - **Proving itself** ([`Proof`]): with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` a new image
 //!   boots once as `ESP_OTA_IMG_PENDING_VERIFY`; it is marked valid when it has drawn, is 60 s up
 //!   (safe mode's healthy) and got a full `welcome` over `NK` from its pinned hub, within two
@@ -61,6 +66,7 @@ use shrimp_core::link::store::{self as link_store, Pin};
 use shrimp_core::screen::Layer;
 use shrimp_core::splash::{Ask, Card, Choice, Progress, Under, PAUSED_MS};
 use shrimp_core::time::Ms;
+use shrimp_core::update::after::{self, Ended, Moments};
 use shrimp_core::update::ask::{self, Answered, Offered, Question, Stage};
 use shrimp_core::update::device::{self as dev, ImageEnd, Kept};
 use shrimp_core::update::{
@@ -474,6 +480,13 @@ pub struct Ota {
     view_gen: u32,
     /// The first chunk of the transfer was written (the screen wakes once).
     started: bool,
+    /// What the shrimp still says about its updates ("Updated", "Went back", "Stopped").
+    after: Moments,
+    /// The update the person saw (its progress showed, or they said Update): its end before
+    /// the restart says "Stopped".
+    watched: Option<u32>,
+    /// The splash's version on this boot ("Connected · 0.3.0"): a boot that follows an update.
+    splash_version: Option<String>,
     /// `done` went out: the main loop restarts once it has drawn "Restarting".
     restart: bool,
     t_start: i64,
@@ -529,6 +542,21 @@ impl Ota {
         let sha = sha.unwrap_or([0; 32]);
         let running = kept.running_image(sha);
         let release = kept.release(&sha);
+        // What this boot says about the update before it (round 10): the splash names what
+        // runs; after a rollback, "Went back" with the reason, until a press.
+        let still = after::name(release.as_deref(), &sha);
+        let splash_version = after::splash_version(report.as_ref(), &still);
+        let mut moments = Moments::default();
+        if let Some(Report::RolledBack { reason, .. }) = &report {
+            let tried = kept
+                .tried
+                .as_deref()
+                .and_then(|b| Manifest::parse(b).ok())
+                .map_or_else(String::new, |m| ask::version_of(&m));
+            if moments.went_back(*reason, &tried, &still) {
+                log::info!("NUM|ota|after|went_back|reason={}", reason.name());
+            }
+        }
         let o = Ota {
             nvs,
             kept,
@@ -548,6 +576,9 @@ impl Ota {
             view_key: None,
             view_gen: 0,
             started: false,
+            after: moments,
+            watched: None,
+            splash_version,
             restart: false,
             t_start: 0,
         };
@@ -655,10 +686,14 @@ impl Ota {
             return Some(ViewKey::Checking { under: under() });
         }
         if let Some(r) = self.rx.as_ref().filter(|r| !r.done() && r.written() > 0) {
+            // Its progress shows: its end before the restart says "Stopped".
             return Some(ViewKey::Progress {
                 percent: r.percent().min(99),
                 under: under(),
             });
+        }
+        if self.after.shown() {
+            return Some(ViewKey::Told);
         }
         if self.question.plug(now) {
             return Some(ViewKey::Plug { percent: s.battery });
@@ -707,6 +742,13 @@ impl Ota {
             ViewKey::Progress { percent, under } => {
                 Card::Updating(progress(percent, under, &self.from, &self.to))
             }
+            ViewKey::Told => match self.after.card(now) {
+                Some(t) => Card::Told(t.clone()),
+                None => Card::Restarting {
+                    from: String::new(),
+                    to: String::new(),
+                },
+            },
             ViewKey::Plug { percent } => Card::PlugIn {
                 to: self.to.clone(),
                 percent,
@@ -727,6 +769,12 @@ impl Ota {
                 chosen,
             }),
         });
+        if matches!(
+            key,
+            Some(ViewKey::Progress { .. } | ViewKey::Checking { .. })
+        ) {
+            self.watched = self.rx.as_ref().map(|r| r.id);
+        }
         self.view_key = key;
         self.view_gen = self.view_gen.wrapping_add(1);
         true
@@ -743,6 +791,7 @@ impl Ota {
     pub fn layer(&self) -> Option<Layer> {
         self.view_key.map(|k| match k {
             ViewKey::Question { .. } | ViewKey::Plug { .. } => Layer::Question,
+            ViewKey::Told => Layer::After,
             _ => Layer::Updating,
         })
     }
@@ -800,6 +849,8 @@ impl Ota {
             offer.manifest.len(),
             offer.origin.name()
         );
+        // The hub offers it again (its retry after `gap`): a "Stopped" about it goes unsaid.
+        self.after.offered(offer.id);
         let keys = trusted(self.nvs.as_ref(), pin);
         // Always the own hub: the firmware takes offers from its pinned hub only (a guest hub's
         // `Ask` is not the question's, `ask::Question::offered`).
@@ -902,6 +953,7 @@ impl Ota {
                     self.to
                 );
                 self.started = true;
+                self.after.started();
                 self.t_start = now_us();
             }
             (Out::Pull { offset, .. }, _) => log::info!("NUM|ota|continue|offset={offset}"),
@@ -910,6 +962,7 @@ impl Ota {
             }
             _ => {}
         }
+        self.ended(&out, now);
         self.drop_over();
         self.publish(pin);
         out.to_json().into_iter().collect()
@@ -952,6 +1005,7 @@ impl Ota {
             Out::Failed { reason, .. } => log::warn!("NUM|ota|failed|reason={}", reason.name()),
             _ => {}
         }
+        self.ended(&out, now_us() / 1000);
         self.drop_over();
         if step || matches!(out, Out::Verifying { .. } | Out::Failed { .. }) {
             self.publish(pin);
@@ -1005,6 +1059,7 @@ impl Ota {
         if let Out::Failed { reason, .. } = done {
             log::warn!("NUM|ota|failed|reason={}", reason.name());
         }
+        self.ended(&done, now_us() / 1000);
         let msgs = done.to_json().into_iter().collect();
         self.drop_over();
         self.publish(pin);
@@ -1158,7 +1213,10 @@ impl Ota {
 
     /// The `pull` of no chunks went out: said once.
     pub fn question_power_told(&mut self) {
-        log::info!("NUM|ota|question|waits_for_power|id={:?}", self.question.id());
+        log::info!(
+            "NUM|ota|question|waits_for_power|id={:?}",
+            self.question.id()
+        );
         self.question.power_told();
     }
 
@@ -1192,6 +1250,8 @@ impl Ota {
             return Vec::new();
         };
         self.question.started();
+        // The person said Update: a refusal now, or the transfer's end, says "Stopped".
+        self.watched = Some(offer.id);
         log::info!("NUM|ota|question|starts|id={}", offer.id);
         let now = now_us() / 1000;
         self.offer(offer, pin, usb, battery, idle, room, now, None)
@@ -1204,8 +1264,7 @@ impl Ota {
         self.proof.welcomed(encrypted, pinned, true);
         // A question hidden by the dropped link: its own hub offers it again now, or has
         // forgotten it (`ask::AGAIN_MS`). Only the pinned hub over `NK` is its own.
-        self.question
-            .welcomed(now_us() / 1000, encrypted, pinned);
+        self.question.welcomed(now_us() / 1000, encrypted, pinned);
     }
 
     /// Every loop: a transfer the hub left (`idle`), the proof. `frames`: frames drawn since
@@ -1217,6 +1276,7 @@ impl Ota {
             let out = r.tick(now);
             if let Out::Failed { reason, .. } = out {
                 log::warn!("NUM|ota|failed|reason={}", reason.name());
+                self.ended(&out, now);
                 msgs.extend(out.to_json());
                 self.drop_over();
                 self.publish(pin);
@@ -1257,6 +1317,14 @@ impl Ota {
         let since_boot_ms = now_us() / 1000;
         match v {
             Verdict::Valid => {
+                // "Back on" when the image that proved itself is older than the one it replaced
+                // (the way back from "Your hub is older"): the orders of the two kept manifests.
+                let order =
+                    |b: Option<&[u8]>| b.and_then(|b| Manifest::parse(b).ok()).map(|m| m.order);
+                let back = matches!(
+                    (order(self.kept.tried.as_deref()), order(self.kept.running.as_deref())),
+                    (Some(t), Some(r)) if t < r
+                );
                 let r = unsafe { sys::esp_ota_mark_app_valid_cancel_rollback() };
                 if r != sys::ESP_OK {
                     // Not marked: the bootloader would abort it at the next boot anyway. It
@@ -1277,6 +1345,13 @@ impl Ota {
                 self.running = self.kept.running_image(self.running.sha256);
                 self.release = self.kept.release(&self.running.sha256);
                 self.state = Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID);
+                // Only an image tried by an update says so (not one the proof ran for after a
+                // cable flash: `report` names it).
+                if matches!(self.report, Some(Report::Proven { .. })) {
+                    let v = after::name(self.release.as_deref(), &self.running.sha256);
+                    log::info!("NUM|ota|after|strip|back={back}|version={v}");
+                    self.after.proven(back, &v);
+                }
                 log::info!(
                     "NUM|ota|proven|since_boot_ms={since_boot_ms}|order={}|floor={floor}|firmware={}",
                     self.running.order,
@@ -1310,6 +1385,91 @@ impl Ota {
                 unsafe { sys::esp_restart() };
             }
         }
+    }
+
+    /// A transfer or a start ended with `out`: an update the person saw says "Stopped" (what
+    /// the hub sorts out by itself says nothing: `after::line`).
+    fn ended(&mut self, out: &Out, now: Ms) {
+        let (id, ended, reason) = match *out {
+            Out::Refused { id, reason } => (id, Ended::Refused, reason),
+            Out::Failed { id, reason } => (id, Ended::Failed, reason),
+            _ => return,
+        };
+        if self.watched != Some(id) {
+            return;
+        }
+        self.watched = None;
+        let still = after::name(self.release.as_deref(), &self.running.sha256);
+        if self.after.stopped(id, ended, reason, &self.to, &still, now) {
+            log::info!("NUM|ota|after|stopped|id={id}|reason={}", reason.name());
+        }
+    }
+
+    // ---- after an update (round 10, moments 3 and 4; `shrimp_core::update::after`) ----
+
+    /// The splash's version on this boot ("Connected · 0.3.0"), when it follows an update.
+    pub fn splash_version(&self) -> Option<&str> {
+        self.splash_version.as_deref()
+    }
+
+    /// "Went back" or "Stopped" wants the screen: on it, or due and `calm` (a lit panel, the
+    /// hub's scene with nothing of the device's own over it, the shelf closed, no button down,
+    /// no finger on the glass).
+    pub fn after_wants(&self, now: Ms, calm: bool) -> bool {
+        self.after.shown() || self.after.may_open(now, calm)
+    }
+
+    /// On screen.
+    pub fn after_shown(&self) -> bool {
+        self.after.shown()
+    }
+
+    /// It is its turn (`after_wants` said so and the layer is first): it opens.
+    pub fn after_open(&mut self) {
+        if !self.after.shown() {
+            log::info!("NUM|ota|after|shows");
+            self.after.open();
+        }
+    }
+
+    /// Something higher up takes the screen: it goes, unanswered, and shows again after.
+    pub fn after_close(&mut self) {
+        if self.after.shown() {
+            log::info!("NUM|ota|after|steps_back");
+            self.after.close();
+        }
+    }
+
+    /// Its card is on a lit panel from `at`: its guard counts from there.
+    pub fn after_seen(&mut self, at: Ms) {
+        self.after.seen(at);
+    }
+
+    /// The panel went dark: seen again once lit (a waking press never dismisses it).
+    pub fn after_unseen(&mut self) {
+        self.after.unseen();
+    }
+
+    /// A press or a tap begun at `began` on the card: true if it went (never shown again).
+    pub fn after_press(&mut self, began: Ms) -> bool {
+        let gone = self.after.press(began);
+        log::info!("NUM|ota|after|press|began={began}|gone={gone}");
+        gone
+    }
+
+    /// The strip's words ("Updated to 0.3.0", "Back on 0.2.0") while it is to be shown.
+    pub fn strip(&self, now: Ms) -> Option<(bool, &str)> {
+        self.after.strip(now)
+    }
+
+    /// The strip is on a lit panel from `at`: its six seconds run from there.
+    pub fn strip_seen(&mut self, at: Ms) {
+        self.after.strip_seen(at);
+    }
+
+    /// Every round: true when the strip's time just ended (the caller redraws).
+    pub fn after_tick(&mut self, now: Ms) -> bool {
+        self.after.tick(now)
     }
 
     /// Drops a transfer that is over; with none under way, its frame buffers go back to the
@@ -1401,6 +1561,8 @@ enum ViewKey {
         under: UnderKey,
     },
     Restarting,
+    /// "Went back" or "Stopped" (what it says does not change while it shows).
+    Told,
 }
 
 /// The progress card's second line, as a key.

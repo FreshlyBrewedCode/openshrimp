@@ -109,6 +109,24 @@ Decided in the build, in the round's spirit (recorded in
 - **"Checking"** (every part lit) shows from the last byte until the check is done, drawn
   before the check runs; then "Restarting" with "from → to" and "Back in a moment".
 
+### What the build settled (#266)
+
+Recorded in [ADR 0015](../../adr/0015-firmware-updates-over-the-air.md), "Built: after the
+restart":
+
+- **"Connected · 0.3.0"** on every boot that follows an update, the one that went back included
+  (it names the firmware it is still on); "Connected" alone where the line would not fit.
+- **The strip** waits for a lit panel and the hub's scene (the shelf included; not the tiles, a
+  preview, a listen, the overlay, "Reconnecting" or a peek of the hub's own); its 6 s count from
+  when it is first seen. A long version says "Now on <version>", then the version alone.
+- **"Went back" and "Stopped"** never wake a dark screen; they open over the hub's scene or
+  "Reconnecting" when nothing of the device's own is over it, the shelf is closed and nothing is
+  held or touched, even with an ask in the scene. A press or a tap begun 0.5 s after the card was
+  seen dismisses it (never a waking press); a middle hold still opens the tiles. Rolled back for
+  any reason but `timeout` reads "did not start"; `memory` is hidden (the hub retries); a long
+  version shortens the line to "It lost the hub" / "It did not start". "Stopped" only for an
+  update the person saw (its progress showed, or they said Update).
+
 ### Boards not yet redrawn
 
 Redrawn for the decisions (text in `r10-boards.cjs` only): **`R10Question`** (the card wakes a

@@ -616,10 +616,54 @@ field, a requirement or a constant changes. A decision changes that one place. D
   check runs (a second or two of flash reads), then "Restarting". (Drawn first means a main-loop
   round first: while the progress card still fades into "Checking", the check may come before
   the card is on the glass, and it shows a moment late.)
-- **Not here yet:** the moments after the restart (#266), "Downgrade to <version>?" as H1
-  (#267), the version page and Check (#268), the system update's scope and "Hub first" (#269:
+- **Not here yet:** "Downgrade to <version>?" as H1 (#267), the version page and Check (#268), the system update's scope and "Hub first" (#269:
   they need a message outside the frozen set, for the system update), the phone app's Updates
   (#270).
+
+### Built: after the restart, "Updated", "Went back" and "Stopped" (#266, round 10's moments 3 and 4)
+
+- **No new message.** Everything the shrimp says after an update it knows itself: the `Report`
+  it keeps in NVS until its next `hello` (`Proven`, `RolledBack` with the reason) and the `Out`
+  of a transfer that ended (`refused`, `failed`). The hub hears what it heard before, in the
+  same words; the frozen set and the lifeline are unchanged (`shrimp_core::update::after`).
+- **The splash** says "Connected · 0.3.0" on every boot that follows an update: the proven one
+  and the one that went back (then it names the firmware it is still on), never a cable flash.
+  Where the line would not fit (a long pre-release) it says "Connected" alone.
+- **"Updated to 0.3.0"** (U1, the strip) once the image proved itself: at the bottom edge, where
+  "Reconnecting" stands, over the hub's scene (the shelf included), for 6 s from when it is first
+  seen on a lit panel, then never again. It waits for the tiles, a preview, a listen, the
+  overlay, a dark panel, "Reconnecting" and a peek of the hub's own, and does not count while it
+  waits; once seen, its 6 s run whatever covers it. "Back on 0.2.0" when the image that proved
+  itself is older than the one it replaced (the way back from "Your hub is older"). A version
+  too long for the strip says "Now on <version>", then the version alone.
+- **"Went back"** after a rollback, **"Stopped"** for an update the person saw that ended before
+  the restart (its progress showed, or they said Update): the title card with the warning badge
+  (round 10's table). `rolled-back` for any reason but `timeout` reads "<v> did not start" (the
+  image never proved it reached the hub). `memory` is hidden too: the hub retries it. A line too
+  long for the card (a long version) says "It lost the hub" / "It did not start".
+- **Its place:** a layer of its own, `after`, between `talk` and `question` (`Layer::ORDER`):
+  the tiles, the overlay and a listen, trust, "Older hub" and safe mode cover it; it comes before
+  "Update?" and the hub's scene. It opens only on a lit panel (it never wakes a dark screen: the
+  news is old by then), over the hub's scene or "Reconnecting" (the hub may be what went away),
+  with nothing of the device's own over it, the shelf closed, no button down and no finger on
+  the glass. An ask in the hub's scene does not hold it back: it is said once and goes with a
+  press. Something higher up hides it unanswered; it shows again after, and its guard starts
+  again.
+- **Dismissing it:** any press or tap begun 0.5 s after it was seen on a lit panel (the trust
+  question's guard; a waking press never counts) dismisses it and does nothing else; it is never
+  shown again. A middle hold still opens the tiles (the card steps back and returns). No hold
+  answers anything on it: it asks nothing.
+- **What it remembers:** the "Went back" card lives in RAM for this boot only: the `hello` that
+  reports the rollback clears the report in NVS, so a later restart does not repeat it (the
+  phone app and the CLI keep what happened). "Stopped" after `gap` waits 5 s (`after::RETRY_MS`):
+  the hub's retry of the same offer, or any transfer that starts, drops it unsaid.
+- **The lab** keeps the core's rules case for case: the core exports them
+  (`update/after-vectors.json`: the table and the moments' cases) and `packages/lab/src/device/after.ts`
+  replays them; the splash page draws every card and the strip from the same words. The lab's
+  simulator never restarts into an update (it has no firmware), so it shows these moments only
+  on the splash page.
+- **What only the board shows:** the real proof's 60 s before the strip, a real rollback's card at
+  the next boot, and how the card and the strip meet a dark panel and the overlay on the glass.
 
 ## Verified, and to test later
 

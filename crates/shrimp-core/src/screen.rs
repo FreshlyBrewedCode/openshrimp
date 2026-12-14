@@ -6,8 +6,10 @@
 //! an overlay approval (something waits on it, with a time limit), the trust question (the
 //! control centre's "Trust firmware key … from <hub>?", which waits for its answer however long),
 //! "Your hub is older …" and "Downgrade to <version>?" (the lifeline's screens), the rest
-//! of the overlay (listening, thinking, a reply, an error), the question "Update?" (design round
-//! 10: anything else gets past it, and it returns when the shrimp is idle), the hub's scene. One higher up takes the screen; the
+//! of the overlay (listening, thinking, a reply, an error), "Went back" and "Stopped" (design
+//! round 10, moment 4: what became of an update, until a press), the question "Update?" (design
+//! round 10: anything else gets past it, and it returns when the shrimp is idle), the hub's
+//! scene. One higher up takes the screen; the
 //! ones under it wait: the overlay is covered ([`Cover`]: it takes no input, starts no listen,
 //! ends its listen and pauses its clock), a question of the device's own closes unanswered and
 //! comes back (`control::Control::give_way`). A question of the device's own opens only while
@@ -39,6 +41,10 @@ pub enum Layer {
     Older,
     /// The rest of the overlay: listening, thinking, a reply, an error.
     Talk,
+    /// "Went back" and "Stopped" (design round 10, moment 4; [`crate::update::after`]): what
+    /// became of an update, until a press. Everything above hides it (it shows again after);
+    /// "Update?" waits until it is gone.
+    After,
     /// The question "Update?" and its "Plug me in" (design round 10, moment 1;
     /// [`crate::update::ask`]): it opens only when nothing above wants the screen and nothing
     /// was pressed for a minute, gives way to everything above (closed unanswered, it returns
@@ -50,13 +56,14 @@ pub enum Layer {
 
 impl Layer {
     /// The order: the first that wants the screen takes it.
-    pub const ORDER: [Layer; 8] = [
+    pub const ORDER: [Layer; 9] = [
         Layer::Safe,
         Layer::Updating,
         Layer::Approval,
         Layer::Trust,
         Layer::Older,
         Layer::Talk,
+        Layer::After,
         Layer::Question,
         Layer::Widgets,
     ];
@@ -70,6 +77,7 @@ impl Layer {
             Layer::Trust => "trust",
             Layer::Older => "older",
             Layer::Talk => "talk",
+            Layer::After => "after",
             Layer::Question => "question",
             Layer::Widgets => "widgets",
         }
@@ -214,7 +222,10 @@ mod tests {
     fn the_order_is_written_once() {
         assert_eq!(
             Layer::ORDER.map(Layer::name),
-            ["safe", "updating", "approval", "trust", "older", "talk", "question", "widgets"]
+            [
+                "safe", "updating", "approval", "trust", "older", "talk", "after", "question",
+                "widgets"
+            ]
         );
         // Each neighbour outranks the next, whatever else wants the screen too.
         for w in Layer::ORDER.windows(2) {
@@ -276,7 +287,7 @@ mod tests {
             Card::Boot,
             Card::Wifi,
             Card::Connecting(Some(String::from("studio"))),
-            Card::Connected,
+            Card::Connected(None),
             Card::NotSetUp,
             Card::ReadyToPair,
             Card::Asleep(None),
@@ -300,6 +311,13 @@ mod tests {
                 from: String::from("0.2.4"),
                 to: String::from("0.3.0"),
             },
+            Card::Connected(Some(String::from("0.3.0"))),
+            Card::Told(crate::update::after::Told {
+                word: crate::update::after::Word::WentBack,
+                line: String::from("0.3.0 lost the hub"),
+                short: String::from("It lost the hub"),
+                still: String::from("0.2.0"),
+            }),
         ];
         for c in &cards {
             let p = Panel {

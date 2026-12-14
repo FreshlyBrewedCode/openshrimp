@@ -249,6 +249,22 @@
       }
     },
     {
+      "cover": "hidden",
+      "panel": {
+        "card": "told",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "told",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
       "cover": "seen",
       "panel": {
         "lit": true
@@ -289,7 +305,17 @@
       }
     }
   ],
-  "order": ["safe", "updating", "approval", "trust", "older", "talk", "question", "widgets"],
+  "order": [
+    "safe",
+    "updating",
+    "approval",
+    "trust",
+    "older",
+    "talk",
+    "after",
+    "question",
+    "widgets"
+  ],
   "scenarios": [
     {
       "name": "a reply in parts on its clock",

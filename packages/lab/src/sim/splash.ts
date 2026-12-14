@@ -31,7 +31,8 @@ export type Card =
   | { kind: "boot" }
   | { kind: "wifi" }
   | { kind: "connecting"; hub: string | null }
-  | { kind: "connected" }
+  /** With the firmware's name on a boot that follows an update ("Connected · 0.3.0", #266). */
+  | { kind: "connected"; version?: string | null }
   | { kind: "not-set-up" }
   | { kind: "ready-to-pair" }
   | { kind: "asleep"; since: string | null }
@@ -57,8 +58,10 @@ export function linesOf(c: Card, width: (s: string) => number): [string, string]
       const named = c.hub ? `Connecting to ${c.hub}` : null;
       return [named && width(named) <= LINE_WIDTH ? named : "Connecting to the hub", ""];
     }
-    case "connected":
-      return ["Connected", ""];
+    case "connected": {
+      const named = c.version ? `Connected · ${c.version}` : null;
+      return [named && width(named) <= LINE_WIDTH ? named : "Connected", ""];
+    }
     case "not-set-up":
       return ["Set me up over USB", "openshrimp device setup"];
     case "ready-to-pair":
@@ -373,7 +376,19 @@ export type UpdateCard =
   | { kind: "plug-in"; to: string; percent: number | null }
   | { kind: "updating"; progress: Progress }
   | { kind: "checking"; progress: Progress }
-  | { kind: "restarting"; from: string; to: string };
+  | { kind: "restarting"; from: string; to: string }
+  /** "Went back" or "Stopped" (`shrimp_core::splash::Card::Told`, `device/after.ts`). */
+  | { kind: "told"; told: Told };
+
+/** What "Went back" and "Stopped" say (`shrimp_core::update::after::Told`). */
+export interface Told {
+  word: "Went back" | "Stopped";
+  /** The reason, one line; `short` without the version where it does not fit. */
+  line: string;
+  short: string;
+  /** The firmware that runs: "Still on <still>". */
+  still: string;
+}
 
 /** "Buttons pause for now" stays this long after a press or a tap on the progress card. */
 export const PAUSED_MS = 2_000;

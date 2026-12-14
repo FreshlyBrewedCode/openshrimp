@@ -1,0 +1,835 @@
+{
+  "_": "After the restart (crates/shrimp-core/src/update/after.rs): the round's table (tried 0.3.0) and the card's and the strip's rules, step by step (tried 0.3.0, still 0.2.0). Checked by the core and the lab (packages/lab/src/device/after.test.ts).",
+  "cases": [
+    {
+      "name": "went back: until a press begun a guard after it was seen, then never again",
+      "steps": [
+        {
+          "do": ["wentBack", "timeout"],
+          "is": true
+        },
+        {
+          "do": ["card", 0],
+          "is": "0.3.0 lost the hub"
+        },
+        {
+          "do": ["mayOpen", 0, false],
+          "is": false
+        },
+        {
+          "do": ["mayOpen", 0, true],
+          "is": true
+        },
+        {
+          "do": ["open"],
+          "is": null
+        },
+        {
+          "do": ["press", 10000],
+          "is": false
+        },
+        {
+          "do": ["seen", 1000],
+          "is": null
+        },
+        {
+          "do": ["seen", 5000],
+          "is": null
+        },
+        {
+          "do": ["accepts", 1499],
+          "is": false
+        },
+        {
+          "do": ["press", 1499],
+          "is": false
+        },
+        {
+          "do": ["press", 1500],
+          "is": true
+        },
+        {
+          "do": ["card", 2000],
+          "is": null
+        },
+        {
+          "do": ["mayOpen", 3000, true],
+          "is": false
+        }
+      ]
+    },
+    {
+      "name": "a dark panel, a waking press, and something higher up",
+      "steps": [
+        {
+          "do": ["wentBack", "reset"],
+          "is": true
+        },
+        {
+          "do": ["open"],
+          "is": null
+        },
+        {
+          "do": ["seen", 1000],
+          "is": null
+        },
+        {
+          "do": ["unseen"],
+          "is": null
+        },
+        {
+          "do": ["press", 30000],
+          "is": false
+        },
+        {
+          "do": ["seen", 30200],
+          "is": null
+        },
+        {
+          "do": ["press", 30000],
+          "is": false
+        },
+        {
+          "do": ["close"],
+          "is": null
+        },
+        {
+          "do": ["shown"],
+          "is": false
+        },
+        {
+          "do": ["press", 40000],
+          "is": false
+        },
+        {
+          "do": ["mayOpen", 40000, true],
+          "is": true
+        },
+        {
+          "do": ["open"],
+          "is": null
+        },
+        {
+          "do": ["seen", 40000],
+          "is": null
+        },
+        {
+          "do": ["press", 40499],
+          "is": false
+        },
+        {
+          "do": ["press", 40500],
+          "is": true
+        },
+        {
+          "do": ["shown"],
+          "is": false
+        }
+      ]
+    },
+    {
+      "name": "stopped: what the hub sorts out is not said; a gap waits for the retry",
+      "steps": [
+        {
+          "do": ["stopped", 4, "failed", "memory", 0],
+          "is": false
+        },
+        {
+          "do": ["stopped", 4, "refused", "cancelled", 0],
+          "is": false
+        },
+        {
+          "do": ["card", 0],
+          "is": null
+        },
+        {
+          "do": ["stopped", 4, "failed", "gap", 1000],
+          "is": true
+        },
+        {
+          "do": ["card", 5999],
+          "is": null
+        },
+        {
+          "do": ["mayOpen", 5999, true],
+          "is": false
+        },
+        {
+          "do": ["offered", 4],
+          "is": null
+        },
+        {
+          "do": ["card", 6000],
+          "is": null
+        },
+        {
+          "do": ["stopped", 4, "failed", "gap", 10000],
+          "is": true
+        },
+        {
+          "do": ["offered", 5],
+          "is": null
+        },
+        {
+          "do": ["card", 15000],
+          "is": "The hub went away"
+        },
+        {
+          "do": ["started"],
+          "is": null
+        },
+        {
+          "do": ["card", 15000],
+          "is": null
+        },
+        {
+          "do": ["stopped", 6, "failed", "idle", 20000],
+          "is": true
+        },
+        {
+          "do": ["card", 20000],
+          "is": "The hub went away"
+        },
+        {
+          "do": ["stopped", 7, "refused", "signature", 21000],
+          "is": true
+        },
+        {
+          "do": ["card", 21000],
+          "is": "No signature I trust"
+        }
+      ]
+    },
+    {
+      "name": "went back is about the boot: an offer and a transfer leave it",
+      "steps": [
+        {
+          "do": ["wentBack", "timeout"],
+          "is": true
+        },
+        {
+          "do": ["offered", 9],
+          "is": null
+        },
+        {
+          "do": ["started"],
+          "is": null
+        },
+        {
+          "do": ["card", 0],
+          "is": "0.3.0 lost the hub"
+        }
+      ]
+    },
+    {
+      "name": "the strip: six seconds from when it is seen; back on an older one",
+      "steps": [
+        {
+          "do": ["strip", 0],
+          "is": null
+        },
+        {
+          "do": ["proven", false, "0.3.0"],
+          "is": null
+        },
+        {
+          "do": ["strip", 600000],
+          "is": "Updated to 0.3.0"
+        },
+        {
+          "do": ["tick", 600000],
+          "is": false
+        },
+        {
+          "do": ["stripSeen", 600000],
+          "is": null
+        },
+        {
+          "do": ["stripSeen", 601000],
+          "is": null
+        },
+        {
+          "do": ["strip", 605999],
+          "is": "Updated to 0.3.0"
+        },
+        {
+          "do": ["tick", 605999],
+          "is": false
+        },
+        {
+          "do": ["strip", 606000],
+          "is": null
+        },
+        {
+          "do": ["tick", 606000],
+          "is": true
+        },
+        {
+          "do": ["tick", 606000],
+          "is": false
+        },
+        {
+          "do": ["proven", true, "0.2.0"],
+          "is": null
+        },
+        {
+          "do": ["strip", 0],
+          "is": "Back on 0.2.0"
+        }
+      ]
+    }
+  ],
+  "guardMs": 500,
+  "retryMs": 5000,
+  "still": "0.2.0",
+  "stripMs": 6000,
+  "table": [
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "busy",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "pending",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "same",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "size",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "battery",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "slot",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "header",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "manifest",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "signature",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "board",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "chip",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "layout",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "floor",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "replaces",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "downgrade",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "sideways",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "approval",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "write",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "hash",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "image",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "cancelled",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 lost the hub",
+      "reason": "timeout",
+      "short": "It lost the hub",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "reset",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "gap",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "idle",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "rolled-back",
+      "line": "0.3.0 did not start",
+      "reason": "memory",
+      "short": "It did not start",
+      "word": "Went back"
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "busy",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "pending",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "same",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": "Could not write it",
+      "reason": "size",
+      "short": "Could not write it",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "battery",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "slot",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": "Damaged on the way",
+      "reason": "header",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Damaged on the way",
+      "reason": "manifest",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "No signature I trust",
+      "reason": "signature",
+      "short": "No signature I trust",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Not for this shrimp",
+      "reason": "board",
+      "short": "Not for this shrimp",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Not for this shrimp",
+      "reason": "chip",
+      "short": "Not for this shrimp",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Not for this shrimp",
+      "reason": "layout",
+      "short": "Not for this shrimp",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Too old to install",
+      "reason": "floor",
+      "short": "Too old to install",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "replaces",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "downgrade",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "sideways",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": "No signature I trust",
+      "reason": "approval",
+      "short": "No signature I trust",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Could not write it",
+      "reason": "write",
+      "short": "Could not write it",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Damaged on the way",
+      "reason": "hash",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "Damaged on the way",
+      "reason": "image",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "cancelled",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "timeout",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "reset",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "refused",
+      "line": "The hub went away",
+      "reason": "gap",
+      "short": "The hub went away",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": "The hub went away",
+      "reason": "idle",
+      "short": "The hub went away",
+      "word": "Stopped"
+    },
+    {
+      "ended": "refused",
+      "line": null,
+      "reason": "memory",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "busy",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "pending",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "same",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": "Could not write it",
+      "reason": "size",
+      "short": "Could not write it",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "battery",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "slot",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": "Damaged on the way",
+      "reason": "header",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Damaged on the way",
+      "reason": "manifest",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "No signature I trust",
+      "reason": "signature",
+      "short": "No signature I trust",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Not for this shrimp",
+      "reason": "board",
+      "short": "Not for this shrimp",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Not for this shrimp",
+      "reason": "chip",
+      "short": "Not for this shrimp",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Not for this shrimp",
+      "reason": "layout",
+      "short": "Not for this shrimp",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Too old to install",
+      "reason": "floor",
+      "short": "Too old to install",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "replaces",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "downgrade",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "sideways",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": "No signature I trust",
+      "reason": "approval",
+      "short": "No signature I trust",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Could not write it",
+      "reason": "write",
+      "short": "Could not write it",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Damaged on the way",
+      "reason": "hash",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "Damaged on the way",
+      "reason": "image",
+      "short": "Damaged on the way",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "cancelled",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "timeout",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "reset",
+      "short": null,
+      "word": null
+    },
+    {
+      "ended": "failed",
+      "line": "The hub went away",
+      "reason": "gap",
+      "short": "The hub went away",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": "The hub went away",
+      "reason": "idle",
+      "short": "The hub went away",
+      "word": "Stopped"
+    },
+    {
+      "ended": "failed",
+      "line": null,
+      "reason": "memory",
+      "short": null,
+      "word": null
+    }
+  ],
+  "tried": "0.3.0"
+}

@@ -104,7 +104,9 @@ pub enum Card {
     /// "Connecting to <hub>" (the pinned hub's name, or none), the second dot.
     Connecting(Option<String>),
     /// "Connected" in warm white, three dots: held until the splash has been up [`MIN_MS`].
-    Connected,
+    /// With the firmware's name on a boot that follows an update ("Connected · 0.3.0", design
+    /// round 10, `R10After`; [`crate::update::after::splash_version`]).
+    Connected(Option<String>),
     /// Your turn: "Set me up over USB", `openshrimp device setup`.
     NotSetUp,
     /// Your turn: "Ready to pair", `openshrimp device pair`.
@@ -132,7 +134,14 @@ pub enum Card {
     /// The image is written and checked: "Restarting", the shrimp whole, "Back in a moment".
     /// The next boot's card is the ordinary one.
     Restarting { from: String, to: String },
+    /// "Went back" or "Stopped" (design round 10, moment 4; [`crate::update::after`]): black,
+    /// the orange shrimp with the warning badge, the word, the reason, "Still on <version>".
+    /// Until a press or a tap.
+    Told(Told),
 }
+
+/// What "Went back" and "Stopped" say (from `crate::update::after`).
+pub use crate::update::after::{Told, Word};
 
 /// What "Update?" says and how its pills stand ([`Card::Question`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +221,7 @@ impl Card {
                 | Card::Updating(_)
                 | Card::Checking(_)
                 | Card::Restarting { .. }
+                | Card::Told(_)
         )
     }
 
@@ -220,7 +230,7 @@ impl Card {
         match self {
             Card::Wifi => 1,
             Card::Connecting(_) => 2,
-            Card::Connected => 3,
+            Card::Connected(_) => 3,
             _ => 0,
         }
     }
@@ -237,7 +247,12 @@ impl Card {
                     .filter(|s| width(m, s, 16.0, 500) <= LINE_WIDTH);
                 (named.unwrap_or_else(|| "Connecting to the hub".into()), "")
             }
-            Card::Connected => ("Connected".into(), ""),
+            Card::Connected(None) => ("Connected".into(), ""),
+            Card::Connected(Some(v)) => {
+                let named = format!("Connected · {v}");
+                let fits = width(m, &named, 16.0, 500) <= LINE_WIDTH;
+                (if fits { named } else { "Connected".into() }, "")
+            }
             Card::NotSetUp => ("Set me up over USB".into(), "openshrimp device setup"),
             Card::ReadyToPair => ("Ready to pair".into(), "openshrimp device pair"),
             Card::Asleep(Some(t)) => (format!("No hub since {t}"), ""),
@@ -251,6 +266,7 @@ impl Card {
             Card::PlugIn { to, .. } => (format!("to update to {to}"), ""),
             Card::Updating(p) | Card::Checking(p) => (format!("{} to {}", p.from, p.to), ""),
             Card::Restarting { from, to } => (format!("{from} to {to}"), "Back in a moment"),
+            Card::Told(t) => return (t.line.clone(), format!("Still on {}", t.still)),
         };
         (a, b.into())
     }
@@ -301,16 +317,7 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             glyph(l, GlyphId::Shrimp, mx, my, MARK, [fg, fg, fg]);
             glyph(l, GlyphId::ShrimpEyeOpen, mx, my, MARK, [eye, eye, eye]);
             if matches!(c, Card::TooOld | Card::Safe { .. }) {
-                // The warning badge (39, its ring 6/48 more), at the mark's lower right.
-                let b = 49.0; // 39 and its ring (48.75), at a size baked whole
-                glyph(
-                    l,
-                    GlyphId::BadgeWarning,
-                    mx + MARK + 19.0 - b,
-                    my + MARK + 3.0 - b,
-                    b,
-                    [K, W, K],
-                );
+                push_warning(l);
             }
         }
     }
@@ -327,7 +334,11 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 500, DIM);
         }
         _ if !a.is_empty() => {
-            let c1 = if *c == Card::Connected { W } else { DIM };
+            let c1 = if matches!(c, Card::Connected(_)) {
+                W
+            } else {
+                DIM
+            };
             centred(l, m, &a, LINE1_TOP, 16.0, 22.0, 500, c1);
         }
         _ => {}
@@ -642,8 +653,38 @@ pub fn push_update(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             push_from_to(l, m, from, to, LINE1_TOP);
             centred(l, m, "Back in a moment", LINE2_TOP, 14.0, 18.0, 500, DIM);
         }
+        Card::Told(t) => {
+            glyph(l, GlyphId::Shrimp, MARK_X, MARK_TOP, MARK, [O, O, O]);
+            glyph(l, GlyphId::ShrimpEyeOpen, MARK_X, MARK_TOP, MARK, [K, K, K]);
+            push_warning(l);
+            centred(l, m, t.word.text(), WORD_TOP, 36.0, 38.0, 700, W);
+            let line = fit(m, &t.line, &t.short, 17.0, 600, LINE_WIDTH);
+            centred(l, m, &line, LINE1_TOP, 17.0, 22.0, 600, W);
+            let still = fit(
+                m,
+                &format!("Still on {}", t.still),
+                "",
+                14.0,
+                500,
+                LINE_WIDTH,
+            );
+            centred(l, m, &still, LINE2_TOP, 14.0, 18.0, 500, DIM);
+        }
         _ => {}
     }
+}
+
+/// The warning badge at the mark's lower right (39, its ring 6/48 more), as on "Hub too old".
+fn push_warning(l: &mut DisplayList) {
+    let b = 49.0; // 39 and its ring (48.75), at a size baked whole
+    glyph(
+        l,
+        GlyphId::BadgeWarning,
+        MARK_X + MARK + 19.0 - b,
+        MARK_TOP + MARK + 3.0 - b,
+        b,
+        [K, W, K],
+    );
 }
 
 /// A rounded rectangle's outline, `w` wide, inside its box.
@@ -1056,6 +1097,31 @@ pub fn push_empty(l: &mut DisplayList, step: u64) {
 // ---------------------------------------------------------------------------------------------
 // Underlays and helpers
 
+/// The hub's `scene` with a strip of the device's own (`widget`: "Reconnecting", "Updated to
+/// 0.3.0") over its bottom edge, in place of a peek (`R7Splash`, `R10After`). The strip is black
+/// unless the pane under it is (`under`: the surface of the lowest pane), then grey, so it stands
+/// out.
+pub fn with_strip(
+    scene: &crate::protocol::Scene,
+    widget: &str,
+    under: Option<crate::tokens::Surface>,
+) -> crate::protocol::Scene {
+    use crate::tokens::{Step, Surface};
+    let mut scene = scene.clone();
+    scene.peek = Some(crate::protocol::ScenePeek {
+        widget: widget.into(),
+        edge: crate::protocol::Edge::Bottom,
+        size: Step::Strip,
+        length: Step::Strip.size(),
+        surface: if under == Some(Surface::Black) {
+            Surface::Grey
+        } else {
+            Surface::Black
+        },
+    });
+    scene
+}
+
 /// A whole screen: the rounded screen clip, black, `body`, the clip closed.
 pub fn screen(body: impl FnOnce(&mut DisplayList)) -> DisplayList {
     let mut l = DisplayList::default();
@@ -1165,7 +1231,7 @@ fn style(size: f32, weight: u16) -> TextStyle {
     }
 }
 
-fn width(m: &dyn Measure, s: &str, size: f32, weight: u16) -> f32 {
+pub(crate) fn width(m: &dyn Measure, s: &str, size: f32, weight: u16) -> f32 {
     m.width(s, &style(size, weight))
 }
 

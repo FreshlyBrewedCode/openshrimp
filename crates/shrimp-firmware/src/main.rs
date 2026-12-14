@@ -98,20 +98,21 @@ use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Hold, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    hello_version, AudioFormat, Edge, Event as HubEvent, Hello, HubIntro, HubMessage, SceneDots,
-    ScenePeek, StopReason, TalkState, MESSAGES_VERSION, PROTOCOL_VERSION,
+    hello_version, AudioFormat, Event as HubEvent, Hello, HubIntro, HubMessage, SceneDots,
+    StopReason, TalkState, MESSAGES_VERSION, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
 use shrimp_core::shelf::{self, looked_at, PutAway};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
 use shrimp_core::splash::{self, Card, Handover, Qr};
-use shrimp_core::tokens::{Status as WidgetStatus, Step, Surface};
+use shrimp_core::tokens::{Status as WidgetStatus, Surface};
 use shrimp_core::touch::rules::{
     self as touch_rules, Action as TouchAction, Moment as TouchMoment, On,
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
+use shrimp_core::update::after;
 use shrimp_core::update::ask::{self as update_ask, Choice};
 use shrimp_core::update::lifeline::{self, Older};
 use shrimp_core::update::outgoing::{self, Outgoing};
@@ -599,6 +600,9 @@ struct Locals {
     /// What [`Locals::older`] was made from: the page and the screen it says (a new `lifeline`
     /// or the hub's refusal changes the words under the same id).
     older_of: Option<(Page, Option<Older>)>,
+    /// The strip "Updated to 0.3.0" ("Back on 0.2.0") after an update (round 10,
+    /// `update::after`), for the words it was made from.
+    updated: Option<(String, Widget)>,
 }
 
 impl Locals {
@@ -655,6 +659,15 @@ impl Locals {
         }
     }
 
+    /// The strip after an update, made for `back` and `version` (`update::after::strip_words`).
+    fn updated(&mut self, back: bool, version: &str) {
+        let words = after::strip_words(back, version, &FontMeasure);
+        if self.updated.as_ref().is_none_or(|(w, _)| *w != words) {
+            let widget = after::strip_widget(&words);
+            self.updated = Some((words, widget));
+        }
+    }
+
     /// The OS question `page` asks, as [`Locals::question`] last made it.
     fn asked(&self, page: Page) -> &Widget {
         match page {
@@ -683,6 +696,7 @@ impl Content for Shown<'_> {
             _ if id == l.forget.1.id => Some(&l.forget.1),
             _ if id == l.trust.2.id => Some(&l.trust.2),
             _ if l.older.as_ref().is_some_and(|w| w.id == id) => l.older.as_ref(),
+            _ if id == after::STRIP => l.updated.as_ref().map(|(_, w)| w),
             // A grid's opened item is drawn in its place (#222).
             _ => self.hub.drawn(id),
         }
@@ -692,10 +706,11 @@ impl Content for Shown<'_> {
     }
 }
 
-/// The hub's frame with the "No hub" strip over its bottom edge (in place of a peek). The strip
-/// is black unless the pane under it is (then calm 2), so it stands out.
-fn with_strip(hub: &Hub) -> Option<Frame> {
-    let mut scene = hub.scene.clone()?;
+/// The hub's frame with a strip of the device's own (`widget`: "No hub", "Updated to 0.3.0")
+/// over its bottom edge, in place of a peek (`splash::with_strip`): black unless the pane under
+/// it is (then calm 2), so it stands out.
+fn with_strip(hub: &Hub, widget: &str) -> Option<Frame> {
+    let scene = hub.scene.as_ref()?;
     let under = hub
         .frame
         .as_ref()
@@ -706,18 +721,7 @@ fn with_strip(hub: &Hub) -> Option<Frame> {
                 .max_by(|a, b| (a.rect.y + a.rect.h).total_cmp(&(b.rect.y + b.rect.h)))
         })
         .map(|p| p.surface);
-    scene.peek = Some(ScenePeek {
-        widget: screens::LINK.into(),
-        edge: Edge::Bottom,
-        size: Step::Strip,
-        length: Step::Strip.size(),
-        surface: if under == Some(Surface::Black) {
-            Surface::Grey
-        } else {
-            Surface::Black
-        },
-    });
-    Some(frame_of(&scene))
+    Some(frame_of(&splash::with_strip(scene, widget, under)))
 }
 
 /// What a held left or right acts on, found when it went down.
@@ -852,6 +856,7 @@ fn main() -> anyhow::Result<()> {
         ),
         older: None,
         older_of: None,
+        updated: None,
     };
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
@@ -1841,6 +1846,10 @@ fn main() -> anyhow::Result<()> {
                 update_power = (b.as_ref().is_none_or(|b| b.usb), b.and_then(|b| b.percent));
             }
             ota.question_tick(ms);
+            // The strip after an update goes after its 6 s; a card waiting out a retry opens.
+            if ota.after_tick(ms) {
+                dirty = true;
+            }
             let (usb, pct) = update_power;
             if ota.question_due() {
                 // `update::ask::Moment`: the power rule first ("Plug me in"), then idle, the
@@ -3496,6 +3505,14 @@ fn main() -> anyhow::Result<()> {
                         dirty = true;
                         continue;
                     }
+                    if !cc.open && matches!(showing, Showing::Updating(_)) && ota.after_shown() {
+                        // "Went back" / "Stopped": a tap (any touch) dismisses it (begun a guard
+                        // after it was seen) and does nothing else.
+                        let gone = ota.after_press(t0 / 1000);
+                        log::info!("input: touch on the update's card (gone: {gone})");
+                        dirty = true;
+                        continue;
+                    }
                     if !cc.open && matches!(showing, Showing::Updating(_)) {
                         // "Plug me in": a tap (any touch) dismisses it, the Yes stays.
                         if ota.question_dismiss_plug(ms) {
@@ -3786,6 +3803,26 @@ fn main() -> anyhow::Result<()> {
         };
         let update_calm = around.calm();
         let update_quiet = around.quiet();
+        // "Went back" and "Stopped" open (round 10, `update::after::Moments::may_open`) on a lit
+        // panel, over the hub's scene (the "Reconnecting" strip included: the hub may be what
+        // went away) with nothing of the device's own over it, the shelf closed, no button down
+        // and no finger on the glass. Not a quiet minute and not an ask in the scene: it is
+        // said once, and waits for nothing but the screen.
+        let after_scene = safe_card.is_none()
+            && matches!(showing, Showing::Hub(_) | Showing::Updating(_))
+            && !cc.open
+            && !talk.open()
+            && capture.sink().is_none()
+            && preview.is_none()
+            && handover.is_none()
+            && power_at.is_none()
+            && off_until.is_none();
+        let after_calm = after_scene
+            && panel_awake
+            && idle.lit(now_ms)
+            && !around.shelf
+            && !around.held
+            && !around.touched;
         // Who holds the screen, in the core's one order (`shrimp_core::screen::Layer`): safe
         // mode's card, an update under way, an overlay approval, the trust question, "Your hub is
         // older", the overlay, "Update?". One that an earlier one outranks now closes unanswered
@@ -3804,6 +3841,11 @@ fn main() -> anyhow::Result<()> {
                 || ota.question_may_open(now_ms, update_calm, input_ms)
             {
                 wanted.push(Layer::Question);
+            }
+            // "Went back" / "Stopped" (round 10, `update::after`): on screen, or due and the
+            // moment right (`after_calm`).
+            if ota.after_wants(now_ms, after_calm) {
+                wanted.push(Layer::After);
             }
             wanted.extend(talk.layer());
             if trust.question().is_some() {
@@ -3931,6 +3973,16 @@ fn main() -> anyhow::Result<()> {
             }
             dirty = true;
         }
+        // "Went back" / "Stopped": opens when it is its turn; something higher up (or the tiles,
+        // a preview, the power-off) hides it unanswered, and it shows again after.
+        if ota.after_shown() && (!after_scene || first != Some(shrimp_core::screen::Layer::After)) {
+            ota.after_close();
+            dirty = true;
+        }
+        if !ota.after_shown() && first == Some(shrimp_core::screen::Layer::After) && after_calm {
+            ota.after_open();
+            dirty = true;
+        }
         if cc.expired(now_ms) && !presses.busy() {
             log::info!("control: closes (20 s without a press)");
             leave!(now_ms);
@@ -3946,6 +3998,15 @@ fn main() -> anyhow::Result<()> {
                         // An update runs: presses pause (round 10, "Buttons pause for now").
                         ota.pressed(ms);
                         log::info!("input: {} while updating: buttons pause for now", b.name());
+                        dirty = true;
+                    } else if !cc.open
+                        && ota.after_shown()
+                        && matches!(showing, Showing::Updating(_))
+                    {
+                        // "Went back" / "Stopped": any press dismisses it (begun a guard after
+                        // it was seen) and does nothing else.
+                        let gone = ota.after_press(presses.began(b).unwrap_or(ms));
+                        log::info!("input: {} on the update's card (gone: {gone})", b.name());
                         dirty = true;
                     } else if !cc.open
                         && ota.question_shown()
@@ -4336,8 +4397,10 @@ fn main() -> anyhow::Result<()> {
                 Ok(()) => log::info!("idle: panel off"),
                 Err(e) => log::warn!("idle: panel sleep failed: {e}"),
             }
-            // "Update?" is seen again once lit (a waking press never answers it).
+            // "Update?" is seen again once lit (a waking press never answers it); so are "Went
+            // back" and "Stopped" (a waking press never dismisses them).
             ota.question_unseen();
+            ota.after_unseen();
             // The screen sleeps: the tiles close (it wakes on what was there before).
             if cc.open {
                 log::info!("control: closes (screen off)");
@@ -4484,10 +4547,13 @@ fn main() -> anyhow::Result<()> {
                 dirty = true;
             }
         }
-        let update_shows = ota
-            .view()
-            .map(|(_, g)| g)
-            .filter(|_| ota.updating() || first == Some(shrimp_core::screen::Layer::Question));
+        let update_shows = ota.view().map(|(_, g)| g).filter(|_| {
+            ota.updating()
+                || matches!(
+                    first,
+                    Some(shrimp_core::screen::Layer::Question | shrimp_core::screen::Layer::After)
+                )
+        });
         let want = if let Some(asked) = safe_card {
             Showing::Safe(asked)
         } else if let Some(g) = update_shows {
@@ -4539,7 +4605,10 @@ fn main() -> anyhow::Result<()> {
             match &showing {
                 Showing::Boot => Some(Moment::Card(Card::Boot)),
                 Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
-                Showing::Connected => Some(Moment::Card(Card::Connected)),
+                // A boot that follows an update names the firmware (round 10, `update::after`).
+                Showing::Connected => Some(Moment::Card(Card::Connected(
+                    ota.splash_version().map(String::from),
+                ))),
                 Showing::Updating(_) => ota.view().map(|(c, _)| Moment::Card(c.clone())),
                 Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
                     pinned_name.clone().unwrap_or_else(|| "your hub".into()),
@@ -4574,7 +4643,7 @@ fn main() -> anyhow::Result<()> {
                 matches!(
                     m,
                     Some(Moment::Card(
-                        Card::Boot | Card::Wifi | Card::Connecting(_) | Card::Connected
+                        Card::Boot | Card::Wifi | Card::Connecting(_) | Card::Connected(_)
                     ))
                 )
             };
@@ -4615,10 +4684,29 @@ fn main() -> anyhow::Result<()> {
             // The splash's moments: no panes; the card is drawn under them.
             _ if moment_now.is_some() => empty_frame(),
             Showing::NoHub(w) => locals.no_hub(w).frame.clone(),
+            // After an update, "Updated to 0.3.0" for 6 s at the bottom edge (round 10,
+            // `update::after`): on a lit panel, over the hub's scene with the shelf, never over
+            // the tiles, a preview, a listen or a peek of the hub's own (it waits for them).
+            Showing::Hub(None)
+                if panel_awake
+                    && idle.lit(now_ms)
+                    && !cc.open
+                    && preview.is_none()
+                    && !talk.open()
+                    && hub.scene.as_ref().is_some_and(|s| s.peek.is_none())
+                    && ota.strip(now_ms).is_some() =>
+            {
+                if let Some((back, version)) = ota.strip(now_ms) {
+                    let version = version.to_string();
+                    locals.updated(back, &version);
+                }
+                ota.strip_seen(now_ms);
+                with_strip(&hub, after::STRIP).unwrap_or_else(empty_frame)
+            }
             Showing::Hub(None) => hub.frame.clone().unwrap_or_else(empty_frame),
             Showing::Hub(Some(w)) => {
                 locals.link(w, pinned_name.as_deref());
-                with_strip(&hub).unwrap_or_else(empty_frame)
+                with_strip(&hub, screens::LINK).unwrap_or_else(empty_frame)
             }
             _ => empty_frame(),
         };
@@ -4653,10 +4741,11 @@ fn main() -> anyhow::Result<()> {
             // Between two pictures of the hub (the strip included) the panes move; to and from
             // the device's own screens it cuts.
             let hub_to_hub = matches!(showing, Showing::Hub(_))
-                && !target
-                    .panes
-                    .iter()
-                    .any(|p| p.widget.starts_with('~') && p.widget != screens::LINK);
+                && !target.panes.iter().any(|p| {
+                    p.widget.starts_with('~')
+                        && p.widget != screens::LINK
+                        && p.widget != after::STRIP
+                });
             let old = moving.take();
             // What the morphing panes show now: the new move starts them from there.
             let snapshot = old.as_ref().and_then(|m| m.snapshot(&on_screen));
@@ -5051,7 +5140,7 @@ fn main() -> anyhow::Result<()> {
                     splash::insert_under(&mut list, u);
                 }
             } else if let Some(mo) = &moment_now {
-                connected_drawn = *mo == Moment::Card(Card::Connected);
+                connected_drawn = matches!(mo, Moment::Card(Card::Connected(_)));
                 let body = splash_drawn
                     .get_or_insert_with(|| screens::moment_list(mo))
                     .clone();
@@ -5111,6 +5200,15 @@ fn main() -> anyhow::Result<()> {
                     ms_now()
                 };
                 ota.question_seen(at);
+            }
+            // "Went back" / "Stopped" the same: its guard counts from when it is seen.
+            if matches!(showing, Showing::Updating(_)) && ota.after_shown() {
+                let at = if woke_drawn {
+                    idle.visible_from(ms_now())
+                } else {
+                    ms_now()
+                };
+                ota.after_seen(at);
             }
             if let Some(v) = view.filter(|_| !in_motion) {
                 log::info!(

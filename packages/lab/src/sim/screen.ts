@@ -10,6 +10,7 @@ export const LAYERS = [
   "trust",
   "older",
   "talk",
+  "after",
   "question",
   "widgets",
 ] as const;
@@ -40,7 +41,8 @@ export type CardName =
   | "plug_in"
   | "updating"
   | "checking"
-  | "restarting";
+  | "restarting"
+  | "told";
 
 /** What the panel shows this round besides the overlay (`shrimp_core::screen::Panel`). */
 export interface Panel {

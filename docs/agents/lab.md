@@ -275,7 +275,12 @@ update --ask`, `origin` `auto`) on the encrypted link to the pinned hub asks on 
   then sends `refused` `slot` (the page has no firmware to write). The rules are the core's case
   for case: `update.test.ts` replays the core's `update/ask-vectors.json` (`SHRIMP_ASK_WRITE=1
 cargo test -p shrimp-core ask_vectors` writes them after a deliberate change). `#/splash` draws every update
-  card (`u1-…` to `u5-…`, the names of `shrimp-render --bin splash`). The hub lists no way back to a simulator and refuses its ask unless it runs
+  card (`u1-…` to `u5-…`, the names of `shrimp-render --bin splash`).
+  After the restart (#266): `device/after.ts` mirrors the core's `update::after` (the reason
+  table, the card's and the strip's moments) and `after.test.ts` replays its
+  `update/after-vectors.json`; `#/splash` draws "Connected · 0.3.0" (`4-connected-after-update`),
+  the strip (`u6-…`), "Went back" (`u7-…`) and "Stopped" (`u8-…`). The simulator never restarts
+  into an update, so these show on the splash page only. The hub lists no way back to a simulator and refuses its ask unless it runs
   with `--dev`. Trust answers and `update-request` go out only when the core's `outgoing` rule
   says so (the same vectors). The rules are checked against the core's `lifeline-vectors.json`, and the
   core's recorded `lifeline-exchange.json` is played through them.

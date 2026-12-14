@@ -18,6 +18,7 @@ import {
   type UpdateCard,
 } from "../sim/splash.ts";
 import { widget } from "./common.tsx";
+import { stripWords, told as toldOf, type Ended } from "../device/after.ts";
 
 /**
  * The device's own moments (#147) as the simulator draws them (`sim/Splash.tsx`): the title
@@ -60,6 +61,34 @@ const progress = (percent: number, under: Under, from = "0.2.0", to = "0.3.0"): 
 });
 const plugged: Under = { kind: "plugged" };
 const pair = (s: PairScreen) => () => <PairView screen={s} />;
+/** "Went back" or "Stopped" from the round's table (`device/after.ts`, the core's). */
+const told = (ended: Ended, reason: string, tried: string, still: string) =>
+  update({ kind: "told", told: toldOf(ended, reason, tried, still)! });
+
+/** The scene with the "Updated" strip over its bottom edge (#266): the device's own widget, its
+ * icon with a check, as the board raises it (`after::strip_widget`). */
+function updatedStrip(back: boolean, version: string) {
+  const words = stripWords(back, version, (s) => canvasMeasure(s, 15, 600, 0));
+  const strip = widget("calm", [["Label", { text: words }]], undefined, {
+    kind: "device",
+    mark: "check",
+  });
+  return () => (
+    <>
+      <WidgetPane widget={api} now={T0} size={{ w: 240, h: 240 }} corners={46} surface="calm2" />
+      <div style={{ position: "absolute", left: 0, bottom: 0 }} data-strip="updated">
+        <WidgetPane
+          widget={strip}
+          now={T0}
+          size={{ w: 240, h: 34 }}
+          corners={{ tl: 0, tr: 0, br: 46, bl: 46 }}
+          surface="black"
+          step="strip"
+        />
+      </div>
+    </>
+  );
+}
 
 /** The hand-over at `at` ms after "Paired". */
 function handing(at: number) {
@@ -87,6 +116,11 @@ function cases(): Case[] {
       draw: card({ kind: "connecting", hub: HUB }),
     },
     { name: "4-connected", caption: "4 · Connected", draw: card({ kind: "connected" }) },
+    {
+      name: "4-connected-after-update",
+      caption: "Connected, after an update",
+      draw: card({ kind: "connected", version: "0.3.0" }),
+    },
     { name: "5-not-set-up", caption: "5 · Not set up", draw: card({ kind: "not-set-up" }) },
     {
       name: "6-ready-to-pair",
@@ -181,6 +215,43 @@ function cases(): Case[] {
       name: "u5-restarting",
       caption: "U5 · Restarting",
       draw: update({ kind: "restarting", from: "0.2.0", to: "0.3.0" }),
+    },
+    // Design round 10 (#266): after the restart.
+    { name: "u6-updated-strip", caption: "U6 · Updated", draw: updatedStrip(false, "0.3.0") },
+    {
+      name: "u6-updated-strip-pre-release",
+      caption: "Updated, a pre-release",
+      draw: updatedStrip(false, "0.4.0-pre.13"),
+    },
+    {
+      name: "u7-went-back-lost-the-hub",
+      caption: "U7 · Went back",
+      draw: told("rolled-back", "timeout", "0.3.0", "0.2.0"),
+    },
+    {
+      name: "u7-went-back-did-not-start",
+      caption: "Went back: did not start",
+      draw: told("rolled-back", "reset", "0.3.0", "0.2.0"),
+    },
+    {
+      name: "u7-went-back-long-version",
+      caption: "A long version",
+      draw: told("rolled-back", "timeout", "0.4.0-pre.1234", "0.4.0-pre.1233"),
+    },
+    {
+      name: "u8-stopped-damaged",
+      caption: "U8 · Stopped",
+      draw: told("failed", "hash", "0.3.0", "0.2.0"),
+    },
+    {
+      name: "u8-stopped-signature",
+      caption: "Stopped: no signature",
+      draw: told("refused", "signature", "0.3.0", "0.2.0"),
+    },
+    {
+      name: "u8-stopped-hub-away",
+      caption: "Stopped: the hub went away",
+      draw: told("failed", "idle", "0.3.0", "5c25cc2"),
     },
     {
       name: "pair-code",

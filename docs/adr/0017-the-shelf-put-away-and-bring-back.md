@@ -227,7 +227,8 @@ a restart, what "finished" means before widgets have a leave time, and what goes
 - **Under the shrimp's own screens** (the one order, `shrimp_core::screen::Layer::ORDER`, ADR
   0015 section 6): the shelf is not a layer of its own. The open shelf and the hint are the
   hub's scene, the order's last step, so every card of the shrimp's own stands over them and
-  covers the hint, "Update?" and the update's progress included. "Update?" never opens while the
+  covers the hint, "Update?" and the update's progress included.covers the hint, "Update?" and the update's progress included ("Went back" and "Stopped" too, and
+  they open only with the shelf closed; the strip "Updated to 0.3.0" goes over the open shelf). "Update?" never opens while the
   shelf is open or a hold of left (or a finger, the edge swipe) is under way, and every press or
   touch of the shelf's restarts its quiet minute (`update::ask::Around`). While an update runs a
   hold of left and the edge swipe do nothing but "Buttons pause for now" (`update::ask::left_hold`).

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -12,6 +13,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -23,7 +25,7 @@ import { parseVersion } from "../version.ts";
  *
  * ```
  * <root>/                     OPENSHRIMP_HOME, else $XDG_DATA_HOME/openshrimp-hub (~/.local/share/openshrimp-hub)
- *   launcher                  the launcher (POSIX sh), copied from the release that installed last
+ *   launcher                  the launcher (POSIX sh): the first install's, then the newest proven release's
  *   runtimes/bun-<v>/bun      Bun's official binary, once per version
  *   releases/<version>/       an unpacked release with its node_modules (the newest two kept, plus the running one)
  *   current -> releases/<v>   what the launcher runs
@@ -155,7 +157,7 @@ export function writeTrial(root: string, t: Trial): void {
 }
 
 export type LaunchOutcome = "updated" | "went-back" | "failed";
-export type LaunchWhy = "crashed" | "no-health" | "runtime";
+export type LaunchWhy = "crashed" | "no-health" | "runtime" | "record";
 
 /** `launch.json`: what became of the last trial (the launcher writes it, the hub says it). */
 export interface LaunchRecord {
@@ -175,13 +177,17 @@ export const LAUNCH_FORMAT = 1;
 /** `launch.json`, or null (none), or a sentence when it is there but does not read. */
 export function readLaunch(root: string): LaunchRecord | null | string {
   const file = join(root, LAUNCH_FILE);
-  let raw: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    parsed = JSON.parse(readFileSync(file, "utf8"));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     return `${file} does not read`;
   }
+  // `null`, a number, a list: not a record (taken as none, and said).
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+    return `${file} does not read (not a JSON object)`;
+  const raw = parsed as Record<string, unknown>;
   if (typeof raw.v === "number" && raw.v > LAUNCH_FORMAT)
     return `${file} is in a newer format (${raw.v}) than this hub reads (${LAUNCH_FORMAT}): left as it is`;
   const outcome = raw.outcome;
@@ -197,7 +203,10 @@ export function readLaunch(root: string): LaunchRecord | null | string {
     outcome,
     version: raw.version,
     from: typeof raw.from === "string" && isReleaseName(raw.from) ? raw.from : null,
-    why: why === "crashed" || why === "no-health" || why === "runtime" ? why : null,
+    why:
+      why === "crashed" || why === "no-health" || why === "runtime" || why === "record"
+        ? why
+        : null,
     // The launcher writes seconds (`date +%s`).
     at: raw.at * 1000,
   };
@@ -207,6 +216,7 @@ const WHY_WORDS: Record<LaunchWhy, string> = {
   crashed: "it stopped twice before it was healthy",
   "no-health": "it was not healthy within 3 minutes",
   runtime: "its runtime (Bun) does not run here",
+  record: "its trial record could not be written (a full disk?), so its exits could not be counted",
 };
 
 /** The last hub update in a sentence (log, `update status`, the phone). */
@@ -269,11 +279,21 @@ export function installedReleases(root: string): InstalledRelease[] {
 /** How many releases are kept besides the ones running or to go back to. */
 export const KEEP_RELEASES = 2;
 
+/** Whether a release proved itself here (its hub wrote its health mark). */
+export const isProven = (root: string, version: string): boolean =>
+  existsSync(healthMark(root, version));
+
+/** The newest release (by order) that proved itself, or null. */
+export function lastProven(root: string): string | null {
+  return installedReleases(root).find((r) => isProven(root, r.version))?.version ?? null;
+}
+
 /**
  * Removes what is not needed any more: releases beyond the newest two (by order), except the
- * ones `current` and `previous` point at (the running one is one of them); what an install cut
+ * ones `current` and `previous` point at (an install only runs while `current` is the release
+ * that runs, so that one is kept) and the newest one that proved itself; what an install cut
  * short left (`.new-*`, `downloads/`); runtimes no kept release names; health marks of releases
- * that are gone. Returns what was removed, in words.
+ * that are gone. Runs under the install lock. Returns what was removed, in words.
  */
 export function prune(root: string, o: { keep?: number; also?: readonly string[] } = {}): string[] {
   const removed: string[] = [];
@@ -283,6 +303,8 @@ export function prune(root: string, o: { keep?: number; also?: readonly string[]
     const v = linkedRelease(root, link);
     if (v) keep.add(v);
   }
+  const proven = all.find((r) => isProven(root, r.version));
+  if (proven) keep.add(proven.version);
   for (const v of o.also ?? []) keep.add(v);
   const rel = join(root, RELEASES);
   if (existsSync(rel))
@@ -306,7 +328,10 @@ export function prune(root: string, o: { keep?: number; also?: readonly string[]
   if (existsSync(join(root, "downloads")))
     rmSync(join(root, "downloads"), { recursive: true, force: true });
   for (const name of readdirSync(root))
-    if (/^\.(current|previous|trial|launch\.json)\./.test(name) && isLeftover(join(root, name)))
+    if (
+      /^\.(current|previous|trial|launch\.json|launcher|mvprobe)\./.test(name) &&
+      isLeftover(join(root, name))
+    )
       rmSync(join(root, name), { force: true });
   return removed;
 }
@@ -317,5 +342,61 @@ function isLeftover(p: string): boolean {
     return !lstatSync(p).isDirectory();
   } catch {
     return false;
+  }
+}
+
+// ---------- the launcher itself ----------
+
+/**
+ * Puts the launcher of release `version` in place, when it differs from the one there: only for
+ * a release that proved itself (the hub calls this once its health mark is written), and only a
+ * launcher that `sh -n` reads, renamed over the old one (atomic). So a broken launcher in a new
+ * release never replaces the one that can go back, and a launcher change takes effect at the
+ * next start of the launcher. Returns what it did, in words, or null when nothing changed.
+ */
+export function adoptLauncher(
+  root: string,
+  version: string,
+  check: (file: string) => string | null = shellReads,
+): string | null {
+  if (!isProven(root, version)) return null;
+  const from = join(root, RELEASES, version, LAUNCHER_IN_RELEASE);
+  const to = join(root, LAUNCHER_FILE);
+  let text: Buffer;
+  try {
+    text = readFileSync(from);
+  } catch {
+    return `the launcher of ${version} was not found (${from}); the one there stays`;
+  }
+  try {
+    if (readFileSync(to).equals(text)) return null;
+  } catch {
+    // None there yet.
+  }
+  const tmp = join(root, `.launcher.${randomBytes(4).toString("hex")}`);
+  try {
+    writeFileSync(tmp, text, { mode: 0o755, flag: "wx" });
+    chmodSync(tmp, 0o755);
+    const why = check(tmp);
+    if (why !== null) {
+      rmSync(tmp, { force: true });
+      return `the launcher of ${version} does not read (${why}); the one there stays`;
+    }
+    renameSync(tmp, to);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    return `the launcher of ${version} could not be put in place (${(e as Error).message}); the one there stays`;
+  }
+  return `the launcher of ${version} is in place (it takes effect at the launcher's next start)`;
+}
+
+/** `sh -n <file>`: null when the shell reads it, else what the shell said. */
+export function shellReads(file: string): string | null {
+  try {
+    const r = Bun.spawnSync(["sh", "-n", file], { stdout: "ignore", stderr: "pipe" });
+    if (r.exitCode === 0) return null;
+    return new TextDecoder().decode(r.stderr).trim().split("\n")[0] || `sh -n exited ${r.exitCode}`;
+  } catch (e) {
+    return `sh did not run: ${(e as Error).message}`;
   }
 }

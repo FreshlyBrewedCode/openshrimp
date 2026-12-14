@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { hubTarballFile, RELEASE_INDEX_FILE, RELEASE_SIG_FILE } from "@openshrimp/protocol";
 import {
   fakeBunScript,
+  fakeRelease,
   fakeReleaseFiles,
   type Behavior,
   tarball,
@@ -33,6 +34,7 @@ import {
   installedReleases,
   linkedRelease,
   PREVIOUS,
+  pointLink,
   prune,
   readTrial,
   writeHealthMark,
@@ -121,6 +123,12 @@ const install = (
     ...o,
   });
 
+/** What the launcher and the hub do for a release that proved itself: the mark, no trial. */
+function proved(root: string, version: string) {
+  writeHealthMark(root, version, 1);
+  if (readTrial(root)?.version === version) rmSync(join(root, "trial"));
+}
+
 /** What an install that failed must leave: `current` as it was, nothing half-made. */
 function untouched(root: string, current: string | null) {
   expect(linkedRelease(root, CURRENT)).toBe(current);
@@ -160,6 +168,7 @@ describe("installing a release", () => {
   test("an update: on trial, previous is the one that ran, Bun is not fetched again", async () => {
     const w = world();
     await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
     writeHealthMark(w.root, "0.4.0-pre.2", 1);
     const zips = () => w.github.requests.filter((u) => u === BUN_URL).length;
     expect(zips()).toBe(1);
@@ -180,6 +189,7 @@ describe("installing a release", () => {
   test("a tampered tarball: refused before anything is unpacked; current untouched", async () => {
     const w = world();
     await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
     const good = tarball("0.4.0-pre.2", fakeReleaseFiles("0.4.0-pre.2", 2, { mode: "healthy" }));
     const bad = new Uint8Array(good);
     bad[bad.length - 30]! ^= 1;
@@ -231,6 +241,7 @@ describe("installing a release", () => {
   test("a failing selfcheck: current untouched", async () => {
     const w = world();
     await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
     const r = await install(w, await publish(w, "0.4.0-pre.2", 2, { selfcheck: "fail" }));
     expect(r).toMatchObject({ ok: false, step: "selfcheck" });
     if (!r.ok) expect(r.message).toContain("The speech addon is missing.");
@@ -273,6 +284,7 @@ describe("installing a release", () => {
   test("not newer, already there, or not verified: refused before any download", async () => {
     const w = world();
     await install(w, await publish(w, "0.4.0-pre.2", 2));
+    proved(w.root, "0.4.0-pre.2");
     const before = w.github.requests.length;
     const older = await install(w, await publish(w, "0.4.0-pre.1", 1));
     expect(older).toEqual({
@@ -282,6 +294,7 @@ describe("installing a release", () => {
     });
     const again = await install(w, (await publish(w, "0.4.0-pre.3", 3)) as VerifiedIndex);
     expect(again.ok).toBe(true);
+    proved(w.root, "0.4.0-pre.3");
     // pre.2 is now previous and kept: installing it again is refused, never done over it.
     const files = makeRelease({ version: "0.4.0-pre.2", order: 2, key });
     const plain = JSON.parse(new TextDecoder().decode(files[RELEASE_INDEX_FILE]!)) as VerifiedIndex;
@@ -313,10 +326,107 @@ describe("installing a release", () => {
     const index = await publish(w, "0.4.0-pre.1", 1);
     mkdirSync(join(w.root, "releases"), { recursive: true });
     writeFileSync(join(w.root, "install.lock"), `${process.ppid}\n`);
+    // The other install's download, under way.
+    mkdirSync(join(w.root, "downloads"));
+    writeFileSync(join(w.root, "downloads", "openshrimp-hub-0.4.0-pre.7.tar.gz"), "half");
     const r = await install(w, index);
     expect(r).toMatchObject({ ok: false, step: "lock" });
+    // Refused: what another install made is not this one's to clean up (#272 review 7).
+    expect(readdirSync(join(w.root, "downloads"))).toEqual(["openshrimp-hub-0.4.0-pre.7.tar.gz"]);
+    rmSync(join(w.root, "downloads"), { recursive: true });
     writeFileSync(join(w.root, "install.lock"), `${2 ** 22 + 1}\n`);
     expect((await install(w, index)).ok).toBe(true);
+  });
+  test("one release at a time: no install over a release on trial or not yet proven (#272 review 1)", async () => {
+    const w = world();
+    await install(w, await publish(w, "0.4.0-pre.1", 1));
+    // Installed, never run: not the way back for anything yet.
+    const n0 = w.github.requests.length;
+    const early = await install(w, await publish(w, "0.4.0-pre.2", 2));
+    expect(early).toMatchObject({ ok: false, step: "check" });
+    if (!early.ok)
+      expect(early.message).toStartWith("0.4.0-pre.1 is current but has not proved itself yet");
+    expect(w.github.requests.length).toBe(n0);
+    proved(w.root, "0.4.0-pre.1");
+    expect((await install(w, await publish(w, "0.4.0-pre.2", 2))).ok).toBe(true);
+    // pre.2 on trial (pre.1 still runs): pre.3 is refused, and nothing of the way back changes.
+    const n = w.github.requests.length;
+    const r = await install(w, await publish(w, "0.4.0-pre.3", 3));
+    expect(r).toMatchObject({ ok: false, step: "check" });
+    if (!r.ok)
+      expect(r.message).toStartWith("0.4.0-pre.2 is on trial (installed over 0.4.0-pre.1)");
+    expect(w.github.requests.length).toBe(n);
+    expect(readTrial(w.root)).toEqual({ version: "0.4.0-pre.2", from: "0.4.0-pre.1", crashes: 0 });
+    expect(linkedRelease(w.root, PREVIOUS)).toBe("0.4.0-pre.1");
+    expect(readdirSync(join(w.root, "releases")).sort()).toEqual(["0.4.0-pre.1", "0.4.0-pre.2"]);
+    // Once pre.2 proved itself, pre.3 comes; previous is pre.2, the one that proved itself.
+    proved(w.root, "0.4.0-pre.2");
+    expect((await install(w, await publish(w, "0.4.0-pre.3", 3))).ok).toBe(true);
+    expect(linkedRelease(w.root, PREVIOUS)).toBe("0.4.0-pre.2");
+  });
+
+  test("a trial record an install cut short left behind: cleared under the lock", async () => {
+    const w = world();
+    await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
+    // Written for pre.9, never switched to.
+    writeFileSync(join(w.root, "trial"), "version=0.4.0-pre.9\nfrom=0.4.0-pre.1\ncrashes=0\n");
+    const lines: string[] = [];
+    const r = await install(w, await publish(w, "0.4.0-pre.2", 2), { log: (l) => lines.push(l) });
+    expect(r.ok).toBe(true);
+    expect(lines).toContain("removed a trial record an earlier install left behind");
+    expect(readTrial(w.root)?.version).toBe("0.4.0-pre.2");
+  });
+
+  test("the release's processes see no config, data or state dir of this machine (#272 review 11)", async () => {
+    const w = world();
+    const env = {
+      ...cleanEnv(),
+      OPENSHRIMP_CONFIG_DIR: "/nonexistent/real-config",
+      OPENSHRIMP_DATA_DIR: "/nonexistent/real-data",
+      OPENSHRIMP_STATE_DIR: "/nonexistent/real-state",
+    };
+    expect((await install(w, await publish(w, "0.4.0-pre.1", 1), { env })).ok).toBe(true);
+    const rel = join(w.root, "releases", "0.4.0-pre.1");
+    const seen = readFileSync(join(rel, "node_modules", ".env-seen"), "utf8");
+    const check = JSON.parse(readFileSync(join(rel, "selfcheck-env.json"), "utf8")) as Record<
+      string,
+      string
+    >;
+    for (const name of ["OPENSHRIMP_CONFIG_DIR", "OPENSHRIMP_DATA_DIR", "OPENSHRIMP_STATE_DIR"]) {
+      const inInstall = new RegExp(`^${name}=(.*)$`, "m").exec(seen)?.[1];
+      expect(inInstall).toStartWith(join(tmpdir(), "openshrimp-install-"));
+      expect(check[name]).toBe(inInstall!);
+      // Gone again after the install.
+      expect(existsSync(inInstall!)).toBe(false);
+    }
+    expect(seen).not.toContain("/nonexistent/");
+  });
+
+  test("the launcher: the first install's; never replaced by a release on trial (#272 review 5)", async () => {
+    const w = world();
+    await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
+    const first = readFileSync(join(w.root, "launcher"), "utf8");
+    // pre.2 brings another launcher: the one that can go back stays until pre.2 proved itself.
+    const files = fakeReleaseFiles("0.4.0-pre.2", 2, { mode: "healthy" });
+    files["packages/hub/launcher/launcher.sh"] = `${first}\n# pre.2's change\n`;
+    expect(
+      (await install(w, await publish(w, "0.4.0-pre.2", 2, { tar: tarball("0.4.0-pre.2", files) })))
+        .ok,
+    ).toBe(true);
+    expect(readFileSync(join(w.root, "launcher"), "utf8")).toBe(first);
+    // A release whose launcher the shell cannot read is refused before the switch.
+    proved(w.root, "0.4.0-pre.2");
+    const broken = fakeReleaseFiles("0.4.0-pre.3", 3, { mode: "healthy" });
+    broken["packages/hub/launcher/launcher.sh"] = "#!/bin/sh\nif then fi (\n";
+    const r = await install(
+      w,
+      await publish(w, "0.4.0-pre.3", 3, { tar: tarball("0.4.0-pre.3", broken) }),
+    );
+    expect(r).toMatchObject({ ok: false, step: "selfcheck" });
+    if (!r.ok) expect(r.message).toStartWith("the release's launcher does not read (sh -n:");
+    untouched(w.root, "0.4.0-pre.2");
   });
 });
 
@@ -329,7 +439,7 @@ describe("pruning", () => {
       ["0.4.0-pre.3", 3],
     ] as const) {
       expect((await install(w, await publish(w, v, o))).ok).toBe(true);
-      writeHealthMark(w.root, v, 1);
+      proved(w.root, v);
     }
     // After three installs: the newest two (also current and previous).
     expect(installedReleases(w.root).map((r) => r.version)).toEqual(["0.4.0-pre.3", "0.4.0-pre.2"]);
@@ -338,8 +448,8 @@ describe("pruning", () => {
       "0.4.0-pre.3.ok",
     ]);
     // pre.3 went back to pre.2 (the launcher's switch), then pre.4 comes: pre.2 runs, so it stays.
-    const { pointLink } = await import("./install-root.ts");
     pointLink(w.root, CURRENT, "0.4.0-pre.2");
+    rmSync(healthMark(w.root, "0.4.0-pre.3"));
     expect((await install(w, await publish(w, "0.4.0-pre.4", 4))).ok).toBe(true);
     expect(installedReleases(w.root).map((r) => r.version)).toEqual([
       "0.4.0-pre.4",
@@ -352,6 +462,22 @@ describe("pruning", () => {
     mkdirSync(join(w.root, "releases", ".new-0.4.0-pre.5-abcd"), { recursive: true });
     expect(prune(w.root).sort()).toEqual(["releases/.new-0.4.0-pre.5-abcd", "runtimes/bun-1.3.0"]);
     expect(readdirSync(join(w.root, "runtimes"))).toEqual(["bun-1.4.2"]);
+  });
+
+  test("the newest release that proved itself is never pruned (#272 review 1)", () => {
+    const root = temp("prune");
+    for (const [v, o] of [
+      ["0.4.0-pre.1", 1],
+      ["0.4.0-pre.2", 2],
+      ["0.4.0-pre.3", 3],
+      ["0.4.0-pre.4", 4],
+    ] as const)
+      fakeRelease(root, v, o, { mode: "healthy" });
+    writeHealthMark(root, "0.4.0-pre.1", 1);
+    pointLink(root, PREVIOUS, "0.4.0-pre.3");
+    pointLink(root, CURRENT, "0.4.0-pre.4");
+    expect(prune(root)).toEqual(["releases/0.4.0-pre.2"]);
+    expect(readdirSync(join(root, "health"))).toEqual(["0.4.0-pre.1.ok"]);
   });
 });
 

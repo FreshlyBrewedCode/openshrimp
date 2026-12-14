@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -34,10 +34,11 @@ import { loadSettings } from "./settings.ts";
  * Without `--service` it prints the unit it would write.
  *
  * The unit runs `<root>/launcher serve` with the owner's flags: those after `--`, else the
- * `serve` flags and `Environment=` lines of the unit that is there already (a checkout's), so
- * the move keeps them. The config, data and state dirs stay where they are (the unit names them
- * only when this command was given other ones), so pairings, tokens, the secret store and the
- * data move with no copy.
+ * `serve` flags of the unit that is there already (a checkout's). Every other line of that unit
+ * stays (`planUnit`: the environment, credentials, PATH, …), and what changed is printed line by
+ * line; drop-ins are named. The config, data and state dirs stay where they are (the unit names
+ * them only when this command was given other ones), so pairings, tokens, the secret store and
+ * the data move with no copy. An install that used `OPENSHRIMP_BUN` writes it into the unit.
  */
 
 export const HUB_HELP = `  hub install [--channel stable|prerelease] [--service] [-- <serve flags>]
@@ -89,6 +90,8 @@ export interface HubCommandOptions {
   fetch?: FetchPolicy["fetch"];
   target?: string | null;
   env?: Record<string, string>;
+  /** Tests: the time in the backup's name. */
+  now?: Date;
   out?: Out;
   err?: Out;
 }
@@ -104,54 +107,293 @@ function unitWord(s: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(t) ? t : `"${t.replace(/(["\\])/g, "\\$1")}"`;
 }
 
-/** What a unit that is there already carries over: its `serve` flags and environment. */
-export function carried(text: string): { serve: string | null; env: string[] } {
-  let serve: string | null = null;
-  const env: string[] = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (line.startsWith("ExecStart=")) {
-      const m = /(?:^|\s)serve(?:\s+(.*))?$/.exec(line.slice("ExecStart=".length));
-      if (m) serve = (m[1] ?? "").trim();
-    } else if (/^Environment(File)?=/.test(line)) {
-      // The install root and the launcher are the new unit's own; a checkout's PATH is not needed.
-      if (/^Environment="?(PATH|OPENSHRIMP_HOME|OPENSHRIMP_LAUNCHER)=/.test(line)) continue;
-      env.push(line);
-    }
-  }
-  return { serve, env };
+// ---------- the unit ----------
+
+/** The two lines at the top of a unit this command wrote. */
+const UNIT_HEADER = [
+  "# Written by openshrimp hub install: the hub from a release install, under its launcher,",
+  "# which goes back to the release before when a new one is not healthy.",
+];
+
+/** The unit when none is there: what `planUnit` merges into (no version in it, see below). */
+const UNIT_BASE = [
+  ...UNIT_HEADER,
+  "[Unit]",
+  "Description=OpenShrimp hub (release install)",
+  "Wants=network-online.target",
+  "After=network-online.target",
+  "",
+  "[Service]",
+  "Type=simple",
+  "",
+  "[Install]",
+  "WantedBy=default.target",
+  "",
+].join("\n");
+
+/** One logical line of a unit: its physical lines (a `\` at the end continues one), section, key. */
+interface UnitEntry {
+  raw: string[];
+  section: string | null;
+  /** The key of a `Key=value` line; null for comments, blanks and section headers. */
+  key: string | null;
+  value: string;
 }
 
-/** The systemd user unit that runs a release install under its launcher. */
-export function unitText(o: { root: string; serve: string; env: readonly string[] }): string {
-  // No version in it: the unit does not change with the release, so installing the next one
-  // finds it unchanged.
-  const lines = [
-    "# Written by openshrimp hub install: the hub from a release install, under its launcher,",
-    "# which goes back to the release before when a new one is not healthy.",
-    "[Unit]",
-    "Description=OpenShrimp hub (release install)",
-    "Wants=network-online.target",
-    "After=network-online.target",
-    "",
-    "[Service]",
-    "Type=simple",
-    `Environment=${unitWord(`OPENSHRIMP_HOME=${o.root}`)}`,
-    ...o.env,
-    `ExecStart=${unitWord(join(o.root, LAUNCHER_FILE))} serve${o.serve ? ` ${o.serve}` : ""}`,
-    "Restart=on-failure",
-    "RestartSec=5",
-    "# 78: the launcher has nothing it can run (no release, a runtime refused): starting it again would not help.",
-    "RestartPreventExitStatus=78",
-    "# The launcher passes SIGTERM to the hub and waits for it.",
-    "KillMode=mixed",
-    "TimeoutStopSec=30",
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ];
-  return lines.join("\n");
+/** A unit file's logical lines, in order. */
+export function parseUnit(text: string): UnitEntry[] {
+  const out: UnitEntry[] = [];
+  let section: string | null = null;
+  const lines = text.replace(/\n$/, "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const raw = [lines[i]!];
+    const trimmed = lines[i]!.trim();
+    if (trimmed.startsWith("#") || trimmed.startsWith(";") || trimmed === "") {
+      out.push({ raw, section, key: null, value: "" });
+      continue;
+    }
+    const head = /^\[(.+)\]$/.exec(trimmed);
+    if (head) {
+      section = head[1]!;
+      out.push({ raw, section, key: null, value: "" });
+      continue;
+    }
+    while (raw[raw.length - 1]!.endsWith("\\") && i + 1 < lines.length) raw.push(lines[++i]!);
+    // A continued line: the `\` goes, the pieces are joined by one blank.
+    const joined = raw
+      .map((l, n) => (n < raw.length - 1 ? l.slice(0, -1).trimEnd() : l))
+      .map((l, n) => (n > 0 ? l.trimStart() : l))
+      .join(" ");
+    const m = /^\s*([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(joined);
+    out.push({ raw, section, key: m ? m[1]! : null, value: m ? m[2]!.trim() : "" });
+  }
+  return out;
+}
+
+/**
+ * The assignments of an `Environment=` value, unquoted as systemd reads them: words split by
+ * blanks, a word quoted with "…" or '…' (in part or whole), `\` escaping the next character.
+ */
+export function envAssignments(value: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quote: string | null = null;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]!;
+    if (c === "\\" && i + 1 < value.length && quote !== "'") {
+      word += value[++i];
+      inWord = true;
+    } else if (quote) {
+      if (c === quote) quote = null;
+      else word += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      inWord = true;
+    } else if (/\s/.test(c)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += c;
+      inWord = true;
+    }
+  }
+  if (inWord) words.push(word);
+  return words.filter((w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+}
+
+/** The names an entry's `Environment=` assigns. */
+const envNames = (e: UnitEntry): string[] =>
+  e.key === "Environment" ? envAssignments(e.value).map((a) => a.slice(0, a.indexOf("="))) : [];
+
+/** The `serve` flags of an `ExecStart=` value (null when it runs no `serve`). */
+function serveFlagsOf(value: string): string | null {
+  const m = /(?:^|\s)serve(?:\s+(.*))?$/.exec(value);
+  return m ? (m[1] ?? "").trim() : null;
+}
+
+export interface UnitPlan {
+  text: string;
+  /** What changed against the unit there, line by line: `- old`, `+ new  (why)`. */
+  changes: string[];
+  /** How many lines of the unit there were kept as they were (key lines only). */
+  kept: number;
+  /** The serve flags the unit runs with, and whether they came from the unit there. */
+  serve: string;
+  serveFromUnit: boolean;
+}
+
+/**
+ * The unit that runs a release install under its launcher, merged into the unit there (or into
+ * `UNIT_BASE` when there is none). Every line of the unit there stays, in its place, but these:
+ * - every `ExecStart=` goes; the new one runs `<root>/launcher serve` with the flags after `--`,
+ *   else the old `serve` flags;
+ * - `KillMode=` other than `mixed`, and a `Type=` the launcher cannot be (it does not notify
+ *   systemd, it does not fork), are replaced;
+ * - a lone `Environment=OPENSHRIMP_HOME=…` (and `OPENSHRIMP_BUN=…` when this install used one)
+ *   is written again, after the owner's environment (the later setting wins in systemd).
+ * Added when missing: `Restart=on-failure`, `RestartSec=5`, `TimeoutStopSec=30`,
+ * `RestartPreventExitStatus=78`, `KillMode=mixed`, the dirs this command was given. The
+ * environment in every form, `EnvironmentFile=`, credentials, `WorkingDirectory=` and `PATH` (the
+ * hub finds `systemd-creds`, `claude` and the connections' programs with it) stay as they were.
+ * No version in it: merging into its own output changes nothing, so the next release finds it
+ * unchanged.
+ */
+export function planUnit(o: {
+  root: string;
+  existing: string | null;
+  serveFlags: string[] | null;
+  dirs: HubCommandOptions["dirs"];
+  bun?: string;
+}): UnitPlan {
+  const base = parseUnit(o.existing ?? UNIT_BASE);
+  const managed = new Set(["OPENSHRIMP_HOME", ...(o.bun ? ["OPENSHRIMP_BUN"] : [])]);
+  const isManagedEnv = (e: UnitEntry) => {
+    const names = envNames(e);
+    return names.length === 1 && managed.has(names[0]!);
+  };
+  let oldServe: string | null = null;
+  for (const e of base)
+    if (e.section === "Service" && e.key === "ExecStart") {
+      const f = serveFlagsOf(e.value);
+      if (f !== null) oldServe = f;
+    }
+  const serve = o.serveFlags !== null ? o.serveFlags.map(unitWord).join(" ") : (oldServe ?? "");
+  const svc = base.filter((e) => e.section === "Service" && e.key);
+  const has = (key: string) => svc.some((e) => e.key === key);
+  const assigned = new Set(svc.flatMap(envNames));
+  const typeOk = (v: string) => ["simple", "exec", "idle"].includes(v);
+
+  const dropped = (e: UnitEntry) =>
+    e.section === "Service" &&
+    (e.key === "ExecStart" ||
+      (e.key === "KillMode" && e.value !== "mixed") ||
+      (e.key === "Type" && !typeOk(e.value)) ||
+      isManagedEnv(e));
+
+  const added: { line: string; why: string; comment?: string }[] = [];
+  if (svc.some((e) => e.key === "Type" && !typeOk(e.value)))
+    added.push({
+      line: "Type=simple",
+      why: "the launcher neither notifies systemd nor forks",
+    });
+  if (!has("Restart")) added.push({ line: "Restart=on-failure", why: "none was set" });
+  if (!has("RestartSec")) added.push({ line: "RestartSec=5", why: "none was set" });
+  if (!svc.some((e) => e.key === "RestartPreventExitStatus" && e.value.split(/\s+/).includes("78")))
+    added.push({
+      line: "RestartPreventExitStatus=78",
+      why: "78: the launcher has nothing it can run; starting it again would not help",
+      comment: "# 78: the launcher has nothing it can run; starting it again would not help.",
+    });
+  if (!svc.some((e) => e.key === "KillMode" && e.value === "mixed"))
+    added.push({
+      line: "KillMode=mixed",
+      why: "systemd signals the launcher, which passes the signal to the hub and waits for it",
+      comment: "# systemd signals the launcher; the launcher passes the signal to the hub.",
+    });
+  if (!has("TimeoutStopSec")) added.push({ line: "TimeoutStopSec=30", why: "none was set" });
+  // Last, in this order (so the next merge finds them where they are): the dirs given, then the
+  // managed environment, then ExecStart.
+  for (const d of o.dirs)
+    if (d.custom && !assigned.has(d.name))
+      added.push({
+        line: `Environment=${unitWord(`${d.name}=${d.path}`)}`,
+        why: "the dir this install was given",
+      });
+  if (o.bun)
+    added.push({
+      line: `Environment=${unitWord(`OPENSHRIMP_BUN=${o.bun}`)}`,
+      why: "the Bun this install used (OPENSHRIMP_BUN): the launcher needs it too",
+    });
+  const homeElsewhere = svc.some(
+    (e) =>
+      !isManagedEnv(e) &&
+      envAssignments(e.value).some(
+        (a) => a.startsWith("OPENSHRIMP_HOME=") && a !== `OPENSHRIMP_HOME=${o.root}`,
+      ),
+  );
+  added.push({
+    line: `Environment=${unitWord(`OPENSHRIMP_HOME=${o.root}`)}`,
+    why: homeElsewhere
+      ? "the install root; after the line that set it to another folder, so this one wins"
+      : "the install root",
+  });
+  added.push({
+    line: `ExecStart=${unitWord(join(o.root, LAUNCHER_FILE))} serve${serve ? ` ${serve}` : ""}`,
+    why: "the launcher runs the release, and goes back when a new one is not healthy",
+  });
+
+  // The new text: the header (once), the unit there without the dropped lines, ours at the end
+  // of [Service] (a [Service] made when there is none).
+  const out: string[] = [];
+  const startsWithHeader = UNIT_HEADER.every((l, i) => base[i]?.raw[0] === l);
+  if (!startsWithHeader) out.push(...UNIT_HEADER);
+  const ours = added.flatMap((a) => (a.comment ? [a.comment, a.line] : [a.line]));
+  const lastService = base.findLastIndex((e) => e.section === "Service" && e.key !== null);
+  const serviceHead = base.findIndex((e) => e.section === "Service" && e.key === null);
+  let placed = false;
+  base.forEach((e, i) => {
+    if (!dropped(e)) out.push(...e.raw);
+    if (!placed && (i === lastService || (lastService === -1 && i === serviceHead))) {
+      out.push(...ours);
+      placed = true;
+    }
+  });
+  if (!placed) {
+    // No [Service] at all: one before [Install], or at the end.
+    const at = out.findIndex((l) => l.trim() === "[Install]");
+    const block = ["[Service]", ...ours, ""];
+    if (at === -1) out.push("", ...block);
+    else out.splice(at, 0, ...block);
+  }
+  const text = `${out.join("\n").replace(/\n+$/, "")}\n`;
+
+  // What changed, key lines only.
+  const changes: string[] = [];
+  let kept = 0;
+  if (o.existing !== null) {
+    const now = parseUnit(text);
+    const lineOf = (e: UnitEntry) => e.raw.join("\n").trim();
+    const newLines = new Set(now.filter((e) => e.key).map(lineOf));
+    const oldLines = new Set(base.filter((e) => e.key).map(lineOf));
+    for (const e of base.filter((x) => x.key)) {
+      if (newLines.has(lineOf(e))) kept++;
+      else changes.push(`- ${lineOf(e)}`);
+    }
+    for (const a of added) if (!oldLines.has(a.line)) changes.push(`+ ${a.line}  (${a.why})`);
+  }
+  return { text, changes, kept, serve, serveFromUnit: o.serveFlags === null && oldServe !== null };
+}
+
+/** The drop-ins of a unit (`<unit>.d/*.conf`) and whether each sets `ExecStart=`. */
+export function dropIns(unitFile: string): { file: string; setsExecStart: boolean }[] {
+  const dir = `${unitFile}.d`;
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".conf"));
+  } catch {
+    return [];
+  }
+  return names.sort().map((n) => {
+    const file = join(dir, n);
+    let text = "";
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      // Listed all the same.
+    }
+    return {
+      file,
+      setsExecStart: parseUnit(text).some((e) => e.key === "ExecStart" && e.value !== ""),
+    };
+  });
+}
+
+/** `YYYYMMDD-HHMMSS`, local time: a backup's name that does not overwrite an earlier one. */
+function stamp(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 /** Shell quoting for the lines printed for the owner to run. */
@@ -283,26 +525,45 @@ export async function hubCommand(
   // The unit.
   const unitFile = join(o.unitDir, UNIT_NAME);
   const existing = existsSync(unitFile) ? readFileSync(unitFile, "utf8") : null;
-  const from = existing ? carried(existing) : { serve: null, env: [] };
-  const serve = o.serveFlags !== null ? o.serveFlags.map(unitWord).join(" ") : (from.serve ?? "");
-  const env = [...from.env];
-  for (const d of o.dirs)
-    if (d.custom && !env.some((l) => l.includes(`${d.name}=`)))
-      env.push(`Environment=${unitWord(`${d.name}=${d.path}`)}`);
-  const text = unitText({ root: o.root, serve, env });
+  const plan = planUnit({
+    root: o.root,
+    existing,
+    serveFlags: o.serveFlags,
+    dirs: o.dirs,
+    ...(o.bun ? { bun: o.bun } : {}),
+  });
+  const text = plan.text;
   const launcher = join(o.root, LAUNCHER_FILE);
-  if (existing !== null && o.serveFlags === null)
-    out(`The unit takes the serve flags and environment of the one there now (${unitFile}).`);
+  const same = existing === text;
+  if (existing !== null && !same) {
+    out("");
+    out(`Against the unit there now (${unitFile}):`);
+    for (const c of plan.changes) out(`  ${c}`);
+    out(
+      `  Kept as they were: ${plan.kept} other line(s) (the environment, credentials, PATH, …)${plan.serveFromUnit ? "; the serve flags are the old ExecStart's" : ""}.`,
+    );
+  }
+  const drops = dropIns(unitFile);
+  if (drops.length) {
+    out("");
+    out(
+      `Drop-ins in ${unitFile}.d/ still apply on top of the unit: ${drops.map((d) => d.file).join(", ")}.`,
+    );
+    for (const d of drops.filter((x) => x.setsExecStart))
+      out(
+        `  Warning: ${d.file} sets ExecStart=, which replaces the launcher's: the release would not run under its launcher. Remove that line (or the file) before you switch.`,
+      );
+  }
 
   let target = unitFile;
-  if (existing !== null) target = existing === text ? unitFile : `${unitFile}.new`;
+  if (existing !== null) target = same ? unitFile : `${unitFile}.new`;
   if (!f.service) {
     out("");
     out(`The systemd user unit (not written: --service writes it to ${target}):`);
     out("");
     for (const l of text.trimEnd().split("\n")) out(`  ${l}`);
     out("");
-  } else if (existing === text) {
+  } else if (same) {
     out(`${unitFile} is already this unit: unchanged.`);
   } else {
     mkdirSync(o.unitDir, { recursive: true });
@@ -312,8 +573,9 @@ export async function hubCommand(
 
   out("");
   out("To run the hub from the release:");
-  if (existing !== null && existing !== text) {
-    out(`  cp ${sh(unitFile)} ${sh(`${unitFile}.backup`)}            # keep the unit there now`);
+  if (existing !== null && !same) {
+    const backup = `${unitFile}.backup-${stamp(o.now ?? new Date())}`;
+    out(`  cp ${sh(unitFile)} ${sh(backup)}            # keep the unit there now`);
     out(`  mv ${sh(`${unitFile}.new`)} ${sh(unitFile)}`);
     if (!f.service)
       out(

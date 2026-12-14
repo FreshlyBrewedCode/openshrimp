@@ -9,20 +9,25 @@
 # or a broken runtime cannot break the way back.
 #
 # - Exit code 75 from the hub means "start the new current": the hub installed a release and
-#   switched `current` to it. The launcher starts it at once.
+#   switched `current` to it (or wrote a new trial record). A 75 with nothing switched is not
+#   taken for one: on trial it counts as an exit before the mark, otherwise it is a failure.
 # - While `trial` names the release `current` points at, that release is on trial: it has
-#   OPENSHRIMP_TRIAL_SECONDS (180) after each start to write its health mark,
-#   `health/<version>.ok` (only the hub writes it). The launcher goes back to `previous` when the
-#   new hub exits before the mark twice, or when the time passes without it (the hub is stopped
-#   then), or when its runtime does not run. It records why in `launch.json`, which the hub it
-#   went back to reads and says (log, `openshrimp update status`, the phone).
+#   OPENSHRIMP_TRIAL_SECONDS (180, counted by the launcher's own one-second ticks, not by the
+#   wall clock) after each start to write its health mark, `health/<version>.ok` (only the hub
+#   writes it). The launcher goes back to `previous` when the new hub exits before the mark twice,
+#   or when the time passes without it (the hub is stopped then), or when its runtime does not
+#   run, or when the trial record cannot be written. It records why in `launch.json`, which the
+#   hub it went back to reads and says (log, `openshrimp update status`, the phone).
 # - The runtime: `runtimes/bun-<version>/bun`, the version the release's RELEASE.json names, or
 #   OPENSHRIMP_BUN (a Bun of that same version, for example one from Nix). A runtime whose
 #   `--version` differs is refused, in words.
+# - It never starts the hub more often than once every OPENSHRIMP_START_GAP seconds (2, at
+#   least 1), whatever the exit code; a stop that arrives before a start ends the launcher.
 #
 # Exit codes of its own: 78 when there is nothing it can run (no release, a runtime refused
-# outside a trial, no release to go back to); the unit's RestartPreventExitStatus=78 keeps systemd
-# from starting it again and again. The hub's own code otherwise.
+# outside a trial, no release to go back to, no `mv -T`); the unit's RestartPreventExitStatus=78
+# keeps systemd from starting it again and again. 1 for a 75 with nothing switched. The hub's
+# own code otherwise.
 
 set -u
 
@@ -55,8 +60,10 @@ whole_number() {
 
 TRIAL_SECONDS=${OPENSHRIMP_TRIAL_SECONDS:-180}
 STOP_SECONDS=${OPENSHRIMP_STOP_SECONDS:-20}
+START_GAP=${OPENSHRIMP_START_GAP:-2}
 whole_number "$TRIAL_SECONDS" && [ "$TRIAL_SECONDS" -gt 0 ] || TRIAL_SECONDS=180
 whole_number "$STOP_SECONDS" && [ "$STOP_SECONDS" -gt 0 ] || STOP_SECONDS=20
+whole_number "$START_GAP" && [ "$START_GAP" -ge 1 ] || START_GAP=2
 
 # The hub learns where it was started from (the unresolved path of `current`, for the Claude
 # Code plugin) and that a launcher runs it (it may then update itself and exit 75).
@@ -89,7 +96,22 @@ point_current() {
   ln -s "releases/$1" "$tmp" && mv -fT "$tmp" "$ROOT/current"
 }
 
-# The trial record (written by the hub when it switches; key=value lines).
+# Whether this system's mv replaces a link atomically (`mv -T`: GNU coreutils, busybox). Checked
+# once, before anything needs it, so a switch never fails half-way. A root it cannot write in
+# is not this check's to judge.
+mv_replaces_links() {
+  probe="$ROOT/.mvprobe.$$"
+  rm -f "$probe" "$probe.to"
+  ln -s releases "$probe" 2>/dev/null || return 0
+  if mv -fT "$probe" "$probe.to" 2>/dev/null; then
+    rm -f "$probe.to"
+    return 0
+  fi
+  rm -f "$probe" "$probe.to"
+  return 1
+}
+
+# The trial record (written by the installer when it switches; key=value lines).
 t_version=
 t_from=
 t_crashes=0
@@ -111,9 +133,27 @@ read_trial() {
   return 0
 }
 
+# The trial record's text, for telling whether it changed (nothing when there is none).
+trial_text() {
+  cat "$ROOT/trial" 2>/dev/null || :
+}
+
 write_trial() {
   printf 'version=%s\nfrom=%s\ncrashes=%s\n' "$t_version" "$t_from" "$t_crashes" >"$ROOT/.trial.$$" &&
-    mv -f "$ROOT/.trial.$$" "$ROOT/trial"
+    mv -f "$ROOT/.trial.$$" "$ROOT/trial" && return 0
+  rm -f "$ROOT/.trial.$$"
+  return 1
+}
+
+# Removes the trial record only while it still names the release that was tried: one an
+# installer wrote since (for another release) stays.
+drop_trial() { # version
+  dt_version=
+  if [ -f "$ROOT/trial" ]; then
+    dt_version=$(sed -n 's/^version=//p' "$ROOT/trial" 2>/dev/null | head -n 1)
+  fi
+  [ "$dt_version" = "$1" ] && rm -f "$ROOT/trial"
+  return 0
 }
 
 # launch.json: what became of the last trial, for the hub to say. Every value is a version, a
@@ -127,7 +167,10 @@ record() { # outcome version from why
   fi
   printf '{"v":1,"writtenBy":"launcher","outcome":"%s","version":"%s","from":"%s"%s,"at":%s}\n' \
     "$1" "$2" "$3" "$why" "$now" >"$ROOT/.launch.json.$$" &&
-    mv -f "$ROOT/.launch.json.$$" "$ROOT/launch.json"
+    mv -f "$ROOT/.launch.json.$$" "$ROOT/launch.json" && return 0
+  rm -f "$ROOT/.launch.json.$$"
+  say "launch.json could not be written ($1 $2)"
+  return 0
 }
 
 # The Bun version a release is made for (its RELEASE.json, `"bun": "x.y.z"`).
@@ -145,7 +188,11 @@ runtime_for() {
   fi
   bun=${OPENSHRIMP_BUN:-$ROOT/runtimes/bun-$want/bun}
   if [ ! -x "$bun" ]; then
-    say "the runtime for $1 is missing: $bun (Bun $want)"
+    if [ -n "${OPENSHRIMP_BUN:-}" ]; then
+      say "the runtime for $1 is missing: OPENSHRIMP_BUN names $bun, which is not there (it must name a Bun $want)"
+    else
+      say "the runtime for $1 is missing: $bun (Bun $want). Install it again (openshrimp hub install), or set OPENSHRIMP_BUN to a Bun $want (for a service: Environment=OPENSHRIMP_BUN=<path> in its unit)"
+    fi
     return 1
   fi
   have=$("$bun" --version 2>/dev/null) || have=
@@ -164,6 +211,7 @@ runtime_for() {
 
 child=
 stopping=0
+code=0
 forward() {
   stopping=1
   [ -n "$child" ] && kill "-$1" "$child" 2>/dev/null
@@ -171,12 +219,40 @@ forward() {
 trap 'forward TERM' TERM
 trap 'forward INT' INT
 trap 'forward HUP' HUP
-# The ticker's signal: only to wake `wait` up during a trial.
-trap ':' USR1
+# The ticker's signal: wakes `wait` up during a trial, and counts the trial's seconds.
+ticks=0
+trap 'ticks=$((ticks + 1))' USR1
 
-start_child() { # args…
-  "$bun" "$ROOT/current/packages/hub/src/cli.ts" "$@" &
+# A stop that came while no child ran (during the runtime's check, a pause, going back): the
+# launcher ends instead of starting the hub.
+stopped_before_start() {
+  say "stopped before $1 was started"
+  exit 0
+}
+
+starts=0
+# Waits START_GAP seconds before every start but the first (a signal ends the wait early).
+pause_before_start() {
+  [ "$starts" -gt 0 ] || return 0
+  sleep "$START_GAP" &
+  pauser=$!
+  wait "$pauser" 2>/dev/null
+  kill "$pauser" 2>/dev/null
+  wait "$pauser" 2>/dev/null
+  return 0
+}
+
+# Starts release $1 by its own folder (not through `current`, which may be switched meanwhile).
+start_child() { # version args…
+  sc_version=$1
+  shift
+  [ "$stopping" = 1 ] && stopped_before_start "$sc_version"
+  "$bun" "$ROOT/releases/$sc_version/packages/hub/src/cli.ts" "$@" &
   child=$!
+  starts=$((starts + 1))
+  # A signal that came between the check and `child=`: the child gets it now.
+  [ "$stopping" = 1 ] && kill -TERM "$child" 2>/dev/null
+  return 0
 }
 
 # Waits for the child; `code` is its exit code. A trapped signal ends `wait` early (status
@@ -229,8 +305,8 @@ stop_ticker() {
   ticker=
 }
 
-# While on trial: has the mark come, or the time run out? (Called from wait_child.)
-trial_started=0
+# While on trial: has the mark come, or the time run out? (Called from wait_child.) The time is
+# the ticker's ticks since the start: a jump of the wall clock does not end a trial.
 trial_state=
 trial_tick() {
   if [ -f "$ROOT/health/$t_version.ok" ]; then
@@ -238,12 +314,26 @@ trial_tick() {
     return 1
   fi
   [ "$stopping" = 1 ] && return 0
-  now=$(date +%s)
-  if [ $((now - trial_started)) -ge "$TRIAL_SECONDS" ]; then
+  if [ "$ticks" -ge "$TRIAL_SECONDS" ]; then
     trial_state=no-health
     return 1
   fi
   return 0
+}
+
+# What the start of release $1 saw: `current` and the trial record. A 75 is "start the new
+# current" only when one of them changed since.
+seen_current=
+seen_trial=
+remember_start() {
+  seen_current=$1
+  seen_trial=$(trial_text)
+}
+switched_since_start() {
+  now_current=$(release_of current) || now_current=
+  [ "$now_current" != "$seen_current" ] && return 0
+  [ "$(trial_text)" != "$seen_trial" ] && return 0
+  return 1
 }
 
 # Goes back from the release on trial to `previous`, and says why. 0: gone back; 1: cannot.
@@ -252,7 +342,7 @@ go_back() { # why
   if [ -z "$back" ] || [ "$back" = "$t_version" ]; then
     say "$t_version failed its trial ($1) and there is no release to go back to"
     record failed "$t_version" "$t_from" "$1"
-    rm -f "$ROOT/trial"
+    drop_trial "$t_version"
     return 1
   fi
   if ! point_current "$back"; then
@@ -260,11 +350,12 @@ go_back() { # why
     return 1
   fi
   record went-back "$t_version" "${t_from:-$back}" "$1"
-  rm -f "$ROOT/trial"
+  drop_trial "$t_version"
   case $1 in
   crashed) say "went back from $t_version to $back: it exited twice before it was healthy" ;;
   no-health) say "went back from $t_version to $back: it was not healthy within $TRIAL_SECONDS s" ;;
   runtime) say "went back from $t_version to $back: its runtime does not run" ;;
+  record) say "went back from $t_version to $back: its trial record could not be written (a full disk?), so its exits could not be counted" ;;
   *) say "went back from $t_version to $back: $1" ;;
   esac
   return 0
@@ -278,10 +369,15 @@ if [ "${1:-}" != serve ]; then
     exit "$EXIT_CANNOT"
   }
   runtime_for "$v" || exit "$EXIT_CANNOT"
-  exec "$bun" "$ROOT/current/packages/hub/src/cli.ts" "$@"
+  exec "$bun" "$ROOT/releases/$v/packages/hub/src/cli.ts" "$@"
 fi
 
 # ---- serve: one start of `current` per turn ----
+
+if ! mv_replaces_links; then
+  say "this system's mv cannot replace a link in one step (mv -T, from GNU coreutils or busybox); the launcher needs it to switch releases safely, so it starts nothing"
+  exit "$EXIT_CANNOT"
+fi
 
 while :; do
   v=$(release_of current) || {
@@ -290,14 +386,13 @@ while :; do
   }
   trying=0
   if read_trial; then
-    if [ "$t_version" = "$v" ]; then
-      trying=1
-    else
-      # A trial record for another release (an install cut short): not this start's.
-      rm -f "$ROOT/trial"
-    fi
+    # A trial record for another release is an installer's that has not switched yet (or was
+    # cut short; the next install clears it): not this start's, and left as it is.
+    [ "$t_version" = "$v" ] && trying=1
   fi
 
+  pause_before_start
+  [ "$stopping" = 1 ] && stopped_before_start "$v"
   if ! runtime_for "$v"; then
     if [ "$trying" = 1 ]; then
       go_back runtime && continue
@@ -307,12 +402,17 @@ while :; do
 
   if [ "$trying" = 0 ]; then
     say "starting $v"
-    start_child "$@"
+    remember_start "$v"
+    start_child "$v" "$@"
     wait_child
     [ "$stopping" = 1 ] && exit "$code"
     if [ "$code" = "$EXIT_RESTART" ]; then
-      say "$v asked for a restart into the new current"
-      continue
+      if switched_since_start; then
+        say "$v asked for a restart into the new current"
+        continue
+      fi
+      say "$v exited 75 (start the new current), but neither current nor the trial record changed: taken for a failure"
+      exit 1
     fi
     exit "$code"
   fi
@@ -320,20 +420,29 @@ while :; do
   # On trial.
   say "starting $v on trial (from ${t_from:-nothing}; ${TRIAL_SECONDS} s to become healthy, $t_crashes exit(s) before so far)"
   trial_state=
-  trial_started=$(date +%s)
-  start_child "$@"
+  remember_start "$v"
+  start_child "$v" "$@"
+  ticks=0
   start_ticker
   wait_child trial_tick
   stop_ticker
   if [ "$trial_state" = healthy ]; then
     record updated "$v" "$t_from" ""
-    rm -f "$ROOT/trial"
+    drop_trial "$v"
+    seen_trial=$(trial_text)
     say "$v is healthy: updated from ${t_from:-nothing}"
     if [ -n "$child" ]; then
       wait_child
     fi
     [ "$stopping" = 1 ] && exit "$code"
-    [ "$code" = "$EXIT_RESTART" ] && continue
+    if [ "$code" = "$EXIT_RESTART" ]; then
+      if switched_since_start; then
+        say "$v asked for a restart into the new current"
+        continue
+      fi
+      say "$v exited 75 (start the new current), but neither current nor the trial record changed: taken for a failure"
+      exit 1
+    fi
     exit "$code"
   fi
   if [ "$trial_state" = no-health ]; then
@@ -347,11 +456,14 @@ while :; do
   if [ -f "$ROOT/health/$v.ok" ]; then
     # Healthy just before it ended: the trial passed; its exit is an ordinary one.
     record updated "$v" "$t_from" ""
-    rm -f "$ROOT/trial"
-    [ "$code" = "$EXIT_RESTART" ] && continue
+    drop_trial "$v"
+    if [ "$code" = "$EXIT_RESTART" ] && switched_since_start; then
+      continue
+    fi
+    [ "$code" = "$EXIT_RESTART" ] && exit 1
     exit "$code"
   fi
-  if [ "$code" = "$EXIT_RESTART" ]; then
+  if [ "$code" = "$EXIT_RESTART" ] && switched_since_start; then
     # It switched to yet another release (the trial record now names that one).
     continue
   fi
@@ -360,6 +472,12 @@ while :; do
     go_back crashed && continue
     exit "$EXIT_CANNOT"
   fi
+  if ! write_trial; then
+    # Not counted where the next launcher would see it: start it again and a crashing release
+    # could be started for ever. Go back now instead.
+    say "$v exited (code $code) before it was healthy, and its trial record could not be written"
+    go_back record && continue
+    exit "$EXIT_CANNOT"
+  fi
   say "$v exited (code $code) before it was healthy; starting it once more"
-  write_trial
 done

@@ -164,10 +164,14 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   it: a document with a format number (`"v"`) newer than the hub reads is left as it is,
   skipped with one line in the log (`format.ts`: "… is in format 2 (written by openshrimp …);
   this hub reads format 1: left as it is"), never set aside as corrupt; a new write of that
-  same item in the older format replaces it, which the newer hub reads. The agents' documents
-  check this today; the update files keep a newer hub's fields when they write
-  ([Updates](#updates-openshrimp-update)); the launcher's `launch.json` has `"v"` and
-  `"writtenBy"`.
+  same item in the older format replaces it, which the newer hub reads. **What code guards
+  today:** the agents' documents (`format.ts`), and `launch.json` (`"v"`; the hub reads a newer
+  one as none and says so). The update files keep a newer hub's fields when they write
+  ([Updates](#updates-openshrimp-update)). **For everything else it is a process rule today**,
+  not a check: tokens, pairings, the secret store, the scheduler's files, the apps' manifests,
+  stores and runtime records, and the settings. A release that changes how one of them is
+  stored must leave it readable by the release before; the release checklist has the line
+  ([releases.md](releases.md#before-a-release-stored-data)).
 - **Other live widgets are not persisted.** Widgets shown over MCP (`show`, `ask`) stay in
   memory: a restart starts without them. Keeping one-off widgets would bring back stale cards
   whose author is gone. An MCP `ask` is answered through its held-open request, which a restart
@@ -596,13 +600,25 @@ nix develop -c bun run hub hub install --dev --from <dir|url> --key <public key 
   Without `--service` the command prints the systemd user unit; **`--service` writes it**
   (`~/.config/systemd/user/openshrimp-hub.service`), and even then **never enables, starts,
   stops or restarts anything**. It **never replaces an existing unit file:** a different one
-  gets `openshrimp-hub.service.new` beside it and the commands to switch (back up, move,
-  `systemctl --user daemon-reload`, restart); the same one is "unchanged".
-- **Your flags stay:** the unit runs `<install root>/launcher serve` with the flags after `--`,
-  else the `serve` flags and the `Environment=`/`EnvironmentFile=` lines of the unit that is
-  there (a checkout's: `PATH` is left out, the release brings its own runtime). Config, data or
-  state dirs given to `hub install` (flags or `OPENSHRIMP_*_DIR`) are written into the unit.
-- **The unit** (no version in it, so the next release finds it unchanged):
+  gets `openshrimp-hub.service.new` beside it and the commands to switch (a backup with the date
+  and time in its name, so an earlier one is never overwritten; move;
+  `systemctl --user daemon-reload`; restart); the same one is "unchanged".
+- **Your unit stays yours:** the new unit is the one there with every line kept, in its place,
+  but these: every `ExecStart=` (the new one runs `<install root>/launcher serve` with the
+  flags after `--`, else the old `serve` flags), a `KillMode=` other than `mixed`, and a
+  `Type=` the launcher cannot be (`notify`, `forking`, …: it becomes `simple`). So the
+  environment in every quoting form, `EnvironmentFile=`, credentials (`LoadCredential*=`,
+  `SetCredential*=`: the secret store's key, ADR 0013), `WorkingDirectory=`, `Restart*=` and
+  `PATH` (the hub finds `systemd-creds`, `claude` and the connections' programs with it) carry
+  over. Added when missing: `Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=78`,
+  `KillMode=mixed`, `TimeoutStopSec=30`, the dirs given to `hub install` (flags or
+  `OPENSHRIMP_*_DIR`) unless the unit sets them, `Environment=OPENSHRIMP_BUN=…` when the install
+  used one (the launcher needs it under systemd too), and `Environment=OPENSHRIMP_HOME=…` after
+  the owner's environment. The command prints **what changed and why**, line by line (`- old`,
+  `+ new (why)`), and how many lines stayed as they were.
+- **Drop-ins** (`openshrimp-hub.service.d/*.conf`) are named: they still apply on top of the
+  unit. One that sets `ExecStart=` is warned about (it would replace the launcher's).
+- **The unit** when there is none (no version in it, so the next release finds it unchanged):
 
 ```ini
 [Service]
@@ -622,11 +638,14 @@ TimeoutStopSec=30
   runtime: `~/.local/share/openshrimp-hub/launcher update status`,
   `… launcher connect claude-code` (which registers the plugin at `<install root>/current`, so
   it follows each update), and so on.
-- **Installing again** while a release runs installs the next one beside it: `current` moves
-  to it at once, on trial, and the hub that runs keeps running until the service restarts; then
-  the new release has 3 minutes to prove itself healthy, or the launcher goes back. A release
-  that is current already is "already the current release"; one that went back is never
-  installed over.
+- **Installing the next release** is one release at a time. It is refused, in words, while a
+  release is on trial, and while `current` has not proved itself yet (installed, but not run
+  under the launcher for 2 minutes). Once the release that runs has proved itself, an install
+  puts the next one beside it: `current` moves to it at once, on trial, and the hub that runs
+  keeps running until the service restarts; then the new release has 3 minutes to prove itself
+  healthy, or the launcher goes back. Restart before you install again. A release that is
+  current already is "already the current release"; one that went back is never installed
+  over.
 - **Exit codes:** 0 installed (or nothing to do); 2 a usage error; 1 refused or failed, in one
   sentence naming the step (the download, Bun, the unpack, the dependencies, the self-check), with `current` as
   it was.

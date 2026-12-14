@@ -1,5 +1,5 @@
 import type { Log } from "../hub.ts";
-import { healthMark, writeHealthMark } from "./install-root.ts";
+import { adoptLauncher, healthMark, writeHealthMark } from "./install-root.ts";
 import { existsSync } from "node:fs";
 
 /**
@@ -18,6 +18,10 @@ import { existsSync } from "node:fs";
  *
  * A `/health` that does not answer is asked again every 10 s until it does (or the launcher's
  * time runs out and it stops this hub).
+ *
+ * Once the release has proved itself (now, or at an earlier start), its launcher replaces the
+ * one in the install root when it differs and `sh -n` reads it (`adoptLauncher`): the launcher
+ * is never on trial itself, so it changes only with a release that is known to be good.
  */
 
 export const HEALTHY_AFTER_MS = 120_000;
@@ -39,6 +43,7 @@ export interface HealthOptions {
   retryMs?: number;
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
+  adopt?: (root: string, version: string) => string | null;
 }
 
 /** Asks the hub's own `/health`: null when it answers ok at this version, else why not. */
@@ -73,7 +78,15 @@ export function watchHealth(o: HealthOptions): () => void {
     );
     return () => {};
   }
-  if (existsSync(mark)) return () => {};
+  // A release that proved itself brings its launcher (after `sh -n`): see adoptLauncher.
+  const adopt = () => {
+    const said = (o.adopt ?? adoptLauncher)(o.root, o.version);
+    if (said) o.log(`release: ${said}`);
+  };
+  if (existsSync(mark)) {
+    adopt();
+    return () => {};
+  }
   let lastWhy: string | null = null;
   const attempt = async () => {
     timer = null;
@@ -84,6 +97,7 @@ export function watchHealth(o: HealthOptions): () => void {
       try {
         writeHealthMark(o.root, o.version, (o.now ?? Date.now)());
         o.log(`release: ${o.version} is healthy (health mark written)`);
+        adopt();
       } catch (e) {
         o.log(`release: the health mark was not written (${(e as Error).message})`);
         timer = setTimeout(attempt, o.retryMs ?? HEALTH_RETRY_MS);

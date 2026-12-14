@@ -1,11 +1,29 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "../server.ts";
 import { TokenStore } from "../tokens.ts";
 import { askHealth, HEALTHY_AFTER_MS, watchHealth } from "./health.ts";
-import { healthMark } from "./install-root.ts";
+import { adoptLauncher, healthMark, LAUNCHER_IN_RELEASE, writeHealthMark } from "./install-root.ts";
+
+/** A release folder with a launcher of `text`, and a launcher there now of `now` (or none). */
+function withLaunchers(root: string, version: string, text: string, now?: string) {
+  const file = join(root, "releases", version, LAUNCHER_IN_RELEASE);
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, text);
+  if (now !== undefined) writeFileSync(join(root, "launcher"), now, { mode: 0o755 });
+}
+const GOOD = "#!/bin/sh\necho new launcher\n";
 
 // The health mark: a real hub (in-process, port 0, temp dirs) asks its own /health on loopback
 // after its time up (shortened here) and writes `<root>/health/<version>.ok`; a hub whose
@@ -38,6 +56,7 @@ test("healthy: /health answers at this version, data and brains there, its time 
   expect(HEALTHY_AFTER_MS).toBe(120_000);
   const serving = hub();
   const root = temp("root");
+  withLaunchers(root, "0.4.0-pre.2", GOOD, "#!/bin/sh\necho old launcher\n");
   const lines: string[] = [];
   const stop = watchHealth({
     root,
@@ -52,7 +71,49 @@ test("healthy: /health answers at this version, data and brains there, its time 
   const mark = healthMark(root, "0.4.0-pre.2");
   for (let i = 0; i < 100 && !existsSync(mark); i++) await Bun.sleep(20);
   expect(JSON.parse(readFileSync(mark, "utf8"))).toMatchObject({ v: 1, version: "0.4.0-pre.2" });
-  expect(lines).toEqual(["release: 0.4.0-pre.2 is healthy (health mark written)"]);
+  expect(lines).toEqual([
+    "release: 0.4.0-pre.2 is healthy (health mark written)",
+    "release: the launcher of 0.4.0-pre.2 is in place (it takes effect at the launcher's next start)",
+  ]);
+  // Its launcher replaced the one there once it proved itself (#272 review 5).
+  expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
+});
+
+test("the launcher comes only with a release that proved itself, and only one sh reads (#272 review 5)", () => {
+  const root = temp("adopt");
+  withLaunchers(root, "0.4.0-pre.2", GOOD, "#!/bin/sh\necho old\n");
+  // Not proven: nothing changes.
+  expect(adoptLauncher(root, "0.4.0-pre.2")).toBeNull();
+  expect(readFileSync(join(root, "launcher"), "utf8")).toBe("#!/bin/sh\necho old\n");
+  writeHealthMark(root, "0.4.0-pre.2", 1);
+  expect(adoptLauncher(root, "0.4.0-pre.2")).toContain("is in place");
+  expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
+  // The same again: nothing to do.
+  expect(adoptLauncher(root, "0.4.0-pre.2")).toBeNull();
+  // A launcher sh cannot read stays out; the one there stays.
+  withLaunchers(root, "0.4.0-pre.3", "#!/bin/sh\nif then fi (\n");
+  writeHealthMark(root, "0.4.0-pre.3", 1);
+  expect(adoptLauncher(root, "0.4.0-pre.3")).toStartWith(
+    "the launcher of 0.4.0-pre.3 does not read (",
+  );
+  expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
+  expect(readdirSync(root).filter((n) => n.startsWith(".launcher"))).toEqual([]);
+  expect(statSync(join(root, "launcher")).mode & 0o777).toBe(0o755);
+  // A hub whose mark is there from an earlier start brings its launcher at this start.
+  writeFileSync(join(root, "launcher"), "#!/bin/sh\necho older\n");
+  const lines: string[] = [];
+  watchHealth({
+    root,
+    version: "0.4.0-pre.2",
+    url: "http://127.0.0.1:1",
+    dataOpened: true,
+    brainsMade: true,
+    log: (l) => lines.push(l),
+  });
+  expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
+  expect(lines).toEqual([
+    "release: the launcher of 0.4.0-pre.2 is in place (it takes effect at the launcher's next start)",
+  ]);
 });
 
 test("not healthy: another version, no answer, no data dir, or stopped first: no mark", async () => {

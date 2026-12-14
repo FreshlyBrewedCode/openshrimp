@@ -11,13 +11,13 @@ import {
   readTrial,
   writeTrial,
 } from "../src/update/install-root.ts";
-import { fakeRelease, fakeRuntime, hubLog, LAUNCHER, link, until } from "./fake-root.ts";
+import { fakeRelease, fakeRuntime, hubLog, LAUNCHER, link, shims, until } from "./fake-root.ts";
 
 // The launcher (launcher.sh, POSIX sh) with a fake hub (fake-hub.ts) in a temp install root: it
 // runs `current`, passes signals through, starts the new current on exit 75, and goes back to
 // `previous` when a release on trial crashes twice or is not healthy in time. Under every POSIX
 // shell this machine has (sh, and dash when it is there). The trial time is 3 s here (180 s for
-// real), the stop time 2 s.
+// real), the stop time 2 s, the gap between two starts 1 s (2 for real).
 
 const SHELLS = ["sh", ...(Bun.which("dash") ? ["dash"] : [])];
 const TRIAL_SECONDS = 3;
@@ -42,6 +42,7 @@ function launch(shell: string, r: string, args = ["serve", "--port", "7975"], en
       OPENSHRIMP_HOME: r,
       OPENSHRIMP_TRIAL_SECONDS: String(TRIAL_SECONDS),
       OPENSHRIMP_STOP_SECONDS: "2",
+      OPENSHRIMP_START_GAP: "1",
       ...env,
     },
     stdout: "pipe",
@@ -125,7 +126,11 @@ for (const shell of SHELLS)
 
     test("a release that crashes: started twice, then back to previous, which says why", async () => {
       const r = onTrial({ mode: "crash", afterMs: 50 });
+      const t0 = Date.now();
       const l = launch(shell, r);
+      await until(() => hubLog(r).includes("0.4.0-pre.1 start --port 7975"), 10_000, "going back");
+      // Three starts, a gap of at least 1 s before each but the first: never a tight loop.
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(2000);
       await until(() => hubLog(r).includes("0.4.0-pre.1 healthy"), 10_000, "the old hub");
       expect(hubLog(r)).toEqual([
         "0.4.0-pre.2 start --port 7975",
@@ -242,7 +247,7 @@ for (const shell of SHELLS)
       expect(l.said()).toContain("there is no release to go back to");
     });
 
-    test("no current: says so, exits 78; a trial record for another release is dropped", async () => {
+    test("no current: says so, exits 78; a trial record for another release is left alone", async () => {
       const r = root();
       const l = launch(shell, r);
       expect(await l.done()).toBe(EXIT_CANNOT);
@@ -253,7 +258,9 @@ for (const shell of SHELLS)
       writeTrial(r, { version: "0.4.0-pre.9", from: "0.4.0-pre.1", crashes: 0 });
       const again = launch(shell, r);
       await until(() => hubLog(r).length > 0, 10_000, "the start");
-      expect(readTrial(r)).toBeNull();
+      // An installer's record for a release it has not switched to yet: not the launcher's.
+      expect(readTrial(r)?.version).toBe("0.4.0-pre.9");
+      expect(hubLog(r)).toEqual(["0.4.0-pre.1 start --port 7975"]);
       again.p.kill("SIGTERM");
       expect(await again.done()).toBe(0);
     });
@@ -265,5 +272,134 @@ for (const shell of SHELLS)
       expect(hubLog(r)).toEqual(["0.4.0-pre.2 ran update status launcher=1"]);
       // Not a start: the trial is untouched.
       expect(readFileSync(join(r, "trial"), "utf8")).toContain("crashes=0");
+    });
+    test("the trial record goes only while it names the release tried (#272 review 1)", async () => {
+      const r = onTrial({ mode: "healthy", afterMs: 800 });
+      fakeRelease(r, "0.4.0-pre.3", 3, { mode: "healthy" });
+      const l = launch(shell, r);
+      await until(() => hubLog(r).includes("0.4.0-pre.2 start --port 7975"), 10_000, "the start");
+      // Meanwhile an install wrote the record for the next release (it would have to have been
+      // refused, but the launcher must not lose it either way).
+      writeTrial(r, { version: "0.4.0-pre.3", from: "0.4.0-pre.2", crashes: 0 });
+      await until(() => readLaunch(r) !== null, 10_000, "the trial's end");
+      expect(readLaunch(r)).toMatchObject({ outcome: "updated", version: "0.4.0-pre.2" });
+      expect(readTrial(r)).toEqual({ version: "0.4.0-pre.3", from: "0.4.0-pre.2", crashes: 0 });
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
+    });
+
+    test("exit 75 with nothing switched: a failure, never a restart loop (#272 review 2)", async () => {
+      // Not on trial: one start, then the launcher ends with 1 (systemd's back-off restarts it).
+      const r = root();
+      fakeRuntime(r);
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "exit75", afterMs: 50 });
+      link(r, CURRENT, "0.4.0-pre.1");
+      const l = launch(shell, r);
+      expect(await l.done()).toBe(1);
+      expect(hubLog(r)).toEqual(["0.4.0-pre.1 start --port 7975", "0.4.0-pre.1 exit 75"]);
+      expect(l.said()).toContain("neither current nor the trial record changed");
+      // On trial: each such exit counts as one before the mark; two, and it goes back.
+      const t = onTrial({ mode: "exit75", afterMs: 50 });
+      const back = launch(shell, t);
+      await until(() => hubLog(t).includes("0.4.0-pre.1 healthy"), 10_000, "going back");
+      expect(hubLog(t).filter((x) => x === "0.4.0-pre.2 start --port 7975")).toHaveLength(2);
+      expect(readLaunch(t)).toMatchObject({ outcome: "went-back", why: "crashed" });
+      back.p.kill("SIGTERM");
+      expect(await back.done()).toBe(0);
+    });
+
+    test("a stop before the hub starts: nothing is started (#272 review 4)", async () => {
+      // SIGTERM while the runtime's version is checked (a slow --version).
+      const r = root();
+      fakeRuntime(r, "1.4.2", "1.4.2", undefined, { slowVersion: 1 });
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
+      link(r, CURRENT, "0.4.0-pre.1");
+      const l = launch(shell, r);
+      await Bun.sleep(400);
+      l.p.kill("SIGTERM");
+      const code = await Promise.race([l.done(), Bun.sleep(6000).then(() => "hung")]);
+      expect(code).toBe(0);
+      expect(hubLog(r)).toEqual([]);
+      expect(l.said()).toContain("stopped before 0.4.0-pre.1 was started");
+      // SIGTERM in the gap before the second start of a crashing release on trial.
+      const t = onTrial({ mode: "crash", afterMs: 20 });
+      const g = launch(shell, t, ["serve"], { OPENSHRIMP_START_GAP: "3" });
+      await until(() => hubLog(t).includes("0.4.0-pre.2 crash"), 10_000, "the crash");
+      g.p.kill("SIGTERM");
+      const c2 = await Promise.race([g.done(), Bun.sleep(6000).then(() => "hung")]);
+      expect(c2).toBe(0);
+      expect(hubLog(t)).toEqual(["0.4.0-pre.2 start", "0.4.0-pre.2 crash"]);
+      expect(readTrial(t)?.crashes).toBe(1);
+    });
+
+    test("a wall clock that jumps does not end a trial (#272 review 8)", async () => {
+      const r = onTrial({ mode: "healthy", afterMs: 1500 });
+      // `date +%s` jumps a day ahead after its first answer.
+      const shim = shims(join(r, "shim"), {
+        date: `n=$(cat "${r}/date-calls" 2>/dev/null || echo 0); echo $((n + 1)) > "${r}/date-calls"\nif [ "$1" = +%s ] && [ "$n" -gt 0 ]; then echo $(( $("$REAL" +%s) + 86400 )); else exec "$REAL" "$@"; fi`,
+      });
+      const l = launch(shell, r, ["serve"], { PATH: `${shim}:${process.env.PATH ?? ""}` });
+      await until(() => readLaunch(r) !== null, 10_000, "the trial's end");
+      expect(readLaunch(r)).toMatchObject({ outcome: "updated", version: "0.4.0-pre.2" });
+      expect(linkedRelease(r, CURRENT)).toBe("0.4.0-pre.2");
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
+    });
+
+    test("a trial record that cannot be written: back now, not started again (#272 review 9)", async () => {
+      const r = onTrial({ mode: "crash", afterMs: 20 });
+      // A full disk, for the trial record only: its rename fails.
+      const shim = shims(join(r, "shim"), {
+        mv: 'for a in "$@"; do case $a in */.trial.*) echo "mv: No space left on device" >&2; exit 1 ;; esac; done\nexec "$REAL" "$@"',
+      });
+      const l = launch(shell, r, ["serve"], { PATH: `${shim}:${process.env.PATH ?? ""}` });
+      await until(() => hubLog(r).includes("0.4.0-pre.1 healthy"), 10_000, "going back");
+      expect(hubLog(r).filter((x) => x.startsWith("0.4.0-pre.2 start"))).toHaveLength(1);
+      expect(readLaunch(r)).toMatchObject({ outcome: "went-back", why: "record" });
+      expect(linkedRelease(r, CURRENT)).toBe("0.4.0-pre.1");
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
+    });
+
+    test("it starts the release it read, even if current is switched meanwhile (#272 review 10)", async () => {
+      const r = root();
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
+      fakeRelease(r, "0.4.0-pre.2", 2, { mode: "never" });
+      link(r, CURRENT, "0.4.0-pre.2");
+      // The runtime check switches `current` (as an install could, between the two steps).
+      fakeRuntime(r, "1.4.2", "1.4.2", undefined, {
+        onVersion: `[ -e "${r}/switched" ] || { touch "${r}/switched"; ln -sfn releases/0.4.0-pre.1 "${r}/current"; }`,
+      });
+      const l = launch(shell, r);
+      await until(() => hubLog(r).length > 0, 10_000, "the start");
+      expect(hubLog(r)).toEqual(["0.4.0-pre.2 start --port 7975"]);
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
+    });
+
+    test("an mv without -T: refused in words before anything starts (#272 review 13)", async () => {
+      const r = root();
+      fakeRuntime(r);
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
+      link(r, CURRENT, "0.4.0-pre.1");
+      const shim = shims(join(r, "shim"), {
+        mv: 'for a in "$@"; do case $a in -*T*) echo "mv: illegal option -- T" >&2; exit 1 ;; esac; done\nexec "$REAL" "$@"',
+      });
+      const l = launch(shell, r, ["serve"], { PATH: `${shim}:${process.env.PATH ?? ""}` });
+      expect(await l.done()).toBe(EXIT_CANNOT);
+      expect(l.said()).toContain("this system's mv cannot replace a link in one step (mv -T");
+      expect(hubLog(r)).toEqual([]);
+      expect(existsSync(join(r, `.mvprobe`))).toBe(false);
+    });
+
+    test("no runtime: says what to set for a service (#272 review 3)", async () => {
+      const r = root();
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
+      link(r, CURRENT, "0.4.0-pre.1");
+      const l = launch(shell, r);
+      expect(await l.done()).toBe(EXIT_CANNOT);
+      expect(l.said()).toContain(
+        "set OPENSHRIMP_BUN to a Bun 1.4.2 (for a service: Environment=OPENSHRIMP_BUN=<path> in its unit)",
+      );
     });
   });

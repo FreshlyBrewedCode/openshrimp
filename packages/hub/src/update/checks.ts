@@ -390,6 +390,8 @@ export class ReleaseChecks {
     return { settings, said: said || "Nothing changed." };
   }
 
+  private launchProblem: string | null = null;
+
   /** This release install's last update of itself, or null (none, or not a release install). */
   hubUpdate(): NonNullable<UpdatesState["hubUpdate"]> | null {
     const root = this.o.installRoot;
@@ -405,9 +407,12 @@ export class ReleaseChecks {
       };
     const r = readLaunch(root);
     if (typeof r === "string") {
-      this.o.log(`updates: ${r}`);
+      // Said once per problem, not at every look (the phone and the CLI ask often).
+      if (r !== this.launchProblem) this.o.log(`updates: ${r}`);
+      this.launchProblem = r;
       return null;
     }
+    this.launchProblem = null;
     if (!r) return null;
     return {
       outcome: r.outcome,

@@ -549,7 +549,8 @@ data or state:
 
 ```
 <install root>/
-  launcher                  the launcher (POSIX sh), copied from the current release at each switch
+  launcher                  the launcher (POSIX sh): the first install's, then that of each release
+                            once it proved itself (never one on trial)
   releases/<version>/       one unpacked release each, with its node_modules (about 930 MB)
   runtimes/bun-<version>/bun  Bun's official binary for this machine, from the release index
   current -> releases/<v>   the release the launcher starts (a relative link)
@@ -565,11 +566,17 @@ data or state:
 they were, removes what the install made, and names its step (`check`, `lock`, `download`,
 `runtime`, `unpack`, `dependencies`, `selfcheck`, `switch`):
 
-1. **A verified index only.** `installRelease` takes a `VerifiedIndex` (`verified.ts`) and
-   fetches every file as a `VerifiedAsset` made from it. It refuses a release that is current
-   already, one whose folder exists (it went back, or was replaced: never installed over), one
-   not newer (by order) than the current, and one whose `minHubOrder` is above the current's
-   order ("install the releases between first").
+1. **A verified index only, one release at a time.** `installRelease` takes a `VerifiedIndex`
+   (`verified.ts`) and fetches every file as a `VerifiedAsset` made from it. Under the install
+   lock it refuses, before any download: a release that is current already; **any install while
+   a release is on trial** (`trial` names `current`: it proves itself or goes back first);
+   **any install while `current` has not proved itself** (no health mark: installed, but not run
+   under the launcher for 2 minutes yet); one whose folder exists (it went back, or was replaced:
+   never installed over); one not newer (by order) than the current; and one whose
+   `minHubOrder` is above the current's order ("install the releases between first"). So
+   `previous` is only ever a release that proved itself, and the release that runs is always
+   `current`. A trial record for a release that is not current, found under the lock, is what an
+   install cut short before its switch left: it is removed.
 2. **Download** the tarball (`downloadVerified`: size and SHA-256 against the index before
    anything reads it) and, when `runtimes/bun-<v>/bun` is not there yet, **Bun's official zip**
    for this target (`linux-x64`, `linux-arm64`) from the index, checked the same way. Bun's
@@ -586,20 +593,33 @@ they were, removes what the install made, and names its step (`check`, `lock`, `
    (`RELEASE.json`) must name the index's version, order and Bun.
 4. **Install the dependencies** with the release's Bun and exactly the flags the install test
    proves: `bun install --frozen-lockfile --production --ignore-scripts --filter @openshrimp/hub`
-   (15 minutes at most), in the hub's environment without any `OPENSHRIMP_*` variable.
-5. **`selfcheck`** with that Bun: it must pass and say `(release)`.
-6. **Switch:** the folder becomes `releases/<version>`; when a release ran before, `previous`
-   names it and `trial` is written (`version`, `from`, `crashes=0`); the launcher is copied from
-   the new release (0755); `current` is pointed at the new release with a rename of a new link
-   (atomic: `current` is always one release or the other). A release hub then exits 75 ("start
-   the new current", [The launcher](#the-launcher)); `hub install` says how to start it.
-7. **Prune:** the newest two releases are kept, plus `current` and `previous` (so the running
-   one stays), with the runtimes they name; older releases, unused runtimes, their health marks
-   and any leftover from an interrupted install go.
+   (15 minutes at most), in the hub's environment without any `OPENSHRIMP_*` variable, and with
+   `OPENSHRIMP_CONFIG_DIR`, `OPENSHRIMP_DATA_DIR` and `OPENSHRIMP_STATE_DIR` pointed at an empty
+   temp folder (removed afterwards): new code never sees this machine's dirs before it is on
+   trial.
+5. **`selfcheck`** with that Bun, in the same environment: it must pass and say `(release)`. The
+   release's launcher must read under `sh -n`.
+6. **Switch:** the folder becomes `releases/<version>`; when a release ran before (it proved
+   itself, above), `previous` names it and `trial` is written (`version`, `from`, `crashes=0`);
+   the first install puts the launcher in place (0755), later ones leave it ([The
+   launcher](#the-launcher): a new release's comes once it proved itself); `current` is pointed
+   at the new release with a rename of a new link (atomic: `current` is always one release or
+   the other). A release hub then exits 75 ("start the new current"); `hub install` says how to
+   start it.
+7. **Prune:** the newest two releases are kept, plus `current`, `previous` (the release that
+   ran) and the newest release that proved itself, with the runtimes they name; older releases,
+   unused runtimes, their health marks and any leftover from an interrupted install go.
+
+A failed or refused install removes only what it made (its downloads, its staging folder, an
+empty `downloads/` it created), and only once it holds the lock: one refused because another
+install runs leaves that install's files alone.
 
 **Measured** (linux-x64, 2026-12-14, on the NixOS machine): a first install with an empty Bun
 cache about 40 s (Bun's 37 MB zip, then the dependencies in about 30 s); the next release a
-second or two (Bun is there, the packages are hard-linked from Bun's cache).
+second or two (Bun is there, the packages are hard-linked from Bun's cache). **Bun's cache grows
+by about 1 GB outside the install root** (`~/.bun/install/cache`, or `BUN_INSTALL_CACHE_DIR`):
+the packages a release installs are kept there, and hard-linked into each release on the same
+disk. Pruning does not touch it; `bun pm cache rm` empties it.
 
 **The plugin path:** `connect claude-code` run through the launcher (`<install root>/launcher
 connect claude-code`) registers `<install root>/current`, unresolved: the launcher passes
@@ -621,21 +641,45 @@ release or a broken runtime cannot break the way back. The unit runs
 
 - **It runs `current`** with its runtime as a child, passes SIGTERM, SIGINT and SIGHUP through
   to it, waits for it, and exits with its code. The unit has `KillMode=mixed`: systemd signals
-  the launcher, the launcher the hub.
+  the launcher, the launcher the hub. It reads the version `current` names once per start and
+  starts that release by its own folder (`releases/<version>/…`), so a switch between the two
+  steps cannot run a release without its trial, or with another release's runtime.
 - **The runtime:** `runtimes/bun-<v>/bun` for the Bun the release's `RELEASE.json` names, or
-  `OPENSHRIMP_BUN`. A runtime whose `--version` is another one is refused, in words (on a
-  machine where the official binary does not run, the sentence says to set `OPENSHRIMP_BUN`).
-- **Exit 75** from the hub means "start the new current": it starts `current` again at once.
+  `OPENSHRIMP_BUN`. A runtime whose `--version` is another one is refused, in words; a missing
+  one says what to set (`Environment=OPENSHRIMP_BUN=<path>` in the unit; `hub install` writes
+  that line when it used one).
+- **Exit 75** from the hub means "start the new current", but only when `current` or the trial
+  record changed since that start: a 75 with nothing switched counts as an exit before the mark
+  on trial, and outside a trial ends the launcher with 1 (systemd's `RestartSec` is the
+  back-off).
+- **Never a restart loop:** it waits `OPENSHRIMP_START_GAP` seconds (2; at least 1) before every
+  start but the first, whatever the exit code.
+- **A stop before a start** (SIGTERM while it checks the runtime, waits between starts or goes
+  back) ends the launcher; the hub is not started. One that comes as the hub starts is passed
+  to it.
 - **On trial** (`trial` names the release `current` points at): the hub has 3 minutes from each
-  start to write `health/<version>.ok`. A ticker wakes the launcher every second to look.
-  When the mark is there the trial is over: `trial` goes, `launch.json` says `updated`.
+  start to write `health/<version>.ok`. The time is counted in the launcher's own one-second
+  ticks (a ticker signals it every second), never on the wall clock, so a clock that jumps
+  cannot end a trial. When the mark is there the trial is over: `trial` goes (only while it
+  still names that release: a record an installer wrote since stays), `launch.json` says
+  `updated`.
+- **Its own changes take effect one restart later.** An install never replaces the launcher
+  (but the first). A release brings its launcher once it proved itself: the hub, when it writes
+  its health mark (or at a later start, when the mark is there), puts the release's
+  `launcher.sh` in place if it differs and `sh -n` reads it, with a rename (the running
+  launcher keeps the file it started from). So the one part that is never on trial is only ever
+  replaced by a launcher that came with a good release, and a broken one in a release is never
+  used.
+- **`mv -T`** (GNU coreutils, busybox) is how it replaces `current` in one step. It checks for
+  it when it starts serving and, without it, says so and exits 78 rather than fail half-way
+  through a switch.
 - **Any other command** (`<install root>/launcher update status`, `… connect claude-code`) runs
   the current release's CLI once, with the same runtime and environment, and no trial logic.
 - **Exit 78** when there is nothing it can run (no `current`, a runtime refused outside a
   trial, a failed trial with no release to go back to); the unit's `RestartPreventExitStatus=78`
   keeps systemd from starting it again and again.
-- `OPENSHRIMP_TRIAL_SECONDS` and `OPENSHRIMP_STOP_SECONDS` (20: how long a hub may take to stop
-  before SIGKILL) exist for the tests.
+- `OPENSHRIMP_TRIAL_SECONDS`, `OPENSHRIMP_STOP_SECONDS` (20: how long a hub may take to stop
+  before SIGKILL) and `OPENSHRIMP_START_GAP` exist for the tests.
 
 **Healthy** means: `/health` answers on loopback, ok and at the release's version; the data dir
 opened; the brains were made (whether or not one is configured); and the hub has been up 2
@@ -651,11 +695,15 @@ The launcher goes back to `previous` when the release on trial:
   `systemctl stop` during a trial stops the hub, and the trial goes on at the next start);
 - **is not healthy within 3 minutes** of a start (it stops the hub first: SIGTERM, then SIGKILL
   after 20 s);
-- **cannot run with its runtime** (a missing or other-version Bun).
+- **cannot run with its runtime** (a missing or other-version Bun);
+- **cannot have its exits counted:** when the trial record cannot be written after an exit (a
+  full disk), it goes back at once rather than start a release again whose crashes it cannot
+  count.
 
-Going back points `current` at `previous` (a rename), drops `trial`, writes `launch.json` with
-`outcome: "went-back"` and `why` (`crashed`, `no-health`, `runtime`) and starts the release
-before. **That hub says why:** at start in the log and the banner ("Went back from 0.4.0-pre.3
+An exit 75 with nothing switched counts as an exit before the mark. Going back points `current`
+at `previous` (a rename), drops `trial` (while it names the release tried), writes `launch.json`
+with `outcome: "went-back"` and `why` (`crashed`, `no-health`, `runtime`, `record`) and starts
+the release before (which proved itself: an install refuses anything else). **That hub says why:** at start in the log and the banner ("Went back from 0.4.0-pre.3
 to 0.4.0-pre.2: it stopped twice before it was healthy."), in `openshrimp update status` ("Last
 hub update: …") and on the phone (`updates` topic, `hubUpdate`). A release that went back stays
 on disk (until pruned) and is never installed over. With no `previous` the launcher records
@@ -664,6 +712,15 @@ way.
 
 **Data across a going back:** the release before reads what the new one wrote, so a stored file
 is readable by the version before its writer ([hub.md](hub.md#the-data-dir), "Older readers").
+
+### Before a release: stored data
+
+A line of the release checklist, for every release until each store has its own guard: **does
+this release write anything the release before cannot read?** Tokens (`tokens.json`), pairings
+(`devices.json`), the secret store, the scheduler's files, the apps' manifests, stores and
+runtime records, the update settings and state, and the connections are checked by hand
+against the release before; only the agents' documents are checked by code today (`format.ts`).
+If one does, its reader ships in this release and its writer in the next.
 
 ## On NixOS (the trial, 2026-12-14)
 

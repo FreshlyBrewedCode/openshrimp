@@ -4,14 +4,17 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hubTarballFile, RELEASE_REPOSITORY } from "@openshrimp/protocol";
 import { DownloadError, downloadVerified, type FetchPolicy } from "./fetch-verify.ts";
@@ -19,6 +22,7 @@ import {
   CURRENT,
   healthMark,
   installedReleases,
+  isProven,
   LAUNCHER_FILE,
   LAUNCHER_IN_RELEASE,
   linkedRelease,
@@ -26,7 +30,10 @@ import {
   PREVIOUS,
   prune,
   RELEASES,
+  readTrial,
   RUNTIMES,
+  shellReads,
+  TRIAL_FILE,
   writeAtomic,
   writeTrial,
 } from "./install-root.ts";
@@ -279,7 +286,12 @@ function checkStamp(dir: string, index: VerifiedIndex): void {
 }
 
 /** Bun for the release: `runtimes/bun-<v>/bun`, downloaded and checked when it is not there. */
-async function runtime(o: InstallOptions, policy: FetchPolicy, log: (l: string) => void) {
+async function runtime(
+  o: InstallOptions,
+  policy: FetchPolicy,
+  log: (l: string) => void,
+  made: string[],
+) {
   const want = o.index.runtime.bun;
   if (o.bun) {
     const have = await bunVersionOf(o.bun);
@@ -315,6 +327,7 @@ async function runtime(o: InstallOptions, policy: FetchPolicy, log: (l: string) 
   if (!asset) throw new Refused("runtime", `${o.index.version} names no Bun for ${target}`);
   mkdirSync(join(o.root, "downloads"), { recursive: true });
   const zipFile = join(o.root, "downloads", `bun-${want}-${target}.zip`);
+  made.push(zipFile);
   log(`downloading Bun ${want} for ${target} (${(asset.size / 1e6).toFixed(1)} MB)`);
   try {
     await downloadVerified(asset, zipFile, policy);
@@ -334,6 +347,7 @@ async function runtime(o: InstallOptions, policy: FetchPolicy, log: (l: string) 
     rmSync(zipFile, { force: true });
   }
   const staging = join(o.root, RUNTIMES, `.new-bun-${want}-${randomBytes(4).toString("hex")}`);
+  made.push(staging);
   mkdirSync(staging, { recursive: true, mode: 0o755 });
   try {
     writeFileSync(join(staging, "bun"), binBytes, { mode: 0o755 });
@@ -365,6 +379,11 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
   let unlock: (() => void) | null = null;
   let staging: string | null = null;
   let step: InstallStep = "check";
+  // What this install made (removed again when it stops short): never anything it did not make,
+  // so a refused install leaves another's files alone.
+  const made: string[] = [];
+  let emptyDirs: string | null = null;
+  let madeDownloads = false;
   try {
     if (!isVerifiedIndex(index))
       throw new Refused(
@@ -381,6 +400,26 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     const running = installed.find((r) => r.version === current) ?? null;
     if (current === version)
       throw new Refused("check", `${version} is already the current release in ${o.root}`);
+    // One release at a time: the way back must be a release that proved itself, and the
+    // release that runs must stay. So no install while a release is on trial, and none while
+    // `current` has not proved itself (installed, but not run under the launcher yet).
+    const trial = readTrial(o.root);
+    if (trial && trial.version === current)
+      throw new Refused(
+        "check",
+        `${current} is on trial (installed over ${trial.from ?? "nothing"}): it must prove itself healthy, or the launcher goes back, before another release is installed. Restart the hub to start its trial`,
+      );
+    if (trial || existsSync(join(o.root, TRIAL_FILE))) {
+      // A trial record for a release that is not current, found under the install lock: an
+      // install that was cut short before its switch. It names nothing to try.
+      rmSync(join(o.root, TRIAL_FILE), { force: true });
+      log("removed a trial record an earlier install left behind");
+    }
+    if (current && !isProven(o.root, current))
+      throw new Refused(
+        "check",
+        `${current} is current but has not proved itself yet (no health mark: it has not run under the launcher for 2 minutes). Start it first (the unit, or ${join(o.root, LAUNCHER_FILE)} serve); then install the next release`,
+      );
     if (existsSync(join(o.root, RELEASES, version)))
       throw new Refused(
         "check",
@@ -399,8 +438,10 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
 
     step = "download";
     // 2. Download, check.
+    madeDownloads = !existsSync(join(o.root, "downloads"));
     mkdirSync(join(o.root, "downloads"), { recursive: true, mode: 0o755 });
     const tarFile = join(o.root, "downloads", hubTarballFile(version));
+    made.push(tarFile);
     log(`downloading ${hubTarballFile(version)} (${(index.hub.size / 1e6).toFixed(1)} MB)`);
     try {
       await downloadVerified(hubAsset(index, o.repo ?? RELEASE_REPOSITORY), tarFile, policy);
@@ -409,7 +450,7 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
       throw e;
     }
     step = "runtime";
-    const bun = await runtime(o, policy, log);
+    const bun = await runtime(o, policy, log, made);
 
     step = "unpack";
     // 3. Unpack into a new folder.
@@ -420,8 +461,15 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     log(`unpacked ${n} files`);
 
     step = "dependencies";
-    // 4. Dependencies, with the release's Bun.
-    const env = o.env ?? cleanEnv();
+    // 4. Dependencies, with the release's Bun. The release's own processes see no config, data
+    // or state dir of this machine: new code meets the real ones only once it is on trial.
+    emptyDirs = mkdtempSync(join(tmpdir(), "openshrimp-install-"));
+    const env = {
+      ...(o.env ?? cleanEnv()),
+      OPENSHRIMP_CONFIG_DIR: join(emptyDirs, "config"),
+      OPENSHRIMP_DATA_DIR: join(emptyDirs, "data"),
+      OPENSHRIMP_STATE_DIR: join(emptyDirs, "state"),
+    };
     log("installing the dependencies (bun install, from the release's lockfile)");
     const t0 = Date.now();
     const inst = await run([bun, ...INSTALL_ARGS], {
@@ -449,6 +497,9 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     const launcher = join(staging, LAUNCHER_IN_RELEASE);
     if (!existsSync(launcher) || !statSync(launcher).isFile())
       throw new Refused("selfcheck", `the release has no launcher (${LAUNCHER_IN_RELEASE})`);
+    const unread = shellReads(launcher);
+    if (unread !== null)
+      throw new Refused("selfcheck", `the release's launcher does not read (sh -n: ${unread})`);
 
     step = "switch";
     // 6. Switch.
@@ -458,16 +509,27 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     try {
       rmSync(healthMark(o.root, version), { force: true });
       if (current) {
+        // `current` proved itself (checked above): the way back.
         writeTrial(o.root, { version, from: current, crashes: 0 });
         pointLink(o.root, PREVIOUS, current);
       }
-      writeAtomic(join(o.root, LAUNCHER_FILE), readFileSync(join(dir, LAUNCHER_IN_RELEASE)), 0o755);
-      chmodSync(join(o.root, LAUNCHER_FILE), 0o755);
+      // The launcher of the first install; later ones bring theirs once they proved themselves
+      // (adoptLauncher, by the hub): the launcher that can go back is never replaced by one
+      // that is on trial.
+      if (!existsSync(join(o.root, LAUNCHER_FILE))) {
+        writeAtomic(
+          join(o.root, LAUNCHER_FILE),
+          readFileSync(join(dir, LAUNCHER_IN_RELEASE)),
+          0o755,
+        );
+        chmodSync(join(o.root, LAUNCHER_FILE), 0o755);
+      }
       pointLink(o.root, CURRENT, version);
     } catch (e) {
-      // `current` was not switched: the folder goes, and so does a trial record for it.
+      // `current` was not switched: the folder goes, and so does the trial record for it.
       if (linkedRelease(o.root, CURRENT) !== version) {
-        rmSync(join(o.root, "trial"), { force: true });
+        if (readTrial(o.root)?.version === version)
+          rmSync(join(o.root, TRIAL_FILE), { force: true });
         rmSync(dir, { recursive: true, force: true });
       }
       throw new Refused("switch", `the switch to ${version} failed: ${(e as Error).message}`);
@@ -481,11 +543,18 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     return { ok: true, version, from: current, trial: current !== null, removed };
   } catch (e) {
     if (staging) rmSync(staging, { recursive: true, force: true });
-    if (existsSync(join(o.root, "downloads")))
-      rmSync(join(o.root, "downloads"), { recursive: true, force: true });
+    for (const f of made) rmSync(f, { recursive: true, force: true });
+    // The downloads folder, when this install made it and nothing else is in it.
+    if (madeDownloads)
+      try {
+        rmdirSync(join(o.root, "downloads"));
+      } catch {
+        // Not empty, or not there.
+      }
     if (e instanceof Refused) return { ok: false, step: e.step, message: e.message };
     return { ok: false, step, message: (e as Error).message };
   } finally {
+    if (emptyDirs) rmSync(emptyDirs, { recursive: true, force: true });
     unlock?.();
   }
 }

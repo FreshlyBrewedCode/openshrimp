@@ -196,3 +196,28 @@ test("install, update, crash and go back, never healthy and go back, prune", asy
     "0.4.0-pre.5 stopped",
   ]);
 }, 60_000);
+
+test("launch.json that is not an object: no throw, taken as none, said once (#272 review 12)", () => {
+  for (const text of ["null", "42", "[]", '"updated"'] as const) {
+    const root = temp("launch");
+    writeFileSync(join(root, "launch.json"), text);
+    expect(readLaunch(root)).toBe(`${join(root, "launch.json")} does not read (not a JSON object)`);
+    const lines: string[] = [];
+    const checks = new ReleaseChecks({
+      configDir: temp("config"),
+      stateDir: temp("state"),
+      hubId: new Uint8Array(16),
+      version: { version: "0.4.0-pre.2", order: 2, kind: "release" },
+      clock: { now: () => Date.now(), later: () => () => {} },
+      log: (l) => lines.push(l),
+      scheduler: null,
+      readOnly: "all",
+      installRoot: root,
+    });
+    expect(checks.state().hubUpdate).toBeNull();
+    expect(checks.state().hubUpdate).toBeNull();
+    expect(lines).toEqual([
+      `updates: ${join(root, "launch.json")} does not read (not a JSON object)`,
+    ]);
+  }
+});

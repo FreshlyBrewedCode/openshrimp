@@ -1,0 +1,4 @@
+# The version the next stable release will have (docs/agents/releases.md). Pre-releases count up
+# under it as <base>-pre.<N>. Raise it with a PR when the next release is to be a bigger step; it
+# is never below the last stable tag (scripts/release/version.ts refuses).
+0.4.0

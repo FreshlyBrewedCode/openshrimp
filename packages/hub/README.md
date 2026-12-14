@@ -89,3 +89,5 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   for tests and runs).
 - `tokens.ts`, `config.ts`, `cli.ts`, `cli-apps.ts`: tokens (hashed, in the config dir, with
   their grants and roles), paths, the CLI (`openshrimp app …` in `cli-apps.ts`).
+- `version.ts`: the hub's own version, order and install kind (release, checkout, nix, unknown;
+  `openshrimp --version`), see [docs/agents/releases.md](../../docs/agents/releases.md#versions).

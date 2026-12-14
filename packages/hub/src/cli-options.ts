@@ -64,6 +64,7 @@ export const CLI_OPTIONS = {
   order: { type: "string" },
   floor: { type: "string" },
   "min-order": { type: "string" },
+  version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 

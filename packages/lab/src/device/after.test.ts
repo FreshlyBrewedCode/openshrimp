@@ -96,7 +96,7 @@ describe("after the restart: the core's rules", () => {
             [m, is] = a.press(m, n(0));
             break;
           case "proven":
-            m = a.proven(m, args[0] as boolean, args[1] as string);
+            m = a.proven(m, args[0] as a.Way, args[1] as string);
             break;
           case "strip": {
             const s = a.strip(m, n(0));
@@ -121,6 +121,14 @@ describe("after the restart: the core's rules", () => {
     const w = (s: string) => s.length * 8.2;
     expect(a.stripWords(false, "0.3.0", w)).toBe("Updated to 0.3.0");
     expect(a.stripWords(true, "0.2.0", w)).toBe("Back on 0.2.0");
+    expect(a.stripWords(null, "0.3.0", w)).toBe("Now on 0.3.0");
     expect(a.stripWords(false, "0.4.0-pre.123456", w)).toBe("0.4.0-pre.123456");
+  });
+
+  test("the way is known only from two different orders, as the core's after::way", () => {
+    expect(a.way(3, 2)).toBe(false);
+    expect(a.way(2, 3)).toBe(true);
+    expect(a.way(3, null)).toBe(null);
+    expect(a.way(3, 3)).toBe(null);
   });
 });

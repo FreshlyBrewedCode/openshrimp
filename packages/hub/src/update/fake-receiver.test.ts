@@ -8,7 +8,7 @@ import {
   type UpdateRequest,
   type UpdateState,
 } from "@openshrimp/protocol";
-import { FakeReceiver } from "./fake-receiver.ts";
+import { FakeReceiver, GO_BACK_MS } from "./fake-receiver.ts";
 
 // The core's recorded exchange (crates/shrimp-core/src/update/exchange.json): the same offers,
 // chunks, cancels, dropped link and clock, played against the hub's test double. It must say what
@@ -116,6 +116,7 @@ describe("the fake receiver and the core", () => {
         "utf8",
       ),
     );
+    expect(GO_BACK_MS).toBe(x.goBackMs);
     const image = hex(x.image);
     const manifest = toBase64url(hex(x.manifest));
     const rx = new FakeReceiver({
@@ -135,6 +136,9 @@ describe("the fake receiver and the core", () => {
           break;
         case "input":
           rx.olderInput(step, step.at);
+          break;
+        case "lapse":
+          rx.olderLapse(step.at);
           break;
         case "refused":
           rx.updateRefused(step.words, step.at);

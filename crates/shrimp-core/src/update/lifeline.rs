@@ -235,7 +235,8 @@ impl Older {
 ///
 /// - **The newest screen** the hub said ([`OlderState::heard`]): a different one closes an open
 ///   screen unanswered and shows again from the statement (the question's guard starts again).
-/// - **The step it reached** (the question after the statement), for the same screen only.
+/// - **It always shows again from the statement** (the card): the shrimp never opens "Downgrade
+///   to <version>?" by itself, only the person's press on the card's pill does.
 /// - **An answer is about the screen it was given on** (`shown`, what the control centre showed):
 ///   the Yes requests exactly the image that question named, and a Cancel on a screen that is no
 ///   longer the newest leaves the newer one as it is.
@@ -245,8 +246,6 @@ impl Older {
 pub struct OlderState {
     /// The screen to show (the hub's newest), until it is dismissed or answered.
     pub newest: Option<Older>,
-    /// The newest screen reached its question: it shows again there.
-    pub at_question: bool,
     /// The screen the owner said Yes on, while the hub's answer is due.
     pub asked: Option<Older>,
 }
@@ -259,21 +258,12 @@ impl OlderState {
             return false;
         }
         self.newest = Some(o);
-        self.at_question = false;
         true
-    }
-
-    /// The screen `shown` reached its question.
-    pub fn reached_question(&mut self, shown: Option<&Older>) {
-        if shown.is_some() && shown == self.newest.as_ref() {
-            self.at_question = true;
-        }
     }
 
     fn done_with(&mut self, shown: Option<&Older>) {
         if shown == self.newest.as_ref() {
             self.newest = None;
-            self.at_question = false;
         }
     }
 
@@ -285,20 +275,12 @@ impl OlderState {
         Some(image)
     }
 
-    /// Cancel on the question of `shown`: the card stands again (it shows again from the card).
-    pub fn cancelled(&mut self, shown: Option<&Older>) {
-        if shown.is_some() && shown == self.newest.as_ref() {
-            self.at_question = false;
-        }
-    }
-
     /// The hub turned the Yes down in `words`: true when the statement shows again with them.
     pub fn refused(&mut self, words: &str) -> bool {
         let Some(o) = self.asked.take() else {
             return false;
         };
         self.newest = Some(o.refused(words));
-        self.at_question = false;
         true
     }
 
@@ -432,30 +414,19 @@ mod tests {
         );
         let mut s = OlderState::default();
         assert!(s.heard(one.clone()));
-        // The same again changes nothing, the step it reached included.
-        s.reached_question(Some(&one));
+        // The same again changes nothing.
         assert!(!s.heard(one.clone()));
-        assert!(s.at_question);
         // Another: from the statement again.
         assert!(s.heard(two.clone()));
-        assert!(!s.at_question);
         // A Yes given on the question that showed `one` asks for `one`'s image, and keeps `two`.
         assert_eq!(s.yes(Some(&one)), Some(image(4, 1)));
         assert_eq!(s.newest, Some(two.clone()));
         assert_eq!(s.asked, Some(one.clone()));
-        // Cancel on a stale question: the newer screen (with its way back) stays as it is.
+        // Another screen and back: the newest is the one with its way back.
         assert!(s.heard(none.clone()));
         assert!(s.heard(two.clone()));
-        s.reached_question(Some(&two));
-        s.cancelled(Some(&none));
-        assert!(s.at_question);
-        // Cancel on the newest: the card again.
-        s.cancelled(Some(&two));
-        assert!(!s.at_question);
         assert_eq!(s.newest, Some(two.clone()));
-        // The newest answered: done with it. A step reached on a stale screen does not count.
-        s.reached_question(Some(&one));
-        assert!(!s.at_question);
+        // The newest answered: done with it.
         assert_eq!(s.yes(Some(&two)), Some(image(6, 2)));
         assert_eq!(s.newest, None);
         // The hub turns it down: the statement again, in its words; an offer clears the ask.

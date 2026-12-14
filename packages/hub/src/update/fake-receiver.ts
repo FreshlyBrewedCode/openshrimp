@@ -84,6 +84,9 @@ type Send = (m: UpdateState | FirmwareTrust | UpdateRequest) => void;
 /** The core's `QUESTION_GUARD_MS` and `QUESTION_YES_BY_TAP` (control.rs). */
 const QUESTION_GUARD_MS = 500;
 const QUESTION_YES_BY_TAP = false;
+/** "Downgrade to <version>?" unanswered this long since the last press: the card again
+ * (`control::GO_BACK_MS`; the test checks it against the core's `goBackMs`). */
+export const GO_BACK_MS = 20_000;
 
 /** The "Older hub" card or the question its pill opens, as the core draws them. */
 export interface OlderScreen {
@@ -97,6 +100,8 @@ export interface OlderScreen {
   back: LifelineImage | null;
   /** When it appeared (the question's guard counts from there). */
   shown: number;
+  /** The last press on it (the question's 20 s count from there, `Control::since`). */
+  since: number;
 }
 
 /** `lifeline::plain_version`. */
@@ -330,6 +335,7 @@ export class FakeReceiver {
       question: back ? `Downgrade to ${plainVersion(back.version)}?` : null,
       back,
       shown: at,
+      since: at,
     };
     // A different screen replaces the one on display, from its statement (the core's
     // `OlderState::heard`); the same again changes nothing.
@@ -352,11 +358,13 @@ export class FakeReceiver {
     const o = this.older;
     if (!o) return;
     if (o.page === "older") {
-      if (i.by !== "leave" && i.yes && o.back) this.older = { ...o, page: "go-back", shown: at };
+      if (i.by !== "leave" && i.yes && o.back)
+        this.older = { ...o, page: "go-back", shown: at, since: at };
       return;
     }
-    const card = () => void (this.older = { ...o, page: "older", shown: at });
-    if (i.by === "press") return i.yes ? undefined : card();
+    const card = () => void (this.older = { ...o, page: "older", shown: at, since: at });
+    // Every press starts the question's 20 s again, also one that does nothing.
+    if (i.by === "press") return i.yes ? void (this.older = { ...o, since: at }) : card();
     if (i.began < o.shown + QUESTION_GUARD_MS) return;
     if (i.by === "tap" && i.yes && !QUESTION_YES_BY_TAP) return;
     if (i.by !== "leave" && i.yes && o.back) {
@@ -366,6 +374,14 @@ export class FakeReceiver {
       return;
     }
     card();
+  }
+
+  /** The question unanswered for {@link GO_BACK_MS} since the last press (`Control::lapse`):
+   * the card again, never an answer. */
+  olderLapse(at: number) {
+    const o = this.older;
+    if (o?.page === "go-back" && at - o.since >= GO_BACK_MS)
+      this.older = { ...o, page: "older", shown: at, since: at };
   }
 
   /** The hub turned the Yes down (`error` `update`): the statement again, in its words. */
@@ -380,6 +396,7 @@ export class FakeReceiver {
       question: null,
       back: null,
       shown: at,
+      since: at,
     };
   }
 

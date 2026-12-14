@@ -25,6 +25,7 @@ import {
 import { DeviceClient } from "./client.ts";
 import {
   answerOlder,
+  GO_BACK_MS,
   goBackDefine,
   helloVersion,
   olderVersions,
@@ -94,7 +95,7 @@ describe("the rules (the core's)", () => {
       "Update your hub",
       "hub 0.2.0 · shrimp 0.3.0",
     ]);
-    const shown = { view: o, page: "older" as const, shown: 0 };
+    const shown = { view: o, page: "older" as const, shown: 0, since: 0 };
     // The card stands: the left, the middle, a tap off the pill, leaving: nothing.
     for (const input of [
       { by: "hold" as const, yes: false, began: 1 },
@@ -106,7 +107,7 @@ describe("the rules (the core's)", () => {
     // The pill (a tap on it, or a short right) at 10 000: the question, its guard from there.
     const d = answerOlder(shown, { by: "tap", yes: true, began: 10_000 }, 10_000);
     expect(d).toEqual({
-      next: { view: o, page: "go-back", shown: 10_000 },
+      next: { view: o, page: "go-back", shown: 10_000, since: 10_000 },
       request: null,
       took: true,
     });
@@ -128,13 +129,22 @@ describe("the rules (the core's)", () => {
       { by: "leave" as const, yes: true, began: 11_000 },
     ])
       expect(answerOlder(asked, input, 12_000)).toEqual({
-        next: { view: o, page: "older", shown: 12_000 },
+        next: { view: o, page: "older", shown: 12_000, since: 12_000 },
         request: null,
         took: true,
       });
     // 20 s without a press: the card again.
     expect(lapseOlder(asked, 29_999)).toBeNull();
     expect(lapseOlder(asked, 30_000)?.page).toBe("older");
+    // A press that does nothing starts the 20 s again (`Control::press`): counted from it.
+    const pressed = answerOlder(asked, { by: "press", yes: true, began: 25_000 }, 25_000);
+    expect([pressed.took, pressed.next?.page, pressed.next?.since]).toEqual([
+      false,
+      "go-back",
+      25_000,
+    ]);
+    expect(lapseOlder(pressed.next, 30_000)).toBeNull();
+    expect(lapseOlder(pressed.next, 45_000)?.page).toBe("older");
     // Yes: the right button's whole hold, begun a guard after the question appeared.
     expect(answerOlder(asked, { by: "hold", yes: true, began: 10_500 }, 11_300)).toEqual({
       next: null,
@@ -142,7 +152,12 @@ describe("the rules (the core's)", () => {
       took: true,
     });
     // No way back: the card has no pill, and nothing opens a question.
-    const none = { view: olderOf(lifeline(3, []), 5, run(null)), page: "older" as const, shown: 0 };
+    const none = {
+      view: olderOf(lifeline(3, []), 5, run(null)),
+      page: "older" as const,
+      shown: 0,
+      since: 0,
+    };
     expect(olderHeadline(none.view)).toBe("Your hub is older (0.2.0) than this shrimp");
     expect(olderVersions(none.view)).toBe("hub 0.2.0");
     expect(answerOlder(none, { by: "tap", yes: true, began: 1 }, 1).took).toBe(false);
@@ -222,6 +237,8 @@ describe("the rules (the core's)", () => {
   // leave its screen as it was.
   test("end every step of the core's recorded lifeline exchange as the core did", () => {
     const x = core("lifeline-exchange.json");
+    // The question's 20 s are the core's (`control::GO_BACK_MS`), not a copy that may drift.
+    expect(GO_BACK_MS).toBe(x.goBackMs);
     const running = {
       board: x.device.board,
       image: x.device.running.sha256,
@@ -238,7 +255,7 @@ describe("the rules (the core's)", () => {
           // rule); the same again changes nothing.
           const view = olderOf(step.message, x.device.spoken, running);
           if (JSON.stringify(s?.view) !== JSON.stringify(view))
-            s = { view, page: "older", shown: step.at };
+            s = { view, page: "older", shown: step.at, since: step.at };
           break;
         }
         case "input": {
@@ -250,9 +267,17 @@ describe("the rules (the core's)", () => {
           s = r.next;
           break;
         }
+        case "lapse":
+          s = lapseOlder(s, step.at) ?? s;
+          break;
         case "refused":
           if (asked) {
-            s = { view: refusedOlder(asked.view, step.words), page: "older", shown: step.at };
+            s = {
+              view: refusedOlder(asked.view, step.words),
+              page: "older",
+              shown: step.at,
+              since: step.at,
+            };
             asked = null;
           }
           break;

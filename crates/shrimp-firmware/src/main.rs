@@ -655,7 +655,7 @@ impl Locals {
     }
 
     /// The strip after an update, made for `back` and `version` (`update::after::strip_words`).
-    fn updated(&mut self, back: bool, version: &str) {
+    fn updated(&mut self, back: Option<bool>, version: &str) {
         let words = after::strip_words(back, version, &FontMeasure);
         if self.updated.as_ref().is_none_or(|(w, _)| *w != words) {
             let widget = after::strip_widget(&words);
@@ -1723,8 +1723,6 @@ fn main() -> anyhow::Result<()> {
                         older_shown = false;
                         go_back = olders.yes(cc.older.as_ref());
                         deferred = Some(CcEffect::GoBack(true));
-                    } else {
-                        olders.cancelled(cc.older.as_ref());
                     }
                 }
                 // Only the person on the device answers (a hold, a tap on No, or leaving on
@@ -2351,24 +2349,26 @@ fn main() -> anyhow::Result<()> {
                                 b.option().map(|i| Side::Update(Choice::of_option(i as u8)))
                             } else if cc.open && cc.page == Page::Shrimp {
                                 Some(Side::Shrimp)
-                            } else if cc.open {
+                            } else if cc.open && cc.page == Page::Older {
+                                // "Older hub" asks nothing: its pill is a press (right, on the
+                                // release, opens "Downgrade to <version>?"); no hold answers.
+                                None
+                            } else if cc.open && cc.page.asks() {
                                 let st = cc_status!();
                                 let w = locals
                                     .question(&cc, st.hub.as_deref().unwrap_or("your hub"))
                                     .clone();
-                                cc.page
-                                    .asks()
-                                    .then(|| {
-                                        button_choice(
-                                            &control::confirm_frame_of(&w),
-                                            &|id| (id == w.id).then_some(&w),
-                                            &|_| false,
-                                            0,
-                                            &FontMeasure,
-                                        )
-                                    })
-                                    .flatten()
-                                    .map(Side::Confirm)
+                                button_choice(
+                                    &control::confirm_frame_of(&w),
+                                    &|id| (id == w.id).then_some(&w),
+                                    &|_| false,
+                                    0,
+                                    &FontMeasure,
+                                )
+                                .map(Side::Confirm)
+                            } else if cc.open {
+                                // The tiles and the pages that ask nothing: no hold answers.
+                                None
                             } else if matches!(showing, Showing::Hub(_)) {
                                 let hub_now = clock.now().unwrap_or(0);
                                 let choice = hub.frame.as_ref().and_then(|f| {
@@ -3853,10 +3853,8 @@ fn main() -> anyhow::Result<()> {
             dirty = true;
         }
         // "Your hub is older …" (ADR 0015, section 5): full screen when it is its turn, only while
-        // no button is down and no finger is on the glass; at the question if it got that far.
-        if older_shown && cc.older_open() && cc.page == Page::GoBack {
-            olders.reached_question(cc.older.as_ref());
-        }
+        // no button is down and no finger is on the glass. Always from the card: the shrimp never
+        // opens "Downgrade to <version>?" by itself, only the press on the card's pill does.
         if older_shown && !cc.older_open() {
             older_shown = false;
             if olders.newest.is_some() {
@@ -3879,16 +3877,8 @@ fn main() -> anyhow::Result<()> {
                 // once they close) nor another page of theirs.
                 && !cc.open
             {
-                if olders.at_question {
-                    log::info!(
-                        "lifeline: asks again \"{}\"",
-                        o.question().unwrap_or_default()
-                    );
-                    cc.ask_go_back(o.clone(), now_ms);
-                } else {
-                    log::info!("lifeline: shows \"{}\"", o.headline());
-                    cc.ask_older(o.clone(), now_ms);
-                }
+                log::info!("lifeline: shows \"{}\"", o.headline());
+                cc.ask_older(o.clone(), now_ms);
                 if !older_told {
                     idle.news(News::Attention, now_ms);
                     older_told = true;
@@ -3983,7 +3973,6 @@ fn main() -> anyhow::Result<()> {
         // "Downgrade to <version>?" unanswered for 20 s: the "Older hub" card again.
         if !presses.busy() && touch_t0.is_none() && cc.lapse(now_ms) {
             log::info!("lifeline: the question lapsed (20 s without a press); the card again");
-            olders.cancelled(cc.older.as_ref());
             dirty = true;
         }
         for a in std::mem::take(&mut acts) {

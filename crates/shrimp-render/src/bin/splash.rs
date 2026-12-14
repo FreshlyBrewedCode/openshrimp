@@ -70,7 +70,7 @@ fn told(ended: Ended, reason: Reason, tried: &str, still: &str) -> Card {
 }
 
 /// The hub's scene (`api`) with a strip of the device's own over its bottom edge.
-fn strip_over_api(back: bool, version: &str) -> DisplayList {
+fn strip_over_api(back: Option<bool>, version: &str) -> DisplayList {
     let w = api();
     let strip = after::strip_widget(&after::strip_words(back, version, &FontMeasure));
     let scene = Scene::parse(r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"api","size":"full","length":240,"surface":"calm2"}]}"#).unwrap();
@@ -364,10 +364,10 @@ fn main() {
             }),
         ),
         // Design round 10 (#266): after the restart.
-        ("u6-updated-strip", strip_over_api(false, "0.3.0")),
+        ("u6-updated-strip", strip_over_api(Some(false), "0.3.0")),
         (
             "u6-updated-strip-pre-release",
-            strip_over_api(false, "0.4.0-pre.13"),
+            strip_over_api(Some(false), "0.4.0-pre.13"),
         ),
         (
             "u7-went-back-lost-the-hub",

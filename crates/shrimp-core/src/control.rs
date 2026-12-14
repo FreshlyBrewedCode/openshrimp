@@ -37,8 +37,9 @@
 //! trust question does ([`Page::matters`]): the same guard, counted from when the question itself
 //! is seen, Yes only by the whole hold of right (never a tap), a second button cancels a hold.
 //! Cancel (the left hold, a tap on Cancel, a short middle, leaving it) and [`GO_BACK_MS`] without
-//! a press bring the card back ([`Control::lapse`]); closed any other way it is not answered
-//! ([`Control::ask_go_back`]). The shrimp itself never asks: only the person opens the question.
+//! a press bring the card back ([`Control::lapse`]); closed any other way it is not answered and
+//! the firmware shows the card again ([`Control::ask_older`]), never the question. The shrimp
+//! itself never asks: only the person's press on the card's pill opens the question.
 //! A shrimp older than its hub gets "Older shrimp · Your hub updates it", and no pill.
 //!
 //! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
@@ -246,7 +247,7 @@ pub enum Effect {
     /// the hub for its firmware (`update-request`, [`crate::update::lifeline::request_json`]);
     /// Cancel (the left hold, a tap on Cancel, a short middle, leaving it on purpose) changes
     /// nothing and the "Older hub" card stands again. Closed any other way it is not answered:
-    /// the firmware opens it again ([`Control::ask_go_back`]).
+    /// the firmware shows the card again ([`Control::ask_older`]), never the question.
     GoBack(bool),
     /// Left the control centre.
     Close,
@@ -339,10 +340,11 @@ impl Control {
         };
     }
 
-    /// Opens "Downgrade to <version>?" again after it was closed unanswered (the
-    /// screen went off, something else was put up), as [`Control::ask_trust`] does; its guard
-    /// counts again from when it is seen. Nothing when there is no way back.
-    pub fn ask_go_back(&mut self, o: crate::update::lifeline::Older, now: Ms) {
+    /// Tests: straight to "Downgrade to <version>?" (the firmware never opens it by itself, it
+    /// shows the card and only the person's press on its pill opens the question); its guard
+    /// counts from when it is seen. Nothing when there is no way back.
+    #[cfg(test)]
+    pub(crate) fn ask_go_back(&mut self, o: crate::update::lifeline::Older, now: Ms) {
         if o.back.is_none() {
             return;
         }

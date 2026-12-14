@@ -1368,7 +1368,9 @@ fn a_transfer_whose_try_could_not_be_kept_fails_write_and_the_slot_is_never_chos
 /// on the pill or Go back, without it on Cancel) and on the question (with the question's guard:
 /// inputs begun before it, a tap's Yes; Cancel brings the card back), the Yes that sends `update-request`,
 /// the hub's offer of its firmware (as the owner's command, a downgrade) and its chunks up to the
-/// install, then a second Yes the hub turns down in words. After each step: what is on the screen
+/// install, then a second Yes the hub turns down in words, and a question left unanswered until it
+/// lapses (`lapse`: [`GO_BACK_MS`](crate::control::GO_BACK_MS), `goBackMs`, from the last press).
+/// After each step: what is on the screen
 /// and what the device says. The lab's simulator (`packages/lab/src/device/lifeline.ts`) and the
 /// hub's test double (`packages/hub/src/update/fake-receiver.ts`) play the same script and must end
 /// each step the same. After a deliberate change:
@@ -1452,6 +1454,14 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
         input("hold", false, 22_400, 23_200), // Cancel: the card again
         input("press", true, 23_400, 23_400), // the pill again: the question, seen at 23 400
         input("hold", true, 23_900, 24_700),  // Yes: the image the question names (0.2.1)
+        // The question unanswered: 20 s (`GO_BACK_MS`) from the last press, not from when it
+        // opened, and then the card again (never an answer).
+        lifeline(30_000),
+        input("press", true, 30_100, 30_100), // the pill: the question
+        input("press", true, 45_000, 45_000), // a short right on it: nothing, the count restarts
+        json!({ "do": "lapse", "at": 50_100 }), // 20 s since it opened, 5.1 s since the press
+        json!({ "do": "lapse", "at": 64_999 }),
+        json!({ "do": "lapse", "at": 65_000 }), // 20 s since the press: the card again
     ];
     let mut cc = Control::default();
     let mut state = OlderState::default();
@@ -1484,21 +1494,17 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                     other => panic!("{other}"),
                 };
                 let shown = cc.older.clone();
-                match e {
-                    Effect::GoBack(true) => {
-                        let image = state.yes(shown.as_ref()).expect("a way back");
-                        says.push(request_json(&image.image));
-                    }
-                    Effect::GoBack(false) => state.cancelled(shown.as_ref()),
-                    _ => {}
-                }
-                if cc.older_open() && cc.page == Page::GoBack {
-                    state.reached_question(cc.older.as_ref());
+                if let Effect::GoBack(true) = e {
+                    let image = state.yes(shown.as_ref()).expect("a way back");
+                    says.push(request_json(&image.image));
                 }
                 // Drawn at `now`: the question's guard counts from there.
                 if cc.guarded() {
                     cc.question_seen(now);
                 }
+            }
+            "lapse" => {
+                cc.lapse(now);
             }
             "refused" => {
                 if state.refused(step["words"].as_str().unwrap()) {
@@ -1556,6 +1562,7 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
             "spoken": spoken,
         },
         "image": hex(&img),
+        "goBackMs": crate::control::GO_BACK_MS,
         "manifest": hex(&man),
         "steps": steps,
     });

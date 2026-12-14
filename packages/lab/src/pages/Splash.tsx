@@ -78,7 +78,7 @@ const told = (ended: Ended, reason: string, tried: string, still: string) =>
 
 /** The scene with the "Updated" strip over its bottom edge (#266): the device's own widget, its
  * icon with a check, as the board raises it (`after::strip_widget`). */
-function updatedStrip(back: boolean, version: string) {
+function updatedStrip(back: boolean | null, version: string) {
   const words = stripWords(back, version, (s) => canvasMeasure(s, 15, 600, 0));
   const strip = widget("calm", [["Label", { text: words }]], undefined, {
     kind: "device",

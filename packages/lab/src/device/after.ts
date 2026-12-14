@@ -68,18 +68,29 @@ export function told(ended: Ended, reason: string, tried: string, still: string)
   return l ? { word: l[0], line: l[1], short: l[2], still } : null;
 }
 
-/** The strip's words (`after::strip_text`). */
-export const stripText = (back: boolean, version: string): string =>
-  back ? `Back on ${version}` : `Updated to ${version}`;
+/** Which way the image that proved itself went (`after::way`): true back, false up, null not
+ * known (no kept manifest of the one it replaced, or the same order). */
+export type Way = boolean | null;
+
+/** `after::way`: from the order tried and the order of the one it replaced. */
+export const way = (tried: number | null, replaced: number | null): Way =>
+  tried !== null && replaced !== null && tried !== replaced ? tried < replaced : null;
+
+/** The strip's words (`after::strip_text`): "Now on" when the way is not known. */
+export const stripText = (back: Way, version: string): string =>
+  back === true
+    ? `Back on ${version}`
+    : back === false
+      ? `Updated to ${version}`
+      : `Now on ${version}`;
 
 /** The room of the strip's name at 15 / 600 (`after::STRIP_ROOM`). */
 export const STRIP_ROOM = 149;
 
 /** The strip's words as they fit (`after::strip_words`); `width` measures at 15 / 600. */
-export function stripWords(back: boolean, version: string, width: (s: string) => number): string {
-  const tries = back
-    ? [stripText(true, version)]
-    : [stripText(false, version), `Now on ${version}`];
+export function stripWords(back: Way, version: string, width: (s: string) => number): string {
+  const tries =
+    back === false ? [stripText(false, version), `Now on ${version}`] : [stripText(back, version)];
   return tries.find((t) => width(t) <= STRIP_ROOM) ?? version;
 }
 
@@ -95,13 +106,19 @@ interface Held {
  * returns the next state. */
 export interface Moments {
   card: Held | null;
-  strip: { back: boolean; version: string; seen: number | null } | null;
+  strip: { back: Way; version: string; seen: number | null } | null;
 }
 
 export const NONE: Moments = { card: null, strip: null };
 
+/** The card held is a "Went back" (`Moments::holds_went_back`). */
+export const holdsWentBack = (m: Moments) => !!m.card && m.card.id === null;
+
+// An undismissed "Went back" is never replaced by a later "Stopped" (`Moments::set`).
 const set = (m: Moments, t: Told | null, id: number | null, from: number): [Moments, boolean] =>
-  t ? [{ ...m, card: { told: t, id, from, shown: false, seen: null } }, true] : [m, false];
+  t && !(id !== null && holdsWentBack(m))
+    ? [{ ...m, card: { told: t, id, from, shown: false, seen: null } }, true]
+    : [m, false];
 
 export const wentBack = (m: Moments, reason: string, tried: string, still: string) =>
   set(m, told("rolled-back", reason, tried, still), null, 0);
@@ -146,12 +163,12 @@ export const accepts = (m: Moments, began: number) =>
 export const press = (m: Moments, began: number): [Moments, boolean] =>
   accepts(m, began) ? [{ ...m, card: null }, true] : [m, false];
 
-export const proven = (m: Moments, back: boolean, version: string): Moments => ({
+export const proven = (m: Moments, back: Way, version: string): Moments => ({
   ...m,
   strip: { back, version, seen: null },
 });
 
-export const strip = (m: Moments, now: number): { back: boolean; version: string } | null =>
+export const strip = (m: Moments, now: number): { back: Way; version: string } | null =>
   m.strip && (m.strip.seen === null || now < m.strip.seen + STRIP_MS)
     ? { back: m.strip.back, version: m.strip.version }
     : null;

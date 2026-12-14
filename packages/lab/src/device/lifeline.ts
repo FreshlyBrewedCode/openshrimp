@@ -63,11 +63,14 @@ export interface OlderView {
 }
 
 /** On screen: the "Older hub" card, or (opened from its pill) the question; `shown`: when the
- * page appeared (on the input's clock: the question's guard and its 20 s count from there). */
+ * page appeared (on the input's clock: the question's guard counts from there), `since`: the
+ * last press (its 20 s count from there, as the core's `Control::since`). */
 export interface OlderShown {
   view: OlderView;
   page: "older" | "go-back";
   shown: number;
+  /** The last press on it (the question lapses {@link GO_BACK_MS} after; `Control::since`). */
+  since: number;
 }
 
 /** At most this many characters of a version on the screen (`lifeline::VERSION_CHARS`). */
@@ -182,16 +185,22 @@ export function answerOlder(
 ): { next: OlderShown | null; request: UpdateRequest | null; took: boolean } {
   const nothing = { next: s, request: null, took: false };
   if (!s) return nothing;
-  const card = { next: { ...s, page: "older" as const, shown: now }, request: null, took: true };
+  const card = {
+    next: { ...s, page: "older" as const, shown: now, since: now },
+    request: null,
+    took: true,
+  };
   if (s.page === "older") {
     // The card stands: only the right (a short press, its hold's release, a tap on the pill)
     // opens the question, when there is a way back. (A middle hold opens the tiles over it on
     // the board; the simulator has none.)
     if (input.by === "leave" || !input.yes || !s.view.back) return nothing;
-    return { next: { ...s, page: "go-back", shown: now }, request: null, took: true };
+    return { next: { ...s, page: "go-back", shown: now, since: now }, request: null, took: true };
   }
-  // The question: a short middle is Cancel; a short left or right does nothing.
-  if (input.by === "press") return input.yes ? nothing : card;
+  // The question: a short middle is Cancel; a short left or right does nothing, but as every
+  // press (`Control::press`) it starts the 20 s again.
+  if (input.by === "press")
+    return input.yes ? { next: { ...s, since: now }, request: null, took: false } : card;
   if (input.began < s.shown + QUESTION_GUARD_MS) return nothing;
   if (input.by === "tap" && input.yes && !QUESTION_YES_BY_TAP) return nothing;
   if (input.by !== "leave" && input.yes && s.view.back)
@@ -203,11 +212,12 @@ export function answerOlder(
   return card;
 }
 
-/** The question unanswered for {@link GO_BACK_MS} since it opened (`Control::lapse`): the card
- * again; null when nothing changes. */
+/** The question unanswered for {@link GO_BACK_MS} since it opened or the last press
+ * (`Control::lapse`; the core's `goBackMs` in `lifeline-exchange.json`): the card again; null
+ * when nothing changes. */
 export function lapseOlder(s: OlderShown | null, now: number): OlderShown | null {
-  return s?.page === "go-back" && now - s.shown >= GO_BACK_MS
-    ? { ...s, page: "older", shown: now }
+  return s?.page === "go-back" && now - s.since >= GO_BACK_MS
+    ? { ...s, page: "older", shown: now, since: now }
     : null;
 }
 

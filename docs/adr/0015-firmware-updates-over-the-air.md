@@ -634,8 +634,16 @@ field, a requirement or a constant changes. A decision changes that one place. D
   seen on a lit panel, then never again. It waits for the tiles, a preview, a listen, the
   overlay, a dark panel, "Reconnecting" and a peek of the hub's own, and does not count while it
   waits; once seen, its 6 s run whatever covers it. "Back on 0.2.0" when the image that proved
-  itself is older than the one it replaced (the way back from "Your hub is older"). A version
-  too long for the strip says "Now on <version>", then the version alone.
+  itself is older than the one it replaced (the way back from "Your hub is older"). When the way
+  is not known (no kept manifest of the image it replaced, such as a cable image before the
+  update, or the same order) it says "Now on 0.3.0": neither "Updated" nor "Back" would be
+  honest (`after::way`). A version too long for the strip says "Now on <version>", then the
+  version alone.
+- **What the strip costs:** its frame is made again each round of the main loop while it shows
+  (the hub's scene cloned with the strip as its peek and laid out, `splash::with_strip`, as
+  "Reconnecting" already is): short-lived allocations for those 6 s, not a cached frame. The
+  strip's widget itself is made once (`Locals::updated`) and the cards only when their key
+  changes.
 - **"Went back"** after a rollback, **"Stopped"** for an update the person saw that ended before
   the restart (its progress showed, or they said Update): the title card with the warning badge
   (round 10's table). `rolled-back` for any reason but `timeout` reads "<v> did not start" (the
@@ -653,10 +661,18 @@ field, a requirement or a constant changes. A decision changes that one place. D
   question's guard; a waking press never counts) dismisses it and does nothing else; it is never
   shown again. A middle hold still opens the tiles (the card steps back and returns). No hold
   answers anything on it: it asks nothing.
-- **What it remembers:** the "Went back" card lives in RAM for this boot only: the `hello` that
-  reports the rollback clears the report in NVS, so a later restart does not repeat it (the
-  phone app and the CLI keep what happened). "Stopped" after `gap` waits 5 s (`after::RETRY_MS`):
-  the hub's retry of the same offer, or any transfer that starts, drops it unsaid.
+- **What it remembers:** the `hello` that reports the rollback clears the report in NVS, so the
+  "Went back" card is kept on its own until the press: the key `ota_unsaid` (`after::NVS_UNSAID`,
+  under 160 B: the card's word and its three lines) in the namespace of the other update keys
+  (`ota_try`, `ota_why`, `fw_floor`), written by the boot that found the rollback and removed by
+  the press that dismisses it. A restart before the press shows it again; after the press no
+  restart repeats it (the phone app and the CLI keep what happened). Nothing else in NVS is
+  touched, the pairing keys included, and NVS is never erased for it; a blob that does not read
+  back counts as none. "Stopped" is not kept: the hub knows of the transfer that stopped.
+- **One card at a time:** a "Went back" not yet dismissed is never replaced by a later "Stopped"
+  (the rollback is the bigger news, and the hub knows of the transfer); a "Stopped" is replaced by
+  a newer one. "Stopped" after `gap` waits 5 s (`after::RETRY_MS`): the hub's retry of the same
+  offer, or any transfer that starts, drops it unsaid.
 - **The lab** keeps the core's rules case for case: the core exports them
   (`update/after-vectors.json`: the table and the moments' cases) and `packages/lab/src/device/after.ts`
   replays them; the splash page draws every card and the strip from the same words. The lab's
@@ -684,10 +700,16 @@ field, a requirement or a constant changes. A decision changes that one place. D
   Go back (`control::go_back_widget`). Only the whole hold of right says Go back
   (`QUESTION_YES_BY_TAP`), begun 0.5 s after it was seen. Cancel is the left hold, a tap on
   Cancel, a short middle or leaving it (a middle hold, a flick up). Cancel and 20 s without a
-  press (`control::GO_BACK_MS`, `Control::lapse`) bring the card back, never an answer.
+  press (`control::GO_BACK_MS`, `Control::lapse`; counted from the last press, also one that
+  does nothing, as the lab and the hub's test double do from `goBackMs` in
+  `lifeline-exchange.json`) bring the card back, never an answer.
 - **"After a No the shrimp does not ask again until it restarts"** holds by construction: the
   shrimp never opens the question by itself any more; only the person's own press on the pill
-  does.
+  does. Closed unanswered (the screen went off, something higher up took it), the screen comes
+  back on the card, never on the question (`OlderState` keeps no step reached).
+- **Holds on the card:** none answers. The firmware's hold set-up gives `Page::Older` no hold
+  side of its own (a hold of right is a press on its release), so it never looks for a button in
+  another page's widget.
 - **Below the floor** no pill, and the dim line says "no way back to <version>": the hub's
   image for this board that the floor forbids. A shrimp older than its hub says "Older shrimp ·
   Your hub updates it", with no pill. An image flashed by cable has no release: "hub 0.2.0"

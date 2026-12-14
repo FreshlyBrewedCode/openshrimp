@@ -275,6 +275,59 @@
         {
           "do": ["strip", 0],
           "is": "Back on 0.2.0"
+        },
+        {
+          "do": ["proven", null, "0.3.0"],
+          "is": null
+        },
+        {
+          "do": ["strip", 0],
+          "is": "Now on 0.3.0"
+        }
+      ]
+    },
+    {
+      "name": "an unshown went back is not replaced by a later stopped",
+      "steps": [
+        {
+          "do": ["wentBack", "timeout"],
+          "is": true
+        },
+        {
+          "do": ["offered", 9],
+          "is": null
+        },
+        {
+          "do": ["started"],
+          "is": null
+        },
+        {
+          "do": ["stopped", 9, "failed", "hash", 0],
+          "is": false
+        },
+        {
+          "do": ["card", 0],
+          "is": "0.3.0 lost the hub"
+        },
+        {
+          "do": ["open"],
+          "is": null
+        },
+        {
+          "do": ["seen", 0],
+          "is": null
+        },
+        {
+          "do": ["press", 500],
+          "is": true
+        },
+        {
+          "do": ["stopped", 10, "failed", "hash", 0],
+          "is": true
+        },
+        {
+          "do": ["card", 0],
+          "is": "Damaged on the way"
         }
       ]
     }

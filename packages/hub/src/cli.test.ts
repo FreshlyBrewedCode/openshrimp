@@ -221,3 +221,18 @@ test("serve --lan: says where, that only paired devices get in, and what is encr
   );
   expect(await exited).toBe(0);
 });
+
+test("serve and the rest take no release key from the command line; update is in the help", () => {
+  const dir = tempDir();
+  for (const args of [["serve"], ["firmware", "sign", "a.bin"], ["device", "list"]])
+    for (const flag of ["--key", "--from"]) {
+      const r = run(...args, flag, "x", "--config-dir", dir);
+      expect(r.code).toBe(2);
+      expect(r.err).toContain(
+        "--from and --key belong to openshrimp update (check --dev, verify-dir): a hub trusts only the release keys built into it",
+      );
+    }
+  const help = run("--help").out;
+  expect(help).toContain("update check");
+  expect(help).toContain("update verify-dir <dir>");
+});

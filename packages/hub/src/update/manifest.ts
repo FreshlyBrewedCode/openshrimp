@@ -14,6 +14,7 @@ import {
 import { verifyEd25519 } from "../device-auth.ts";
 import { HUB_ROOT, isCheckout } from "../version.ts";
 import type { FirmwareImage } from "./image.ts";
+import { STABLE_RELEASE_KEYS } from "./release-keys.ts";
 
 /**
  * Making and checking firmware manifests on the hub (ADR 0015, section 3): the encoding is
@@ -130,10 +131,13 @@ export const TEST_RELEASE_KEY = new Uint8Array(
 
 /**
  * The project's release keys (public halves), as the firmware compiles them in
- * (`crates/shrimp-firmware/src/ota.rs`, `RELEASE_KEYS`): none yet but the TEST key, and that one
- * only with [`TRUST_TEST_RELEASE_KEY`].
+ * (`crates/shrimp-firmware/src/ota.rs`, `RELEASE_KEYS`): the stable release keys
+ * (`release-keys.ts`, none yet) and the TEST key, that one only with [`TRUST_TEST_RELEASE_KEY`].
  */
-export const RELEASE_KEYS: readonly Uint8Array[] = TRUST_TEST_RELEASE_KEY ? [TEST_RELEASE_KEY] : [];
+export const RELEASE_KEYS: readonly Uint8Array[] = [
+  ...STABLE_RELEASE_KEYS,
+  ...(TRUST_TEST_RELEASE_KEY ? [TEST_RELEASE_KEY] : []),
+];
 
 /** The board and partition layout an image is made for, by its chip. */
 export const BOARDS: Record<number, { board: string; layout: string }> = {

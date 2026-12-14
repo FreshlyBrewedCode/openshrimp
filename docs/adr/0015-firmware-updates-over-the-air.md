@@ -12,7 +12,13 @@
   [ADR 0009](0009-device-identity-and-pairing.md) and
   [ADR 0010](0010-device-pairing-flow-and-link-encryption.md) (the device key, the pinned hub,
   the encrypted link, pairing), [ADR 0013](0013-the-secret-store.md) (where the hub keeps its
-  keys), and on the desk build's safe mode (#169) and secret-free images (#168).
+  keys), and on the desk build's safe mode (#169) and secret-free images (#168). **Amended
+  2026-12-14** with the owner's decisions for the releases work (epic
+  [#227](https://github.com/FreshlyBrewedCode/openshrimp/issues/227)):
+  [the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update) replaces
+  semantic-release with the project's own version script, decides open points 5, 7 and 13,
+  defers 6 and 10, and adds stable releases to this iteration. The hub's release and its own
+  update are [ADR 0016](0016-hub-releases-and-self-update.md).
 
 ## In short
 
@@ -247,9 +253,11 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
 - **Automatic:** the hub checks once a day and **verifies the manifest before it downloads** the
   image. The question is a **forced full-screen moment, not a widget**, shown when the shrimp is
   idle (not during a talk or an ask). "Later" asks again the next day. An update starts only on
-  **USB power or above 50 % battery**. "Update at night" without asking is a later opt-in. "Check
-  for updates now" is in the phone app and on the shrimp. (Automatic updates and the time of the
-  check: open point 13.)
+  **USB power or above 50 % battery**. "Check for updates now" is in the phone app and on the
+  shrimp. _Amended 2026-12-14 (open point 13):_ the time of the daily check is a setting, and
+  automatic updates are an opt-in per hub, off by default
+  ([the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update), "One system
+  update").
 - **What the shrimp shows** while updating: the percentage and, clearly, the version (from → to),
   then "Restarting". The question, the progress and "Your hub is older" need a design round.
   _Since: design round 10
@@ -279,13 +287,16 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   that cannot show is answered `unshown` at once so the phone app or the CLI can answer it.
   An `owner` offer is still refused `busy` mid-listen or mid-talk; an `auto` offer is held for
   "Update?" (it never asks mid-talk), and an Update given starts only once the shrimp is idle.
-- **Releases:** semantic-release on GitHub, a **pre-release on every merge to main**, and an
-  opt-in pre-release channel in the hub. **Release signing runs in CI**, with these guardrails to
-  start with: a protected GitHub environment with a required approval holds the key; releases are
-  made from tags on main only; CODEOWNERS covers the release workflow; the spare key stays
-  offline, for revocation.
+- **Releases:** a **pre-release on every merge to main** that changes what ships, and an opt-in
+  pre-release channel in the hub. **Release signing runs in CI.** _Amended 2026-12-14:_ the
+  version comes from the project's own script, not semantic-release; pre-releases are signed by
+  a separate pre-release key with no approval, in an environment only `main` reaches; stable
+  releases by the release keys in a protected environment; the tag is made by the workflow when
+  the release is published (not a release made from a tag). CODEOWNERS covers the release
+  workflow; the spare key stays offline, for revocation. Details and why:
+  [the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update).
 - **The hub updates itself** from the same releases, and the phone app (bundled with the hub)
-  follows it.
+  follows it: how, in [ADR 0016](0016-hub-releases-and-self-update.md).
 
 ### 7. How big the image is, and what grows
 
@@ -313,6 +324,136 @@ more text sizes, or more than five times the core's code: **two 7 MB slots do no
 growth in sight.** Cheap wins if ever needed: the two largest sizes as digits only (about
 500 KB), run-length coded glyphs (about 1.2 MB), no panic backtraces (72 KB), one copy of each
 crypto crate (60–80 KB), mbedTLS out of the transport (up to 144 KB).
+
+## Amended 2026-12-14: releases, the keys and the hub's own update
+
+The owner's decisions of 2026-12-14 for the releases work (epic
+[#227](https://github.com/FreshlyBrewedCode/openshrimp/issues/227)), and what tasks B to J built
+(#229 to #236). Section 6 and the open points above point here. How to run each part:
+[docs/agents/releases.md](../agents/releases.md). The hub's release, its install and its going
+back are [ADR 0016](0016-hub-releases-and-self-update.md).
+
+### Versions: the project's own script, not semantic-release
+
+Section 6 named semantic-release. It is replaced by a small script of the project's own,
+[`scripts/release/version.ts`](../../scripts/release/version.ts), pure at its core and
+table-tested:
+
+- **The base version** is a file in the repo, `scripts/release/base-version` (`0.4.0` to
+  start): the version the next stable release will have. A PR raises it when the next release
+  is a bigger step. It is never below the last stable tag, nor below the pre-releases made
+  since.
+- **Pre-releases are `X.Y.Z-pre.N`**, the first `0.4.0-pre.1`. N counts up from the last stable
+  tag and never resets inside that window, not even when the base is raised (after
+  `0.4.0-pre.3` comes `0.5.0-pre.4`), so every release sorts above the one before. A release
+  version is at most 24 characters.
+- **The order number** (section 3: newer, older, downgrades; never shown) is the previous
+  release's plus one, across both channels, read from the previous release's signed index.
+- **No release when nothing that ships changed:** a merge that touches only docs, the website,
+  the design rounds, CI or tests makes no release. What ships is listed in one place (`ships` in
+  `version.ts`) and compared with the newest release tag, so a change whose release failed is
+  released by the next merge.
+- **Nothing is committed back:** a release's version lives in its tag and its own files; the
+  versions in `package.json` and `Cargo.toml` mean nothing.
+
+**Why:** semantic-release cannot start below 1.0.0 and expects Conventional Commits, which this
+repo does not use; the order number and the rule for what ships are the project's own anyway.
+A script of about one screen, tested with the tags as a table, says exactly what it does.
+
+### Pre-releases and their key (open point 5)
+
+- **A separate pre-release key signs every pre-release in CI, with no approval per merge.** It
+  lives in the GitHub environment `prerelease`, which only `main` reaches and which has no
+  approver. The release workflow (`.github/workflows/release.yml`) publishes only on a push to
+  `main` of this repository, and only once the owner switches publishing on; until then every
+  run is a dry run, signed with a throwaway key.
+- **The pre-release key signs pre-releases and nothing else.** Each key a hub trusts carries
+  its channels (`ReleaseKey {public, channels}`); a stable index signed by a pre-release key is
+  refused.
+- **The hub's pre-release channel is an opt-in per hub** (`openshrimp update channel
+prerelease`, or the phone app). Such a hub verifies a pre-release's index and firmware
+  manifests against the pre-release public key, then **signs the firmware again with its own
+  firmware key** (section 2) before it offers it to a shrimp, as it does for a third-party
+  source.
+- **A shrimp never trusts, and never contains, the pre-release key.** Only the stable release
+  keys are compiled into the firmware. Whatever reaches `main` runs on a pre-release hub,
+  checked only to come from this repository's CI: that is the owner's choice when they switch to
+  the channel, and the hub says so in one sentence.
+
+### The keys and who holds them (open point 6, deferred)
+
+- **This iteration, the release keys are made on the owner's development machine, with the
+  owner present** (`scripts/release/keygen.ts`: a seed file outside any git tree, mode 0600; it
+  prints only the key id and the public half). The seeds go into GitHub as **environment
+  secrets**: `prerelease` (deployment branches `main` only, no approver) holds the pre-release
+  key; `release` (protected: `main` only and the owner's approval for each run) holds the stable
+  primary key. **The owner keeps offline backups** of the seeds; the stable spare key stays
+  offline, for revocation (section 2). The public halves are committed by a PR into the hub
+  (`packages/hub/src/update/release-keys.ts`) and, for stable, the firmware. Until then both
+  lists are empty and a hub trusts no release.
+- **Said plainly:** agents work with the owner's GitHub account, which administers the
+  repository. So the protection of the `release` environment is **a guard against accidents,
+  not against a compromised development machine**: whoever acts with that account can change
+  the environment, the variable that switches publishing on, or the workflow. What they cannot
+  take from GitHub is a seed: it is in no file, and GitHub never shows a secret again.
+- **What would close it later:** a GitHub identity (or a token) for agents without the rights to
+  change environments, secrets, variables or workflows, so the owner's approval is a person's;
+  and rulesets on `main` (a pull request and the checks required, no force push) and on the
+  release tags (no update, no deletion).
+
+### The hub's own update (open point 7)
+
+As built in #236, written down in [ADR 0016](0016-hub-releases-and-self-update.md):
+
+- **A signed hub manifest:** the release index (`release.json`, signed under
+  `openshrimp/hub-v1`) names the hub's tarball, the runtime per target and the firmware per
+  board, each by size and SHA-256; the hub verifies it before it downloads anything.
+- **Side by side:** each release in its own folder of the install root; `current` and
+  `previous` are links switched by a rename.
+- **A launcher that puts each new release on trial:** the release must prove itself healthy
+  within 5 minutes; when it crashes twice, is not healthy in time or cannot run, the launcher
+  goes back to the release before by itself, and that hub says why.
+- **Data must stay readable by the release before:** a release that writes something new ships
+  its reader first and its writer in the next release. **The known gap:** going back restores
+  the code, not the data, so data a newer release wrote that the older one cannot read is caught
+  only by that rule today. A snapshot of the config, data and state dirs at the switch,
+  restored on a going back, is
+  [#274](https://github.com/FreshlyBrewedCode/openshrimp/issues/274).
+
+### One system update (open point 13)
+
+- **One system update under one version:** the hub first, then every shrimp, one after another
+  (section 6). A hub that goes back touches no shrimp; a shrimp that rolls back stops the rest.
+- **The settings** (the phone app's Updates and `openshrimp update settings`; in
+  `<config dir>/updates.json`):
+  - **pre-releases**, opt in (the channel, `stable` by default);
+  - **the time of the daily check** (by default 04:00 plus a few minutes from the hub's id, so
+    hubs do not all call at once; the check itself can be switched off, open point 12);
+  - **automatic updates**, opt in and **off by default**: at the check's time, a newer release
+    on the hub's channel is installed without a question, the hub first, then the shrimps.
+    **Never a development or a third-party build** (anything the hub signs that is not a
+    release's firmware), and **the power rule still applies** (USB or above 50 %), so a shrimp
+    on a low battery waits.
+- **A manual check and install at any time:** "Check for updates now" (the phone app, the
+  shrimp, `openshrimp update check`), and an install the owner starts. Today
+  `openshrimp hub install` installs a release by hand; the rest is to be built.
+- **Built today:** the settings are stored and shown, and the daily check finds and verifies
+  releases (#235). **To be built** ([#237](https://github.com/FreshlyBrewedCode/openshrimp/issues/237)):
+  the system update itself (the hub's own update from the check, staging and re-signing the
+  firmware, the shrimps one by one, "Later", automatic updates, `openshrimp update install`).
+
+### Stable releases in this iteration
+
+- **Stable releases are built in the same iteration**
+  ([#277](https://github.com/FreshlyBrewedCode/openshrimp/issues/277)), keys included, to prove
+  the whole chain: a stable release is made from a chosen pre-release (the same files, signed
+  again by the stable key for the stable channel) behind the protected `release` environment,
+  with a primary and a spare stable key. The hub's stable channel already reads GitHub's latest
+  release. **To be built.**
+- **Going public:** once the workflow is reviewed, every merge to `main` that ships publishes a
+  public pre-release, `0.4.0-pre.N`; the stable `0.4.0` comes later. Publishing, the key and the
+  environment are [#238](https://github.com/FreshlyBrewedCode/openshrimp/issues/238).
+- **Open point 10** (third-party approval: the source once, or each image) stays deferred.
 
 ## Measured on the board (spike #155, 2026-12-10)
 
@@ -383,7 +524,9 @@ description ("After the board run").
 
 The recommendations are kept as they were put; the decision follows each. Decided on
 2026-12-12/13: 1 to 4 as built, 8, 9, 11 and 12 as recommended. Deferred to the releases work
-(not asked): 5, 6, 7, 10, the release keys, and the new point 13.
+(not asked): 5, 6, 7, 10, the release keys, and the new point 13. **Decided on 2026-12-14** (the
+owner, for epic #227): 5, 7 and 13, and the release keys; 6 and 10 stay deferred
+([the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update)).
 
 1. **Shrimps paired before the hub's firmware key exists** (the desk board today) never saw the
    question at pairing. _Recommendation: the same message and Yes over the existing pinned link,
@@ -419,18 +562,34 @@ The recommendations are kept as they were put; the decision follows each. Decide
    any third-party one (the hub checks, re-signs with its key); shrimps never trust the
    pre-release key. Stable releases keep the approval._
    **Deferred (2026-12-12/13)** to the releases work; not decided.
+   **Decided (2026-12-14): as recommended.** A separate pre-release key in CI, no approval per
+   merge; the hub's opt-in pre-release channel verifies against the pre-release public key and
+   signs the firmware again with its own key; a shrimp never trusts or contains the pre-release
+   key. Stable releases are signed in a protected environment.
 6. **Guardrails while agents act with the owner's GitHub account:** CODEOWNERS cannot require a
    review the author gives, and a token that can merge can often approve a deployment.
    _Recommendation: agents get their own GitHub identity (or a token without deployment rights)
    before the first release key exists; until then the environment's approval, given by hand, is
    the real gate._
    **Deferred (2026-12-12/13)** to the releases work, with the release keys; not decided.
+   **Deferred again (2026-12-14), said plainly:** the keys are made this iteration all the same,
+   and agents keep working with the owner's GitHub account. So the protection of the `release`
+   environment guards against accidents, not against a compromised development machine. What
+   would close it: a GitHub identity for agents without the rights to change environments,
+   secrets, variables or workflows, and rulesets on `main` and on the release tags.
 7. **How the hub checks its own update, and how it goes back** (not designed; "test later").
    _Recommendation: hub releases carry a manifest signed by the release keys under their own
    context (`openshrimp/hub-v1`); the hub installs side by side and a small launcher switches
    back when the new hub is not healthy within a few minutes; data migrations stay readable by
    the version before._
    **Deferred (2026-12-12/13)** to the releases work (the hub's own update); not decided.
+   **Decided (2026-12-14): as built in #236**
+   ([ADR 0016](0016-hub-releases-and-self-update.md)): the hub updates itself from a signed
+   release index (`openshrimp/hub-v1`: one index for the whole release, not a manifest for the
+   hub alone), installs side by side, and a launcher puts each new release on trial (5 minutes
+   to prove itself) and goes back when it is not healthy; data stays readable by the release
+   before. The known gap: data a newer release wrote that the release before cannot read
+   ([#274](https://github.com/FreshlyBrewedCode/openshrimp/issues/274)).
 8. **A hub run from a checkout or under Nix** cannot replace itself. _Recommendation: such a hub
    says "update available: 0.3.0, update it your way", and its shrimps follow once it runs the
    new version; self-update only for an install the hub owns._
@@ -441,7 +600,8 @@ The recommendations are kept as they were put; the decision follows each. Decide
    **Decided (2026-12-12/13): as recommended.**
 10. **Third-party approval:** the source once, or each image. _Recommendation: adding the source
     is one approval; each image still needs the system update's Yes._
-    **Deferred (2026-12-12/13)** to the releases work; not decided.
+    **Deferred (2026-12-12/13)** to the releases work; not decided. **Still deferred
+    (2026-12-14).**
 11. **The power rule for a direct command** (the spike allowed 30 % battery). _Recommendation: one
     rule for all (USB or above 50 %), with a CLI override for the owner at the desk._
     **Decided (2026-12-12/13): as recommended.**
@@ -456,6 +616,11 @@ The recommendations are kept as they were put; the decision follows each. Decide
     per system update" (section 6) for whoever turns it on. _Proposal, not a decision: an opt-in
     per hub, off by default; release-signed images only; the power rule still applies; a
     hub-signed or third-party image is never installed automatically._ For the releases work.
+    **Decided (2026-12-14):** one system update under one version, the hub first, then every
+    shrimp. The settings: pre-releases (opt in), the time of the daily check, and automatic
+    updates (opt in, off by default; never a development or third-party build; the power rule
+    still applies). A manual check, and an install, stay possible at any time. Details in
+    [the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update).
 
 ### Built on the recommendations of 1 to 3 (confirmed 2026-12-12/13)
 
@@ -735,12 +900,13 @@ field, a requirement or a constant changes. A decision changes that one place. D
   of `esp-idf-svc` 0.54.2's `ota` module and espflash 4.2.0; the manifest's vectors in Rust and
   TypeScript; the core's checks on the host (signature, revoked key, changed manifest, hash,
   truncated image, board, chip, layout, downgrade, floor, the policy table, the proof); on the
-  board, everything in "Measured on the board". Reproducible firmware (#231): builds of the same
+  board, everything in "Measured on the board". A hub going back from its own failed update
+  (2026-12-14, on the development machine under a systemd user unit, with releases signed by a
+  throwaway key: [releases.md](../agents/releases.md#on-nixos-the-trial-2026-12-14)). Reproducible firmware (#231): builds of the same
   commit from two checkout paths, cold and warm, and of a hub-only change give byte-identical
   images on a dev machine; CI's `repro` job checks the same on GitHub's runners weekly
   (docs/agents/firmware.md, "Reproducible images").
-- **To test later:** ESP-IDF v5.5.5 instead of the patch, on the C6 and the S3; how a hub rolls back
-  its own failed update; the panel questions, "Update?" and the filling shrimp on the board (the
+- **To test later:** ESP-IDF v5.5.5 instead of the patch, on the C6 and the S3; the panel questions, "Update?" and the filling shrimp on the board (the
   real transfer, its pace with the moments drawn, the restart); the S3.
 - **Later:** completely wireless onboarding (Wi-Fi, pairing and the firmware key without USB). It
   moves "the cable is the proof of ownership" to the panel or a code on the screen.

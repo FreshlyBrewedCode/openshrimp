@@ -1,9 +1,15 @@
 # Releases
 
-How OpenShrimp is released through GitHub (epic #227; ADR 0015, sections 5 and 6): one version
-for the hub, its firmware and the phone app, a pre-release on every merge to main that changes
-what ships, signed in CI, found and checked by the hub. This guide grows with the epic: each part
-has its own section. Nothing is published yet, and no release key exists.
+How OpenShrimp is released through GitHub (epic #227): one version for the hub, its firmware
+and the phone app, a pre-release on every merge to main that changes what ships, signed in CI,
+found and checked by the hub. This guide grows with the epic: each part has its own section.
+Nothing is published yet, and no release key exists.
+
+**The decisions** behind it: [ADR 0015](../adr/0015-firmware-updates-over-the-air.md), sections 5
+and 6 and its [amendment of 2026-12-14](../adr/0015-firmware-updates-over-the-air.md#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update)
+(the version script, the pre-release key, the keys and who holds them, the system update,
+stable releases); [ADR 0016](../adr/0016-hub-releases-and-self-update.md) (the hub's tarball,
+its runtime, the install root, the launcher and going back, the install kinds, the unit).
 
 ## Versions
 
@@ -925,18 +931,19 @@ point 5).
 
 ### Switching publishing on (the owner, in this order)
 
-Not decided yet, and recommended before the first key is made (ADR 0015, open point 6): **agents
-get a GitHub token of their own without the Administration, Secrets, Variables, Environments and
-Workflows permissions**, and the rulesets below exist; until then the steps that follow guard
-against mistakes, not against anyone acting with the owner's account. None of these is made by
-the repository or by an agent.
+**Deferred (ADR 0015, open point 6, 2026-12-14):** agents getting a GitHub token of their own
+without the Administration, Secrets, Variables, Environments and Workflows permissions. The keys
+are made this iteration all the same, on the owner's development machine with the owner present,
+and the owner keeps offline backups of the seeds. So the steps that follow guard against
+mistakes, not against anyone acting with the owner's account. None of these is made by the
+repository or by an agent.
 
-1. **Recommended first (open point 6, not decided):** the agents' own token, as above; the
-   ruleset on `main` (no force push, no deletion, the `check` job required, a pull request
-   required) and the tag ruleset for `v*` (no update, no deletion; creation by the release
-   workflow).
-2. **The key:** `bun scripts/release/keygen.ts <a file outside any repository>`; keep the file
-   offline. It prints the key id and the public half.
+1. **Recommended, not required:** the ruleset on `main` (no force push, no deletion, the
+   `check` job required, a pull request required) and the tag ruleset for `v*` (no update, no
+   deletion; creation by the release workflow); the agents' own token once open point 6 is
+   taken up.
+2. **The key:** `bun scripts/release/keygen.ts <a file outside any repository>`, on the owner's
+   machine; keep the file and an offline backup. It prints the key id and the public half.
 3. **The public half in the hub:** a PR adds it to `PRERELEASE_KEYS`
    (`packages/hub/src/update/release-keys.ts`) and here; merge it. Until then `publish` refuses
    (`verify --trusted` and `verify-dir` find no key), and `plan` cannot read a release's order.
@@ -954,7 +961,8 @@ Only once a release signed by the new key exists does a PR take the old key out 
 only the new one). A key taken out before that would leave `plan` unable to read the newest
 release, and the releases would stop.
 
-**Stable releases** (later): `--trusted` already reads `STABLE_RELEASE_KEYS` as well, each key
-for its own channel, so a stable release before a pre-release (or after) reads when `plan` and
-`publish` look for the newest release; the stable keys, the `release` environment with its
-approval and the `promote` dispatch are the follow-up's.
+**Stable releases** (to be built in this iteration, #277; ADR 0015's amendment): `--trusted`
+already reads `STABLE_RELEASE_KEYS` as well, each key for its own channel, so a stable release
+before a pre-release (or after) reads when `plan` and `publish` look for the newest release; the
+stable primary and spare keys, the protected `release` environment with its approval, and
+making a stable release from a chosen pre-release are #277's.

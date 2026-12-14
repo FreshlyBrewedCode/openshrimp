@@ -1,0 +1,32 @@
+# The firmware's own workspace (docs/agents/firmware.md, "Reproducible images"). Its only member is
+# shrimp-firmware; every other crate here belongs to the repo's workspace (/Cargo.toml) and is
+# excluded, so cargo looking for their workspace passes over this file to the root one.
+# ADD EVERY NEW CRATE IN crates/ TO `exclude`: cargo run inside one that is missing takes this
+# file for its workspace and fails (the gate checks: scripts/check-firmware-workspace.ts).
+#
+# Why here and not in crates/shrimp-firmware: cargo hashes a path dependency's place into the
+# crate's identity (and so into every symbol, which decides the code's order in the image): as a
+# path relative to the workspace root when the dependency is inside it, as its absolute path
+# otherwise. With the root here, shrimp-core and the crates it uses are inside it, and the image
+# no longer depends on where the checkout is.
+
+# Stable cargo must be able to read this file: cargo run in any crate here parses it while looking
+# for that crate's workspace. So no nightly-only key here (no `cargo-features`): the firmware's
+# trim-paths lives in shrimp-firmware/.cargo/config.toml, which only its build reads.
+
+[workspace]
+resolver = "2"
+members = ["shrimp-firmware"]
+exclude = ["shrimp-core", "shrimp-link", "shrimp-link-wasm", "shrimp-manifest", "shrimp-render"]
+
+# Profiles live in the workspace root.
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 1
+lto = "fat"
+# trim-paths: see shrimp-firmware/.cargo/config.toml.
+
+[profile.dev]
+opt-level = "s"
+debug = true

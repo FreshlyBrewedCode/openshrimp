@@ -1,5 +1,7 @@
 [build]
 target = "riscv32imac-esp-espidf"
+# The workspace is crates/ (crates/Cargo.toml), but the build stays in this directory's target/.
+target-dir = "target"
 
 [target.riscv32imac-esp-espidf]
 linker = "ldproxy"
@@ -8,7 +10,21 @@ rustflags = ["--cfg", "espidf_time64"]
 
 [unstable]
 build-std = ["std", "panic_abort"]
+# -Ztrim-paths, for the profile below (nightly-only; here, not in crates/Cargo.toml, so stable
+# cargo in the other crates never sees it).
+trim-paths = true
+
+# No path of the build machine in the image (#231): panic locations name source files, and "all"
+# writes the workspace's crates as `shrimp-core/src/…`, the registry's as `/cargo/registry/…`
+# and std (built from the toolchain's rust-src) as `/rustc/<commit>/…`, so neither the
+# checkout's place, $HOME nor the Nix store path reaches it. image.sh refuses one that does.
+# (The rest of the profile is in crates/Cargo.toml.)
+[profile.release]
+trim-paths = "all"
 
 [env]
 MCU = "esp32c6"
 # The ESP-IDF itself comes from the nix shell (IDF_PATH, ESP_IDF_TOOLS_INSTALL_DIR=fromenv).
+# esp-idf-sys reads its options (the extra components, sdkconfig.defaults) from the crate in its
+# "workspace dir", which would be crates/ (a virtual manifest): point it here.
+CARGO_WORKSPACE_DIR = { value = ".", relative = true }

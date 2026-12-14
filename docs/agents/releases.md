@@ -373,3 +373,56 @@ stays the release environment's branch policy.
 
 A workflow that names an environment that does not exist creates it, unprotected: a job that
 names one must not run until the owner has made it (gate it on a repository variable).
+
+## Firmware builds
+
+How a release gets its firmware image, and why the image of the same sources is always the same
+bytes (#231; ADR 0015 5.4: the hub tells firmware apart by its SHA-256, so an image that did not
+change is not installed again).
+
+**The release build** is `.github/workflows/firmware.yml` with the input `release: true`:
+
+- `SHRIMP_RELEASE=1 cargo build --locked --release --no-default-features` (no TEST release key; `build.rs`
+  refuses `SHRIMP_RELEASE=1` with it on), clippy the same way, then `SHRIMP_RELEASE=1 ./image.sh`;
+- the image is uploaded as the artifact **`firmware-c6-amoled-2.16`**: `shrimp-firmware-c6-amoled-2.16.bin`
+  and its `.sha256`, kept 14 days; the SHA-256 is also the workflow's output `sha256` and is in
+  the run's summary;
+- it is **cold**: it restores no cache and saves none, neither the Nix store nor cargo's
+  registry and `target/` (see "Caches" in [Guardrails](#guardrails)); it is never cancelled by a
+  push.
+
+A release workflow calls it as a job:
+
+```yaml
+firmware:
+  uses: ./.github/workflows/firmware.yml
+  with:
+    release: true
+  permissions:
+    contents: read
+```
+
+and downloads the artifact in a later job (`actions/download-artifact`, name
+`firmware-c6-amoled-2.16`). By hand: Actions → firmware → Run workflow, tick `release`
+(`gh workflow run firmware.yml --ref <branch> -f release=true`).
+
+**Reproducible images.** What made two builds of the same commit differ (absolute paths in panic
+locations; the checkout's path hashed into every symbol through `shrimp-core`) and how it is
+fixed is in [firmware.md](firmware.md#reproducible-images). `image.sh` refuses an image with a path
+of the build machine in it.
+
+**The `repro` job** (same workflow) runs on Mondays and by hand (`-f repro=true`, optionally
+`-f against=<commit>`). It builds the release image of the commit (`--locked`) and compares the
+SHA-256:
+
+- cold: no cargo cache, an empty `target/`, from a second checkout path (a `git worktree` under
+  the runner's temp directory);
+- in the usual path on the cache `main` saved, and then **warm**: built again in the same
+  `target/` after touching a source of the firmware and of `shrimp-core`, an incremental rebuild
+  whatever the cache held;
+- with `against`: that commit, cold, in a checkout and `target/` of its own. When `crates/` is
+  the same in both (for example a commit that changes only hub code), its image must be the
+  same; otherwise it is shown, not compared.
+
+It fails when any two of cold, cache and warm differ, or when `against` changes nothing in
+`crates/` and still gives another image. It runs only in this repository.

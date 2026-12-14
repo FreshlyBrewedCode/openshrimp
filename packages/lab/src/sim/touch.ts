@@ -348,6 +348,8 @@ export function sceneAction(
   const hit = targetAt(frame, widgets, now, measure, g.x, g.y);
   const id = hit.kind === "nothing" ? null : hit.widget;
   if (id === null || id.startsWith("~")) return { kind: "none" };
+  // An item opened from the grid (#244) puts nothing away: back to the grid first.
+  if (g.kind === "flick" && grid?.open && grid.id === id) return { kind: "none" };
   if (g.kind === "flick")
     return putAwayOf(widgets[id], shelf, status(id))
       ? { kind: "dismiss", widget: id }

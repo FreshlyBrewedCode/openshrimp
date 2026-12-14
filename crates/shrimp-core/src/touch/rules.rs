@@ -135,6 +135,10 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
                 Target::Pane { widget, .. } => widget,
                 Target::Nothing => return Action::None,
             };
+            // An item opened from the grid (#244) puts nothing away: back to the grid first.
+            if s.grid.is_some_and(|(g, open)| open && g == id) {
+                return Action::None;
+            }
             match (s.widget)(&id).and_then(|w| crate::shelf::put_away(w, s.shelf)) {
                 Some(_) => Action::Dismiss(id),
                 None => Action::None,

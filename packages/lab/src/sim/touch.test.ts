@@ -212,6 +212,15 @@ describe("the rule set on the scene", () => {
       widget: "api",
     });
   });
+
+  test("an agent opened from the grid is not put away: back to the grid first (#244)", () => {
+    const fr = frameOf(focus("idle", "black"));
+    const grid = (open: boolean) => ({ id: "idle", open, pointer: 0 });
+    const act = (open: boolean) =>
+      sceneAction(flick("right", 120, 120), fr, W, true, 0, M, undefined, grid(open));
+    expect(act(true)).toEqual({ kind: "none" });
+    expect(act(false)).toEqual({ kind: "dismiss", widget: "idle" });
+  });
 });
 
 describe("the overlay takes every touch", () => {

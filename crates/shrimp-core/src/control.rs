@@ -1511,8 +1511,10 @@ pub const HIDE_WORD: &str = "Hide";
 
 /// While left is held on a widget it puts away (from 0.3 s, `control-centre.md`; round 9): the
 /// time at the right of its byline gives its place to `word` ([`HOLD_WORD`] or [`HIDE_WORD`],
-/// [`crate::shelf::PutAway::word`]; 15, weight 600, the text colour). Without a time the word
-/// stands at the byline's right end. Pushed after the composed frame.
+/// [`crate::shelf::PutAway::word`]; 15, weight 600, the text colour). The word always stands at
+/// the byline's right end: where the time sits right after the name (the outcome form) the time
+/// is covered there and the word stands at the right, so it never reads as part of the name.
+/// Pushed after the composed frame.
 #[allow(clippy::too_many_arguments)]
 pub fn push_hold_word(
     l: &mut DisplayList,
@@ -1547,12 +1549,13 @@ pub fn push_hold_word(
             })
             .map(|k| &k.draw)
     };
-    // The line the word sits on, and its right end.
-    let (right, top, lh) = match (find(Part::Time), find(Part::Icon)) {
-        (Some(Draw::Text(t)), _) => (t.x + t.w, t.y, t.line_height),
-        (_, Some(Draw::Glyph { y, h, .. })) => {
-            (size.w - crate::tokens::profile::PADDING_X + 1.0, *y, *h)
-        }
+    // The line the word sits on, and its right end: the byline's (a time at the right ends
+    // there), and where the time sits elsewhere (after the name), the time to cover.
+    let end = size.w - crate::tokens::profile::PADDING_X;
+    let (right, top, lh, inline) = match (find(Part::Time), find(Part::Icon)) {
+        (Some(Draw::Text(t)), _) if t.x + t.w >= end - 0.5 => (t.x + t.w, t.y, t.line_height, None),
+        (Some(Draw::Text(t)), _) => (end + 1.0, t.y, t.line_height, Some((t.x, t.w))),
+        (_, Some(Draw::Glyph { y, h, .. })) => (end + 1.0, *y, *h, None),
         _ => return,
     };
     let ww = width(m, word, 15.0, 600);
@@ -1563,10 +1566,21 @@ pub fn push_hold_word(
         radii: [0; 4],
     });
     // Cover the time (and what the longer word overlaps) with the pane's surface.
-    let cover = match find(Part::Time) {
-        Some(Draw::Text(t)) => t.w.max(ww + 2.0),
+    let cover = match (find(Part::Time), inline) {
+        (Some(Draw::Text(t)), None) => t.w.max(ww + 2.0),
         _ => ww + 2.0,
     };
+    if let Some((x, w)) = inline {
+        fill(
+            l,
+            dx + x,
+            dy + top.min(y),
+            w,
+            lh.max(line_box(15.0)),
+            0.0,
+            bg,
+        );
+    }
     fill(
         l,
         dx + right - cover,

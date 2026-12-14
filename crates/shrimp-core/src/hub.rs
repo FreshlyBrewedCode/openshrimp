@@ -157,6 +157,16 @@ impl Hub {
         self.opened.as_ref().map(|o| o.grid.as_str())
     }
 
+    /// What putting widget `id` away does, as the hold of left sees it (#251,
+    /// [`crate::shelf::put_away`]): nothing while one of its items is open on this device (#244:
+    /// the word would be drawn over one agent and hide the whole grid; back to the grid first).
+    pub fn put_away(&self, id: &str) -> Option<crate::shelf::PutAway> {
+        if self.opened() == Some(id) {
+            return None;
+        }
+        crate::shelf::put_away(self.widget(id)?, self.shelf)
+    }
+
     pub fn answer(&self, id: &str) -> Option<Answer> {
         self.answers
             .get(id)

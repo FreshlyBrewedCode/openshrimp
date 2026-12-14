@@ -349,7 +349,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (shownScene !== state.scene || isOpen(ovRef.current) || older || trustUp) return null;
       const frame = frameOf(state.scene);
       const id = lookedAt(frame);
-      const how = id ? putAwayOf(hubSpecs[id], state.shelf) : null;
+      // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
+      const how = id && gridNow.open !== id ? putAwayOf(hubSpecs[id], state.shelf) : null;
       const kind = leftHold(frame, how, state.shelf);
       return id && how ? { widget: id, how, kind } : { kind };
     },
@@ -364,7 +365,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     // Released after 0.8 s: put away (`dismiss`), if it would still go the same way.
     const h = button === "top" && kind === "long" ? holds.take() : null;
     if (h?.widget && h.how) {
-      if (putAwayOf(hubSpecs[h.widget], state.shelf) === h.how) client.dismiss(h.widget);
+      if (gridNow.open !== h.widget && putAwayOf(hubSpecs[h.widget], state.shelf) === h.how)
+        client.dismiss(h.widget);
       return;
     }
     // "Your hub is older": a short middle dismisses it. "Downgrade to <version>?" as the

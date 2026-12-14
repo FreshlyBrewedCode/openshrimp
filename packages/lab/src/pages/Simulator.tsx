@@ -230,8 +230,15 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   // the ladder; on the release after 0.8 s the OS puts it away (the hub's `dismiss`), if it would
   // still go the same way; at the ladder's second step (or at 0.8 s where nothing is looked at)
   // the shelf opens while held.
+  // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
   const putAwayNow = (s: Sim, id: string) =>
-    putAwayOf(sentSpecs(s.pb)[id], HUB_OPENS, s.pb.state.widgets.find((w) => w.id === id)?.status);
+    s.pb.grid.open === id
+      ? null
+      : putAwayOf(
+          sentSpecs(s.pb)[id],
+          HUB_OPENS,
+          s.pb.state.widgets.find((w) => w.id === id)?.status,
+        );
   const holds = usePutAwayHold(
     () => {
       const frame = frameOf(sceneNow(sim.pb));

@@ -2270,12 +2270,11 @@ fn main() -> anyhow::Result<()> {
                                 });
                                 match choice {
                                     Some(c) => Some(Side::Ask(c)),
-                                    // Holds see the widgets as sent (a grid with an item
-                                    // opened here is the grid, #222).
+                                    // Holds see the widgets as sent; a grid with an item
+                                    // opened here puts nothing away (#222, #244).
                                     None if b == Button::Top => {
                                         hub.frame.as_ref().and_then(looked_at).and_then(|id| {
-                                            let w = hub.widget(id)?;
-                                            let how = shelf::put_away(w, hub.shelf)?;
+                                            let how = hub.put_away(id)?;
                                             Some(Side::PutAway(id.to_string(), how))
                                         })
                                     }

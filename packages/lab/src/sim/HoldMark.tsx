@@ -171,18 +171,35 @@ function Word({
   const word = HOLD_WORDS[hold.how];
   const ww = canvasMeasure(word, 15, 600, 0);
   const lb = 15 * 1.2;
+  // The word stands at the byline's right end (`control::push_hold_word`): a time at the right
+  // ends there; a time right after the name (the outcome form) is covered where it is.
+  const end = size.w - P.padding.x;
   let right: number, top: number, lh: number;
-  if (time) [right, top, lh] = [time.x + time.w, time.y, time.lineHeight];
-  else if (icon && icon.kind === "glyph")
-    [right, top, lh] = [size.w - P.padding.x + 1, icon.y, icon.h];
+  let inline: TextDraw | null = null;
+  if (time && time.x + time.w >= end - 0.5)
+    [right, top, lh] = [time.x + time.w, time.y, time.lineHeight];
+  else if (time) [right, top, lh, inline] = [end + 1, time.y, time.lineHeight, time];
+  else if (icon && icon.kind === "glyph") [right, top, lh] = [end + 1, icon.y, icon.h];
   else return null;
   const dx = pane.rect.x + (pane.rect.w - size.w) / 2;
   const dy = pane.rect.y + (pane.rect.h - size.h) / 2;
   const y = top + (lh - lb) / 2;
-  const cover = Math.max(time ? time.w : 0, ww + 2);
+  const cover = Math.max(time && !inline ? time.w : 0, ww + 2);
   const colors = surfaceColors(pane.surface);
   return (
     <>
+      {inline && (
+        <div
+          style={{
+            position: "absolute",
+            left: dx + inline.x,
+            top: dy + Math.min(top, y),
+            width: inline.w,
+            height: Math.max(lh, lb),
+            background: colors.background,
+          }}
+        />
+      )}
       <div
         style={{
           position: "absolute",

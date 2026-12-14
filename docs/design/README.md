@@ -197,7 +197,14 @@ assistant's one tool (`put_away`, `bring_back`) and the hint (#250); putting awa
   of its agents is not done. On an open question nothing changes: its holds are its answers, at
   0.8 s while held, and a flick on it does nothing (folding an ask is round 9's life epic). The
   device sends `dismiss` for both; the hub decides. To a hub older than the shelf (no `shelf` in
-  its `welcome`) the device sends only a notice's, as before.
+  its `welcome`) the device sends only a notice's, as before. While an agent opened from the
+  grid (#244) is on screen, neither the hold nor the flick puts anything away: back to the grid
+  first. The word stands at the byline's right end on every form (on the outcome form the time
+  after the name is covered).
+  **Changed for living widgets, to be judged in daily use:** a slow left press (0.3 s or more)
+  no longer navigates in a focus or an open pane and no longer steps the grid's pointer; from
+  0.8 s it hides. A sideways flick (more sideways than vertical) on a working widget hides it
+  too. A mistake is undone from the shelf.
 
 ![The hold of left on a working agent at 0.3, 0.55 and 0.8 s and held on (armed), then after
 the release: hidden, the timer behind it with the hint; the hold on a finished agent
@@ -618,7 +625,9 @@ on release; from 0.3 s a hold shows a mark under the held button and a release d
 and right act at **0.8 s** while still down, where a hold answers (a question's option, the
 device's own questions); putting away (left, round 9) is armed at 0.8 s and acts when you let go,
 the first step of a ladder: held on, the ring runs again and the shelf opens at 1.6 s (#252; where
-nothing is looked at, at 0.8 s); the middle button opens
+nothing is looked at, at 0.8 s). On a living widget the first step is new (to be judged in daily
+use): a slow left press there no longer navigates or steps a grid's pointer, and from 0.8 s it
+hides. The middle button opens
 the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
 power off" at twice that (1.6 s), shows "Off" from three quarters of the power chip's hold time
 (4.5 s of 6, at least 1.2 s before the power-off, so it reads: #94) and powers off just before the
@@ -687,18 +696,18 @@ lands on the tile, the dots come up after a flick. The core (`shrimp_core::touch
 simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the same gesture traces
 (`packages/schema/touch-gestures.json`).
 
-| Gesture                        | Does                                                                       | The same on the buttons                          |
-| ------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------ |
-| tap a pane, a strip, a peek    | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
-| tap an option, a pill          | answers, at once                                                           | hold left or right; in the overlay a short press |
-| tap a tile                     | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
-| tap a roster icon, "+N"        | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
-| flick up / down                | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
-| flick to the side              | puts away: dismisses what is finished, hides what is alive; a question: no | hold left ("Dismiss" or "Hide"), let go          |
-| flick right from the left edge | opens the shelf, while something is on it                                  | hold left on (1.6 s; nothing looked at: 0.8 s)   |
-| flick down from the top edge   | opens the tiles; a flick up closes them                                    | hold middle                                      |
-| flick down on the overlay      | the shrimp sinks                                                           | left                                             |
-| a hold, two fingers            | nothing                                                                    | a hold on a button still means what it means     |
+| Gesture                        | Does                                                                                                                                                          | The same on the buttons                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| tap a pane, a strip, a peek    | opens it; on the open pane, full screen; at full screen, back to the stack                                                                                    | middle, on the thing you touch (`tap` event)     |
+| tap an option, a pill          | answers, at once                                                                                                                                              | hold left or right; in the overlay a short press |
+| tap a tile                     | presses it; the ring goes with the finger                                                                                                                     | left or right to it, then middle                 |
+| tap a roster icon, "+N"        | points at it; on the pointed one, opens it; on the opened item, back                                                                                          | left or right to it, then middle                 |
+| flick up / down                | the next / the previous widget, pane or agent of a grid                                                                                                       | right / left                                     |
+| flick to the side              | puts away: dismisses what is finished, hides what is alive (new for living widgets, to be judged in daily use); a question, an agent opened from the grid: no | hold left ("Dismiss" or "Hide"), let go          |
+| flick right from the left edge | opens the shelf, while something is on it                                                                                                                     | hold left on (1.6 s; nothing looked at: 0.8 s)   |
+| flick down from the top edge   | opens the tiles; a flick up closes them                                                                                                                       | hold middle                                      |
+| flick down on the overlay      | the shrimp sinks                                                                                                                                              | left                                             |
+| a hold, two fingers            | nothing                                                                                                                                                       | a hold on a button still means what it means     |
 
 - **A tap** fires on release, if the finger moved under 12 units and was down under 0.5 s.
 - **A flick is a decision, not a drag:** recognised the moment it has travelled 24 units within

@@ -344,9 +344,14 @@ builds and checks but never deploys the site or runs the weekly jobs on its own 
 checks (`ci.yml`, the firmware build) carry no such guard: a fork's contributor should see them
 run.
 
-**Caches.** A cache saved by a pull request's run is scoped to that pull request's ref, so it
-never reaches a run on `main`; a release build therefore restores only what `main` saved. A
-release's publish step will restore no cache and save none.
+**Caches.** GitHub scopes a cache by branch, not by workflow: a pull request's run saves into its
+own ref's scope (and reads `main`'s), while anything that runs on `main` (any workflow, any job)
+can save an entry that a later run on `main` restores, prefix fallbacks included. So nothing a
+release is made of comes from a cache: **a release build restores no cache and saves none**,
+neither the Nix store nor cargo's registry and `target/` (it starts cold, from the flake and
+cache.nixos.org), and a release's publish step will do the same. Ordinary runs keep their
+caches for speed; that a cold build gives the same image as a warm one is what the firmware's
+`repro` job checks.
 
 **CODEOWNERS** (`.github/CODEOWNERS`) names the owner for the paths that decide what a release
 is and how it is built: the workflows; the release scripts and the gate's `check-*` scripts;

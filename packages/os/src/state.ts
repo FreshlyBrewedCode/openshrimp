@@ -106,6 +106,21 @@ export function rank(w: WidgetEntry): number {
   return w.status === "notice" && w.quiet ? 0 : PRIORITY[w.status];
 }
 
+/**
+ * What peeks over the open shelf (#252): the widget rising over the screen underneath, else the
+ * most urgent open question on screen (round 9: nothing orange waits out of sight), whether it
+ * came before or after the shelf opened. An approval is a question here too.
+ */
+export function shelfPeek(s: OsState): WidgetEntry | undefined {
+  const vis = visible(s);
+  const rising = s.peek ? vis.find((w) => w.id === s.peek!.widget) : undefined;
+  if (rising) return rising;
+  let best: WidgetEntry | undefined;
+  for (const w of vis)
+    if (w.status === "needs-you" && !w.answered && (!best || rank(w) > rank(best))) best = w;
+  return best;
+}
+
 /** Notice or needs-you (and not yet quiet). */
 export function wantsAttention(w: WidgetEntry): boolean {
   return rank(w) >= PRIORITY.notice;

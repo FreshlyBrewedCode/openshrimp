@@ -278,6 +278,10 @@
             "kind": {
               "type": "string",
               "const": "shelf"
+            },
+            "open": {
+              "type": "boolean",
+              "const": false
             }
           },
           "required": [

@@ -205,11 +205,10 @@ describe("the rule set on the scene", () => {
     expect(at(flick("right", 10, 120))).toEqual({ kind: "shelf" });
     expect(at(flick("right", SHELF_BAND, 120))).toEqual({ kind: "dismiss", widget: "api" });
     expect(at(flick("left", 10, 120))).toEqual({ kind: "dismiss", widget: "api" });
-    // A hub that does not open it, or nothing on it: the flick to the side.
-    expect(at(flick("right", 10, 120), 1)).toEqual({ kind: "dismiss", widget: "api" });
+    // From the band never a put-away: a hub that does not open it, or nothing on it: nothing.
+    expect(at(flick("right", 10, 120), 1)).toEqual({ kind: "none" });
     expect(at(flick("right", 10, 120), 2, frameOf(focus("api", "grey")))).toEqual({
-      kind: "dismiss",
-      widget: "api",
+      kind: "none",
     });
   });
 

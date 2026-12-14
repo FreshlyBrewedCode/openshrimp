@@ -23,6 +23,7 @@ export {
   PRIORITY,
   putAwayAs,
   shelfItemId,
+  shelfPeek,
   shelved,
   type FocusBy,
   type OpenBy,

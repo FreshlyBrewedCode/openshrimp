@@ -23,7 +23,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::byline::{glyph_colors, kind_glyph};
-use super::column::{place, Block};
+use super::column::{place, total, Block};
 use super::text::{Run, Str};
 use super::{key, Arranged, Arrangement, Ctx, Draw, El, Keyed, Part, Shown, BYLINE};
 use crate::num::{floor, round};
@@ -662,15 +662,36 @@ fn roster_form(
         M.per_row as usize,
         ctx.pad_x,
     );
-    let mut blocks = alloc::vec![head, r];
-    if let Some(t) = title {
-        blocks.insert(0, caption(ctx, el, t));
-    }
-    place(ctx, blocks).0
+    let blocks = alloc::vec![head, r];
+    let Some(t) = title else {
+        return place(ctx, blocks).0;
+    };
+    // The caption stands at the top whatever the count (round 9); hero and roster are centred
+    // in the room below it.
+    let top = ctx.pad_y + ctx.shift;
+    let cap = caption(ctx, el, t);
+    let free = top + cap.h + cap.below;
+    let bottom = ctx.size.h - ctx.pad_y + ctx.shift;
+    let h = total(&blocks);
+    let at = free + ((bottom - free - h) / 2.0).max(0.0);
+    let dy = at - ((ctx.size.h - h) / 2.0 + ctx.shift);
+    let mut out: Vec<Keyed> = cap
+        .draws
+        .into_iter()
+        .map(|mut d| {
+            d.draw.shift(0.0, top);
+            d
+        })
+        .collect();
+    out.extend(place(ctx, blocks).0.into_iter().map(|mut d| {
+        d.draw.shift(0.0, dy);
+        d
+    }));
+    out
 }
 
 /// The caption over the hero (the shelf's "Shelf"): one line in the label's type and the dim
-/// ink, centred, `titleGap` above the hero.
+/// ink, centred, at the pane's top padding; the hero keeps `titleGap` below it.
 fn caption(ctx: &Ctx, el: u8, title: &str) -> Block {
     let w = ctx.size.w - 2.0 * ctx.pad_x;
     let run = Run::new(

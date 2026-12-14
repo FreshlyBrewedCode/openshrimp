@@ -197,15 +197,19 @@ export const DismissEvent = z.strictObject({
   widget: WidgetId,
 });
 /**
- * Open the shelf (ADR 0017, #252): the left button held 1.6 s (the ladder's second step), or
- * held 0.8 s where nothing is looked at, or a swipe rightwards from the left edge. Sent only to
- * a hub whose `welcome` carried `shelf` 2 or more; the hub ignores it while the shelf is empty.
- * The shelf is the widget `SHELF_WIDGET`; a widget is brought back by `choose` on its Entities
- * element with the item's id as the value.
+ * The shelf (ADR 0017, #252), sent only to a hub whose `welcome` carried `shelf` 2 or more.
+ * Without `open`: open it (the left button held 1.6 s, the ladder's second step, or held 0.8 s
+ * where nothing is looked at, or a swipe rightwards from the left edge); the hub ignores it
+ * while the shelf is empty. While it is open the same event says it is in use (its pointer
+ * stepped on the device; at most every 10 s): its calm time starts again. `open: false`: the
+ * device covered it (the control centre opened), the hub closes it. The shelf is the widget
+ * `SHELF_WIDGET`; a widget is brought back by `choose` on its Entities element with the item's
+ * id as the value.
  */
 export const ShelfEvent = z.strictObject({
   ...eventBase,
   kind: z.literal("shelf"),
+  open: z.literal(false).optional(),
 });
 /**
  * A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched. In a

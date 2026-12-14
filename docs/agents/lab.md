@@ -53,7 +53,10 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   the `shelf` event to the hub (`client.openShelf`). The shelf is the grid `os:shelf` that
   `shelfSpec` (`packages/os`) composes; in the local simulator `playback.ts` adds it while open
   (`withShelf`), and middle or a tap on its hero chooses (`shelfChoice`: the OS's `choose`, or
-  the hub's). A flick right from the left edge (`SHELF_BAND`) opens it too.
+  the hub's). A flick right from the left edge (`SHELF_BAND`) opens it too, and does nothing when
+  the shelf is empty. Where nothing is looked at the mark says "Shelf" (`markWordOf`). Stepping
+  the open shelf tells the OS or the hub it is in use at most every 10 s (`IN_USE_EVERY_MS`),
+  and the pointer stays on its item's id when the shelf changes.
   Space plays and pauses, `r` restarts.
 - **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
   events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser

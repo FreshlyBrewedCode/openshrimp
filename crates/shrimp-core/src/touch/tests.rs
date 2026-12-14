@@ -1094,7 +1094,7 @@ fn on_the_shelf_middle_the_hero_and_the_pointed_icon_bring_back_another_icon_poi
 }
 
 #[test]
-fn a_rightward_flick_from_the_left_edge_opens_the_shelf_any_other_puts_away() {
+fn a_rightward_flick_from_the_left_edge_opens_the_shelf_or_does_nothing_any_other_puts_away() {
     let ws = widgets(&[agent("api", "working")]);
     let f = scene(
         r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"api","size":"full","length":240,"surface":"grey"}],"shelf":1}"#,
@@ -1128,12 +1128,9 @@ fn a_rightward_flick_from_the_left_edge_opens_the_shelf_any_other_puts_away() {
         at(2, flick(Dir::Left, 10.0, 120.0)),
         Action::Dismiss("api".into())
     );
-    // A hub that does not open it: an ordinary flick.
-    assert_eq!(
-        at(1, flick(Dir::Right, 10.0, 120.0)),
-        Action::Dismiss("api".into())
-    );
-    // Nothing on the shelf: an ordinary flick.
+    // A hub that does not open it: from the band, nothing (never a put-away there).
+    assert_eq!(at(1, flick(Dir::Right, 10.0, 120.0)), Action::None);
+    // Nothing on the shelf (the hint may show for what waits for room): nothing.
     let empty = focus("api", "grey");
     let g = flick(Dir::Right, 10.0, 120.0);
     let a = rules::scene(
@@ -1149,7 +1146,7 @@ fn a_rightward_flick_from_the_left_edge_opens_the_shelf_any_other_puts_away() {
             shelf: 2,
         },
     );
-    assert_eq!(a, Action::Dismiss("api".into()));
+    assert_eq!(a, Action::None);
 }
 
 #[test]
@@ -1171,4 +1168,29 @@ fn an_agent_opened_from_the_grid_is_never_put_away_back_to_the_grid_first() {
     assert!(h.press(crate::buttons::Button::Middle), "back to the grid");
     assert_eq!(grid_act(&h, side), Action::Dismiss("g".into()));
     assert!(h.put_away("g").is_some());
+}
+
+#[test]
+fn under_a_question_s_peek_the_shelf_keeps_its_bar_and_its_choice() {
+    // Round 9: nothing orange waits out of sight. The question peeks over the open shelf for as
+    // long as it is open, and the shelf still takes the buttons and its roster's taps.
+    let mut h = shelf_hub(3);
+    h.apply(
+        crate::protocol::HubMessage::parse(
+            r#"{"t":"scene","scene":{"profile":"square-240","layout":"focus","panes":[{"widget":"os:shelf","size":"full","length":240,"surface":"black"}],"peek":{"widget":"ask","edge":"bottom","size":"strip","length":34,"surface":"orange"}}}"#,
+        )
+        .unwrap(),
+    );
+    assert!(h.press(Button::Bottom), "right steps the shelf's bar");
+    assert_eq!(h.shelf_choice(), Some(("items".into(), "w1".into())));
+    assert_eq!(h.pointer_grid(), Some((crate::shelf::SHELF_WIDGET, false)));
+    // Any other grid under a peek: the press is the hub's, as before.
+    let mut g = grid_hub(6);
+    g.apply(
+        crate::protocol::HubMessage::parse(
+            r#"{"t":"scene","scene":{"profile":"square-240","layout":"focus","panes":[{"widget":"g","size":"full","length":240,"surface":"black"}],"peek":{"widget":"ask","edge":"bottom","size":"strip","length":34,"surface":"orange"}}}"#,
+        )
+        .unwrap(),
+    );
+    assert!(!g.press(Button::Bottom));
 }

@@ -1605,9 +1605,15 @@ or a flick right from the left edge) opens it, if anything is hidden ("shelf: em
 otherwise). The OS keeps it as an overlay (`OsState.shelf`) and the hub composes the widget
 `os:shelf` from the OS state (`shelfSpec` in `packages/os`: a roster grid titled "Shelf", one
 item `w<seq>` per hidden widget), defines it on every device while it is open and forgets it when
-it closes. A `choose` on `os:shelf` brings that widget back (logged "shelf: brought back …"); any
-other press or tap closes it, as do 60 s and the last hidden widget leaving. `welcome`'s `shelf`
-is 2 from #252. Ids starting `os:` are the OS's: `show` refuses them.
+it closes; while open it patches it only when an item changed (`flush` re-composes it when a
+hidden widget changes). A countdown's item says its end as a clock time in the hub's time zone
+("until 18:12", `utcOffset`). A `choose` on `os:shelf` brings that widget back (logged "shelf:
+brought back …"); any other press or tap closes it, as do 60 s from the last use and the last
+hidden widget leaving. While it is open the `shelf` event again means the device steps through it
+("shelf: in use", the 60 s restart), and `shelf` with `open: false` that the device covered it
+with its tiles ("shelf: closed … (covered)"). The most urgent open question peeks over the open
+shelf (`shelfPeek`). The scene is shared: the shelf opens and closes on every device at once.
+`welcome`'s `shelf` is 2 from #252. Ids starting `os:` are the OS's: `show` refuses them.
 
 `show`'s description carries a **brief** generated from the catalog (`widgetBrief()` in
 `packages/schema/src/prompt.ts`): the format by a small example, the rules that matter most (flat,

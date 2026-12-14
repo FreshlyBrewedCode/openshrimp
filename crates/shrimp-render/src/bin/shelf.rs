@@ -11,10 +11,12 @@
 //! One PNG per screen as well (`hold-<n>.png`).
 //!
 //! `screen.png`, four across (#252), on a hub that opens the shelf (level 2): the hint on the
-//! left edge; the ladder at 1.2 s (the word "Hide" stays, the ring runs a second time towards
-//! the shelf); the shelf open, as the hub composes it (`os:shelf`, a roster grid titled "Shelf")
-//! with one widget and with eight; the pointer stepped once; the widget chosen, back full screen;
-//! and an even split held at 0.55 s (nothing looked at: the mark alone, the shelf at 0.8 s).
+//! left edge; the ladder at 0.55 s, 1.2 s and 1.59 s (the word "Hide" stays, the ring runs a
+//! second time towards the shelf, which opens at 1.6 s); the shelf open, as the hub composes it
+//! (`os:shelf`, a roster grid with the caption "Shelf" at the top) with one widget and with
+//! eight; the pointer stepped once; the widget chosen, back full screen; an even split held at
+//! 0.55 s and 0.79 s (nothing looked at: the mark with the word "Shelf", the shelf at 0.8 s);
+//! and a question peeking over the open shelf (nothing orange waits out of sight).
 //! One PNG per screen as well (`screen-<n>.png`).
 
 use shrimp_core::buttons::Button;
@@ -25,7 +27,7 @@ use shrimp_core::hub::Hub;
 use shrimp_core::press::{Act, Hold, Presses};
 use shrimp_core::protocol::HubMessage;
 use shrimp_core::raster::{Area, Options};
-use shrimp_core::shelf::{left_hold, looked_at, mark_glyph, put_away, SHELF_WIDGET};
+use shrimp_core::shelf::{left_hold, looked_at, mark_glyph, mark_word, put_away, SHELF_WIDGET};
 use shrimp_render::{render, rgb, write_png, Cut};
 
 /// 2026-12-10T10:04:00Z: four minutes after the agents' `since`.
@@ -42,6 +44,11 @@ const PASTA: &str = r#"{"t":"define","id":"pasta","rev":1,"status":"calm","kind"
     {"key":"value","type":"Value","props":{"text":"12:40"}},
     {"key":"label","type":"Label","props":{"text":"Pasta"}},
     {"key":"detail","type":"Detail","props":{"text":"of 20 minutes"}}]}"#;
+
+const DOCS: &str = r#"{"t":"define","id":"docs","rev":1,"status":"needs-you","kind":"agent","since":{"$elapsed":"2026-12-10T10:03:20Z"},"elements":[
+    {"key":"headline","type":"Headline","props":{"text":"Delete the dist folder?"}},
+    {"key":"choice","type":"Choice","props":{"options":[{"label":"Keep","value":"keep"},{"label":"Delete","value":"delete"}]}},
+    {"key":"name","type":"Label","props":{"text":"docs"}}]}"#;
 
 /// `focus` alone full screen; `shelf` widgets on the shelf (the hint shows from 1).
 fn scene(focus: &str, surface: &str, shelf: u32) -> String {
@@ -92,9 +99,12 @@ fn held(h: &Hub, p: &Presses, t: i64) -> DisplayList {
         let mut cache = LayoutCache::default();
         control::push_hold_word(&mut l, &frame, w, how.word(), NOW, &FontMeasure, &mut cache);
     }
-    match mark_glyph(v.shelf, how) {
-        Some(g) => control::push_mark_glyph(&mut l, v.button, m, g),
-        None => control::push_mark(&mut l, v.button, m, false),
+    match (mark_glyph(v.shelf, how), mark_word(v.shelf, how)) {
+        (Some(g), Some(word)) => {
+            control::push_mark_word(&mut l, v.button, m, g, word, &FontMeasure)
+        }
+        (Some(g), None) => control::push_mark_glyph(&mut l, v.button, m, g),
+        (None, _) => control::push_mark(&mut l, v.button, m, false),
     }
     l
 }
@@ -149,8 +159,9 @@ fn main() {
 }
 
 /// The hidden widgets on the shelf as the hub sends them (`shelfSpec` in `packages/os`): an id
-/// `w<seq>`, the widget's label as the name, its headline (else a plain value, else its detail),
-/// its status, kind and `since`.
+/// `w<seq>`, the widget's label as the name, its headline (else a countdown's end as a clock
+/// time, else its name with the elapsed time in `since`, else a plain value), its status, kind
+/// and `since`.
 const SHELVED: [(&str, &str, &str, &str, &str, &str); 8] = [
     (
         "w2",
@@ -160,7 +171,7 @@ const SHELVED: [(&str, &str, &str, &str, &str, &str); 8] = [
         "agent",
         "10:01:46",
     ),
-    ("w3", "Pasta", "of 20 minutes", "calm", "timer", ""),
+    ("w3", "Pasta", "until 10:20", "calm", "timer", ""),
     (
         "w7",
         "web",
@@ -177,7 +188,7 @@ const SHELVED: [(&str, &str, &str, &str, &str, &str); 8] = [
         "agent",
         "10:02:30",
     ),
-    ("w9", "Laundry", "of 45 minutes", "calm", "timer", ""),
+    ("w9", "Laundry", "until 10:49", "calm", "timer", ""),
     (
         "w5",
         "docs",
@@ -186,7 +197,7 @@ const SHELVED: [(&str, &str, &str, &str, &str, &str); 8] = [
         "agent",
         "09:40:00",
     ),
-    ("w8", "Tea", "of 4 minutes", "calm", "timer", ""),
+    ("w8", "Tea", "until 10:06", "calm", "timer", ""),
     (
         "w4",
         "ci",
@@ -231,14 +242,17 @@ fn screen(out: &std::path::Path, draw: &dyn Fn(&DisplayList) -> Vec<u8>) {
     let p = Presses::new(6000, 800);
     screens.push(draw(&held(&h, &p, 0)));
 
-    // The ladder at 1.2 s: "Hide" stays, the ring half way round again; the shelf at 1.6 s.
+    // The ladder: "Hide" at 0.55 s; from 0.8 s "Hide" stays and the ring runs round again
+    // (1.2 s, 1.59 s); the shelf opens at 1.6 s.
     let frame = h.frame.clone().unwrap();
     let how = put_away(h.widget("api").unwrap(), h.shelf);
     assert_eq!(left_hold(&frame, how, h.shelf), Hold::Ladder);
     let mut p = Presses::new(6000, 800);
     p.down(Button::Top, 0, Hold::Ladder, false);
-    assert_eq!(p.poll(1200), None);
-    screens.push(draw(&held(&h, &p, 1200)));
+    for t in [550, 1200, 1590] {
+        assert_eq!(p.poll(t), None);
+        screens.push(draw(&held(&h, &p, t)));
+    }
     assert_eq!(p.poll(1600), Some(Act::Shelf));
 
     // The shelf open: one widget, then eight (no hint on the shelf).
@@ -291,8 +305,24 @@ fn screen(out: &std::path::Path, draw: &dyn Fn(&DisplayList) -> Vec<u8>) {
     assert_eq!(left_hold(&frame, None, h.shelf), Hold::Shelf);
     let mut p = Presses::new(6000, 800);
     p.down(Button::Top, 0, Hold::Shelf, false);
-    screens.push(draw(&held(&h, &p, 550)));
+    for t in [550, 790] {
+        assert_eq!(p.poll(t), None);
+        screens.push(draw(&held(&h, &p, t)));
+    }
     assert_eq!(p.poll(800), Some(Act::Shelf));
+
+    // The shelf open with a question waiting: it peeks over the shelf (round 9: nothing orange
+    // waits out of sight); the shelf keeps its bar and its choice.
+    h.settled(&h.frame.clone().unwrap());
+    apply(&mut h, DOCS);
+    apply(&mut h, &shelf_define(8));
+    apply(
+        &mut h,
+        &format!(
+            r#"{{"t":"scene","scene":{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{SHELF_WIDGET}","size":"full","length":240,"surface":"black"}}],"peek":{{"widget":"docs","edge":"bottom","size":"strip","length":34,"surface":"orange"}}}}}}"#
+        ),
+    );
+    assert_eq!(h.shelf_choice(), Some(("items".into(), "w2".into())));
     screens.push(draw(&held(&h, &idle, 0)));
 
     for (i, s) in screens.iter().enumerate() {

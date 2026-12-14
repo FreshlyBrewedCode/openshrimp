@@ -1051,6 +1051,9 @@ export class Hub {
     let sent = false;
     for (const d of this.devices) if (d.hello && this.sendWidget(d, w)) sent = true;
     if (sent) w.lastFlush = this.clock.now();
+    // A hidden widget's new values: the open shelf shows them (a patch only if its item changed).
+    if (this.os.shelf && this.os.widgets.some((x) => x.id === w.id && x.hidden !== undefined))
+      this.showShelf();
   }
 
   /** Send what this device lacks of the widget; false when it was up to date. */
@@ -1243,7 +1246,11 @@ export class Hub {
     this.armTick();
   }
 
-  /** The open shelf's widget, defined or patched on every device (before its scene). */
+  /**
+   * The open shelf's widget, defined or patched on every device (before its scene). A device that
+   * has it gets a patch only when an item changed (`sendWidget`'s diff); its pointer stays on its
+   * item by id (`roster`, #252), so a patch never moves what middle brings back.
+   */
   private showShelf(only?: Session) {
     if (!this.os.shelf) return;
     const spec = shelfSpec(
@@ -1253,6 +1260,7 @@ export class Hub {
         return w && ({ ...w.spec, state: w.state } as WidgetSpec);
       },
       this.clock.now(),
+      this.utcOffset,
     );
     if (!spec) return;
     const shape = shapeOf(spec);
@@ -1290,9 +1298,15 @@ export class Hub {
   private shelfEvent(d: Session, e: Event) {
     const device = describeDevice(d.who!);
     if (e.kind === "shelf") {
+      if (e.open === false) {
+        if (!this.os.shelf) return;
+        this.input({ type: "shelf", open: false });
+        return this.log(`shelf: closed on device ${device} (covered)`);
+      }
       if (!shelved(this.os).length) return this.log(`shelf: empty, not opened on device ${device}`);
+      const was = this.os.shelf;
       this.input({ type: "shelf" });
-      return this.log(`shelf: opened on device ${device}`);
+      return this.log(`shelf: ${was ? "in use" : "opened"} on device ${device}`);
     }
     if (e.kind === "tap") return this.input({ type: "tap", widget: SHELF_WIDGET });
     if (e.kind !== "choose") return this.error(d, "invalid", `no ${e.kind} on the shelf`);

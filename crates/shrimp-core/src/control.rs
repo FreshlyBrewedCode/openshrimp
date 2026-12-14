@@ -1374,6 +1374,51 @@ pub fn push_mark_glyph(l: &mut DisplayList, b: Button, p: f32, g: GlyphId) {
     }
 }
 
+/// [`push_mark_glyph`] with a word beside it (the hold that opens the shelf where nothing is
+/// looked at, #252: "Shelf"): the black disc grows into a pill to the right that carries the
+/// word (15, weight 600, warm white), 4 after the disc.
+pub fn push_mark_word(
+    l: &mut DisplayList,
+    b: Button,
+    p: f32,
+    g: GlyphId,
+    word: &str,
+    m: &dyn Measure,
+) {
+    let closed = reopen(l);
+    let cx = BUTTON_X[match b {
+        Button::Top => 0,
+        Button::Middle => 1,
+        Button::Bottom => 2,
+    }];
+    let cy = 17.0;
+    let ww = width(m, word, 15.0, 600);
+    fill(
+        l,
+        cx - 15.0,
+        cy - 15.0,
+        30.0 + 4.0 + ww + 12.0,
+        30.0,
+        15.0,
+        K,
+    );
+    text(
+        l,
+        m,
+        word,
+        cx + 15.0 + 4.0,
+        cy - line_box(15.0) / 2.0,
+        15.0,
+        600,
+        W,
+        false,
+    );
+    if closed {
+        l.cmds.push(Cmd::Unclip);
+    }
+    push_mark_glyph(l, b, p, g);
+}
+
 /// Takes off the screen's closing [`Cmd::Unclip`] (true if there was one), so what follows
 /// stays inside the screen's rounded corners.
 pub(crate) fn reopen(l: &mut DisplayList) -> bool {

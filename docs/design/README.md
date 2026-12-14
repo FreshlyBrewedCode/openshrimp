@@ -228,22 +228,38 @@ itself](builds/shelf-hint.png)
     **1.6 s**, while held. The word stays "Hide" (what letting go does), and for the second run the
     mark carries the shelf's glyph (`holdShelf`: the left edge and an arrow out of it);
   - **hold left where nothing is looked at** (an even split, the empty screen): it opens at
-    0.8 s, the mark alone;
-  - **a flick right from the left edge**, where the hint is.
+    0.8 s. The mark's black disc grows into a pill to the right that says **"Shelf"** beside the
+    glyph (15/600, warm white, 4 after the disc), as nothing on screen says what the hold does;
+  - **a flick right from the left edge**, where the hint is. A swipe from the edge band never puts
+    anything away: with nothing on the shelf it does nothing.
 
   It is a grid in the **hero-and-roster** form from the first item on, under a dim caption,
-  **"Shelf"**, full screen on black, without the hint. One item per hidden widget, the most urgent
-  first, then the last hidden. An item shows the widget's label, its headline (else a plain
-  value, else its detail; never a countdown, which would stand still there), its kind icon and
-  its time. Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
-  **brings it back** full screen and the shelf closes. **Ways out without choosing:** a press past
-  the roster's ends, holding middle (the control centre), 60 s after it opened, or nothing left on the
-  shelf. A question that arrives peeks over it. The hub composes it (`os:shelf`), so the device
-  draws it as any grid ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md#the-shelf-screen-task-3-252)).
+  **"Shelf"**, full screen on black, without the hint. The caption stands **at the top**, at the
+  pane's top padding, whatever the item count; the hero and the roster are centred in the room
+  below it. One item per hidden widget, the most urgent first, then the last hidden. An item shows
+  the widget's label, its headline, its kind icon and its time. Where the widget has no headline:
+  a countdown shows its end as a clock time the hub works out once (**"until 18:12"**, in the
+  hub's time zone as every clock time), an elapsed time leaves the time to the item's own (the
+  byline's) and the headline is the name, any other value is its text with its unit; else its
+  detail, else the name. A time value never falls back to its detail (a timer read "of 20
+  minutes"). Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
+  **brings it back** full screen and the shelf closes. The pointer stays on its item when the
+  shelf changes (a hidden widget reports): it goes by the item's id, to the first item if its own
+  is gone, and a middle press already under way then brings nothing back. **Ways out without
+  choosing:** a press past the roster's ends, holding middle (the tiles open and the shelf
+  closes), 60 s after the last press or step on it, or nothing left on the shelf. **Nothing orange
+  waits out of sight:** while the shelf is open the most urgent open question (or approval) peeks
+  over it, whether it came before or after the shelf opened; the shelf keeps its bar and its
+  choice under the peek, and a tap on the peek looks at the question. **The scene is shared:**
+  opened on one device, the shelf is open on all of the owner's devices, and a press on any
+  closes it. The hub composes it (`os:shelf`), so the device draws it as any grid
+  ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md#the-shelf-screen-task-3-252)).
 
-![The hint; the ladder at 1.2 s (the word "Hide", the ring's second run with the shelf's glyph);
-the shelf with one widget and with eight; the pointer stepped to the timer; the timer chosen, back
-full screen; an even split held at 0.55 s, and after (the shelf at 0.8 s)](builds/shelf-screen.png)
+![The hint; the ladder at 0.55, 1.2 and 1.59 s (the word "Hide"; from 0.8 s the ring's second run
+with the shelf's glyph, the shelf at 1.6 s); the shelf with one widget and with eight, the caption
+at the top; the pointer stepped to the timer ("until 10:20"); the timer chosen, back full screen;
+an even split held at 0.55 and 0.79 s (the mark with "Shelf"; the shelf at 0.8 s); a question
+peeking over the open shelf](builds/shelf-screen.png)
 
 ### The shrimp overlay (talking)
 
@@ -704,7 +720,7 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
 | tap a roster icon, "+N"        | points at it; on the pointed one, opens it; on the opened item, back                                                                                          | left or right to it, then middle                 |
 | flick up / down                | the next / the previous widget, pane or agent of a grid                                                                                                       | right / left                                     |
 | flick to the side              | puts away: dismisses what is finished, hides what is alive (new for living widgets, to be judged in daily use); a question, an agent opened from the grid: no | hold left ("Dismiss" or "Hide"), let go          |
-| flick right from the left edge | opens the shelf, while something is on it                                                                                                                     | hold left on (1.6 s; nothing looked at: 0.8 s)   |
+| flick right from the left edge | opens the shelf, while something is on it; otherwise nothing (never puts away)                                                                                | hold left on (1.6 s; nothing looked at: 0.8 s)   |
 | flick down from the top edge   | opens the tiles; a flick up closes them                                                                                                                       | hold middle                                      |
 | flick down on the overlay      | the shrimp sinks                                                                                                                                              | left                                             |
 | a hold, two fingers            | nothing                                                                                                                                                       | a hold on a button still means what it means     |
@@ -716,9 +732,11 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
   because the stack, the dots and the motion are: up is next (right), down is previous (left);
   the dots show for 2 s after a flick, as after a press.
 - **The left edge** (#252): a flick right that starts in the left 24 units (`shelfBand`, where
-  the hint is) opens the shelf while something is on it; elsewhere, or with nothing there, it puts
-  away as any sideways flick. On the shelf a tap on the hero or on the pointed icon brings that
-  widget back (as middle); a tap on another icon points at it.
+  the hint is) opens the shelf while something is on it, and otherwise does nothing: a swipe
+  from the band never puts anything away (the hint also shows for widgets that only wait for
+  room, and a flick there must not take away the pane under the finger). Elsewhere it puts away
+  as any sideways flick. On the shelf a tap on the hero or on the pointed icon brings that widget
+  back (as middle); a tap on another icon points at it.
 - **The top edge:** a flick down that starts in the top 24 units (4 mm, where the buttons are)
   opens the tiles; lower it is the previous widget. To be tried on the panel: if the band is not
   found reliably, this one gesture goes and the hold stays.
@@ -1042,7 +1060,8 @@ and 3), plus the root.
   item changed last.
 - **Two props for the OS's own grids** (#252, the shelf): `roster: true` takes the hero-and-roster
   form from the first item on (no text rows for one to three), and `title` (≤ 24) puts a caption
-  above the hero: a label run, dim, centred, `titleGap` 8 above the hero. Only the hub's
+  above the hero: a label run, dim, centred, at the pane's top padding whatever the count; the
+  hero and the roster are centred in the room below it, at least `titleGap` 8 under it. Only the hub's
   `os:shelf` sets them; firmware that does not know them draws text rows and no caption.
 - **The five states** of the roster's order and how an item says each: **asks** `needs-you` (the
   OS adds the question badge; the icon turns orange), **failed** `notice` + `cross` (pale, the

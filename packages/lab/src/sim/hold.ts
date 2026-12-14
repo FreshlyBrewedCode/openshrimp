@@ -145,6 +145,12 @@ export function holdView(
   };
 }
 
+/**
+ * While the open shelf's bar steps, the device tells the hub it is in use at most this often
+ * (`shelf::IN_USE_EVERY_MS`, #252): its calm time then counts from the last step.
+ */
+export const IN_USE_EVERY_MS = 10_000;
+
 /** The mark's glyph on a hold of left (`shelf::mark_glyph`): the shelf's on the way there. */
 export function markGlyphOf(
   shelf: boolean,
@@ -152,6 +158,14 @@ export function markGlyphOf(
 ): "markCheck" | "holdHide" | "holdShelf" | null {
   if (shelf) return "holdShelf";
   return how ? HOLD_GLYPHS[how] : null;
+}
+
+/**
+ * The word beside the mark (`shelf::mark_word`, #252): "Shelf" on a hold that only opens the
+ * shelf (nothing looked at); null where the byline says the hold's word.
+ */
+export function markWordOf(shelf: boolean, how: PutAway | undefined): "Shelf" | null {
+  return shelf && !how ? "Shelf" : null;
 }
 
 /**

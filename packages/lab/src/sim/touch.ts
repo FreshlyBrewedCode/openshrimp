@@ -341,8 +341,9 @@ export function sceneAction(
   shelf: number = HUB_OPENS,
 ): Action {
   if (g.kind === "flick" && g.dir === "down" && g.edge) return { kind: "tiles" };
-  if (g.kind === "flick" && g.dir === "right" && g.x < SHELF_BAND && shelfOpens(frame, shelf))
-    return { kind: "shelf" };
+  // From the left edge's band a flick right is the shelf's, never a put-away (`rules::scene`).
+  if (g.kind === "flick" && g.dir === "right" && g.x < SHELF_BAND)
+    return shelfOpens(frame, shelf) ? { kind: "shelf" } : { kind: "none" };
   if (g.kind === "flick" && g.dir === "up") return { kind: "step", button: "bottom" };
   if (g.kind === "flick" && g.dir === "down") return { kind: "step", button: "top" };
   const hit = targetAt(frame, widgets, now, measure, g.x, g.y);

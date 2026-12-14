@@ -557,10 +557,15 @@ the shelf** (#252, `shelf::left_hold`): to a hub at `shelf` 2 with something on 
 the ring runs again with the shelf's glyph (`View::shelf`, `shelf::mark_glyph`: `holdShelf`) and at
 1.6 s `Act::Shelf` sends the `shelf` event while held (`input: top held: opens the shelf`); the
 release after it does nothing. Where nothing is looked at (an even split, the empty screen) the
-hold is `Hold::Shelf`: the shelf at 0.8 s. **On the shelf** (`os:shelf`, a grid the hub defines
-while it is open) left and right step the pointer as on any grid, and middle sends `choose` on
-`os:shelf` with the pointed item's id (`Hub::shelf_choice`, no `rev`): the hub brings that widget
-back. Anywhere else (right on what is not a question, an even split with nothing on the shelf,
+hold is `Hold::Shelf`: the shelf at 0.8 s, the mark with the word "Shelf" (`shelf::mark_word`,
+`control::push_mark_word`). **On the shelf** (`os:shelf`, a grid the hub defines while it is
+open) left and right step the pointer as on any grid, and middle sends `choose` on `os:shelf`
+with the pointed item's id (`Hub::shelf_choice`, no `rev`): the hub brings that widget back. The
+item middle went down on is remembered (`middle_on`); if a patch moved the pointer before the
+press ends, the press is dropped (`input: middle dropped (the shelf changed under it)`). While the
+device steps the shelf (a button or a tap on the roster) it sends `shelf` again at most every
+10 s (`shelf::InUse`: the hub restarts its 60 s), and opening the tiles over it (a middle hold,
+the top-edge flick) sends `shelf` with `open: false` (the hub closes it). Anywhere else (right on what is not a question, an even split with nothing on the shelf,
 the tiles) nothing shows and the release is a short press however long it took. **Short presses
 always navigate**: the rule of #35 that a short left / right answered a lone ask is gone. Long
 middle is the device's and never sent.
@@ -640,7 +645,7 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   A sideways flick sends `dismiss` for what the hold of left would put away (`Scene::shelf`: the
   hub's level, so an older hub gets only notices); on a question it does nothing. A flick right
   that starts in the left edge band (`touch::SHELF_BAND`, where the hint is) sends `shelf` instead
-  where `shelf::opens` (#252: `TouchAction::Shelf`). On the shelf a tap on the hero or on the
+  where `shelf::opens` (#252: `TouchAction::Shelf`), and nothing elsewhere: it never puts away. On the shelf a tap on the hero or on the
   pointed icon sends its `choose` (`TouchAction::Bring`); another icon points.
 - **The grid's roster** (#223): on a grid alone full screen with a pointer
   (`Hub::pointer_grid`, given to the rules as `Scene::grid`) a tap on a roster icon or "+N"

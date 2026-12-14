@@ -614,11 +614,12 @@ impl Kind {
             if new.is_empty() {
                 return Err("Entities needs items".into());
             }
-            let pointer = carried(items, *pointer, &new);
+            let roster = g.roster.unwrap_or(*roster);
+            let pointer = carried(items, *pointer, &new, roster);
             return Ok(Some(Kind::Entities {
                 items: new,
                 pointer,
-                roster: g.roster.unwrap_or(*roster),
+                roster,
                 title: g.title.or_else(|| title.clone()),
             }));
         }
@@ -653,8 +654,14 @@ impl Kind {
 }
 
 /// Where a grid's pointer goes when items `was` (pointed at `at`) became `items`: the item that
-/// changed last (see [`Widget::carry_pointer`]).
-fn carried(was: &[EntityItem], at: usize, items: &[EntityItem]) -> usize {
+/// changed last (see [`Widget::carry_pointer`]). On a `roster` grid (the shelf, #252) the user
+/// is choosing: the pointer stays on its item by id, and with that item gone it goes to the
+/// first. It never follows a change there, or middle would bring back what just changed.
+fn carried(was: &[EntityItem], at: usize, items: &[EntityItem], roster: bool) -> usize {
+    if roster {
+        let id = was.get(at).map(|w| &w.id);
+        return items.iter().position(|i| Some(&i.id) == id).unwrap_or(0);
+    }
     let changed = items.iter().position(|i| {
         was.iter().find(|w| w.id == i.id).is_none_or(|w| {
             (w.status, w.mark, &w.name, &w.headline, w.kind)
@@ -910,12 +917,16 @@ impl Widget {
     /// item gone: the first. A first version (no grid before) starts on the first item.
     pub fn carry_pointer(&mut self, old: &Widget) {
         let before = old.entities();
+        let roster = self
+            .elements
+            .iter()
+            .any(|e| matches!(e.kind, Kind::Entities { roster: true, .. }));
         let Some((items, pointer)) = self.pointer_mut() else {
             return;
         };
         *pointer = match before {
             None => 0,
-            Some((was, at)) => carried(was, at, items),
+            Some((was, at)) => carried(was, at, items, roster),
         };
     }
 
@@ -1355,6 +1366,52 @@ mod tests {
     }
 
     /// A patch of a grid's items carries the pointer in place, as a define does.
+    #[test]
+    fn on_a_roster_grid_the_pointer_stays_on_its_item_and_goes_first_when_it_is_gone() {
+        // The shelf (#252): the user is choosing, so a change must not move the pointer to the
+        // item that changed (middle would bring back that one).
+        let shelf = |items: &[(&str, &str)]| {
+            let items: Vec<String> = items
+                .iter()
+                .map(|(id, status)| {
+                    format!(
+                        r#"{{"id":"{id}","name":"{id}","headline":"On it","status":"{status}"}}"#
+                    )
+                })
+                .collect();
+            let json = format!(
+                r#"{{"t":"define","id":"os:shelf","rev":1,"status":"calm","elements":[{{"key":"items","type":"Entities","props":{{"items":[{}],"roster":true,"title":"Shelf"}}}}]}}"#,
+                items.join(",")
+            );
+            match HubMessage::parse(&json).unwrap() {
+                HubMessage::Define(w) => w,
+                other => panic!("not a define: {other:?}"),
+            }
+        };
+        let mut first = shelf(&[("w1", "working"), ("w2", "calm"), ("w3", "working")]);
+        assert!(first.step_pointer(true));
+        assert_eq!(pointed(&first), "w2");
+        // w3 reports (it changed and comes first): the pointer stays on w2.
+        let mut next = shelf(&[("w3", "notice"), ("w1", "working"), ("w2", "calm")]);
+        next.carry_pointer(&first);
+        assert_eq!(pointed(&next), "w2");
+        // w2 is gone (it came back by itself): the first item.
+        let mut gone = shelf(&[("w3", "working"), ("w1", "working")]);
+        gone.carry_pointer(&next);
+        assert_eq!(pointed(&gone), "w3");
+        // The same through a patch.
+        let mut set = PatchSet::new();
+        set.insert(
+            "items".into(),
+            WireProps::from_json(
+                r#"{"items":[{"id":"w1","name":"w1","headline":"Done","status":"notice"},{"id":"w2","name":"w2","headline":"On it","status":"calm"},{"id":"w3","name":"w3","headline":"On it","status":"working"}]}"#,
+            )
+            .unwrap(),
+        );
+        assert!(first.patch(1, &set).unwrap());
+        assert_eq!(pointed(&first), "w2", "w1 changed; the pointer stays");
+    }
+
     #[test]
     fn a_patch_carries_the_pointer_in_place() {
         let mut w = grid(&FIVE);

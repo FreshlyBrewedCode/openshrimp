@@ -8,7 +8,7 @@ import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import { frameAt, layersAt } from "../sim/motion.ts";
 import { frameOf } from "../sim/frame.ts";
-import { leftHold, lookedAt, putAwayOf } from "../sim/hold.ts";
+import { IN_USE_EVERY_MS, leftHold, lookedAt, putAwayOf } from "../sim/hold.ts";
 import { HoldMark, usePutAwayHold } from "../sim/HoldMark.tsx";
 import {
   ContentMotionPicker,
@@ -56,6 +56,7 @@ import { useButtonKeys } from "../sim/useButtonKeys.ts";
 import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 import {
+  aloneFull,
   drawnSpecs,
   gridFollow,
   gridPoint,
@@ -181,10 +182,18 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   if (gridNow !== grid) setGrid(gridNow);
   const drawn = useMemo(() => drawnSpecs(widgets, gridNow), [widgets, gridNow]);
   /** A short press the grid takes on the device (`Hub::press`): true when it took it. */
+  // When the hub last heard the open shelf was in use (#252, `shelf::InUse`).
+  const inUse = useRef(Number.NEGATIVE_INFINITY);
   const gridTakes = (button: DeviceButton) => {
     if (shownScene !== state.scene) return false;
     const g = gridPress(gridNow, state.scene, hubSpecs, button);
     if (g) setGrid(g);
+    // A step on the open shelf: the hub hears it is in use, at most every 10 s (#252).
+    const now = performance.now();
+    if (g && aloneFull(state.scene) === SHELF_WIDGET && now - inUse.current >= IN_USE_EVERY_MS) {
+      inUse.current = now;
+      client.openShelf();
+    }
     // The shelf (#252): middle brings the pointed widget back (`choose` on it).
     const c = !g && button === "middle" ? shelfChoice(gridNow, state.scene, hubSpecs) : null;
     if (c) client.choose(SHELF_WIDGET, c.element, c.value);

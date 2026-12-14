@@ -10,6 +10,7 @@ import type { Frame } from "./frame.ts";
 import type { DeviceButton } from "./Device.tsx";
 import {
   markGlyphOf,
+  markWordOf,
   HOLD_WORDS,
   holdView,
   shelfAt,
@@ -75,7 +76,7 @@ const CY = 17;
  * ring closing to 0.8 s and then staying whole until the release, and the word in the byline's
  * time slot. Where the hold goes on to the shelf (#252) the ring runs a second time to 1.6 s with
  * the shelf's glyph (the left edge, an arrow out of it); on an even split it runs once to 0.8 s,
- * the mark alone. In design units, inside the device's screen. Redraws itself on animation frames while
+ * the mark with the word "Shelf" beside it. In design units, inside the device's screen. Redraws itself on animation frames while
  * a hold is under way.
  */
 export function HoldMark({
@@ -105,12 +106,43 @@ export function HoldMark({
   if (v.mark === null) return null;
   const cx = BUTTON_X[hold.button];
   const glyph = markGlyphOf(v.shelf, hold.how);
+  // Where nothing is looked at, the disc grows into a pill with "Shelf" (`control::push_mark_word`).
+  const word = markWordOf(v.shelf, hold.how);
+  const ww = word ? canvasMeasure(word, 15, 600, 0) : 0;
   return (
     <div
       style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
       data-hold={hold.how ?? hold.kind}
     >
       {hold.how && <Word hold={hold} frame={frame} widgets={widgets} now={now} />}
+      {word && (
+        <div
+          style={{
+            position: "absolute",
+            left: cx - 15,
+            top: CY - 15,
+            width: 30 + 4 + ww + 12,
+            height: 30,
+            borderRadius: 15,
+            background: "#000",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              left: 34,
+              top: 15 - 9,
+              height: 18,
+              lineHeight: "18px",
+              font: `600 15px "${FONT_FAMILY}", sans-serif`,
+              color: W,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {word}
+          </div>
+        </div>
+      )}
       <svg
         style={{ position: "absolute", left: cx - 15, top: CY - 15 }}
         width={30}

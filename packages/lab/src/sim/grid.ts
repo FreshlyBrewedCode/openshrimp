@@ -51,7 +51,9 @@ const rowsOf = (g: { roster: boolean }) => (g.roster ? 0 : textRows());
 /** The widget the scene shows alone full screen with nothing rising over it (`Scene::alone_full`). */
 export function aloneFull(scene: Scene): string | null {
   const [p, ...rest] = scene.panes;
-  return p && rest.length === 0 && p.size === "full" && !scene.peek ? p.widget : null;
+  // The open shelf keeps its bar and its choice under a peek (`Scene::alone_full`, #252).
+  const free = !scene.peek || p?.widget === SHELF_WIDGET;
+  return p && rest.length === 0 && p.size === "full" && free ? p.widget : null;
 }
 
 /** The spec's Entities element: its key and items. */

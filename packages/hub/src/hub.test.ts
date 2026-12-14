@@ -557,6 +557,110 @@ describe("the shelf screen (#252)", () => {
     expect(ts).toEqual(["welcome", "define api", `define ${SHELF_WIDGET}`, "scene"]);
   });
 
+  test("an open question peeks over the shelf, whether it came before or after (round 9)", () => {
+    const ask = {
+      schemaVersion: 2,
+      root: "w",
+      elements: {
+        w: { type: "Widget", props: { status: "needs-you" }, children: ["q", "c"] },
+        q: { type: "Headline", props: { text: "Push?" } },
+        c: {
+          type: "Choice",
+          props: {
+            options: [
+              { label: "No", value: "no" },
+              { label: "Yes", value: "yes" },
+            ],
+          },
+        },
+      },
+    };
+    const { hub } = setup();
+    const d = ready(hub);
+    ok(hub.show(agentSpec(), { id: "api" }));
+    ok(hub.show(agentSpec(), { id: "web" }));
+    const q = ok(hub.show(ask, { id: "ask" }));
+    d.send({ t: "event", kind: "dismiss", widget: "api" });
+    d.take();
+    d.send({ t: "event", kind: "shelf" });
+    const scene = d.of("scene").at(-1)!;
+    expect(scene).toMatchObject({
+      scene: { panes: [{ widget: SHELF_WIDGET }], peek: { widget: q.id, surface: "orange" } },
+    });
+    // A tap on it: the shelf closes and the question shows full screen.
+    d.take();
+    d.send({ t: "event", kind: "tap", widget: q.id });
+    expect(d.of("scene").at(-1)).toMatchObject({ scene: { panes: [{ widget: q.id }] } });
+
+    // After: a question that arrives while the shelf is open peeks over it.
+    const { hub: h2 } = setup();
+    const e = ready(h2);
+    ok(h2.show(agentSpec(), { id: "api" }));
+    ok(h2.show(agentSpec(), { id: "web" }));
+    e.send({ t: "event", kind: "dismiss", widget: "api" });
+    e.send({ t: "event", kind: "shelf" });
+    e.take();
+    const late = ok(h2.show(ask, { id: "ask" }));
+    expect(e.of("scene").at(-1)).toMatchObject({
+      scene: { panes: [{ widget: SHELF_WIDGET }], peek: { widget: late.id } },
+    });
+  });
+
+  test("a hidden widget that changes while it is open: a patch only when its item changed", () => {
+    const { hub, clock } = setup();
+    const d = ready(hub);
+    ok(hub.show(agentSpec(), { id: "api" }));
+    ok(hub.show(cpuSpec(10), { id: "cpu" }));
+    ok(hub.show(agentSpec(), { id: "web" }));
+    d.send({ t: "event", kind: "dismiss", widget: "api" });
+    d.send({ t: "event", kind: "dismiss", widget: "cpu" });
+    d.send({ t: "event", kind: "shelf" });
+    const define = d.of("define").find((m) => m.id === SHELF_WIDGET)!;
+    const ids = (m: unknown) =>
+      (m as { elements: { props: { items: { id: string }[] } }[] }).elements[0]!.props.items.map(
+        (i) => i.id,
+      );
+    const before = ids(define);
+    d.take();
+    clock.advance(5000);
+    // The value the cpu's item shows changes: one patch of the shelf, the same items by id.
+    ok(hub.update("cpu", { state: { cpu: 21 } }));
+    const shelf = d.take().filter((m) => "id" in m && m.id === SHELF_WIDGET);
+    expect(shelf).toHaveLength(1);
+    expect(shelf[0]).toMatchObject({ t: "patch" });
+    const items = (
+      shelf[0] as unknown as { set: { items: { items: { id: string; headline: string }[] } } }
+    ).set.items.items;
+    expect(items.map((i) => i.id).sort()).toEqual([...before].sort());
+    expect(items.find((i) => i.headline === "21")).toBeDefined();
+    // Nothing in it changed: nothing sent for the shelf.
+    clock.advance(5000);
+    ok(hub.update("cpu", { state: { cpu: 21 } }));
+    ok(hub.update("api", { widget: agentSpec() }));
+    expect(d.take().filter((m) => "id" in m && m.id === SHELF_WIDGET)).toEqual([]);
+  });
+
+  test("in use, the shelf stays past 60 s from opening; covered by the tiles it closes", () => {
+    const { hub, clock, lines } = setup();
+    const d = ready(hub);
+    ok(hub.show(agentSpec(), { id: "api" }));
+    ok(hub.show(agentSpec(), { id: "web" }));
+    d.send({ t: "event", kind: "dismiss", widget: "api" });
+    d.send({ t: "event", kind: "shelf" });
+    clock.advance(50_000);
+    d.send({ t: "event", kind: "shelf" }); // stepped on the device
+    expect(lines.at(-1)).toContain("shelf: in use");
+    d.take();
+    clock.advance(20_000); // 70 s after opening, 20 s after the last step
+    expect(hub.where("api")).toBe("shelf");
+    expect(d.of("forget")).toEqual([]);
+    d.send({ t: "event", kind: "shelf", open: false });
+    expect(lines.at(-1)).toContain("shelf: closed");
+    const msgs = d.take();
+    expect(msgs.map((m) => m.t)).toEqual(["scene", "forget"]);
+    expect(msgs[0]).toMatchObject({ scene: { panes: [{ widget: "web" }] } });
+  });
+
   test("os: ids are the hub's own", () => {
     const { hub } = setup();
     const r = hub.show(agentSpec(), { id: SHELF_WIDGET });

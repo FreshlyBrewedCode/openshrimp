@@ -1,6 +1,6 @@
 import { PANE_NAMES, profile, tokens, type PaneName, type SurfaceName } from "@openshrimp/schema";
 import { SHELF_WIDGET, type Scene, type ScenePane } from "@openshrimp/protocol";
-import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts";
+import { focusTarget, shelfPeek, visible, type OsState, type WidgetEntry } from "./state.ts";
 
 /**
  * The scene a state shows. Pure and cheap; the renderer animates between consecutive scenes by
@@ -16,8 +16,9 @@ import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts
  * dots: the widgets left and right page through, by status, and which one is in view (#81).
  * `overflow` counts the widgets waiting for room, `shelf` those put away while alive (ADR 0017);
  * neither is drawn as a pane. The open shelf (#252) is `SHELF_WIDGET` alone full screen, on the
- * calm surface, with a peek over it as over a focus; it carries neither count (no hint is drawn
- * on the shelf itself).
+ * calm surface; it carries neither count (no hint is drawn on the shelf itself). Over it peeks
+ * what rises over the screen underneath, else the most urgent open question there (`shelfPeek`):
+ * a question never waits behind the shelf.
  */
 export function sceneOf(s: OsState): Scene {
   const p = profile(s.profile);
@@ -44,7 +45,7 @@ export function sceneOf(s: OsState): Scene {
   });
 
   if (s.shelf) {
-    const peeking = s.peek ? vis.find((x) => x.id === s.peek!.widget) : undefined;
+    const peeking = shelfPeek(s);
     return {
       profile: s.profile,
       layout: "focus",

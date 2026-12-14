@@ -580,8 +580,12 @@ then asks `rules::scene` (the hub's scene: `Action::Tap`, `Answer`, `Step`, `Dis
 the rules per screen, the wake. `control::push_hold_word` draws the hold's word ("Dismiss" or
 "Hide", `shelf::PutAway::word`) and `control::push_mark_glyph` its mark; a sideways flick puts
 away what `shelf::put_away` allows for the hub's level (`Scene::shelf`); from the left edge band
-(`SHELF_BAND`) a flick right opens the shelf where `shelf::opens` (`Action::Shelf`), and on the
-shelf a tap on the hero or the pointed icon is `Action::Bring`.
+(`SHELF_BAND`) a flick right opens the shelf where `shelf::opens` (`Action::Shelf`) and is
+nothing elsewhere (a swipe from the band never puts away), and on the shelf a tap on the hero or
+the pointed icon is `Action::Bring`. Where the hold only opens the shelf, `control::push_mark_word`
+draws the mark with "Shelf" (`shelf::mark_word`). `shelf::InUse` paces the in-use event (every
+`IN_USE_EVERY_MS` at most while the device steps the open shelf); a `roster` grid keeps its
+pointer by item id across patches (`widget::carried`).
 
 ## Add an element
 

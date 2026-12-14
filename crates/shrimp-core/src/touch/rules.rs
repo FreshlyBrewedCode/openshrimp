@@ -124,9 +124,18 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
                 roster_tap(s, &widget, x, y).unwrap_or(Action::Tap(widget))
             }
         },
+        // From the left edge's band (where the hint is) a flick right is the shelf's, never a
+        // put-away: it opens the shelf if there is one to open, else it does nothing (the hint
+        // also shows for what waits for room, #252).
         Gesture::Flick {
             dir: Dir::Right, x, ..
-        } if x < super::SHELF_BAND && crate::shelf::opens(s.frame, s.shelf) => Action::Shelf,
+        } if x < super::SHELF_BAND => {
+            if crate::shelf::opens(s.frame, s.shelf) {
+                Action::Shelf
+            } else {
+                Action::None
+            }
+        }
         Gesture::Flick { dir: Dir::Up, .. } => Action::Step(Button::Bottom),
         Gesture::Flick { dir: Dir::Down, .. } => Action::Step(Button::Top),
         Gesture::Flick { .. } => {

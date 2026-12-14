@@ -28,6 +28,33 @@ use crate::widget::Widget;
 pub const HUB_HIDES: u8 = 1;
 /// The hub's shelf level from which the device's `shelf` event opens the shelf (#252).
 pub const HUB_OPENS: u8 = 2;
+/// While the open shelf's pointer steps, the device tells the hub it is in use at most once in
+/// this many ms (#252): the hub's 60 s calm time then counts from the last step, give or take
+/// this, and a slow look through many items is never thrown out half way.
+pub const IN_USE_EVERY_MS: crate::time::Ms = 10_000;
+
+/// When the device last told the hub the shelf was opened or in use (#252, [`IN_USE_EVERY_MS`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InUse {
+    told: Option<crate::time::Ms>,
+}
+
+impl InUse {
+    /// The device asked the hub to open the shelf at `now` (its calm time starts there).
+    pub fn opened(&mut self, now: crate::time::Ms) {
+        self.told = Some(now);
+    }
+
+    /// A step on the open shelf at `now`: true when the hub should hear that it is in use.
+    pub fn stepped(&mut self, now: crate::time::Ms) -> bool {
+        if self.told.is_some_and(|t| now - t < IN_USE_EVERY_MS) {
+            return false;
+        }
+        self.told = Some(now);
+        true
+    }
+}
+
 /// The shelf's widget (the hub's `SHELF_WIDGET`): a grid of the hidden widgets, shown alone full
 /// screen while the shelf is open.
 pub const SHELF_WIDGET: &str = "os:shelf";
@@ -70,6 +97,16 @@ pub fn mark_glyph(towards_shelf: bool, how: Option<PutAway>) -> Option<GlyphId> 
     }
 }
 
+/// The word beside the mark ([`crate::control::push_mark_word`]): "Shelf" on a hold that only
+/// opens the shelf (nothing looked at: an even split, the empty screen; #252). None where the
+/// byline says the hold's word ("Hide", "Dismiss") or nothing heads for the shelf.
+pub fn mark_word(towards_shelf: bool, how: Option<PutAway>) -> Option<&'static str> {
+    (towards_shelf && how.is_none()).then_some(SHELF_WORD)
+}
+
+/// The word of the hold that opens the shelf (the hub's caption says the same, `SHELF_TITLE`).
+pub const SHELF_WORD: &str = "Shelf";
+
 /// What putting `w` away does, for a hub at shelf level `hub` (0: an older hub, which takes only
 /// the dismissal of a notice). None: nothing (an open question, or a living widget the hub
 /// cannot hide).
@@ -90,10 +127,15 @@ pub fn put_away(w: &Widget, hub: u8) -> Option<PutAway> {
     }
 }
 
+/// Whether frame `f` shows the open shelf (#252).
+pub fn shown(f: &Frame) -> bool {
+    f.panes.iter().any(|p| p.widget == SHELF_WIDGET)
+}
+
 /// Whether the shelf can be opened on frame `f` (#252): the hub opens it (level
 /// [`HUB_OPENS`]), something is on it (the scene's count), and it is not open already.
 pub fn opens(f: &Frame, hub: u8) -> bool {
-    hub >= HUB_OPENS && f.shelf > 0 && !f.panes.iter().any(|p| p.widget == SHELF_WIDGET)
+    hub >= HUB_OPENS && f.shelf > 0 && !shown(f)
 }
 
 /// What a hold of left means on frame `f` (#251, #252), given what putting away the widget
@@ -279,6 +321,25 @@ mod tests {
             Some(GlyphId::HoldHide)
         );
         assert_eq!(mark_glyph(false, None), None);
+        // The word beside it only where no byline says the hold's word.
+        assert_eq!(mark_word(true, None), Some("Shelf"));
+        assert_eq!(mark_word(true, Some(PutAway::Hide)), None);
+        assert_eq!(mark_word(false, None), None);
+    }
+
+    #[test]
+    fn the_shelf_in_use_is_told_at_most_every_10_s() {
+        let mut u = InUse::default();
+        assert!(
+            u.stepped(0),
+            "a shelf this device did not open: told at once"
+        );
+        u.opened(1_000);
+        assert!(!u.stepped(5_000));
+        assert!(!u.stepped(10_999));
+        assert!(u.stepped(11_000));
+        assert!(!u.stepped(20_000));
+        assert!(u.stepped(21_000));
     }
 
     #[test]

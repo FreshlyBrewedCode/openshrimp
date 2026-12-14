@@ -29,6 +29,7 @@ import {
   type WidgetSpec,
 } from "@openshrimp/schema";
 import { SHELF_WIDGET } from "@openshrimp/protocol";
+import { IN_USE_EVERY_MS } from "./hold.ts";
 
 /**
  * The simulator's local scene source: a scenario played through the OS reducer, step by step,
@@ -101,7 +102,13 @@ export function advance(pb: Playback, t: number): Playback {
  */
 function withShelf(pb: Playback): LiveWidgets {
   if (!pb.state.shelf) return pb.widgets;
-  const shelf = shelfSpec(pb.state, (id) => pb.widgets[id], clockOf(pb));
+  // A countdown's end as a clock time in the browser's time zone (the hub uses its own).
+  const shelf = shelfSpec(
+    pb.state,
+    (id) => pb.widgets[id],
+    clockOf(pb),
+    (ms) => -new Date(ms).getTimezoneOffset(),
+  );
   return shelf ? { ...pb.widgets, [SHELF_WIDGET]: shelf } : pb.widgets;
 }
 
@@ -160,6 +167,10 @@ export function send(pb: Playback, input: OsInput): Playback {
   // A grid alone full screen takes left, right and middle itself, as the board does (#222).
   if (input.type === "button" && (input.press ?? "short") === "short") {
     const grid = gridPress(pb.grid, sceneOf(pb.state), withShelf(pb), input.button);
+    // A step on the open shelf: in use (at most every `IN_USE_EVERY_MS`), its calm time again.
+    const shelf = pb.state.shelf;
+    if (grid && shelf && pb.t - shelf.at >= IN_USE_EVERY_MS)
+      return send({ ...pb, grid }, { type: "shelf" });
     if (grid) return { ...pb, grid };
     // The shelf (#252): middle brings the pointed widget back (the device's `choose`).
     const c =

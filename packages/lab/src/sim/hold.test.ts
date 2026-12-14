@@ -9,6 +9,7 @@ import {
   leftHold,
   lookedAt,
   markGlyphOf,
+  markWordOf,
   MARK_MS,
   putAwayOf,
   releaseOf,
@@ -159,6 +160,10 @@ describe("the ladder (#252)", () => {
     expect(markGlyphOf(false, "hide")).toBe("holdHide");
     expect(markGlyphOf(false, "dismiss")).toBe("markCheck");
     expect(markGlyphOf(false, undefined)).toBeNull();
+    // The word beside it only where no byline says the hold's word.
+    expect(markWordOf(true, undefined)).toBe("Shelf");
+    expect(markWordOf(true, "hide")).toBeNull();
+    expect(markWordOf(false, undefined)).toBeNull();
   });
 
   test("the ring runs twice; the shelf at 1.6 s while held; let go between: put away", () => {

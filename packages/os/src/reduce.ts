@@ -14,6 +14,7 @@ import {
   putAwayAs,
   rank,
   shelfItemId,
+  shelfPeek,
   visible,
   wantsAttention,
   type OsState,
@@ -73,7 +74,7 @@ export type OsInput =
   | { type: "dismiss"; widget: string }
   | { type: "put-away"; widget: string }
   | { type: "bring-back"; widget: string }
-  | { type: "shelf" }
+  | { type: "shelf"; open?: false }
   | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
   | { type: "tap"; widget: string }
   | {
@@ -136,7 +137,14 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
       bringBack(s, input.widget);
       break;
     case "shelf":
-      if (shelved(s).length > 0 && !s.shelf) {
+      // Closed by the device (the control centre covers it).
+      if (input.open === false) {
+        if (s.shelf) delete s.shelf;
+        break;
+      }
+      // Opened; or, open already, in use (its bar stepped on the device): the calm time
+      // starts again.
+      if (shelved(s).length > 0) {
         s.shelf = { at: now };
         s.touched = now;
       }
@@ -221,8 +229,8 @@ function advance(s: Work) {
 function settlePeek(s: Work) {
   const id = s.peek!.widget;
   s.peek = null;
-  // Over the shelf: it closes, and the newcomer takes its place where the user was.
-  delete s.shelf;
+  // Under the open shelf the screen underneath settles; the shelf stays (a question stays its
+  // peek, `shelfPeek`).
   if (s.focus) {
     if (s.focus.by !== "peek") s.restoreFocus = s.focus.widget;
     s.focus = null;
@@ -406,12 +414,8 @@ function vacate(s: Work, id: string) {
  */
 function onAttention(s: Work, w: WidgetEntry, target: string | null) {
   if (!onScreen(w)) return;
-  // Over the shelf it peeks, as over any focus (#252).
-  if (s.shelf) {
-    const current = find(s, s.peek?.widget);
-    if (!current || rank(w) > rank(current)) s.peek = { widget: w.id, since: s.now };
-    return;
-  }
+  // Under the open shelf (#252) the screen underneath takes it as always; the shelf shows what
+  // rises there, or the open question, as its peek (`shelfPeek`).
   if (target && target !== w.id) {
     if (!s.focus) s.focus = { widget: target, by: "peek" };
     const current = find(s, s.peek?.widget);
@@ -618,11 +622,11 @@ function tap(s: Work, id: string) {
 }
 
 /**
- * A press while the shelf is open (#252). The device steps the shelf's bar itself, so left and
- * right reach the OS only past the bar's ends: the shelf closes and the user is back where they
- * were. Over a rising peek the buttons do what they do over a focus (middle looks at it, left
- * and right settle it), and the shelf closes either way. A tap on the shelf itself is the
- * device's (it brings back with `choose`); any other tap closes it.
+ * A press while the shelf is open (#252). The device steps the shelf's bar and chooses on it
+ * itself, also under a peek, so left and right reach the OS only past the bar's ends: the shelf
+ * closes and the user is back where they were, the screen underneath as it is now. A tap on the
+ * peek (a question, `shelfPeek`) closes the shelf and looks at it, full screen. A tap on the
+ * shelf itself is the device's (it brings back with `choose`); a long press does nothing.
  */
 function onShelf(
   s: Work,
@@ -630,13 +634,15 @@ function onShelf(
 ) {
   if (input.type === "button" && input.press === "long") return;
   if (input.type === "tap" && input.widget === SHELF_WIDGET) return;
-  const peek = s.peek?.widget;
+  const peek = shelfPeek(s)?.id;
   delete s.shelf;
-  if (!peek) return;
-  if (input.type === "tap") {
-    if (input.widget === peek) button(s, "middle", "short");
-    else settlePeek(s);
-  } else button(s, input.button, "short");
+  if (input.type === "tap" && peek && input.widget === peek) {
+    const previous = s.focus?.widget ?? null;
+    s.focus = { widget: peek, by: "user" };
+    s.peek = null;
+    s.restoreFocus = previous;
+    normalize(s);
+  }
 }
 
 /** The hidden widget a shelf item's id names, if any. */

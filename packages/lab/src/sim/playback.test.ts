@@ -151,6 +151,37 @@ describe("the shelf screen (#252)", () => {
     expect(specsNow(pb)[SHELF_WIDGET]).toBeUndefined();
   });
 
+  test("a hidden widget that changes keeps the pointer on its item: middle brings that one", () => {
+    let pb = shelfOpen();
+    pb = send(pb, { type: "button", button: "bottom" }); // the pointer on db
+    // api reports (a new headline, still at work, still first): the pointer stays on db.
+    const api = agentWidget("api", "working", 0);
+    const headline = Object.values(api.elements).find((e) => e.type === "Headline")!;
+    (headline.props as { text: string }).text = "Running the migrations";
+    pb = put(pb, "api", api);
+    const items = () =>
+      (
+        Object.values(specsNow(pb)[SHELF_WIDGET]!.elements).find((e) => e.type === "Entities")!
+          .props as { items: { name: string; headline: string }[] }
+      ).items;
+    expect(items().map((i) => [i.name, i.headline])[0]).toEqual(["api", "Running the migrations"]);
+    pb = send(pb, { type: "button", button: "middle" });
+    expect(sceneNow(pb).panes.map((p) => p.widget)).toEqual(["db"]);
+  });
+
+  test("stepping its bar keeps it open: in use, at most every 10 s", () => {
+    let pb = shelfOpen();
+    const opened = pb.state.shelf!.at;
+    pb = send(advance(pb, pb.t + 5_000), { type: "button", button: "bottom" });
+    expect(pb.state.shelf!.at).toBe(opened);
+    pb = send(advance(pb, pb.t + 6_000), { type: "button", button: "top" });
+    expect(pb.state.shelf!.at).toBe(opened + 11_000);
+    pb = advance(pb, opened + 65_000);
+    expect(pb.state.shelf).toBeDefined();
+    pb = advance(pb, opened + 71_000);
+    expect(pb.state.shelf).toBeUndefined();
+  });
+
   test("left past the first item closes it: back where the user was", () => {
     let pb = shelfOpen();
     pb = send(pb, { type: "button", button: "top" });

@@ -32,8 +32,11 @@ export const RELEASE_SIG_BYTES = RELEASE_KEY_ID_BYTES + 64;
 export const RELEASE_HUB_MAX = 128 * 1024 * 1024;
 export const RELEASE_RUNTIME_MAX = 256 * 1024 * 1024;
 export const RELEASE_CHANNELS = ["stable", "prerelease"] as const;
+/** The index's and its signature's file names (a release's assets on GitHub). */
+export const RELEASE_INDEX_FILE = "release.json";
+export const RELEASE_SIG_FILE = "release.json.sig";
 /** The names a release's own files may not take. */
-export const RELEASE_RESERVED_FILES: readonly string[] = ["release.json", "release.json.sig"];
+export const RELEASE_RESERVED_FILES: readonly string[] = [RELEASE_INDEX_FILE, RELEASE_SIG_FILE];
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 
 const U32 = 0xffffffff;
@@ -368,3 +371,62 @@ export function duplicateKey(json: string): string | null {
   }
   return null;
 }
+
+// ---------- a release on GitHub ----------
+
+/**
+ * Where releases are published, and how a release lays out its files there: the one place the
+ * hub's check (`packages/hub/src/update/releases.ts`) and the release workflow agree on. A hub
+ * uses GitHub's metadata (tags, flags, asset names) only to find a candidate; what it trusts is
+ * the signed index.
+ *
+ * - **The tag** is `v<version>` (`v0.4.0-pre.3`); a pre-release is a GitHub pre-release, a stable
+ *   release a normal one. Drafts are never read.
+ * - **The assets** of a release: `release.json` and `release.json.sig`, the hub's tarball
+ *   (`openshrimp-hub-<version>.tar.gz`), and per board the image and its signed manifest
+ *   (`shrimp-firmware-<board>.bin`, `shrimp-firmware-<board>.manifest`). Bun is not an asset:
+ *   the index names Bun's own download.
+ * - **Finding the newest:** one request, without an account. The stable channel asks for
+ *   GitHub's latest release (`latestReleaseUrl`: never a draft or a pre-release, however many
+ *   pre-releases followed it). The pre-release channel asks for the newest `RELEASES_PER_PAGE`
+ *   releases (`releasesUrl`) and takes the newest by the tag's version among those that carry an
+ *   index and its signature. Either way the index is then fetched and verified, and the index's
+ *   version must be the tag's: GitHub's flags only find a candidate.
+ * - **Downloads** come from `releaseFileUrl` (github.com), which GitHub redirects to its
+ *   storage: `RELEASE_DOWNLOAD_HOSTS` are the hosts a download may be sent to, https only.
+ */
+export const RELEASE_REPOSITORY = "FreshlyBrewedCode/openshrimp";
+export const GITHUB_API = "https://api.github.com";
+/** The releases read per check: one page, newest first. */
+export const RELEASES_PER_PAGE = 30;
+/** The hosts a release download may go to (github.com, and its storage it redirects to). */
+export const RELEASE_DOWNLOAD_HOSTS: readonly string[] = [
+  "github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+];
+
+/** A release's tag: `v<version>`. */
+export const releaseTag = (version: string): string => `v${version}`;
+/** The version a release tag names (`v0.4.0-pre.3` → `0.4.0-pre.3`), or null for any other tag. */
+export const tagVersion = (tag: string): string | null =>
+  tag.startsWith("v") && VERSION.test(tag.slice(1)) && tag.length <= 32 ? tag.slice(1) : null;
+/** The hub's tarball in a release. */
+export const hubTarballFile = (version: string): string => `openshrimp-hub-${version}.tar.gz`;
+/** A board's image and its signed manifest in a release. */
+export const firmwareFiles = (board: string): { image: string; manifest: string } => ({
+  image: `shrimp-firmware-${board}.bin`,
+  manifest: `shrimp-firmware-${board}.manifest`,
+});
+/** The newest releases, newest first (GitHub's REST API, no account). */
+export const releasesUrl = (repo: string = RELEASE_REPOSITORY): string =>
+  `${GITHUB_API}/repos/${repo}/releases?per_page=${RELEASES_PER_PAGE}`;
+/** GitHub's latest release: the newest that is neither a draft nor a pre-release. */
+export const latestReleaseUrl = (repo: string = RELEASE_REPOSITORY): string =>
+  `${GITHUB_API}/repos/${repo}/releases/latest`;
+/** Where a release's file is downloaded from. */
+export const releaseFileUrl = (
+  tag: string,
+  file: string,
+  repo: string = RELEASE_REPOSITORY,
+): string => `https://github.com/${repo}/releases/download/${tag}/${file}`;

@@ -1050,6 +1050,15 @@ or GitHub's flags, says which is newer.
 | `runtime`     | `{bun, targets: {<target>: {url, size, sha256}}}`: Bun's version and its official download per target (`linux-x64`; https, at most 256 MB)                                                     |
 | `firmware`    | `{<board>: {file, size, sha256, manifest, firstShipped, order}}`: the image (at most 16 MB), its signed `fw-v1` manifest's file, and the release it first shipped in with that release's order |
 
+**On GitHub** (`RELEASE_REPOSITORY`, and the helpers next to it): a release is tagged
+`v<version>` (a pre-release is a GitHub pre-release), and its assets are `release.json`,
+`release.json.sig`, the hub's tarball `openshrimp-hub-<version>.tar.gz` (`hubTarballFile`) and
+per board `shrimp-firmware-<board>.bin` and `.manifest` (`firmwareFiles`). A hub finds the
+newest with one request without an account (`releasesUrl`: the newest 30) and downloads from
+`releaseFileUrl` (github.com), which redirects to GitHub's storage: `RELEASE_DOWNLOAD_HOSTS` are
+the hosts a download may go to, https only. The metadata only finds a candidate; the index's
+version must be the tag's.
+
 File names are plain names (no path): a hub writes them into a folder of its own. Each names a
 file of its own (the hub's tarball, every image and manifest: no two alike), and none is
 `release.json` or `release.json.sig` (`RELEASE_RESERVED_FILES`). Every download is checked
@@ -1094,8 +1103,10 @@ role. Error codes of a request: `unknown` (the hub does not know the op: hide th
 `invalid`, `not-found`, `conflict`, `refused`, `timeout`, `unavailable`.
 
 **Topics** (`subscribe {topics}`): `hub`, `shrimps`, `apps`, `connections` (with each tool's
-`mode`), `asks`, `settings`, and `screen:<shrimp>` (the scene and the widgets it names, each its
-spec with its state; only while subscribed). Names and states only: never a secret, a token, a
+`mode`), `asks`, `settings`, `updates` (`UpdatesState`: the version the hub runs and how it was
+installed, the update settings, what each channel means, the next daily check, the last check
+and what it found, one sentence for all of it), and `screen:<shrimp>` (the scene and the
+widgets it names, each its spec with its state; only while subscribed). Names and states only: never a secret, a token, a
 credential, an address beyond its host, or the brain log.
 
 **Requests:** `answer {ask, value, rev?}` (the first answer counts: `{counted: false, by, value,
@@ -1106,7 +1117,11 @@ the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp
 / `"paused"` / `"no-shrimp"` / `"closed"`, `pair-close {session}`, `hand-over {shrimp}`,
 `sign-in-start {connection}` → `{attempt, url, site, scopes, expiresAt, redirect}`,
 `sign-in-finish {attempt, address}` → `{ok, text}`, `sign-in-cancel {attempt}`,
-`set-role {role, provider, model}`. Asks are `talk:<id>` (the talk flow's approval) and
+`set-role {role, provider, model}`, `updates-check` → `{ok, text}` (at most one check a minute
+reaches the internet; within it, the last result), `updates-settings {check?, at?, channel?,
+automatic?}` → `{settings, said}` (only the fields given change; `at` is `hh:mm` or null for
+the hub's default; `said` is what the change means, in words: the pre-release channel's
+sentence, for one). Asks are `talk:<id>` (the talk flow's approval) and
 `widget:<id>` (an app's or an agent's question on the screen).
 
 **An ask's question as the hub composed it** (#171): `question` is the shrimp's bubble (the

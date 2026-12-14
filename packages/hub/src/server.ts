@@ -36,6 +36,9 @@ import { HubLinkSession } from "./secure-link.ts";
 import { memoryDirectory } from "./device-auth.ts";
 import { handlePair, PAIR_PATH, type LoopbackFlow } from "./pair-api.ts";
 import { handleUpdate, UPDATE_PATH } from "./update/update-api.ts";
+import { ReleaseChecks, type ReleaseChecksOptions } from "./update/checks.ts";
+import { handleUpdates, UPDATES_PATH } from "./update/updates-api.ts";
+import type { HubVersion } from "./version.ts";
 import { fileRecords, memoryRecords, Updates } from "./update/updates.ts";
 import { HubFirmware } from "./update/hub-firmware.ts";
 import { keyIdOf, RELEASE_KEYS } from "./update/manifest.ts";
@@ -231,6 +234,15 @@ export interface ServeOptions {
    * 0014 open question 2, refused by default). The app's code then travels in clear.
    */
   appPlainHttp?: boolean;
+  /**
+   * The release check (update/checks.ts): the daily check in the data dir's scheduler, the update
+   * state in `stateDir`, the settings in the config dir. Off when not given (tests): a hub that
+   * is not asked never calls out. `openshrimp serve` gives it.
+   */
+  updates?: {
+    stateDir: string;
+    version: HubVersion;
+  } & Partial<Pick<ReleaseChecksOptions, "keys" | "testKeys" | "source" | "fetch">>;
 }
 
 export interface Serving {
@@ -265,6 +277,8 @@ export interface Serving {
   voice: Voice;
   /** The connections (connections/): the hub as an MCP client, the brain's proxy to them. */
   connections: Connections;
+  /** The release check; null when `updates` was not given. */
+  updates: ReleaseChecks | null;
   stop(): Promise<void>;
 }
 
@@ -469,6 +483,31 @@ export function serve(opts: ServeOptions): Serving {
     .loadSignIns()
     .catch((e) => log(`connections: sign-ins: ${(e as Error).message}`));
   appConnections = connectionsForApps(connections);
+  // The release check (epic #227): the daily check and "Check now"; it installs nothing.
+  // The release check (#235): nothing in it may stop or delay the hub's start; what fails is
+  // one line in the log, and the hub runs without it.
+  let releaseChecks: ReleaseChecks | null = null;
+  if (opts.updates)
+    try {
+      releaseChecks = new ReleaseChecks({
+        configDir: opts.tokens.dir,
+        stateDir: opts.updates.stateDir,
+        hubId: hub.hubId,
+        version: opts.updates.version,
+        clock,
+        log,
+        scheduler: data?.schedules ?? null,
+        serving: true,
+        ...(opts.updates.keys ? { keys: opts.updates.keys } : {}),
+        ...(opts.updates.testKeys ? { testKeys: true } : {}),
+        ...(opts.updates.source ? { source: opts.updates.source } : {}),
+        ...(opts.updates.fetch ? { fetch: opts.updates.fetch } : {}),
+      });
+      releaseChecks.start();
+    } catch (e) {
+      log(`updates: the update check is off for this run (${(e as Error).message})`);
+      releaseChecks = null;
+    }
   // The owner role (ADR 0014): the phone's link, its state and its requests.
   const owner = new OwnerService({
     hub,
@@ -483,6 +522,7 @@ export function serve(opts: ServeOptions): Serving {
     pairing,
     configDir: opts.tokens.dir,
     redirectBase: () => `http://${HOST}:${port}`,
+    updates: releaseChecks,
     clock,
     log,
     ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),
@@ -859,6 +899,20 @@ export function serve(opts: ServeOptions): Serving {
         return handleUpdate(req, path, updates, opts.secrets ?? null);
       }
 
+      // The release check (epic #227): the CLI's, on a loopback name with the local key only.
+      if (path === UPDATES_PATH || path.startsWith(`${UPDATES_PATH}/`)) {
+        const token = bearerToken(req.headers);
+        if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
+          log(`refused api updates: ${token ? "not the local key" : "no key"}`);
+          return json(
+            { error: "updates are checked on the hub's machine: openshrimp update check" },
+            403,
+          );
+        }
+        srv.timeout(req, 0); // a check waits for GitHub
+        return handleUpdates(req, path, releaseChecks);
+      }
+
       // Pairing (#125): the CLI's flow, on a loopback name with the local key only.
       if (path === PAIR_PATH || path.startsWith(`${PAIR_PATH}/`)) {
         const token = bearerToken(req.headers);
@@ -1045,6 +1099,7 @@ export function serve(opts: ServeOptions): Serving {
       removeSayKey();
       void brains.stop();
       void connections.stop();
+      void releaseChecks?.stop();
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
@@ -1088,6 +1143,7 @@ export function serve(opts: ServeOptions): Serving {
     talk,
     voice,
     connections,
+    updates: releaseChecks,
     async stop() {
       stopping = true;
       pairing.close("ended");
@@ -1100,6 +1156,7 @@ export function serve(opts: ServeOptions): Serving {
       removeSayKey();
       await brains.stop();
       await connections.stop();
+      await releaseChecks?.stop();
       await ready.catch(() => {});
       stopRequests();
       // A run waiting for a person's answer (#139) would keep the scheduler waiting: a No.

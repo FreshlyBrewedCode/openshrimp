@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Parsed } from "./messages.ts";
+import { RELEASE_CHANNELS, type ReleaseChannel } from "./release.ts";
 import type { Scene } from "./scene.ts";
 import { Base64url, fromBase64url, HUB_ID_BYTES, KEY_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
 
@@ -201,9 +202,17 @@ export const OwnerHello = z.strictObject({
 export type OwnerHello = z.infer<typeof OwnerHello>;
 
 /** The topics state is pushed in. `screen:<shrimp>`: that shrimp's live screen. */
-export const OWNER_TOPICS = ["hub", "shrimps", "apps", "connections", "asks", "settings"] as const;
+export const OWNER_TOPICS = [
+  "hub",
+  "shrimps",
+  "apps",
+  "connections",
+  "asks",
+  "settings",
+  "updates",
+] as const;
 export type ListTopic = "shrimps" | "apps" | "connections" | "asks";
-export type ObjectTopic = "hub" | "settings";
+export type ObjectTopic = "hub" | "settings" | "updates";
 export type Topic = (typeof OWNER_TOPICS)[number] | `screen:${string}`;
 const TopicName = z.union([
   z.enum(OWNER_TOPICS),
@@ -269,6 +278,27 @@ export const OwnerRequest = z.discriminatedUnion("op", [
     address: z.string().min(1).max(8192),
   }),
   req("sign-in-cancel", { attempt: z.string().min(1).max(64) }),
+  /**
+   * Look for a release now (the phone's "Check for updates now"): `{ok, text}`, and the
+   * `updates` topic follows. At most one check a minute reaches GitHub; a second within the
+   * minute gets the last one's result.
+   */
+  req("updates-check", {}),
+  /**
+   * Change the update settings; only the fields given change. `at`: the daily check's time
+   * (`hh:mm`, the hub's local time), null for the hub's default. The pre-release channel runs
+   * what the main branch ships: the phone shows `channels`' words for it before it sends this.
+   */
+  req("updates-settings", {
+    check: z.boolean().optional(),
+    at: z
+      .string()
+      .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "a time hh:mm")
+      .nullable()
+      .optional(),
+    channel: z.enum(RELEASE_CHANNELS).optional(),
+    automatic: z.boolean().optional(),
+  }),
   /** A role's provider and model, among those set up at the hub. */
   req("set-role", {
     role: z.enum(["assistant", "cheap"]),
@@ -413,6 +443,39 @@ export interface SettingsState {
   leaves: string;
 }
 
+/**
+ * The hub's own updates (epic #227, ADR 0015 section 6): what it runs, the channel, the daily
+ * check and what it found. State only: installing is not here yet.
+ */
+export interface UpdatesState {
+  /** What this hub runs, and how it was installed. */
+  current: { version: string; kind: "release" | "checkout" | "nix" | "unknown" };
+  /** This hub installs an update itself (a release install, once that is built); else the owner does. */
+  installs: boolean;
+  settings: {
+    /** The daily check is on. */
+    check: boolean;
+    /** Its time (`hh:mm`, the hub's local time), and whether that is the hub's default. */
+    at: string;
+    atDefault: boolean;
+    channel: ReleaseChannel;
+    /** Install without asking, at the check's time (stored; acting on it comes later). */
+    automatic: boolean;
+  };
+  /** What each channel means, one sentence each, for the switch. */
+  channels: { id: ReleaseChannel; words: string }[];
+  /** When the daily check runs next (ms); null when it is off or cannot run. */
+  next: number | null;
+  /** A check is running now. */
+  checking: boolean;
+  /** The last check: when, whether it reached an answer, and that answer in one line. */
+  last: { at: number; ok: boolean; text: string } | null;
+  /** A newer release than this hub, verified (its order is above the hub's). */
+  available: { version: string; channel: ReleaseChannel; text: string } | null;
+  /** The whole in one sentence ("Up to date: 0.4.0-pre.3."). */
+  summary: string;
+}
+
 /** A shrimp's screen: the scene and the widgets it names (each its spec with its state). */
 export interface ScreenState {
   scene: Scene;
@@ -426,6 +489,7 @@ export interface TopicData {
   connections: ConnectionItem[];
   asks: AskItem[];
   settings: SettingsState;
+  updates: UpdatesState;
 }
 
 // ---------- hub → phone: the messages ----------
@@ -521,6 +585,9 @@ export interface OwnerResults {
   "sign-in-finish": { ok: boolean; text: string };
   "sign-in-cancel": Record<string, never>;
   "set-role": { provider: string; model: string };
+  "updates-check": { ok: boolean; text: string };
+  /** The settings as they are now, and one sentence on what the change means. */
+  "updates-settings": { settings: UpdatesState["settings"]; said: string };
 }
 
 export type OwnerEvent =

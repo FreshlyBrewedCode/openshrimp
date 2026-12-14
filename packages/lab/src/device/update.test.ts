@@ -9,6 +9,8 @@ import {
 } from "@openshrimp/protocol";
 import {
   answer,
+  type Around,
+  calm,
   cancel,
   choiceAt,
   close,
@@ -21,6 +23,7 @@ import {
   onScreen,
   open,
   QUIET_MS,
+  quiet,
   tick,
 } from "./update.ts";
 
@@ -95,5 +98,24 @@ describe('"Update?" in the simulator', () => {
     expect(choiceAt(40, 20)).toBe("later");
     expect(choiceAt(200, 45)).toBe("update");
     expect(choiceAt(200, 46)).toBeNull();
+  });
+
+  test("the open shelf is not calm; a hold of left or the edge swipe under way is not quiet", () => {
+    const still: Around = { scene: true, ask: false, shelf: false, held: false, touched: false };
+    expect(calm(still) && quiet(still)).toBe(true);
+    const shelf = { ...still, shelf: true };
+    expect(calm(shelf) || quiet(shelf)).toBe(false);
+    for (const a of [
+      { ...still, held: true },
+      { ...still, touched: true },
+    ]) {
+      expect(calm(a)).toBe(true);
+      expect(quiet(a)).toBe(false);
+    }
+    // The release of the hold is an input: the minute counts from it.
+    const s = offered(NO_ASK, offer(7), 0)!.next;
+    expect(mayOpen(s, 2 * QUIET_MS, quiet(shelf), 0)).toBe(false);
+    expect(mayOpen(s, 2 * QUIET_MS + 1_599, quiet(still), QUIET_MS + 1_600)).toBe(false);
+    expect(mayOpen(s, 2 * QUIET_MS + 1_600, quiet(still), QUIET_MS + 1_600)).toBe(true);
   });
 });

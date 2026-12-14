@@ -265,7 +265,10 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
 - **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
   an update under way ("Updating", "Checking", "Restarting") > an overlay approval > the trust
   question > "Your hub is older" / "Downgrade?" > the rest of the overlay > "Update?" (and "Plug
-  me in") > the widgets. These questions
+  me in") > the widgets. The shelf (ADR 0017) is not a layer of its own: the open shelf
+  (`os:shelf`) and the hint at the left edge are the hub's scene, so they sit under every card of
+  the shrimp's own, "Update?" included (a card covers the hint too). "Update?" never opens over
+  the open shelf: someone is choosing on it (see "When it asks" below). These questions
   never expire, so an approval that arrives while one is up takes the screen: the question
   closes unanswered (never a No) and
   shows again once the overlay has closed, its guard counting from when it is seen again; the
@@ -552,11 +555,15 @@ field, a requirement or a constant changes. A decision changes that one place. D
 - **Compatibility:** firmware from before this answers `auto` with `refused` `approval` at once
   (its policy asked and could not), so the hub ends the update `refused` in words; this firmware
   with an older hub never sees `auto` (that hub offers `owner` only) and updates as before.
-- **When it asks:** the link to its hub up, the hub's scene on screen, nothing of the device's
-  own over it (the tiles, the overlay, a listen, a preview, the hand-over, the power-off), no ask
-  in the hub's scene, no button down, no finger on the glass, and nothing pressed or touched for
-  a minute (nor did it step back for as long). Its first showing wakes a dark screen; later
-  showings wait for a lit one. Anything that takes the screen closes it unanswered (never a No).
+- **When it asks** (one rule, `ask::Around`, the lab's `Around` the same): the link to its hub
+  up, the hub's scene on screen, nothing of the device's own over it (the tiles, the overlay, a
+  listen, a preview, the hand-over, the power-off), no ask in the hub's scene and the shelf
+  closed (calm); then no button down (a hold of left towards the shelf), no finger on the glass
+  (the edge swipe) and nothing pressed, touched or let go of for a minute, nor did it step back
+  for as long (quiet). Its first showing wakes a dark screen; later showings wait for a lit one.
+  Anything that takes the screen closes it unanswered (never a No), the shelf too when another
+  device opens the shared shelf. On "Update?" a hold of left is Later, never the shelf's ladder,
+  and the edge swipe does nothing.
 - **Answering:** a hold of left (Later) or right (Update), the pill filling from the hold's mark
   (0.3 s) to its answer (0.8 s), or a tap on a pill (each from its half of the top band, Update
   by tap too: `ask::YES_BY_TAP`). Only a press or a touch begun 0.5 s after the card was seen on
@@ -571,7 +578,8 @@ field, a requirement or a constant changes. A decision changes that one place. D
 - **While it runs:** the shrimp fills in eight parts (one per 12.5 %), "from → to" under the
   percentage, "Keep me plugged in" / "Leave me on", "Waiting for <hub>" while the link is down;
   a press or a tap says "Buttons pause for now" for 2 s and does nothing else (not even the
-  tiles); the screen dims but never goes off. When every byte is in, "Checking" is drawn first,
+  tiles; nor a hold of left, which has no mark, no put-away and no shelf, `ask::left_hold`, nor
+  the edge swipe; a hold begun on the scene just before the update started only says the same); the screen dims but never goes off. When every byte is in, "Checking" is drawn first,
   then the check runs (a second or two of flash reads), then "Restarting".
 - **Not here yet:** the moments after the restart (#266), "Downgrade to <version>?" as H1
   (#267), the version page and Check (#268), the system update's scope and "Hub first" (#269:

@@ -1385,7 +1385,9 @@ pending and it proves itself like an update.
 3. The screen wakes and shows design round 10's progress (#265): the shrimp filling in eight
    parts, the percentage, "0.2.4 → 0.3.0" (short hashes where there is no release to name),
    "Keep me plugged in" or "Leave me on", "Waiting for <hub>" while the link is down. A press or
-   a tap says "Buttons pause for now" for 2 s and does nothing else (not even the tiles); the
+   a tap says "Buttons pause for now" for 2 s and does nothing else (not even the tiles, nor a
+   hold of left or the edge swipe: `update_ask::left_hold` gives the hold no mark, and an
+   `Act::Long` or `Act::Shelf` of a hold begun just before only says the same); the
    screen dims but never goes off (`Idle::stay_on`). Safe mode keeps its own card.
 4. Every byte is in: "Checking" is drawn first (`Out::Verifying` only marks the check due;
    `Ota::verify` runs it on the main loop's next round, a second or two of flash reads); then
@@ -1417,8 +1419,9 @@ own hub: `openshrimp device update --ask`) is held, not refused, while no transf
 goes to the hub and nothing of the transfer is reserved meanwhile (`NUM|ota|asks|id=…`). The main
 loop opens it as the layer `Question` (under the overlay, over the widgets) when it is calm: the
 link live, the hub's scene on screen, no tiles, overlay, listen, capture, preview, hand-over or
-power-off, no ask in the hub's scene (`seen.wanting`), no button down, no finger on the glass,
-and nothing pressed or touched for a minute (`input_ms`). Its first showing wakes a dark screen
+power-off, no ask in the hub's scene (`seen.wanting`), the shelf closed (`shelf::shown`), no
+button down, no finger on the glass, and nothing pressed, touched or let go of for a minute
+(`input_ms`, set on every edge and touch; `update_ask::Around`). Its first showing wakes a dark screen
 (`News::Attention`); later showings wait for a lit one. Its guard counts from the frame drawn on a
 lit panel (`Ota::question_seen`, after the fade up of a dark one); a dark panel makes it unseen
 again. A hold of left or right (`Side::Update`, the pill filling from `press::View::fill`) or a

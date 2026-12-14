@@ -2391,6 +2391,9 @@ fn main() -> anyhow::Result<()> {
                                 .map_or(Hold::No, |f| shelf::left_hold(f, None, hub.shelf)),
                             None => Hold::No,
                         };
+                        // While an update runs no hold acts: no mark, no ladder, no shelf; the
+                        // release says "Buttons pause for now" (`update::ask::left_hold`).
+                        let hold = update_ask::left_hold(!cc.open && ota.updating(), hold);
                         if cc.button_down(&mut presses, b, ms, hold, woke) {
                             side = new_side;
                             side_at = ms;
@@ -2426,6 +2429,9 @@ fn main() -> anyhow::Result<()> {
                             log::info!("input: {} ignored (another button is down)", b.name());
                         }
                     } else {
+                        // Let go: the quiet minute of "Update?" counts from here (a hold of
+                        // left towards the shelf lasts 1.6 s).
+                        input_ms = ms;
                         if swallow == Some(b) {
                             swallow = None;
                             continue;
@@ -3418,11 +3424,13 @@ fn main() -> anyhow::Result<()> {
                 }
                 Touch::Cancel => {
                     touch_t0 = None;
+                    input_ms = ms;
                     if touch_fill.take().is_some() {
                         dirty = true;
                     }
                 }
                 Touch::Gesture(g) => {
+                    input_ms = ms;
                     let pressed = touch_fill.take();
                     if pressed.is_some() {
                         dirty = true;
@@ -3453,13 +3461,14 @@ fn main() -> anyhow::Result<()> {
                     // The update's screens (round 10): a tap on a pill answers "Update?" (a
                     // touch begun a guard after it was seen); while an update runs a touch only
                     // says "Buttons pause for now". A flick goes on as anywhere else.
+                    if !cc.open && ota.updating() {
+                        // The edge swipe too: the shelf does not open under an update.
+                        ota.pressed(ms);
+                        log::info!("input: touch while updating: buttons pause for now");
+                        dirty = true;
+                        continue;
+                    }
                     if !cc.open && matches!(showing, Showing::Updating(_)) {
-                        if ota.updating() {
-                            ota.pressed(ms);
-                            log::info!("input: touch while updating: buttons pause for now");
-                            dirty = true;
-                            continue;
-                        }
                         if let Gesture::Tap { x, y } = g {
                             if ota.question_shown() {
                                 match Choice::at(x, y) {
@@ -3719,23 +3728,30 @@ fn main() -> anyhow::Result<()> {
             log::info!("power: dry run over; back to the scene");
             dirty = true;
         }
-        // The question "Update?" may show (round 10): the link to its hub up and the hub's scene
-        // on screen (or the question itself), nothing of the device's own over it (the tiles,
-        // the overlay, a listen, a preview, the hand-over, the power-off), no ask in the hub's
-        // scene, no button down and no finger on the glass.
-        let update_calm = link == Link::Live
-            && hub.welcomed
-            && safe_card.is_none()
-            && matches!(showing, Showing::Hub(None) | Showing::Updating(_))
-            && !cc.open
-            && !talk.open()
-            && capture.sink().is_none()
-            && preview.is_none()
-            && handover.is_none()
-            && power_at.is_none()
-            && off_until.is_none()
-            && !seen.wanting.iter().any(|w| w.ask.is_some());
-        let update_quiet = update_calm && !presses.busy() && touch_t0.is_none();
+        // The question "Update?" may show (round 10, `update::ask::Around`): the link to its hub
+        // up and the hub's scene on screen (or the question itself), nothing of the device's
+        // own over it (the tiles, the overlay, a listen, a preview, the hand-over, the
+        // power-off), no ask in the hub's scene and the shelf closed (ADR 0017); it opens only
+        // with no button down (a hold of left towards the shelf) and no finger on the glass.
+        let around = update_ask::Around {
+            scene: link == Link::Live
+                && hub.welcomed
+                && safe_card.is_none()
+                && matches!(showing, Showing::Hub(None) | Showing::Updating(_))
+                && !cc.open
+                && !talk.open()
+                && capture.sink().is_none()
+                && preview.is_none()
+                && handover.is_none()
+                && power_at.is_none()
+                && off_until.is_none(),
+            ask: seen.wanting.iter().any(|w| w.ask.is_some()),
+            shelf: hub.frame.as_ref().is_some_and(shelf::shown),
+            held: presses.busy(),
+            touched: touch_t0.is_some(),
+        };
+        let update_calm = around.calm();
+        let update_quiet = around.quiet();
         // Who holds the screen, in the core's one order (`shrimp_core::screen::Layer`): safe
         // mode's card, an update under way, an overlay approval, the trust question, "Your hub is
         // older", the overlay, "Update?". One that an earlier one outranks now closes unanswered
@@ -3991,6 +4007,14 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         log::info!("input: {} ignored (no hub on screen)", b.name());
                     }
+                }
+                // A hold begun on the scene before an update started: it only says "Buttons
+                // pause for now" (no put-away, no shelf under the update).
+                Act::Long(_) | Act::Shelf if !cc.open && ota.updating() => {
+                    side = None;
+                    ota.pressed(ms);
+                    log::info!("input: {a:?} while updating: buttons pause for now");
+                    dirty = true;
                 }
                 Act::Long(b) => match side.take() {
                     // The ask changed (a new question in the same widget) while the button was

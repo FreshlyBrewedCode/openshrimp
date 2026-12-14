@@ -33,6 +33,7 @@
 use alloc::string::String;
 
 use super::{Accepted, Decision, Manifest, Offer, Origin, Out, Reason};
+use crate::press::Hold;
 use crate::time::Ms;
 
 /// Nothing pressed or touched (and nothing stepped the card back) for this long before the
@@ -52,6 +53,53 @@ pub const GUARD_MS: Ms = crate::control::QUESTION_GUARD_MS;
 /// The ordinary "Update?" takes a tap, Yes too (round 10: "a hold of 0.8 s or a tap"). Not so
 /// the trust and the downgrade questions (`crate::control::QUESTION_YES_BY_TAP`).
 pub const YES_BY_TAP: bool = true;
+
+/// What is around the shrimp this round, for "Update?" (the firmware's round, the lab's tick):
+/// the one rule for when it may stay and when it may open, the shelf's inputs included
+/// (ADR 0017).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    /// The link to its hub is up (and welcomed), and the hub's scene or the question itself is
+    /// what the screen shows, with nothing of the device's own over it (the tiles, the overlay,
+    /// a listen, a preview, the hand-over, the power-off, safe mode, an update under way).
+    pub scene: bool,
+    /// An ask waits in the hub's scene: it comes first.
+    pub ask: bool,
+    /// The shelf is open (`crate::shelf::shown`): someone is choosing on it, and the hub closes
+    /// it on its own calm time. The shrimp is not calm while it is.
+    pub shelf: bool,
+    /// A button is down: a hold under way (left's mark, the ladder towards the shelf, the shelf
+    /// at 0.8 s where nothing is looked at; middle's tiles).
+    pub held: bool,
+    /// A finger is on the glass (a flick under way, the edge swipe too).
+    pub touched: bool,
+}
+
+impl Around {
+    /// Calm: the question may stay on screen; false closes it unanswered (never a No).
+    pub fn calm(self) -> bool {
+        self.scene && !self.ask && !self.shelf
+    }
+
+    /// Calm and untouched right now: only so may the question open ([`Question::may_open`],
+    /// which also wants the quiet minute since the last input, a press of the shelf's or its
+    /// edge swipe as any other).
+    pub fn quiet(self) -> bool {
+        self.calm() && !self.held && !self.touched
+    }
+}
+
+/// What a hold of left does while an update runs ("Updating", "Checking", "Restarting", the
+/// tiles closed): nothing ([`Hold::No`]: no mark, no put-away, no ladder, no shelf), so its
+/// release is a short press, which only says "Buttons pause for now" like every other input.
+/// Otherwise the hold the scene gives (`crate::shelf::left_hold`).
+pub fn left_hold(updating: bool, hold: Hold) -> Hold {
+    if updating {
+        Hold::No
+    } else {
+        hold
+    }
+}
 
 /// The question's two pills: left and right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

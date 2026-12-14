@@ -95,6 +95,25 @@ const refused = (id: number, reason: string): UpdateState => ({
   reason,
 });
 
+/**
+ * What is around the shrimp this round (`update::ask::Around`): the scene on screen with nothing
+ * of the device's own over it, an ask in it, the shelf open (ADR 0017), a button down (a hold of
+ * left towards the shelf), a finger on the glass (the edge swipe).
+ */
+export interface Around {
+  scene: boolean;
+  ask: boolean;
+  shelf: boolean;
+  held: boolean;
+  touched: boolean;
+}
+
+/** Calm: one on screen stays; not calm closes it unanswered. The open shelf is not calm. */
+export const calm = (a: Around): boolean => a.scene && !a.ask && !a.shelf;
+
+/** Calm and untouched right now: only so may it open (with the quiet minute, `mayOpen`). */
+export const quiet = (a: Around): boolean => calm(a) && !a.held && !a.touched;
+
 /** It may open: one waits, the shrimp is `calm`, and quiet since `lastInput` for a minute. */
 export const mayOpen = (s: UpdateAsk, now: number, calm: boolean, lastInput: number): boolean =>
   s.asked !== null &&

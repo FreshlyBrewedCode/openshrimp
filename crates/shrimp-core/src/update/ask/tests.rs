@@ -332,3 +332,93 @@ fn a_dark_panel_makes_it_unseen_and_its_first_showing_alone_is_fresh() {
     fresh.offered(&o, &asked(&o), 0, None);
     assert!(fresh.fresh());
 }
+
+/// The scene calm and untouched: what the question wants around it.
+fn calm() -> Around {
+    Around {
+        scene: true,
+        ..Around::default()
+    }
+}
+
+#[test]
+fn the_open_shelf_is_not_calm_and_closes_it() {
+    // The shelf (ADR 0017) is the hub's scene, but someone is choosing on it: no "Update?" over
+    // it, and one on screen when another device opens the shared shelf closes unanswered.
+    let open = Around {
+        shelf: true,
+        ..calm()
+    };
+    assert!(calm().calm() && calm().quiet());
+    assert!(!open.calm() && !open.quiet());
+    let mut q = Question::default();
+    let o = offer(7, 1);
+    q.offered(&o, &asked(&o), 0, None);
+    assert!(!q.may_open(10 * QUIET_MS, open.quiet(), 0));
+    let (mut q, _) = on_screen(QUIET_MS);
+    assert!(q.on_screen(QUIET_MS));
+    if !open.calm() {
+        q.close(QUIET_MS + 1_000);
+    }
+    assert_eq!(q.stage(), Some(Stage::Waiting), "closed, never a No");
+    // The shelf closed again (chosen, or its own calm minute): the quiet minute counts from its
+    // last press, not from when it closed.
+    assert!(!q.may_open(QUIET_MS + 1_000 + QUIET_MS - 1, calm().quiet(), 0));
+    assert!(q.may_open(QUIET_MS + 1_000 + QUIET_MS, calm().quiet(), 0));
+}
+
+#[test]
+fn a_hold_of_left_or_an_edge_swipe_under_way_is_not_quiet() {
+    // A hold of left towards the shelf (its mark, the ladder, the shelf at 0.8 s) or a finger on
+    // the glass (the edge swipe): calm, so a question on screen stays, but none opens.
+    let held = Around {
+        held: true,
+        ..calm()
+    };
+    let touched = Around {
+        touched: true,
+        ..calm()
+    };
+    for a in [held, touched] {
+        assert!(a.calm(), "{a:?}: one on screen stays");
+        assert!(!a.quiet(), "{a:?}: none opens");
+    }
+    let mut q = Question::default();
+    let o = offer(7, 1);
+    q.offered(&o, &asked(&o), 0, None);
+    assert!(!q.may_open(2 * QUIET_MS, held.quiet(), 0));
+    // Its release, the shelf's steps and the edge swipe are inputs: the minute starts again
+    // from the last of them.
+    let last = 2 * QUIET_MS + 1_600;
+    assert!(!q.may_open(last + QUIET_MS - 1, calm().quiet(), last));
+    assert!(q.may_open(last + QUIET_MS, calm().quiet(), last));
+}
+
+#[test]
+fn while_updating_a_hold_of_left_only_says_buttons_pause() {
+    use crate::buttons::Button;
+    use crate::press::{Act, Presses, SHELF_MS, SIDE_MS, TILES_MS};
+    // On the scene: the ladder opens the shelf at 1.6 s, the hold at 0.8 s where nothing is
+    // looked at.
+    for (hold, at) in [(Hold::Ladder, SHELF_MS), (Hold::Shelf, SIDE_MS)] {
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Top, 0, left_hold(false, hold), false);
+        assert_eq!(p.poll(at), Some(Act::Shelf));
+    }
+    // While an update runs: no mark, no put-away, no shelf; the release is a short press (the
+    // firmware's "Buttons pause for now", as for every other input).
+    for hold in [Hold::Release, Hold::Ladder, Hold::Shelf] {
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Top, 0, left_hold(true, hold), false);
+        for t in (0..=2 * SHELF_MS).step_by(5) {
+            assert_eq!(p.poll(t), None, "{hold:?} at {t}");
+            assert!(p.view(t).is_none_or(|v| v.mark.is_none() && !v.shelf));
+        }
+        assert_eq!(
+            p.up(Button::Top, 2 * SHELF_MS),
+            Some(Act::Short(Button::Top))
+        );
+    }
+    // A hold that is not left's keeps what the caller gave it (an answer's `Hold::Now`).
+    assert_eq!(left_hold(false, Hold::Now), Hold::Now);
+}

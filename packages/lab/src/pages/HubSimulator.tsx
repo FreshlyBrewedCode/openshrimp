@@ -134,6 +134,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // When each button went down (the held pill's fill), and whether one is down (the tick).
   const [downAt, setDownAt] = useState<Partial<Record<DeviceButton, number>>>({});
   const anyDown = useRef(false);
+  // A finger on the glass (from its down to its gesture or cancel).
+  const touching = useRef(false);
   const questionUp = up === "question" || updateAsk.onScreen(state.updateAsk, wall);
   const trustUp = up === "trust";
   const trustSpec = useMemo(
@@ -303,7 +305,18 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       // from it (it closes unanswered), and one opens only while the overlay is closed.
       client.updateTick(now);
       const ua = state.updateAsk;
-      const calm = state.link === "connected" && sp.view.kind === "scene" && !isOpen(ovRef.current);
+      // One rule with the board (`update::ask::Around`): the open shelf is not calm, a hold of
+      // left towards it or a finger on the glass (the edge swipe) not quiet.
+      const around = {
+        scene: state.link === "connected" && sp.view.kind === "scene" && !isOpen(ovRef.current),
+        ask: frameOf(state.scene).panes.some(
+          (p) => state.widgets[p.widget]?.define.status === "needs-you",
+        ),
+        shelf: aloneFull(state.scene) === SHELF_WIDGET,
+        held: anyDown.current,
+        touched: touching.current,
+      };
+      const calm = updateAsk.calm(around);
       const wanted = [
         overlayLayer(ovRef.current),
         state.trust ? "trust" : null,
@@ -322,7 +335,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       if (
         !mine &&
         first === "question" &&
-        updateAsk.mayOpen(ua, now, calm && !anyDown.current, lastInput.current)
+        updateAsk.mayOpen(ua, now, updateAsk.quiet(around), lastInput.current)
       ) {
         mine = "question";
         client.updateOpen(now);
@@ -386,7 +399,9 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // what the screen shows and nothing covers it (the overlay, the device's own questions).
   const holds = usePutAwayHold(
     () => {
-      if (shownScene !== state.scene || isOpen(ovRef.current) || older || trustUp) return null;
+      // "Update?" takes left's hold itself (Later): no put-away, no shelf under it.
+      if (shownScene !== state.scene || isOpen(ovRef.current) || older || trustUp || questionUp)
+        return null;
       const frame = frameOf(state.scene);
       const id = lookedAt(frame);
       // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
@@ -397,6 +412,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     () => client.openShelf(),
   );
   const onButton = (button: DeviceButton, kind: Press) => {
+    // Let go: the quiet minute of "Update?" counts from here.
+    lastInput.current = performance.now();
     const d = double.current;
     if (button === "middle" && d.swallow) {
       d.swallow = false;
@@ -472,10 +489,9 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
-    if (t.kind === "down") {
-      touchDown.current = performance.now();
-      lastInput.current = performance.now();
-    }
+    if (t.kind === "down") touchDown.current = performance.now();
+    lastInput.current = performance.now();
+    touching.current = t.kind === "down";
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
     // "Update?": a tap on a pill answers it (each from its half of the top band).

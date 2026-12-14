@@ -224,6 +224,14 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   shelf, and a tap on the peek closes the shelf and looks at the question. A notice rises over
   the shelf as a peek and settles underneath; the shelf stays.
 
+- **Under the shrimp's own screens** (the one order, `shrimp_core::screen::Layer::ORDER`, ADR
+  0015 section 6): the shelf is not a layer of its own. The open shelf and the hint are the
+  hub's scene, the order's last step, so every card of the shrimp's own stands over them and
+  covers the hint, "Update?" and the update's progress included. "Update?" never opens while the
+  shelf is open or a hold of left (or a finger, the edge swipe) is under way, and every press or
+  touch of the shelf's restarts its quiet minute (`update::ask::Around`). While an update runs a
+  hold of left and the edge swipe do nothing but "Buttons pause for now" (`update::ask::left_hold`).
+
 - **Compatibility, both ways.** `welcome`'s `shelf` becomes 2:
   - Firmware sends `shelf` only to a hub at 2. To a hub at 1 the hold is task 2's (no second
     step) and the edge flick does nothing; to an older hub, as in task 2.

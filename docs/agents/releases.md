@@ -3,7 +3,8 @@
 How OpenShrimp is released through GitHub (epic #227): one version for the hub, its firmware
 and the phone app, a pre-release on every merge to main that changes what ships, signed in CI,
 found and checked by the hub. This guide grows with the epic: each part has its own section.
-Nothing is published yet, and no release key exists.
+Nothing is published yet, and no release key exists: [Key setup with the owner](#key-setup-with-the-owner) lists what
+is left.
 
 **The decisions** behind it: [ADR 0015](../adr/0015-firmware-updates-over-the-air.md), sections 5
 and 6 and its [amendment of 2026-12-14](../adr/0015-firmware-updates-over-the-air.md#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update)
@@ -101,10 +102,15 @@ so other hubs can check a release too). A hub verifies the bytes as downloaded b
 them, and refuses a changed byte, a wrong context, a key it does not know, a wrong key id or an
 oversized file, each in words.
 
-**The keys.** Releases are signed by a release key (stable) or a pre-release key; their public
-halves will be compiled into the hub (and, for stable, the firmware). Each key is trusted for
-its channels only (`ReleaseKey {public, channels}`): a pre-release key signs `prerelease`
-indexes and nothing else, and `verifyRelease` refuses a stable index it signed. **For the hub's
+**The keys.** Releases are signed by a stable release key or a pre-release key; their public
+halves will be compiled into the hub (and, for stable, the firmware). There are two stable keys,
+**the primary** (its seed in the protected environment `release`, it signs every stable release)
+and **the spare** (its seed kept offline by the owner, it signs only after a rotation): a hub
+trusts both, so a release signed by the spare is taken the day it is needed ([Rotating a stable
+key](#rotating-a-stable-key)). Each key is trusted for its channels only (`ReleaseKey {public,
+channels}`): a pre-release key signs `prerelease` indexes and nothing else, and `verifyRelease`
+refuses a stable index it signed; a stable key signs stable indexes only. A key is never in both
+lists (`checkKeyLists`, run when the hub loads its keys and in the gate). **For the hub's
 check** ([below](#the-hubs-update-check)): the index has no expiry, so a replayed old one still
 verifies; it cannot downgrade a hub (the order decides) but can hold updates back, so the check
 compares with the newest index the hub has seen. **None exists yet**, and every key list
@@ -121,11 +127,16 @@ refuses to sign with one.
 ### Making a key (the owner)
 
 ```sh
-nix develop -c bun scripts/release/keygen.ts ~/somewhere-safe/prerelease.seed
+nix develop -c bun scripts/release/keygen.ts --kind prerelease ~/somewhere-safe/prerelease.seed
 # Made a signing key. Its seed is in …/prerelease.seed (mode 0600): keep it secret, never commit it.
 # key id 1a2b3c4d5e6f7a8b
 # public 0123…cdef
+# A pre-release key. Its seed goes into the secret PRERELEASE_SIGNING_KEY of the environment …
 ```
+
+`--kind` is `prerelease`, `stable-primary` or `stable-spare`: every kind is the same Ed25519
+key, and the kind only says where its two halves go (the last lines). Without it the tool says
+nothing about where.
 
 It writes 32 random bytes as 64 hex characters into the file named, with mode 0600. It never
 writes over an existing file, refuses a path inside any git work tree (this repository or
@@ -475,8 +486,8 @@ Commands, settings and files: [hub.md](hub.md#updates-openshrimp-update). It **f
 releases; it installs nothing by itself (`openshrimp hub install` installs, [below](#installing-a-release);
 deciding when a hub updates itself and staging the firmware are later tasks of the epic).
 
-- **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` and `PRERELEASE_KEYS`,
-  **both empty** until the owner makes a key. With no key for its channel a hub trusts no
+- **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` (the primary and the
+  spare) and `PRERELEASE_KEYS`, **all empty** until the owner makes them. With no key for its channel a hub trusts no
   release and **calls nothing**: there is no answer it could trust ("No release key is built
   into this hub yet …"). Nothing else adds a key: not the config, not the environment, not a
   flag of `serve`. Tests give their own keys to the checking code; the one command that takes a
@@ -824,13 +835,14 @@ release.yml --ref <branch>`), and on pull requests that touch it, `firmware.yml`
 `scripts/release/`. **Today it is a dry run: it publishes nothing.** Each run that builds leaves
 the artifact `release-<version>` (14 days) and says "Dry run: not published" in its summary.
 
-| Job        | Does                                                                                                                                                                                                                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan`     | A full clone with tags. The newest release tag (`assemble.ts tags`); with one, its `release.json` and `.sig` from GitHub, checked with the keys the hub compiles in, give the previous order (`assemble.ts order`; none yet: `none`). Then `version.ts`: the version, or `skip`. |
-| `firmware` | `firmware.yml` with `release: true` ([Firmware builds](#firmware-builds)): cold, no cache, no TEST release key; the artifact `firmware-c6-amoled-2.16`.                                                                                                                          |
-| `hub`      | The lab and the phone app built, the hub packed with the real version and order (`pack-hub.ts`), the install test; the artifact `hub-<version>` (3 days).                                                                                                                        |
-| `assemble` | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `sign --dry-run`, `assemble.ts verify` and, last, `openshrimp update verify-dir`; `publishable` tried; the artifact `release-<version>`.                                                     |
-| `publish`  | **Gated, never run yet.** Checks the artifact is this run's and that it comes next, signs it again with the pre-release key, checks it with the hub's keys (`verify --trusted`, then `verify-dir`), publishes a GitHub pre-release; the tag is made when it is published.        |
+| Job              | Does                                                                                                                                                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan`           | A full clone with tags. The newest release tag (`assemble.ts tags`); with one, its `release.json` and `.sig` from GitHub, checked with the keys the hub compiles in, give the previous order (`assemble.ts order`; none yet: `none`). Then `version.ts`: the version, or `skip`.                                    |
+| `firmware`       | `firmware.yml` with `release: true` ([Firmware builds](#firmware-builds)): cold, no cache, no TEST release key; the artifact `firmware-c6-amoled-2.16`.                                                                                                                                                             |
+| `hub`            | The lab and the phone app built, the hub packed with the real version and order (`pack-hub.ts`), the install test; the artifact `hub-<version>` (3 days).                                                                                                                                                           |
+| `assemble`       | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `sign --dry-run`, `assemble.ts verify` and, last, `openshrimp update verify-dir`; `publishable` tried; the artifact `release-<version>`.                                                                                        |
+| `stable-dry-run` | `promote.yml` on that artifact: the stable release `stable.yml` would make from it, signed by a second throwaway key, checked as a hub on the stable channel checks it; the artifact `stable-<version>` ([A stable release](#a-stable-release)).                                                                    |
+| `publish`        | **Gated, never run yet.** After both dry runs: checks the artifact is this run's and that it comes next, signs it again with the pre-release key (`--for prerelease`), checks it with the hub's keys (`verify --trusted`, then `verify-dir`), publishes a GitHub pre-release; the tag is made when it is published. |
 
 **What a merge costs** (measured on #234's runs, 2026-12-14): a merge that changes nothing that
 ships ends after `plan` (about 1.5 minutes). One that ships runs a cold firmware build (6 to 8
@@ -864,21 +876,24 @@ run for the same reason.
   (Ed25519 is deterministic). A changed image, no previous release, or a previous release on the
   other channel gives a new manifest with this release's version and order. With no release yet
   only the second path runs in CI; the first is covered by the tests.
-- `sign <dir>` signs every manifest's fields and then the index with one key (the seed from
+- `sign <dir> --for stable|prerelease` signs every manifest's fields and then the index with one key (the seed from
   `OPENSHRIMP_SIGNING_SEED` or `--seed-stdin`, as `sign.ts`: read once, deleted from the
   environment, never printed or written). It refuses a manifest that disagrees with the index or
   its image. Signing a signed folder signs it again: that is how `publish` turns the dry run's
   folder into the release. `--dry-run` writes `DRY-RUN.txt` into it; without it, the note is
-  removed.
+  removed. **`--for`** names the channel of the key the job holds: a folder of the other channel
+  is refused, and so is a key the hub lists for the other channel (a pre-release key never signs
+  a stable release, a stable key never a pre-release), before anything is written.
 - `verify <dir>` checks the folder as a hub would (the signature first, `verifyRelease`, test keys
   never; every file's size and SHA-256; each manifest signed by the index's key, for its image
   and board, with the index's `firstShipped` and `order`) and adds what the hub's
   `openshrimp update verify-dir` does not: **no file the index does not name** (a dry run's
   folder, with `DRY-RUN.txt`, passes only with `--dry-run`) and the tarball's `RELEASE.json`
   against the index. The workflow runs both, `verify-dir` last. `--key <hex>` is a pre-release
-  key's public half; `--trusted` takes the keys the hub compiles in (`release-keys.ts`), **both
-  lists, each for its own channel**: `STABLE_RELEASE_KEYS` for stable indexes, `PRERELEASE_KEYS`
-  for pre-releases (both empty today).
+  key's public half, `--stable-key <hex>` a stable key's (the dry runs' throwaway keys);
+  `--trusted` takes the keys the hub compiles in (`release-keys.ts`), **both lists, each for its
+  own channel**: `STABLE_RELEASE_KEYS` (the primary and the spare) for stable indexes,
+  `PRERELEASE_KEYS` for pre-releases (all empty today).
 - `publishable <dir>`: **in order, or not at all.** A run's artifact lives 14 days, and a run can
   be re-run: run A fails at `publish`, run B publishes a newer release, someone re-runs A. So
   before it signs, `publish` lists **every** release tag of the remote (`git ls-remote`, merged
@@ -886,7 +901,10 @@ run for the same reason.
   keys), and refuses unless this release's tag is new, its version is above the newest's, its
   order is exactly the newest's plus one (1 when there is none), and this run's commit is
   **main's tip now**. `assemble` tries the same check on every run, without main's tip.
-- `files <dir>` lists what a release attaches; `tags` and `order` are `plan`'s.
+- `promote <pre-release dir> --tag <tag> …`: a stable release's folder from a pre-release's
+  ([A stable release](#a-stable-release)).
+- `files <dir>` lists what a release attaches; `tags` (`newest=`, `prerelease=`, `stable=`) and
+  `order` are `plan`'s.
 
 **The dry run's key** is made inside `assemble` with `keygen.ts`, in the runner's temp dir
 (outside the checkout), given to `sign` once on stdin, then deleted; it is never uploaded and is
@@ -916,6 +934,27 @@ skipped before it gets a runner, so its `environment: prerelease` is never used,
 environment is never created (checked: #234's runs left the repository's environments as they
 were). The seed is in the environment of one step (`sign`); after it only this repository's
 scripts and the runner's `gh` run, no action. `contents: write` is `publish`'s only.
+`stable.yml`'s `publish` is gated the same way, on its own variable:
+`vars.OPENSHRIMP_PUBLISH_STABLE == 'stable'`, a run started by hand on `main`, and the
+environment `release`.
+
+**Where each secret is, job by job** (`workflows.test.ts` checks the files, so a change that
+moves a secret fails the gate):
+
+| Workflow, job                                                          | Secret                                            | Token             |
+| ---------------------------------------------------------------------- | ------------------------------------------------- | ----------------- |
+| `release.yml` `plan`, `hub`, `assemble`, `firmware.yml`                | none (the dry run's key is made and dropped)      | `contents: read`  |
+| `release.yml` `stable-dry-run`, `stable.yml` `promote` (`promote.yml`) | none (a throwaway key, as above)                  | `contents: read`  |
+| `release.yml` `publish` (environment `prerelease`)                     | `PRERELEASE_SIGNING_KEY`, in the `sign` step only | `contents: write` |
+| `stable.yml` `publish` (environment `release`)                         | `STABLE_SIGNING_KEY`, in the `sign` step only     | `contents: write` |
+
+In both publish jobs the seed reaches only `assemble.ts sign` (as `OPENSHRIMP_SIGNING_SEED`,
+deleted from its environment once read, never printed or written); no action (`uses:`) runs
+after that step, no artifact is uploaded from the job, and nothing the job builds sees it (the
+job builds nothing). The two publish jobs share the concurrency group `release-publish`: each
+checks the tag and the order just before it signs, and two at once could both pass. **No
+workflow names the stable key outside `release`, nor the pre-release key outside
+`prerelease`.**
 
 **What the gate is not: a lock.** It is a repository setting, and today agents act with the
 owner's GitHub account, which administers the repository; `main` has no ruleset, and CODEOWNERS
@@ -929,40 +968,152 @@ shrimp trusts the pre-release key (a hub checks a pre-release and signs its firm
 its own key), and why only an owner who chose the pre-release channel gets one (ADR 0015, open
 point 5).
 
-### Switching publishing on (the owner, in this order)
+### Switching publishing on
 
 **Deferred (ADR 0015, open point 6, 2026-12-14):** agents getting a GitHub token of their own
 without the Administration, Secrets, Variables, Environments and Workflows permissions. The keys
 are made this iteration all the same, on the owner's development machine with the owner present,
-and the owner keeps offline backups of the seeds. So the steps that follow guard against
-mistakes, not against anyone acting with the owner's account. None of these is made by the
-repository or by an agent.
+and the owner keeps offline backups of the seeds. So the settings below guard against mistakes,
+not against anyone acting with the owner's account. None of them is made by the repository or by
+an agent: the steps are in [Key setup with the owner](#key-setup-with-the-owner).
 
-1. **Recommended, not required:** the ruleset on `main` (no force push, no deletion, the
-   `check` job required, a pull request required) and the tag ruleset for `v*` (no update, no
-   deletion; creation by the release workflow); the agents' own token once open point 6 is
-   taken up.
-2. **The key:** `bun scripts/release/keygen.ts <a file outside any repository>`, on the owner's
-   machine; keep the file and an offline backup. It prints the key id and the public half.
-3. **The public half in the hub:** a PR adds it to `PRERELEASE_KEYS`
-   (`packages/hub/src/update/release-keys.ts`) and here; merge it. Until then `publish` refuses
-   (`verify --trusted` and `verify-dir` find no key), and `plan` cannot read a release's order.
-4. **The environment:** Settings → Environments → `prerelease` (if it exists already, check its
-   settings: something made it): deployment branches **`main` only**, no reviewers; the secret
-   `PRERELEASE_SIGNING_KEY` with the seed file's content. No repository-level secret.
-5. **The variable:** Settings → Variables → `OPENSHRIMP_PUBLISH` = `prerelease`. The next merge
-   that ships publishes `v0.4.0-pre.1`. Unset it to stop publishing; the dry run goes on.
+## A stable release
 
-**Rotating the key** without stalling releases: make the new key (step 2); a PR adds its public
-half to `PRERELEASE_KEYS` **beside the old one** and is merged; put the new seed into the
+`.github/workflows/stable.yml` (#277; ADR 0015's amendment, "Stable releases"), started by hand on
+`main`: Actions → stable → Run workflow, or `gh workflow run stable.yml --ref main [-f
+prerelease=v0.4.0-pre.3] [-f allow-older=true]`. **A stable release is a chosen pre-release, made
+stable:** the same files, checked against the pre-release's signed index, signed again by the
+stable key for the stable channel, and published as GitHub's latest release, which is what a hub
+on the stable channel reads.
+
+| Job       | Does                                                                                                                                                                                                                                                                          |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `promote` | `promote.yml`: the pre-release (`prerelease`, or the newest) downloaded from GitHub, never a draft; `assemble.ts promote` checks it with the hub's pre-release keys and makes the stable folder; signed with a throwaway key, checked twice; the artifact `stable-<version>`. |
+| `publish` | **Gated, never run yet**, in the environment `release` (the owner approves each run): the artifact is this run's, it still comes next, signed with `STABLE_SIGNING_KEY` (`--for stable`), checked with the hub's keys, published as the latest release; the tag is made then. |
+
+**Nothing is built: the bytes that were tested as a pre-release are the bytes that ship.**
+
+- **The firmware images** are the pre-release's, byte for byte. **Their manifests are made at
+  promotion and signed there by the stable key**, as ADR 0015 asks of a release's firmware: a
+  `fw-v1` manifest carries one signature, a shrimp never trusts the pre-release key, so the
+  pre-release's manifest cannot ship as it is. A manifest is 256 bytes about the image (its
+  release, its order, its SHA-256), not the image. It names the stable release and its order, or,
+  when the image is the one the last stable release carried, keeps that manifest's fields (as a
+  pre-release keeps the one before it); the pre-release manifest's lowest order and floor carry
+  over.
+- **The hub's tarball holds the same files, byte for byte and mode for mode**, under the stable
+  version's folder, with a new `RELEASE.json` (version, order, channel; the commit, the protocol
+  and Bun stay). `pack-hub.ts`'s `restamp` reads the pre-release's tarball back, refuses it unless
+  it packs to the same bytes again (so it is one `pack-hub.ts` made and nothing is lost), changes
+  the stamp, packs it the same reproducible way and checks the result as `pack` checks its own.
+  The stamp has to change: an install refuses a tarball whose stamp is not its index's version
+  and order, and the hub reads its version from it.
+- **Why not a stable build signed at build time:** a second build of the same commit should give
+  the same bytes, but what hubs on the pre-release channel ran is the pre-release's bytes; that
+  two builds agree is what the weekly `repro` job checks, not something each release can lean on.
+  A build at release time would also put the stable key into a job beside the compilers, npm and
+  the firmware's toolchain. Promotion keeps it in a job that runs only this repository's scripts
+  and `gh`.
+
+**What `promote` refuses** (`promotion` in `assemble.ts`, table-tested in `promote.test.ts`):
+
+- a pre-release whose files are not its index's, or whose index no pre-release key the hub
+  compiles in signed (a stable index, or one signed by a stable key, is not a pre-release);
+- one that is not published (a draft, or no tag on the remote), whose tag names another commit
+  than its index, or whose commit is not on `main`;
+- a stable version whose tag exists: **a run again after publishing** stops here, and the
+  `publish` job checks it once more after the approval;
+- a stable version not above every release (the last stable release among them): the stable
+  release is the newest of all, its order the newest's plus one, so `plan` and the hubs keep
+  counting up;
+- a pre-release older than the newest one, unless `allow-older` is set: hubs on the pre-release
+  channel would take the stable release (`0.4.0` sorts above `0.4.0-pre.5`) and so go back to the
+  older pre-release's code, and data stays readable only by the release just before.
+
+**After it is published:** a hub on the stable channel finds it (`/releases/latest`); a hub on
+the pre-release channel takes it too, as the newest release. The next merge that ships makes
+`0.4.1-pre.1` while the base still says `0.4.0` (raise the base for a bigger step). A pre-release
+that was planned before the stable release and publishes after it is refused (`publishable`: its
+version is not above the stable one); the next merge releases its changes.
+
+**Stable releases while publishing is off** (the variable not set): `stable.yml` runs `promote`
+and stops, a dry run of a real pre-release that publishes nothing. On every pull request on the
+release workflows, `release.yml`'s `stable-dry-run` runs `promote.yml` on that run's own
+pre-release artifact, with a second throwaway key; and `publish` waits for it, so no pre-release
+is published that the stable flow could not take.
+
+## Key setup with the owner
+
+The checklist for the one session with the owner (epic #227; #238 and #277). **Agents do none of
+these steps.** Each needs the owner; a key's seed never passes through an agent, a chat, a
+repository or a command line.
+
+1. **This repository first:** the stable flow merged (#277). Recommended, not required: a ruleset
+   on `main` (no force push, no deletion, the `check` job required, a pull request required) and
+   one for `v*` tags (no update, no deletion).
+2. **Three keys, on the owner's machine, outside any repository** (`keygen.ts` refuses a work
+   tree and an existing file):
+   - `nix develop -c bun scripts/release/keygen.ts --kind prerelease <safe dir>/prerelease.seed`
+   - `… --kind stable-primary <safe dir>/stable-primary.seed`
+   - `… --kind stable-spare <offline place>/stable-spare.seed`
+     The owner makes an offline backup of each; the spare lives offline only and goes into no
+     secret.
+3. **A PR with the public halves**: `PRERELEASE_KEYS_HEX`, `STABLE_PRIMARY_KEY` and
+   `STABLE_SPARE_KEY` in `packages/hub/src/update/release-keys.ts`; the two stable keys as
+   `const …: [u8; 32]` in `crates/shrimp-firmware/src/ota.rs`, in both `RELEASE_KEYS` lists (the
+   TEST key stays in the development one only); the key ids in this guide. The gate checks the
+   lists (no test key, no key twice, no pre-release key among the stable ones) and that the
+   firmware and the hub list the same stable keys. Merged before step 6.
+4. **The environment `prerelease`** (Settings → Environments; if it exists already, something
+   made it: check it): deployment branches **`main` only**, no reviewers; the secret
+   `PRERELEASE_SIGNING_KEY` with `prerelease.seed`'s content.
+5. **The environment `release`**: deployment branches **`main` only**, **a required reviewer**
+   (the owner); the secret `STABLE_SIGNING_KEY` with `stable-primary.seed`'s content. No
+   repository-level secret, and neither seed in the other environment.
+6. **Pre-releases on:** the variable `OPENSHRIMP_PUBLISH` = `prerelease` (Settings → Variables).
+   The next merge that ships publishes `v0.4.0-pre.1`. Check: the GitHub pre-release exists, and
+   `openshrimp update check --channel prerelease` on a test hub (temp config, data and state
+   dirs) verifies it.
+7. **The first stable release, when wanted:** the variable `OPENSHRIMP_PUBLISH_STABLE` = `stable`;
+   run `stable` on `main` (no input: the newest pre-release); read the `promote` job's summary
+   (the version, the pre-release, the files); approve the `release` deployment. Check:
+   `/releases/latest` is it, and a test hub on the stable channel verifies it. Unset the
+   variable afterwards if a stray run should stop after `promote`.
+8. **Shrimps and the stable key:** a shrimp trusts the stable keys once it runs firmware that
+   compiles them in (the first release after step 3). Until then a hub offers a release's
+   firmware signed again with its own key, as for a pre-release (the system update, #237).
+9. **Afterwards:** the seed files the owner does not keep are deleted; the backups and the spare
+   stay offline. Unset `OPENSHRIMP_PUBLISH` (or `…_STABLE`) to stop publishing; the dry runs go on.
+
+### Rotating the pre-release key
+
+Without stalling releases: make the new key (`--kind prerelease`); a PR adds its public half to
+`PRERELEASE_KEYS_HEX` **beside the old one** and is merged; put the new seed into the
 environment's secret. The next release is signed by the new key, and `plan` and `publish` still
 read the release before it (signed by the old key) because the old key is still in the list.
 Only once a release signed by the new key exists does a PR take the old key out (hubs then trust
 only the new one). A key taken out before that would leave `plan` unable to read the newest
 release, and the releases would stop.
 
-**Stable releases** (to be built in this iteration, #277; ADR 0015's amendment): `--trusted`
-already reads `STABLE_RELEASE_KEYS` as well, each key for its own channel, so a stable release
-before a pre-release (or after) reads when `plan` and `publish` look for the newest release; the
-stable primary and spare keys, the protected `release` environment with its approval, and
-making a stable release from a chosen pre-release are #277's.
+### Rotating a stable key
+
+**To the spare, when the primary is retired** (lost, or after years):
+
+1. The owner puts the spare's seed into `STABLE_SIGNING_KEY` of the environment `release`. Every
+   hub already trusts the spare, so the next stable release, signed by it, is taken as any other.
+2. A new spare: `keygen.ts --kind stable-spare`, offline.
+3. Once a stable release signed by the former spare is published, a PR: the former spare becomes
+   `STABLE_PRIMARY_KEY`, the new spare `STABLE_SPARE_KEY`, in the hub and in `ota.rs`; the old
+   primary leaves both lists. Before that release exists the old key must stay listed: `plan` and
+   `promote` read the newest release with the hub's keys, and could not read one it signed.
+
+**When the primary leaked:** stop stable publishing (unset `OPENSHRIMP_PUBLISH_STABLE`), replace
+`STABLE_SIGNING_KEY` with the spare's seed, publish a stable release signed by the spare at once,
+then the PR of step 3 with the old primary's key id added to the firmware's `REVOKED` (ADR 0015,
+section 2) and a new spare. **Said plainly:** until that release reaches them, hubs and shrimps
+still trust the leaked key (a hub's newest-seen order keeps an old index from holding it back, not
+a new one from being offered); the revoked list, signed by the spare, is the way out. And the
+release tools read published releases only with the keys a hub trusts, so a key removed before
+a release signed by its successor exists stops `plan` and `promote` (they refuse; nothing is
+published): a list of retired keys the tools may read history with, never trusted by a hub, would
+close that, and is not built.

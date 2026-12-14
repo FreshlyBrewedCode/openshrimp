@@ -10,7 +10,12 @@ name: release
 #   assemble  the firmware manifests (an unchanged image keeps its manifest), release.json,
 #             signed with a THROWAWAY key made in the job, checked as a hub checks a release;
 #             uploaded as the artifact release-<version>. Always a dry run: nothing is published.
-#   publish   signs again with the pre-release key and publishes. GATED: it runs only on a push
+#   stable-dry-run
+#             promote.yml on that artifact: the stable release stable.yml would make from it
+#             (the same files, re-stamped and with stable manifests), signed by a second
+#             throwaway key and checked as a hub on the stable channel checks it; the artifact
+#             stable-<version>. Proves the whole chain on every run, before any key exists.
+#   publish   after both dry runs, signs again with the pre-release key and publishes. GATED: it runs only on a push
 #             to main in this repository with the repository variable OPENSHRIMP_PUBLISH set to
 #             `prerelease`, which is not set. The gate is a setting, not a lock: anyone acting
 #             with an account that administers this repository (today the owner's, which agents
@@ -35,6 +40,8 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - ".github/workflows/firmware.yml"
+      - ".github/workflows/promote.yml"
+      - ".github/workflows/stable.yml"
       - "scripts/release/**"
   workflow_dispatch:
 
@@ -241,7 +248,7 @@ jobs:
           public=$(sed -n 's/^public //p' "$keys/made.txt")
           keyid=$(sed -n 's/^key id //p' "$keys/made.txt")
           echo "Dry run: a throwaway key, key id $keyid, public $public (no hub trusts it)"
-          nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release" --dry-run --seed-stdin < "$keys/dry-run.seed"
+          nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release" --for prerelease --dry-run --seed-stdin < "$keys/dry-run.seed"
           rm -rf "$keys"
           nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --key "$public" --dry-run
           nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release" --key "$public"
@@ -284,6 +291,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # A stable release from this run's pre-release, as stable.yml makes one from a published
+  # pre-release (the same reusable workflow), signed by a second throwaway key and checked as a
+  # hub on the stable channel checks it. Never published; `publish` waits for it, so a
+  # pre-release is only published when the stable flow could take it.
+  stable-dry-run:
+    needs: [plan, assemble]
+    uses: ./.github/workflows/promote.yml
+    with:
+      dry-run-artifact: release-${{ needs.plan.outputs.version }}
+      dry-run-tag: ${{ needs.plan.outputs.tag }}
+      dry-run-key: ${{ needs.assemble.outputs.dry-run-public }}
+    permissions:
+      contents: read
+
   # NOT EXERCISED YET: written to be reviewed, gated so that it cannot run. Its `if` needs a push
   # to main in this repository AND the repository variable OPENSHRIMP_PUBLISH set to
   # `prerelease`, which is not set. A job whose `if` is false is skipped before it is given to a
@@ -293,7 +314,7 @@ jobs:
   # make or loosen the environment, or merge a change to this job; only the seed is out of their
   # reach. Switching it on: releases.md, "Switching publishing on".
   publish:
-    needs: [plan, assemble]
+    needs: [plan, assemble, stable-dry-run]
     if: >-
       github.repository == 'FreshlyBrewedCode/openshrimp' &&
       github.event_name == 'push' &&
@@ -302,6 +323,11 @@ jobs:
       needs.plan.outputs.skip == 'false'
     runs-on: ubuntu-latest
     environment: prerelease
+    # Every publish job (pre-release and stable, stable.yml) in one group: the order and the tag
+    # a release takes are checked just before it is published, and two at once could both pass.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     timeout-minutes: 20
@@ -351,10 +377,11 @@ jobs:
       # (and the npm packages its lockfile pins, installed above, before the seed existed) and
       # the runner's own gh. The seed is in this one step's environment, read by assemble.ts (as
       # sign.ts: deleted from its environment once read, never printed, never written).
+      # `--for prerelease`: a key the hub lists as a stable key is refused.
       - name: Sign with the pre-release key
         env:
           OPENSHRIMP_SIGNING_SEED: ${{ secrets.PRERELEASE_SIGNING_KEY }}
-        run: nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release"
+        run: nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release" --for prerelease
 
       # With the keys compiled into the hub (both lists, each for its channel); the hub's own
       # check last.

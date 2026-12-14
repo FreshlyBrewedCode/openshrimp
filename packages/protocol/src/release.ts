@@ -242,7 +242,8 @@ export type ReleaseCheck =
 /** A key a hub trusts for releases: its public half, and the channels it may sign for. */
 export interface ReleaseKey {
   public: Uint8Array;
-  /** A pre-release key signs `prerelease` only; a release key may sign both. */
+  /** A pre-release key signs `prerelease` only. The hub ties each stable key to `stable` only
+   * (`trustedKeys` in the hub's release-keys.ts); a list given here may name both. */
   channels: readonly ReleaseChannel[];
 }
 

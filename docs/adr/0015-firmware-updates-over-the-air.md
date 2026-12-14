@@ -386,8 +386,8 @@ prerelease`, or the phone app). Such a hub verifies a pre-release's index and fi
   owner present** (`scripts/release/keygen.ts`: a seed file outside any git tree, mode 0600; it
   prints only the key id and the public half). The seeds go into GitHub as **environment
   secrets**: `prerelease` (deployment branches `main` only, no approver) holds the pre-release
-  key; `release` (protected: `main` only and the owner's approval for each run) holds the stable
-  primary key. **The owner keeps offline backups** of the seeds; the stable spare key stays
+  key as `PRERELEASE_SIGNING_KEY`; `release` (protected: `main` only and the owner's approval for
+  each run) holds the stable primary key as `STABLE_SIGNING_KEY`. **The owner keeps offline backups** of the seeds; the stable spare key stays
   offline, for revocation (section 2). The public halves are committed by a PR into the hub
   (`packages/hub/src/update/release-keys.ts`) and, for stable, the firmware. Until then both
   lists are empty and a hub trusts no release.
@@ -449,7 +449,31 @@ As built in #236, written down in [ADR 0016](0016-hub-releases-and-self-update.m
   the whole chain: a stable release is made from a chosen pre-release (the same files, signed
   again by the stable key for the stable channel) behind the protected `release` environment,
   with a primary and a spare stable key. The hub's stable channel already reads GitHub's latest
-  release. **To be built.**
+  release. **Built (#277), switched off until the keys are made with the owner:**
+  - `stable.yml`, started by hand on `main`: `promote` (a reusable `promote.yml`, no secret)
+    downloads the chosen pre-release (or the newest), checks it with the hub's pre-release keys
+    and makes the stable folder; `publish`, in the environment `release` and behind its own
+    variable, signs it with the stable primary key and publishes it as GitHub's latest release.
+  - **The bytes that were tested ship:** the firmware images are the pre-release's; the hub's
+    tarball holds the same files, only its stamp (`RELEASE.json`: version, order, channel)
+    written again; the firmware manifests are made at promotion and **signed there by the stable
+    key** (a shrimp trusts only the release keys, never the pre-release key, and a manifest
+    carries one signature). Not a second, stable build signed at build time: what hubs on the
+    pre-release channel ran is the pre-release's bytes, and the stable key stays out of every
+    job that builds.
+  - **Refused:** a pre-release that is not a published one of `main`, whose files are not its
+    index's, or that is older than the newest (unless asked for on purpose); a stable version
+    that exists (a run again after publishing) or is not above every release. The stable
+    release's order is the newest release's plus one.
+  - **Keys tied to channels, in the tools too:** a key is never in both of the hub's lists, and
+    `sign --for` refuses a key listed for the other channel, so the pre-release key, which every
+    merge to `main` reaches, never signs a stable release. The hub trusts the stable primary and
+    spare alike; rotating to the spare is a secret replaced and, once a release signed by it is
+    out, one PR ([releases.md](../agents/releases.md#rotating-a-stable-key)).
+  - **Proven without a key:** every pull request on the release workflows makes a pre-release
+    with a throwaway key, makes it stable with a second one and checks it as a hub on the stable
+    channel would; tests take the chain to the hub's own check and downloads. The steps left for
+    the owner: [releases.md, "Key setup with the owner"](../agents/releases.md#key-setup-with-the-owner).
 - **Going public:** once the workflow is reviewed, every merge to `main` that ships publishes a
   public pre-release, `0.4.0-pre.N`; the stable `0.4.0` comes later. Publishing, the key and the
   environment are [#238](https://github.com/FreshlyBrewedCode/openshrimp/issues/238).

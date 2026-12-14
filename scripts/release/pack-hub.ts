@@ -564,24 +564,7 @@ export async function pack(o: PackOptions): Promise<Packed> {
   const mtime = Number(git(root, ["show", "-s", "--format=%ct", commit]).trim());
   const tarball = Bun.gzipSync(tar(entriesOf(files, top), mtime), { level: 9 });
 
-  // Unpack it as a target would, and check what it says.
-  const check = mkdtempSync(join(tmpdir(), "openshrimp-pack-"));
-  try {
-    await new Bun.Archive(tarball).extract(check);
-    const unpacked = join(check, top);
-    const v = detectVersion({ root: unpacked, warn: (l) => console.error(`pack-hub: ${l}`) });
-    if (v.kind !== "release" || v.version !== version || v.order !== order)
-      throw new Refused(`the unpacked tarball reads as ${JSON.stringify(v)}`);
-    if (trustsTestKey(unpacked, true))
-      throw new Refused("the unpacked tarball would trust the TEST release key");
-    const back = walk(unpacked, unpacked)
-      .map((f) => relative(unpacked, f))
-      .sort();
-    if (back.join("\n") !== [...files.keys()].sort().join("\n"))
-      throw new Refused("the unpacked tarball does not hold exactly the files packed");
-  } finally {
-    rmSync(check, { recursive: true, force: true });
-  }
+  await checkUnpacked(tarball, top, version, order, [...files.keys()]);
 
   const file = `${top}.tar.gz`;
   const part: IndexPart = {
@@ -606,6 +589,159 @@ export async function pack(o: PackOptions): Promise<Packed> {
     bytes: [...files.values()].reduce((a, f) => a + f.data.length, 0),
     unreached: unreached.length,
   };
+}
+
+/**
+ * Unpacks a tarball as a target would (`Bun.Archive`) and checks what it says: a release of this
+ * version and order, never trusting the TEST key, holding exactly `names` under `top`.
+ */
+async function checkUnpacked(
+  tarball: Uint8Array,
+  top: string,
+  version: string,
+  order: number,
+  names: readonly string[],
+): Promise<void> {
+  const check = mkdtempSync(join(tmpdir(), "openshrimp-pack-"));
+  try {
+    await new Bun.Archive(tarball).extract(check);
+    if (readdirSync(check).join("\n") !== top)
+      throw new Refused(`the unpacked tarball does not hold one folder ${top}`);
+    const unpacked = join(check, top);
+    const v = detectVersion({ root: unpacked, warn: (l) => console.error(`pack-hub: ${l}`) });
+    if (v.kind !== "release" || v.version !== version || v.order !== order)
+      throw new Refused(`the unpacked tarball reads as ${JSON.stringify(v)}`);
+    if (trustsTestKey(unpacked, true))
+      throw new Refused("the unpacked tarball would trust the TEST release key");
+    const back = walk(unpacked, unpacked)
+      .map((f) => relative(unpacked, f))
+      .sort();
+    if (back.join("\n") !== [...names].sort().join("\n"))
+      throw new Refused("the unpacked tarball does not hold exactly the files packed");
+  } finally {
+    rmSync(check, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Re-stamping a pre-release's tarball for its stable release (docs/agents/releases.md, "A stable
+// release"): the same files, byte for byte, but the stamp.
+
+/** A ustar archive as `tar` writes it, read back: its entries and the one time they all carry. */
+export function untar(bytes: Uint8Array): { entries: Entry[]; mtime: number } {
+  const text = (at: number, len: number) => {
+    const b = bytes.subarray(at, at + len);
+    const end = b.indexOf(0);
+    return Buffer.from(end === -1 ? b : b.subarray(0, end)).toString("utf8");
+  };
+  const num = (at: number, len: number) => {
+    const t = text(at, len).trim();
+    if (!/^[0-7]+$/.test(t)) throw new Refused("the tarball has a header that does not read");
+    return parseInt(t, 8);
+  };
+  const entries: Entry[] = [];
+  let mtime: number | null = null;
+  let at = 0;
+  for (;;) {
+    if (at + 512 > bytes.length) throw new Refused("the tarball ends without its end blocks");
+    const h = bytes.subarray(at, at + 512);
+    if (h.every((x) => x === 0)) break;
+    const sum = h.reduce((a, b, i) => a + (i >= 148 && i < 156 ? 0x20 : b), 0);
+    if (num(at + 148, 8) !== sum) throw new Refused("the tarball has a header whose sum is wrong");
+    const prefix = text(at + 345, 155);
+    const name = text(at + 0, 100);
+    const path = prefix ? `${prefix}/${name}` : name;
+    const type = String.fromCharCode(h[156]!);
+    const size = num(at + 124, 12);
+    const time = num(at + 136, 12);
+    if (mtime !== null && time !== mtime)
+      throw new Refused("the tarball's entries do not all carry the same time");
+    mtime = time;
+    at += 512;
+    if (type === "5") {
+      if (!path.endsWith("/") || size !== 0)
+        throw new Refused(`the tarball's folder ${path} is odd`);
+      entries.push({ path: path.slice(0, -1), mode: num(at - 512 + 100, 8), data: null });
+    } else if (type === "0") {
+      if (at + size > bytes.length) throw new Refused(`the tarball ends inside ${path}`);
+      entries.push({ path, mode: num(at - 512 + 100, 8), data: bytes.slice(at, at + size) });
+      at += size + ((512 - (size % 512)) % 512);
+    } else throw new Refused(`the tarball holds ${path}, which is not a plain file or a folder`);
+  }
+  return { entries, mtime: mtime ?? 0 };
+}
+
+export interface Restamped {
+  /** The new tarball's bytes. */
+  tarball: Uint8Array<ArrayBuffer>;
+  /** Its file name (`openshrimp-hub-<version>.tar.gz`). */
+  file: string;
+  /** The stamp it held, and the one it holds now. */
+  from: Stamp;
+  stamp: Stamp;
+  /** The files it holds (the stamp among them). */
+  files: number;
+}
+
+/**
+ * The tarball of a release, stamped for another release of the same commit: every file the same
+ * bytes and mode, under the new version's folder, with a `RELEASE.json` that names the new
+ * version, order and channel (the commit, the protocol and Bun stay). Nothing is built: the files
+ * come out of the tarball given. It must be one this script made (read back, it packs to the
+ * same bytes), and the result is checked as `pack` checks its own.
+ */
+export async function restamp(
+  gz: Uint8Array,
+  to: { version: string; order: number },
+): Promise<Restamped> {
+  if (!parseVersion(to.version)) throw new Refused(`"${to.version}" is not a release version`);
+  if (!Number.isInteger(to.order) || to.order < 1 || to.order > 0xffffffff)
+    throw new Refused(`the order is 1 or more (a u32), not ${to.order}`);
+  let raw: Uint8Array;
+  try {
+    raw = Bun.gunzipSync(new Uint8Array(gz));
+  } catch {
+    throw new Refused("the tarball is not gzip");
+  }
+  const { entries, mtime } = untar(raw);
+  const tops = new Set(entries.map((e) => e.path.split("/")[0]!));
+  if (tops.size !== 1) throw new Refused("the tarball does not hold one folder");
+  const oldTop = [...tops][0]!;
+  const files = new Map<string, { data: Uint8Array; mode: number }>();
+  for (const e of entries)
+    if (e.data !== null) files.set(e.path.slice(oldTop.length + 1), { data: e.data, mode: e.mode });
+  // Read back, it must be what `tar` and `entriesOf` make of these files: nothing is lost or added.
+  if (Buffer.compare(tar(entriesOf(files, oldTop), mtime), raw) !== 0)
+    throw new Refused(
+      "the tarball is not one pack-hub.ts made (it does not pack to the same bytes)",
+    );
+  const st = files.get(RELEASE_FILE);
+  if (!st) throw new Refused(`the tarball has no ${RELEASE_FILE}`);
+  let from: Stamp;
+  try {
+    from = JSON.parse(new TextDecoder().decode(st.data)) as Stamp;
+  } catch {
+    throw new Refused(`the tarball's ${RELEASE_FILE} is not JSON`);
+  }
+  if (oldTop !== `openshrimp-hub-${from.version}`)
+    throw new Refused(`the tarball's folder ${oldTop} is not its stamp's version ${from.version}`);
+  const stamped = stamp({
+    version: to.version,
+    order: to.order,
+    commit: from.commit,
+    protocol: from.protocol,
+    runtime: from.runtime,
+  });
+  files.set(RELEASE_FILE, {
+    data: Buffer.from(`${JSON.stringify(stamped, null, 2)}\n`),
+    mode: st.mode,
+  });
+  const refused = refusals(new Map([...files].map(([p, f]) => [p, f.data])));
+  if (refused.length) throw new Refused(`what would ship:\n  ${refused.join("\n  ")}`);
+  const top = `openshrimp-hub-${to.version}`;
+  const tarball = Bun.gzipSync(tar(entriesOf(files, top), mtime), { level: 9 });
+  await checkUnpacked(tarball, top, to.version, to.order, [...files.keys()]);
+  return { tarball, file: `${top}.tar.gz`, from, stamp: stamped, files: files.size };
 }
 
 const sha256 = (b: Uint8Array) => new Bun.CryptoHasher("sha256").update(b).digest("hex");

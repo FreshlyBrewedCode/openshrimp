@@ -1,0 +1,165 @@
+name: stable
+
+# A stable release, made by hand from a chosen pre-release (docs/agents/releases.md, "A stable
+# release"; ADR 0015's amendment, "Stable releases"; #277):
+#
+#   promote   promote.yml: the pre-release's files downloaded and checked against its signed
+#             index (the hub's pre-release keys), nothing rebuilt; the stable folder made and
+#             checked with a throwaway key; uploaded as the artifact stable-<version>. It refuses
+#             a pre-release that is not a published one of main, not the newest (unless
+#             allow-older), a stable version that exists (a run again after publishing) or is
+#             not above every release.
+#   publish   signs it with the stable key and publishes it as GitHub's latest release. GATED:
+#             only in this repository, run from main, with the repository variable
+#             OPENSHRIMP_PUBLISH_STABLE set to `stable` (not set), and in the protected
+#             environment `release` (main only, the owner's approval for each run), which holds
+#             the stable primary key's seed as STABLE_SIGNING_KEY. The gate is a setting, not a
+#             lock (releases.md, "The gate"): it guards against accidents, not against whoever
+#             administers the repository; what they cannot supply is the seed.
+#
+# Run it: Actions → stable → Run workflow on main (`gh workflow run stable.yml --ref main
+# [-f prerelease=v0.4.0-pre.3]`). Without the variable it stops after `promote`: a dry run of a
+# real pre-release, published nowhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "The pre-release to make stable (v0.4.0-pre.3); empty: the newest"
+        type: string
+        required: false
+        default: ""
+      allow-older:
+        description: "Allow a pre-release older than the newest (hubs on the pre-release channel would go back to its code)"
+        type: boolean
+        required: false
+        default: false
+
+# One stable run at a time, never cancelled.
+concurrency:
+  group: stable
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    uses: ./.github/workflows/promote.yml
+    with:
+      prerelease: ${{ inputs.prerelease }}
+      allow-older: ${{ inputs.allow-older }}
+    permissions:
+      contents: read
+
+  # NOT EXERCISED YET: written to be reviewed, gated so that it cannot run. A job whose `if` is
+  # false is skipped before it is given to a runner, so its environment is never created (a job
+  # that names a missing environment and runs creates it, unprotected). Switching it on:
+  # releases.md, "Key setup with the owner".
+  publish:
+    needs: promote
+    if: >-
+      github.repository == 'FreshlyBrewedCode/openshrimp' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      vars.OPENSHRIMP_PUBLISH_STABLE == 'stable'
+    runs-on: ubuntu-latest
+    environment: release
+    # Every publish job (pre-release and stable) in one group: the order and the tag a release
+    # takes are checked just before it is published, and two publishing at once could both pass.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.promote.outputs.version }}
+      TAG: ${{ needs.promote.outputs.tag }}
+      FROM: ${{ needs.promote.outputs.from }}
+      COMMIT: ${{ needs.promote.outputs.commit }}
+      DRY_RUN_PUBLIC: ${{ needs.promote.outputs.dry-run-public }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: stable-${{ needs.promote.outputs.version }}
+          path: ${{ runner.temp }}/stable
+
+      # The artifact is the folder `promote` checked in this run: a stable release of the
+      # pre-release's commit, signed by this run's throwaway key, every file as its index says.
+      - name: The artifact is this run's
+        run: |
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag $TAG is not v$VERSION"; exit 1; }
+          [ "$(jq -r .version "$RUNNER_TEMP/stable/release.json")" = "$VERSION" ]
+          [ "$(jq -r .channel "$RUNNER_TEMP/stable/release.json")" = stable ]
+          [ "$(jq -r .commit "$RUNNER_TEMP/stable/release.json")" = "$COMMIT" ]
+          [ -n "$DRY_RUN_PUBLIC" ]
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/stable" --stable-key "$DRY_RUN_PUBLIC" --dry-run
+
+      # The approval may come days after `promote`: checked again now. The stable tag must still
+      # be new (a run again after publishing is refused here), the version above the newest
+      # release's and the order one past it; the pre-release's tag must still name its commit.
+      - name: Still the release that comes next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/remote-tags"
+          at=$(git ls-remote origin "refs/tags/$FROM" "refs/tags/$FROM^{}" | tail -n 1 | cut -f1)
+          [ "$at" = "$COMMIT" ] || { echo "::error::$FROM no longer names $COMMIT"; exit 1; }
+          newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
+          if [ -n "$newest" ]; then
+            gh release download "$newest" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
+            set -- --newest "$RUNNER_TEMP/newest"
+          fi
+          nix develop -c bun scripts/release/assemble.ts publishable "$RUNNER_TEMP/stable" \
+            --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$COMMIT" --trusted "$@"
+
+      # From here to the end of the job no action (`uses:`) runs: only this repository's scripts
+      # (and the npm packages its lockfile pins, installed above, before the seed existed) and
+      # the runner's own gh. The seed is in this one step's environment, read by assemble.ts
+      # (deleted from its environment once read, never printed, never written). `--for stable`:
+      # a key the hub lists as a pre-release key is refused.
+      - name: Sign with the stable key
+        env:
+          OPENSHRIMP_SIGNING_SEED: ${{ secrets.STABLE_SIGNING_KEY }}
+        run: nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/stable" --for stable
+
+      # With the keys compiled into the hub: only a stable key verifies a stable index.
+      - name: Verify with the keys the hub trusts
+        run: |
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/stable" --trusted
+          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/stable"
+
+      # A draft first, with every file; publishing it makes the tag on the pre-release's commit
+      # and makes it GitHub's latest release (what a hub on the stable channel reads).
+      - name: Publish the stable release (the tag is made when it is published)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nix develop -c bun scripts/release/assemble.ts files "$RUNNER_TEMP/stable" \
+            | grep "^$RUNNER_TEMP/stable/" > "$RUNNER_TEMP/files"
+          mapfile -t files < "$RUNNER_TEMP/files"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$COMMIT" --title "OpenShrimp $VERSION" \
+            --notes "A stable release: the files of the pre-release $FROM (commit $COMMIT), signed by the release workflow with the stable key." \
+            "${files[@]}"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+          echo "Published **$TAG** (stable, latest) from $FROM." >> "$GITHUB_STEP_SUMMARY"
+
+      # Also when the job is cancelled or times out (a time-out counts as cancelled).
+      - name: A failed publish leaves no draft behind
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi

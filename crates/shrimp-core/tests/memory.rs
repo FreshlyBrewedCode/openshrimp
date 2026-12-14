@@ -443,3 +443,50 @@ fn a_tap_on_the_roster_costs_one_layout_while_it_lasts() {
     assert!(peak <= 8 * 1024, "{peak}");
     assert!(point_peak <= 8 * 1024, "{point_peak}");
 }
+
+/// The shelf open (#252): `os:shelf`, a roster grid of the hidden widgets as the hub composes it
+/// (short ids, a name and a headline each at the catalog's limits in CJK, a kind and a time), at
+/// the roster's 18 places and at the most items a grid holds (32). What it holds while open, and
+/// the peaks of reading its define and applying it. It is forgotten when the shelf closes.
+#[test]
+fn the_open_shelf_costs_a_grid() {
+    for n in [1usize, 8, 18, 32] {
+        let items: Vec<String> = (0..n)
+            .map(|i| {
+                let c = char::from_u32(0x4e00 + (i * 7) as u32).unwrap();
+                format!(
+                    r#"{{"id":"w{}","name":"{}","headline":"{}","status":"{}","kind":"timer","since":{{"$elapsed":"2026-12-13T08:{:02}:00Z"}}}}"#,
+                    i + 100,
+                    c.to_string().repeat(24),
+                    c.to_string().repeat(40),
+                    if i % 2 == 0 { "working" } else { "calm" },
+                    i % 60
+                )
+            })
+            .collect();
+        let define = format!(
+            r#"{{"t":"define","id":"os:shelf","rev":0,"status":"calm","elements":[{{"key":"items","type":"Entities","props":{{"items":[{}],"roster":true,"title":"Shelf"}}}}]}}"#,
+            items.join(",")
+        );
+        let mut hub = Hub::default();
+        apply(
+            &mut hub,
+            r#"{"t":"scene","scene":{"profile":"square-240","layout":"focus","panes":[{"widget":"os:shelf","size":"full","length":240,"surface":"black"}]}}"#,
+        );
+        let base = now();
+        let (msg, parse) = peak_of(|| HubMessage::parse(&define).expect("a define"));
+        let (_, apply_peak) = peak_of(|| hub.apply(msg));
+        drop(hub.take_kept());
+        let held = now() - base;
+        println!(
+            "the shelf of {n}: {held} B held while open; peaks: parse {parse} B, apply {apply_peak} B; define {} B",
+            define.len()
+        );
+        assert!(hub.shelf_choice().is_some(), "{n}: the pointer is there");
+        // 18 places (the roster's) under 12 KB; 32 under 20 KB.
+        assert!(
+            held <= if n <= 18 { 12 * 1024 } else { 20 * 1024 },
+            "{n}: {held}"
+        );
+    }
+}

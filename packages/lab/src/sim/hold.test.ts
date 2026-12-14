@@ -4,7 +4,19 @@ import { describe, expect, test } from "bun:test";
 import type { Scene } from "@openshrimp/os";
 import type { Status, WidgetSpec } from "@openshrimp/schema";
 import { frameOf } from "./frame.ts";
-import { holdView, lookedAt, MARK_MS, putAwayOf, releaseOf, SIDE_MS, type Hold } from "./hold.ts";
+import {
+  holdView,
+  leftHold,
+  lookedAt,
+  markGlyphOf,
+  MARK_MS,
+  putAwayOf,
+  releaseOf,
+  SHELF_MS,
+  shelfAt,
+  SIDE_MS,
+  type Hold,
+} from "./hold.ts";
 
 const spec = (status: Status, items?: Status[]): WidgetSpec =>
   ({
@@ -95,10 +107,10 @@ describe("the widget a hold acts on", () => {
 describe("the ladder's first step acts on the release", () => {
   const h: Hold = { button: "top", at: 0, kind: "release", widget: "w", how: "hide" };
   test("armed at 0.8 s, the ring whole until the release", () => {
-    expect(holdView(h, 200)).toEqual({ mark: null, armed: false });
-    expect(holdView(h, 550)).toEqual({ mark: 0.5, armed: false });
-    expect(holdView(h, SIDE_MS)).toEqual({ mark: 1, armed: true });
-    expect(holdView(h, 3000)).toEqual({ mark: 1, armed: true });
+    expect(holdView(h, 200)).toEqual({ mark: null, armed: false, shelf: false });
+    expect(holdView(h, 550)).toEqual({ mark: 0.5, armed: false, shelf: false });
+    expect(holdView(h, SIDE_MS)).toEqual({ mark: 1, armed: true, shelf: false });
+    expect(holdView(h, 3000)).toEqual({ mark: 1, armed: true, shelf: false });
   });
   test("let go after 0.8 s puts away; before, nothing; before 0.3 s, a short press", () => {
     expect(releaseOf(h, 3000)).toBe("long");
@@ -112,5 +124,58 @@ describe("the ladder's first step acts on the release", () => {
     expect(holdView(now, 550).mark).toBe(0.5);
     expect(holdView(now, 900).mark).toBeNull();
     expect(releaseOf(now, 900)).toBeNull();
+  });
+});
+
+describe("the ladder (#252)", () => {
+  const scene = (panes: string[], shelf?: number): Scene =>
+    ({
+      profile: "square-240",
+      layout: panes.length > 1 ? "stack" : "focus",
+      direction: "vertical",
+      panes: panes.map((widget) => ({
+        widget,
+        size: panes.length > 1 ? "half" : "full",
+        length: panes.length > 1 ? 119 : 240,
+        surface: "grey",
+      })),
+      ...(shelf ? { shelf } : {}),
+    }) as Scene;
+
+  test("the ladder where the shelf opens, the shelf where nothing is looked at", () => {
+    expect(leftHold(frameOf(scene(["a"], 1)), "hide", 2)).toBe("ladder");
+    expect(leftHold(frameOf(scene(["a"])), "hide", 2)).toBe("release");
+    expect(leftHold(frameOf(scene(["a"], 1)), "hide", 1)).toBe("release");
+    expect(leftHold(frameOf(scene(["a", "b"], 2)), null, 2)).toBe("shelf");
+    expect(leftHold(frameOf(scene([], 2)), null, 2)).toBe("shelf");
+    expect(leftHold(frameOf(scene(["a", "b"])), null, 2)).toBe("no");
+    expect(leftHold(frameOf(scene(["a"], 1)), null, 2)).toBe("no");
+    expect(leftHold(frameOf(scene(["os:shelf"], 1)), null, 2)).toBe("no");
+  });
+
+  test("the mark carries the shelf's glyph while its ring runs there", () => {
+    expect(markGlyphOf(true, "hide")).toBe("holdShelf");
+    expect(markGlyphOf(true, undefined)).toBe("holdShelf");
+    expect(markGlyphOf(false, "hide")).toBe("holdHide");
+    expect(markGlyphOf(false, "dismiss")).toBe("markCheck");
+    expect(markGlyphOf(false, undefined)).toBeNull();
+  });
+
+  test("the ring runs twice; the shelf at 1.6 s while held; let go between: put away", () => {
+    const h: Hold = { button: "top", at: 0, kind: "ladder", widget: "a", how: "hide" };
+    expect(holdView(h, 550).mark).toBe(0.5);
+    expect(holdView(h, 550).shelf).toBe(false);
+    expect(holdView(h, 1200)).toEqual({ mark: 0.5, armed: true, shelf: true });
+    expect(holdView(h, SHELF_MS).mark).toBeNull();
+    expect(shelfAt("ladder")).toBe(SHELF_MS);
+    expect(releaseOf(h, SHELF_MS - 1)).toBe("long");
+    expect(releaseOf(h, SIDE_MS)).toBe("long");
+    expect(releaseOf(h, SHELF_MS)).toBeNull();
+    expect(releaseOf(h, MARK_MS - 1)).toBe("short");
+    const s: Hold = { button: "top", at: 0, kind: "shelf" };
+    expect(shelfAt("shelf")).toBe(SIDE_MS);
+    expect(holdView(s, 550)).toEqual({ mark: 0.5, armed: false, shelf: true });
+    expect(releaseOf(s, 700)).toBeNull();
+    expect(releaseOf(s, 900)).toBeNull();
   });
 });

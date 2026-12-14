@@ -262,6 +262,7 @@ export type Action =
   | { kind: "toggle"; widget: string; element: string; value: boolean }
   | { kind: "dismiss"; widget: string }
   | { kind: "tap"; widget: string }
+  | { kind: "shelf" }
   | { kind: "say"; text: string }
   | {
       kind: "talk";

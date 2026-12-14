@@ -306,12 +306,40 @@ impl<'de> Deserialize<'de> for WireItem {
 struct WireEntities {
     #[serde(default)]
     items: Option<Vec<WireItem>>,
+    #[serde(default, deserialize_with = "lenient_bool")]
+    roster: Option<bool>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    title: Option<String>,
+}
+
+/// A prop that is not a boolean reads as absent (as an unknown item field does).
+fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    let v: Option<&RawValue> = serde::Deserialize::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_str::<bool>(v.get()).ok()))
+}
+
+/// A prop that is not a string reads as absent; an empty one too.
+fn lenient_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let v: Option<&RawValue> = serde::Deserialize::deserialize(d)?;
+    Ok(v.and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+        .filter(|t| !t.is_empty()))
+}
+
+/// A grid's props as read: its items (None when the props have none), `roster` and `title`.
+struct GridProps {
+    items: Option<Vec<EntityItem>>,
+    roster: Option<bool>,
+    title: Option<String>,
 }
 
 impl WireEntities {
-    fn read(props: &RawValue) -> Result<Option<Vec<EntityItem>>, String> {
+    fn read(props: &RawValue) -> Result<GridProps, String> {
         let w: WireEntities = serde_json::from_str(props.get()).map_err(json_error)?;
-        Ok(w.items.map(|v| v.into_iter().filter_map(|i| i.0).collect()))
+        Ok(GridProps {
+            items: w.items.map(|v| v.into_iter().filter_map(|i| i.0).collect()),
+            roster: w.roster,
+            title: w.title,
+        })
     }
 }
 
@@ -408,9 +436,15 @@ pub enum Kind {
     /// re-sorts). `pointer` is device state, never on the wire: the item the hero shows and the
     /// bar sits under (an index into `items`). It starts on the item that changed last
     /// ([`Widget::carry_pointer`]) and steps with left and right ([`Widget::step_pointer`]).
+    ///
+    /// `roster` (the shelf, round 9 point 5): the hero and the roster from the first item, never
+    /// text rows, so the bar is always there to step. `title`: a caption over the grid (the
+    /// shelf's "Shelf"). Both are the hub's own (the `os:shelf` widget, ADR 0017).
     Entities {
         items: Vec<EntityItem>,
         pointer: usize,
+        roster: bool,
+        title: Option<String>,
     },
     /// An element the core does not draw (yet), by its type name.
     Other(String),
@@ -516,7 +550,19 @@ impl Kind {
                 if items.is_empty() {
                     return Err("Entities needs items".into());
                 }
-                Kind::Entities { items, pointer: 0 }
+                Kind::Entities {
+                    items,
+                    pointer: 0,
+                    roster: props
+                        .get("roster")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    title: props
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty())
+                        .map(String::from),
+                }
             }
             other => Kind::Other(other.to_string()),
         })
@@ -528,11 +574,17 @@ impl Kind {
     /// items straight into their fields, any other element through [`Kind::parse`].
     pub fn from_wire(ty: &str, props: &RawValue) -> Result<Kind, String> {
         if ty == "Entities" {
-            let items = WireEntities::read(props)?.unwrap_or_default();
+            let g = WireEntities::read(props)?;
+            let items = g.items.unwrap_or_default();
             if items.is_empty() {
                 return Err("Entities needs items".into());
             }
-            return Ok(Kind::Entities { items, pointer: 0 });
+            return Ok(Kind::Entities {
+                items,
+                pointer: 0,
+                roster: g.roster.unwrap_or(false),
+                title: g.title,
+            });
         }
         let props: Map<String, Value> = serde_json::from_str(props.get()).map_err(json_error)?;
         Kind::parse(ty, &props)
@@ -547,10 +599,18 @@ impl Kind {
         if !props.get().trim_start().starts_with('{') {
             return Ok(None);
         }
-        if let Kind::Entities { items, pointer } = self {
-            let Some(new) = WireEntities::read(props)? else {
+        if let Kind::Entities {
+            items,
+            pointer,
+            roster,
+            title,
+        } = self
+        {
+            let g = WireEntities::read(props)?;
+            if g.items.is_none() && g.roster.is_none() && g.title.is_none() {
                 return Ok(None);
-            };
+            }
+            let new = g.items.unwrap_or_else(|| items.clone());
             if new.is_empty() {
                 return Err("Entities needs items".into());
             }
@@ -558,6 +618,8 @@ impl Kind {
             return Ok(Some(Kind::Entities {
                 items: new,
                 pointer,
+                roster: g.roster.unwrap_or(*roster),
+                title: g.title.or_else(|| title.clone()),
             }));
         }
         let names: &[&str] = match self {
@@ -814,14 +876,28 @@ impl Widget {
     /// The Entities element's items and pointer, if the widget is a grid (#215).
     pub fn entities(&self) -> Option<(&[EntityItem], usize)> {
         self.elements.iter().find_map(|e| match &e.kind {
-            Kind::Entities { items, pointer } => Some((items.as_slice(), *pointer)),
+            Kind::Entities { items, pointer, .. } => Some((items.as_slice(), *pointer)),
             _ => None,
         })
     }
 
+    /// How many items the grid shows as text rows at full screen: none for a `roster` grid
+    /// (the shelf: the bar is always there), else `Entities.textUpTo` at full.
+    fn rows_up_to(&self) -> usize {
+        let roster = self
+            .elements
+            .iter()
+            .any(|e| matches!(e.kind, Kind::Entities { roster: true, .. }));
+        if roster {
+            0
+        } else {
+            full_text_rows()
+        }
+    }
+
     fn pointer_mut(&mut self) -> Option<(&[EntityItem], &mut usize)> {
         self.elements.iter_mut().find_map(|e| match &mut e.kind {
-            Kind::Entities { items, pointer } => Some((items.as_slice(), pointer)),
+            Kind::Entities { items, pointer, .. } => Some((items.as_slice(), pointer)),
             _ => None,
         })
     }
@@ -849,9 +925,16 @@ impl Widget {
     /// It lays out exactly as this version does, at a fraction of the heap.
     pub fn before(&self) -> Widget {
         let lean = |e: &Element| match &e.kind {
-            Kind::Entities { items, pointer } if items.len() > text_rows_up_to() => Element {
+            Kind::Entities {
+                items,
+                pointer,
+                roster,
+                title,
+            } if *roster || items.len() > text_rows_up_to() => Element {
                 key: e.key.clone(),
                 kind: Kind::Entities {
+                    roster: *roster,
+                    title: title.clone(),
                     items: items
                         .iter()
                         .enumerate()
@@ -891,7 +974,7 @@ impl Widget {
     /// at). What the middle button opens (#222).
     pub fn pointed(&self) -> Option<&EntityItem> {
         let (items, pointer) = self.entities()?;
-        (items.len() > full_text_rows()).then(|| items.get(pointer))?
+        (items.len() > self.rows_up_to()).then(|| items.get(pointer))?
     }
 
     /// Puts the grid's pointer on the item `id` (an opened item holds it, #222): false when no
@@ -912,7 +995,7 @@ impl Widget {
     /// Puts the grid's pointer on the item at `index` (a tap on the roster, #223): false when
     /// the grid has no pointer (text rows), no such item, or the pointer is there already.
     pub fn point_to(&mut self, index: usize) -> bool {
-        let up_to = full_text_rows();
+        let up_to = self.rows_up_to();
         let Some((items, pointer)) = self.pointer_mut() else {
             return false;
         };
@@ -925,8 +1008,9 @@ impl Widget {
 
     /// Whether [`Widget::point_to`] would move the pointer.
     pub fn points_to(&self, index: usize) -> bool {
+        let up_to = self.rows_up_to();
         self.entities().is_some_and(|(items, pointer)| {
-            items.len() > full_text_rows() && index < items.len() && index != pointer
+            items.len() > up_to && index < items.len() && index != pointer
         })
     }
 
@@ -978,7 +1062,7 @@ impl Widget {
     /// screen, there is nothing to point at): the press then goes on to the hub, which pages to
     /// the previous or next widget.
     pub fn step_pointer(&mut self, forward: bool) -> bool {
-        let up_to = full_text_rows();
+        let up_to = self.rows_up_to();
         let Some((items, pointer)) = self.pointer_mut() else {
             return false;
         };
@@ -1031,19 +1115,19 @@ impl Widget {
     /// A grid's pointed item ticks only when some pane can draw its time (more items than text
     /// rows hold); [`Widget::next_change_in`] knows the pane.
     pub fn next_change(&self, now: Ms) -> Option<Ms> {
-        self.next_change_where(now, |n| n > text_rows_up_to())
+        self.next_change_where(now, |n, roster| roster || n > text_rows_up_to())
     }
 
     /// When the next time value changes that the widget draws in a pane of `size`: as
     /// [`Widget::next_change`], but a grid's pointed item ticks only where its form draws a time
     /// (the hero's byline; not the text rows, the count line or a column).
     pub fn next_change_in(&self, now: Ms, size: crate::layout::Size) -> Option<Ms> {
-        self.next_change_where(now, |n| {
-            crate::layout::entities::draws_time(n, size.w, size.h)
+        self.next_change_where(now, |n, roster| {
+            crate::layout::entities::draws_time(n, roster, size.w, size.h)
         })
     }
 
-    fn next_change_where(&self, now: Ms, grid_time: impl Fn(usize) -> bool) -> Option<Ms> {
+    fn next_change_where(&self, now: Ms, grid_time: impl Fn(usize, bool) -> bool) -> Option<Ms> {
         let mut next: Option<Ms> = None;
         let mut at = |n: Ms| next = Some(next.map_or(n, |m: Ms| m.min(n)));
         if let Some(Text::Time(tt)) = &self.since {
@@ -1065,7 +1149,12 @@ impl Widget {
                     }
                 }
                 // Only the pointed item's time is on screen (the hero's byline), where drawn.
-                Kind::Entities { items, pointer } if grid_time(items.len()) => {
+                Kind::Entities {
+                    items,
+                    pointer,
+                    roster,
+                    ..
+                } if grid_time(items.len(), *roster) => {
                     if let Some(Text::Time(tt)) = items.get(*pointer).and_then(|i| i.since.as_ref())
                     {
                         at(tt.next_change(now));

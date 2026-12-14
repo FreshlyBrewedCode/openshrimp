@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Hub, localUtcOffset, PATCH_INTERVAL_MS } from "./hub.ts";
-import { PLAIN_PROTOCOL_VERSION, SHELF_LEVEL } from "@openshrimp/protocol";
+import { PLAIN_PROTOCOL_VERSION, SHELF_LEVEL, SHELF_WIDGET } from "@openshrimp/protocol";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 import type { AppManifest } from "@openshrimp/schema";
@@ -489,5 +489,77 @@ describe("the scene policy runs in the hub", () => {
     expect(surface()).toBe("white");
     clock.advance(60_000);
     expect(surface()).not.toBe("white");
+  });
+});
+
+describe("the shelf screen (#252)", () => {
+  test("the device's shelf opens it: os:shelf defined before the scene, forgotten after", () => {
+    const { hub, lines } = setup();
+    const d = ready(hub);
+    const a = ok(hub.show(agentSpec(), { id: "api" }));
+    ok(hub.show(agentSpec(), { id: "web" }));
+    d.take();
+    // Nothing hidden: not opened.
+    d.send({ t: "event", kind: "shelf" });
+    expect(d.take()).toEqual([]);
+    expect(lines.at(-1)).toContain("shelf: empty");
+    d.send({ t: "event", kind: "dismiss", widget: a.id });
+    d.take();
+    d.send({ t: "event", kind: "shelf" });
+    const [define, scene] = d.take();
+    expect(define).toMatchObject({ t: "define", id: SHELF_WIDGET, status: "calm" });
+    const grid = (define as { elements: { props: Record<string, unknown> }[] }).elements[0]!;
+    expect(grid.props).toMatchObject({ roster: true, title: "Shelf" });
+    const items = grid.props.items as { id: string; name: string; status: string }[];
+    expect(items.map((i) => i.status)).toEqual(["working"]);
+    expect(scene).toMatchObject({
+      t: "scene",
+      scene: { layout: "focus", panes: [{ widget: SHELF_WIDGET, size: "full" }] },
+    });
+    // Left past the bar's first item: closed, back where the user was, the shelf forgotten.
+    d.send({ t: "event", kind: "button", button: "top", press: "short" });
+    const msgs = d.take();
+    expect(msgs.map((m) => m.t)).toEqual(["scene", "forget"]);
+    expect(msgs[1]).toMatchObject({ id: SHELF_WIDGET });
+  });
+
+  test("choose on the shelf brings the widget back full screen; a stale item is refused", () => {
+    const { hub } = setup();
+    const d = ready(hub);
+    ok(hub.show(agentSpec(), { id: "api" }));
+    ok(hub.show(agentSpec(), { id: "web" }));
+    d.send({ t: "event", kind: "dismiss", widget: "api" });
+    d.send({ t: "event", kind: "shelf" });
+    const define = d.of("define").find((m) => m.id === SHELF_WIDGET)!;
+    const item = (define as unknown as { elements: { props: { items: { id: string }[] } }[] })
+      .elements[0]!.props.items[0]!.id;
+    d.take();
+    d.send({ t: "event", kind: "choose", widget: SHELF_WIDGET, element: "items", value: "w99" });
+    expect(d.take()).toMatchObject([{ t: "error", code: "invalid" }]);
+    d.send({ t: "event", kind: "choose", widget: SHELF_WIDGET, element: "items", value: item });
+    const msgs = d.take();
+    expect(msgs[0]).toMatchObject({
+      t: "scene",
+      scene: { layout: "focus", panes: [{ widget: "api", size: "full" }] },
+    });
+    expect(msgs[1]).toMatchObject({ t: "forget", id: SHELF_WIDGET });
+    expect(hub.where("api")).toBe("screen");
+  });
+
+  test("a device that connects while it is open gets the shelf before the scene", () => {
+    const { hub } = setup();
+    const d = ready(hub);
+    ok(hub.show(agentSpec(), { id: "api" }));
+    d.send({ t: "event", kind: "dismiss", widget: "api" });
+    d.send({ t: "event", kind: "shelf" });
+    const e = ready(hub);
+    const ts = e.take().map((m) => (m.t === "define" ? `define ${m.id}` : m.t));
+    expect(ts).toEqual(["welcome", "define api", `define ${SHELF_WIDGET}`, "scene"]);
+  });
+
+  test("os: ids are the hub's own", () => {
+    const { hub } = setup();
+    const r = hub.show(agentSpec(), { id: SHELF_WIDGET });
+    expect(!r.ok && r.error).toContain("the hub's own");
   });
 });

@@ -197,6 +197,17 @@ export const DismissEvent = z.strictObject({
   widget: WidgetId,
 });
 /**
+ * Open the shelf (ADR 0017, #252): the left button held 1.6 s (the ladder's second step), or
+ * held 0.8 s where nothing is looked at, or a swipe rightwards from the left edge. Sent only to
+ * a hub whose `welcome` carried `shelf` 2 or more; the hub ignores it while the shelf is empty.
+ * The shelf is the widget `SHELF_WIDGET`; a widget is brought back by `choose` on its Entities
+ * element with the item's id as the value.
+ */
+export const ShelfEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("shelf"),
+});
+/**
  * A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched. In a
  * stack it opens that pane, on the open pane it goes full screen, full screen it goes back to the
  * stack; on a rising peek it looks at it. Flicks up and down are `button` presses (bottom, top).
@@ -272,6 +283,7 @@ export const Event = z.discriminatedUnion("kind", [
   ChooseEvent,
   ToggleEvent,
   DismissEvent,
+  ShelfEvent,
   TapEvent,
   SayEvent,
   TalkEvent,
@@ -426,14 +438,25 @@ export const Welcome = z.strictObject({
   /**
    * What the hub's shelf takes from a device (ADR 0017, epic #249): `1`, a `dismiss` on a living
    * widget hides it (#251), so a device offers "Hide" by the hold of left and the flick to the
-   * side. Optional: an older hub sends none, and a device then sends `dismiss` only for a notice
-   * (as before the shelf); an older device ignores it.
+   * side; `2`, the `shelf` event opens the shelf (#252: the ladder's second step, the edge
+   * swipe). Optional: an older hub sends none, and a device then sends `dismiss` only for a
+   * notice (as before the shelf); an older device ignores it.
    */
   shelf: z.number().int().min(1).max(255).optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
-/** The shelf level this hub speaks (`welcome`'s `shelf`): 1, the device's `dismiss` hides. */
-export const SHELF_LEVEL = 1;
+/**
+ * The shelf level this hub speaks (`welcome`'s `shelf`): 1, the device's `dismiss` hides; 2, the
+ * device's `shelf` opens the shelf.
+ */
+export const SHELF_LEVEL = 2;
+
+/**
+ * The shelf's widget id (ADR 0017, #252): the hub composes it (an Entities element whose items
+ * are the hidden widgets) and the scene shows it full screen while the shelf is open. The `os:`
+ * prefix is the hub's own: no app or assistant may name a widget so.
+ */
+export const SHELF_WIDGET = "os:shelf";
 
 /**
  * Version 3: the payload of the hub's handshake message (frame 2), never a transport message.

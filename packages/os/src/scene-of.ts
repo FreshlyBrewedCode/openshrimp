@@ -1,5 +1,5 @@
 import { PANE_NAMES, profile, tokens, type PaneName, type SurfaceName } from "@openshrimp/schema";
-import type { Scene, ScenePane } from "@openshrimp/protocol";
+import { SHELF_WIDGET, type Scene, type ScenePane } from "@openshrimp/protocol";
 import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts";
 
 /**
@@ -15,7 +15,9 @@ import { focusTarget, visible, type OsState, type WidgetEntry } from "./state.ts
  * over the focused pane's edge. Focus with two or more widgets on screen carries the position
  * dots: the widgets left and right page through, by status, and which one is in view (#81).
  * `overflow` counts the widgets waiting for room, `shelf` those put away while alive (ADR 0017);
- * neither is drawn as a pane.
+ * neither is drawn as a pane. The open shelf (#252) is `SHELF_WIDGET` alone full screen, on the
+ * calm surface, with a peek over it as over a focus; it carries neither count (no hint is drawn
+ * on the shelf itself).
  */
 export function sceneOf(s: OsState): Scene {
   const p = profile(s.profile);
@@ -40,6 +42,33 @@ export function sceneOf(s: OsState): Scene {
     length,
     surface: surfaces.get(w.id)!,
   });
+
+  if (s.shelf) {
+    const peeking = s.peek ? vis.find((x) => x.id === s.peek!.widget) : undefined;
+    return {
+      profile: s.profile,
+      layout: "focus",
+      panes: [
+        {
+          widget: SHELF_WIDGET,
+          size: "full",
+          length: canvas,
+          surface: tokens.calmAlternation[0] as SurfaceName,
+        },
+      ],
+      ...(peeking
+        ? {
+            peek: {
+              widget: peeking.id,
+              edge: "bottom" as const,
+              size: "strip" as const,
+              length: strip,
+              surface: surfaces.get(peeking.id)!,
+            },
+          }
+        : {}),
+    };
+  }
 
   if (vis.length === 0) return { ...base, layout: "focus", panes: [] };
 

@@ -185,7 +185,7 @@ it **dismisses** what is finished (a notice: gone for good) and **hides** what i
 shelf, below the screen; its job runs on and it comes back by itself when it rings, asks,
 finishes or fails). An open question is never put away. Built so far: the scene policy, the
 assistant's one tool (`put_away`, `bring_back`) and the hint (#250); putting away on the device
-(#251, below). The shelf screen and the ways to it follow in #252.
+(#251, below); the shelf screen and the ways to it (#252, below).
 
 - **On the device** (#251): **hold left** on the widget you look at, or **flick it to the side**.
   The word comes before the act: from 0.3 s the byline's time gives its place to **"Dismiss"**
@@ -214,6 +214,29 @@ the release: hidden, the timer behind it with the hint; the hold on a finished a
 ![The hint: three widgets; the timer put away; api finished and put away (dismissed); web put
 away (the empty screen); web brought back; the timer rings and comes back by
 itself](builds/shelf-hint.png)
+
+- **The shelf screen** (#252): what is hidden, to look at and bring back. **Three ways in**, each
+  only while something is on the shelf:
+  - **hold left on** past the first step: the ring runs a second time and the shelf opens at
+    **1.6 s**, while held. The word stays "Hide" (what letting go does), and for the second run the
+    mark carries the shelf's glyph (`holdShelf`: the left edge and an arrow out of it);
+  - **hold left where nothing is looked at** (an even split, the empty screen): it opens at
+    0.8 s, the mark alone;
+  - **a flick right from the left edge**, where the hint is.
+
+  It is a grid in the **hero-and-roster** form from the first item on, under a dim caption,
+  **"Shelf"**, full screen on black, without the hint. One item per hidden widget, the most urgent
+  first, then the last hidden. An item shows the widget's label, its headline (else a plain
+  value, else its detail; never a countdown, which would stand still there), its kind icon and
+  its time. Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
+  **brings it back** full screen and the shelf closes. **Ways out without choosing:** a press past
+  the roster's ends, holding middle (the control centre), 60 s after it opened, or nothing left on the
+  shelf. A question that arrives peeks over it. The hub composes it (`os:shelf`), so the device
+  draws it as any grid ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md#the-shelf-screen-task-3-252)).
+
+![The hint; the ladder at 1.2 s (the word "Hide", the ring's second run with the shelf's glyph);
+the shelf with one widget and with eight; the pointer stepped to the timer; the timer chosen, back
+full screen; an even split held at 0.55 s, and after (the shelf at 0.8 s)](builds/shelf-screen.png)
 
 ### The shrimp overlay (talking)
 
@@ -594,13 +617,15 @@ button.
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
 and right act at **0.8 s** while still down, where a hold answers (a question's option, the
 device's own questions); putting away (left, round 9) is armed at 0.8 s and acts when you let go,
-the first step of a ladder whose next step opens the shelf (#252); the middle button opens
+the first step of a ladder: held on, the ring runs again and the shelf opens at 1.6 s (#252; where
+nothing is looked at, at 0.8 s); the middle button opens
 the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
 power off" at twice that (1.6 s), shows "Off" from three quarters of the power chip's hold time
 (4.5 s of 6, at least 1.2 s before the power-off, so it reads: #94) and powers off just before the
 power chip would. Where a hold means nothing (right on what is not a question, left on an even
 split or in the tiles, left on a living widget for a hub older than the shelf) nothing shows and
-the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
+the release is a short press however long it took (left on an even split holds only with
+something on the shelf). The middle hold's mark shows the app icon when it opens the control centre and a back
 arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
 could have a different icon then. Like a back icon"). The tiles show the time at the top left
 (`HH:MM`, from the hub's `utcOffset` in `welcome`) and **the device's name** dim at the right (as
@@ -662,17 +687,18 @@ lands on the tile, the dots come up after a flick. The core (`shrimp_core::touch
 simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the same gesture traces
 (`packages/schema/touch-gestures.json`).
 
-| Gesture                      | Does                                                                       | The same on the buttons                          |
-| ---------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------ |
-| tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
-| tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
-| tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
-| tap a roster icon, "+N"      | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
-| flick up / down              | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
-| flick to the side            | puts away: dismisses what is finished, hides what is alive; a question: no | hold left ("Dismiss" or "Hide"), let go          |
-| flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
-| flick down on the overlay    | the shrimp sinks                                                           | left                                             |
-| a hold, two fingers          | nothing                                                                    | a hold on a button still means what it means     |
+| Gesture                        | Does                                                                       | The same on the buttons                          |
+| ------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------ |
+| tap a pane, a strip, a peek    | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
+| tap an option, a pill          | answers, at once                                                           | hold left or right; in the overlay a short press |
+| tap a tile                     | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
+| tap a roster icon, "+N"        | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
+| flick up / down                | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
+| flick to the side              | puts away: dismisses what is finished, hides what is alive; a question: no | hold left ("Dismiss" or "Hide"), let go          |
+| flick right from the left edge | opens the shelf, while something is on it                                  | hold left on (1.6 s; nothing looked at: 0.8 s)   |
+| flick down from the top edge   | opens the tiles; a flick up closes them                                    | hold middle                                      |
+| flick down on the overlay      | the shrimp sinks                                                           | left                                             |
+| a hold, two fingers            | nothing                                                                    | a hold on a button still means what it means     |
 
 - **A tap** fires on release, if the finger moved under 12 units and was down under 0.5 s.
 - **A flick is a decision, not a drag:** recognised the moment it has travelled 24 units within
@@ -680,6 +706,10 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
   has plays. Between 12 and 24 units a touch is neither and nothing happens. Flicks are vertical
   because the stack, the dots and the motion are: up is next (right), down is previous (left);
   the dots show for 2 s after a flick, as after a press.
+- **The left edge** (#252): a flick right that starts in the left 24 units (`shelfBand`, where
+  the hint is) opens the shelf while something is on it; elsewhere, or with nothing there, it puts
+  away as any sideways flick. On the shelf a tap on the hero or on the pointed icon brings that
+  widget back (as middle); a tap on another icon points at it.
 - **The top edge:** a flick down that starts in the top 24 units (4 mm, where the buttons are)
   opens the tiles; lower it is the previous widget. To be tried on the panel: if the band is not
   found reliably, this one gesture goes and the hold stays.
@@ -765,7 +795,7 @@ at once and costs one tap. Nothing is drawn larger for touch.
 | position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                                   |
 
 The numbers are `metrics.Touch` in `tokens.json`: `tapTravel` 12, `tapMs` 500, `flickTravel` 24,
-`flickMs` 400, `straight` 2, `palmQuietMs` 500, `edgeBand` 24, `liveMs` 400, `target` 44,
+`flickMs` 400, `straight` 2, `palmQuietMs` 500, `edgeBand` 24, `shelfBand` 24, `liveMs` 400, `target` 44,
 `navigate` 30, `pillHitW` / `pillHitH` 120 / 46, `tileCell` 63.
 
 ## What a pane says (round 5)
@@ -1001,6 +1031,10 @@ and 3), plus the root.
   and `kind` (default: the root's). `id` (1 to 36 letters, digits, `-`, `_`) is unique and
   stable for the life of the entity: the OS keys an icon's morph by it and finds by it which
   item changed last.
+- **Two props for the OS's own grids** (#252, the shelf): `roster: true` takes the hero-and-roster
+  form from the first item on (no text rows for one to three), and `title` (≤ 24) puts a caption
+  above the hero: a label run, dim, centred, `titleGap` 8 above the hero. Only the hub's
+  `os:shelf` sets them; firmware that does not know them draws text rows and no caption.
 - **The five states** of the roster's order and how an item says each: **asks** `needs-you` (the
   OS adds the question badge; the icon turns orange), **failed** `notice` + `cross` (pale, the
   cross on the orange disc), **done** `notice` + `check`, **at work** `working` (text colour, no

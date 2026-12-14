@@ -1,9 +1,8 @@
 # 0017: The shelf: put away, hide or dismiss, and bring back
 
-- Status: accepted (2026-12-14, epic #249, task #250; the device's side added with task 2, #251).
-  Builds design round 9's decisions of 2026-12-12
-  ([round-9-widgets.md](../design/rounds/round-9-widgets.md), "What the user decided"). Task 3
-  of the epic adds the shelf screen and closes the points left open below.
+- Status: accepted (2026-12-14, epic #249, task #250; the device's side added with task 2, #251,
+  the shelf screen with task 3, #252). Builds design round 9's decisions of 2026-12-12
+  ([round-9-widgets.md](../design/rounds/round-9-widgets.md), "What the user decided").
 
 ## Context
 
@@ -126,6 +125,63 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   at 0.8 s on a notice), which the hub's OS still takes. The lab's simulator follows the same
   rule (`sim/hold.ts`).
 
+## The shelf screen (task 3, #252)
+
+- **Three ways in,** each only while something is on the shelf (the scene's `shelf`) and the hub
+  opens it (`welcome`'s `shelf` at 2):
+  - **Hold left on the widget you look at:** the ladder. Letting go between 0.8 and 1.6 s puts it
+    away, as in task 2. Held on, the ring runs a second time and the shelf opens at 1.6 s while
+    held; the release after that does nothing.
+  - **Hold left where nothing is looked at** (an even split, the empty screen): there is no first
+    step, so the shelf opens at 0.8 s.
+  - **A rightward flick from the left edge** (it starts within `touch.shelfBand`, 24 units, where
+    the hint sits). Any other sideways flick puts away as before.
+- **The mark says where the ring goes.** The word stays what a release does ("Hide"); while the
+  ring runs towards the shelf, the mark carries a new glyph, `holdShelf` (the left edge and an
+  arrow out of it, the edge swipe's picture), baked only at the mark's 14 units.
+- **On the wire:** the device sends a new event, `shelf`. The hub's OS opens the shelf as an
+  overlay on what is on screen (`OsState.shelf`): focus and the pane underneath stay as they were.
+- **What it shows:** a widget the hub composes from the OS state, `os:shelf`, full screen on black.
+  It is one `Entities` grid in the "Hero and roster" form from the first item on (a new prop,
+  `roster`), under a dim caption, "Shelf" (a new prop, `title`). One item per hidden widget, the
+  most urgent first, then the last hidden:
+  - its id is `w<seq>`: a grid item's id and a choice's value have length limits a widget id may
+    exceed;
+  - its name is the widget's Label;
+  - its headline is the widget's Headline, else a plain Value with its unit, else its Detail, else
+    the name. A countdown or a clock is not copied: on the shelf it would stand still;
+  - its kind, its `since` and its mark are the widget's.
+
+  The scene carries no `shelf` count while it shows, so no hint is drawn over it. The hub defines
+  the widget only while the shelf is open and forgets it when it closes: closed, it costs the
+  device nothing. Ids starting `os:` are the OS's; `show` refuses them.
+
+- **Choosing.** Left and right step the pointer on the device, as on every grid. Middle, or a tap
+  on the hero or on the pointed icon, chooses: the device sends `choose` on `os:shelf` with the
+  item's id, and the hub brings that widget back full screen (`bring-back`). A tap on another
+  icon points at it.
+- **Ways out:**
+  - choosing;
+  - any press or tap the device does not take itself (a step past the roster's ends, a short
+    press elsewhere); a long press does nothing;
+  - holding middle: the control centre, as anywhere;
+  - 60 s after it opened (the order's calm time). The device's own pointer steps do not reach the
+    hub, so they do not extend it;
+  - the last hidden widget leaving the shelf.
+
+  A widget that needs you while the shelf is open peeks over it. Middle on the peek opens it;
+  left or right settle it, and the shelf closes with it.
+
+- **Compatibility, both ways.** `welcome`'s `shelf` becomes 2:
+  - Firmware sends `shelf` only to a hub at 2. To a hub at 1 the hold is task 2's (no second
+    step) and the edge flick puts away; to an older hub, as in task 2.
+  - Older firmware never sends `shelf`, so it opens no shelf itself. If another device or the lab
+    opens one, it is drawn as a grid: text rows up to three items, the new props ignored. Its
+    middle opens the pointed item as on any grid; its presses at the roster's ends reach the hub,
+    which closes the shelf.
+- **Memory:** an open shelf of 18 widgets holds 8 KB on the device and 32 holds 11 KB. Reading
+  the define peaks at 7 KB and 10 KB.
+
 ## Consequences
 
 - The scene policy has a third place for a live widget: on screen, waiting for room (`parked`),
@@ -136,5 +192,6 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   filter, but the user's choice of word does not matter.
 - Until widgets have a leave time, a result the assistant showed as `calm` (the weather) counts as
   alive and is hidden, not dismissed. The life epic fixes this by giving results a time to leave.
-- Open, for task 3: how the shelf opens (the `shelf` event, the ladder's second step, the edge
-  swipe), what it shows (the grid "Hero and roster" labelled "Shelf"), and the ways out.
+- The shelf screen is a widget the hub composes, not a screen of the firmware's own. It is drawn
+  by the code every grid uses, and the lab shows it as the device does. What it can show is what
+  a grid item holds.

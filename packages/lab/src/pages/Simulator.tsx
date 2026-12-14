@@ -21,7 +21,7 @@ import {
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentWidget, SANDBOX, settledAsk, statusOf } from "../sim/sandbox.ts";
 import { ease, frameOf } from "../sim/frame.ts";
-import { HUB_HIDES, lookedAt, putAwayOf } from "../sim/hold.ts";
+import { HUB_OPENS, leftHold, lookedAt, putAwayOf } from "../sim/hold.ts";
 import { HoldMark, usePutAwayHold } from "../sim/HoldMark.tsx";
 import { dotsAt } from "../sim/dots.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
@@ -223,16 +223,28 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
 
   /** Every change goes through here, so the view follows it. */
   const update = (f: (s: Sim) => Sim) => setSim((s) => settle(f(s), reducedMotion));
-  // The hold of left on the widget you look at (round 9, #251): as it goes down, what it would
-  // put away (the scene at rest, the widgets as sent, the OS's statuses); on the release after
-  // 0.8 s the OS puts it away (the hub's `dismiss`), if it would still go the same way.
+  // What the last gesture or hold did, under the device.
+  const [touchNote, setTouchNote] = useState("");
+  // The hold of left on the widget you look at (round 9, #251, #252): as it goes down, what it
+  // would put away (the scene at rest, the widgets as sent, the OS's statuses) and whether it is
+  // the ladder; on the release after 0.8 s the OS puts it away (the hub's `dismiss`), if it would
+  // still go the same way; at the ladder's second step (or at 0.8 s where nothing is looked at)
+  // the shelf opens while held.
   const putAwayNow = (s: Sim, id: string) =>
-    putAwayOf(sentSpecs(s.pb)[id], HUB_HIDES, s.pb.state.widgets.find((w) => w.id === id)?.status);
-  const holds = usePutAwayHold(() => {
-    const id = lookedAt(frameOf(sceneNow(sim.pb)));
-    const how = id ? putAwayNow(sim, id) : null;
-    return id && how ? { widget: id, how } : null;
-  });
+    putAwayOf(sentSpecs(s.pb)[id], HUB_OPENS, s.pb.state.widgets.find((w) => w.id === id)?.status);
+  const holds = usePutAwayHold(
+    () => {
+      const frame = frameOf(sceneNow(sim.pb));
+      const id = lookedAt(frame);
+      const how = id ? putAwayNow(sim, id) : null;
+      const kind = leftHold(frame, how, HUB_OPENS);
+      return id && how ? { widget: id, how, kind } : { kind };
+    },
+    () => {
+      setTouchNote("left held: the shelf opens");
+      update((s) => ({ ...s, pb: send(s.pb, { type: "shelf" }) }));
+    },
+  );
   const onButton = (button: DeviceButton, press: Press) => {
     const h = button === "top" && press === "long" ? holds.take() : null;
     if (h?.widget && h.how)
@@ -245,7 +257,6 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
     // A hand-made ask goes back to work a moment later (`backToWork`).
     update((s) => ({ ...s, pb: send(s.pb, { type: "input", ...w }) }));
   // Touch (#145): the device's rule set on what is drawn now; the OS here is the local one.
-  const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
@@ -279,6 +290,12 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
         return update((s) => ({ ...s, pb: point(s.pb, a.index) }));
       case "open":
         setTouchNote(`${what}: ${grid?.open ? "back to the grid" : "opens the pointed item"}`);
+        return onButton("middle", "short");
+      case "shelf":
+        setTouchNote(`${what} from the left edge: the shelf opens`);
+        return update((s) => ({ ...s, pb: send(s.pb, { type: "shelf" }) }));
+      case "bring":
+        setTouchNote(`${what}: brings the pointed widget back`);
         return onButton("middle", "short");
     }
   };

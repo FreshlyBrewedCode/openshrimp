@@ -14,6 +14,7 @@ import {
   startPlayback,
 } from "./playback.ts";
 import { agentWidget, SANDBOX, statusOf } from "./sandbox.ts";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 
 const scenario = (id: string): Scenario => validateScenario(scenarios[id]).scenario!;
 
@@ -113,5 +114,47 @@ describe("sandbox", () => {
     pb = send(pb, { type: "button", button: "top", press: "long" });
     expect(sceneNow(pb).panes).toEqual([]);
     expect(pb.widgets).toEqual({});
+  });
+});
+
+describe("the shelf screen (#252)", () => {
+  const shelfOpen = () => {
+    let pb = advance(startPlayback(SANDBOX), 0);
+    pb = put(pb, "api", agentWidget("api", "working", 0));
+    pb = put(pb, "web", agentWidget("web", "working", 0));
+    pb = put(pb, "db", agentWidget("db", "calm", 0));
+    pb = remove(pb, "api");
+    pb = remove(pb, "db");
+    return send(pb, { type: "shelf" });
+  };
+
+  test("opens as os:shelf alone full screen, a roster grid of the hidden widgets", () => {
+    const pb = shelfOpen();
+    expect(sceneNow(pb).panes.map((p) => p.widget)).toEqual([SHELF_WIDGET]);
+    const shelf = specsNow(pb)[SHELF_WIDGET]!;
+    const el = Object.values(shelf.elements).find((e) => e.type === "Entities")!;
+    const props = el.props as { items: { name: string }[]; roster: boolean; title: string };
+    expect(props.roster).toBe(true);
+    expect(props.title).toBe("Shelf");
+    // At work before calm.
+    expect(props.items.map((i) => i.name)).toEqual(["api", "db"]);
+  });
+
+  test("right steps the bar on the device; middle brings the pointed widget back", () => {
+    let pb = shelfOpen();
+    const before = pb.state;
+    pb = send(pb, { type: "button", button: "bottom" });
+    expect(pb.state).toBe(before); // the device's own step
+    pb = send(pb, { type: "button", button: "middle" });
+    expect(pb.state.shelf).toBeUndefined();
+    expect(sceneNow(pb).panes.map((p) => p.widget)).toEqual(["db"]);
+    expect(specsNow(pb)[SHELF_WIDGET]).toBeUndefined();
+  });
+
+  test("left past the first item closes it: back where the user was", () => {
+    let pb = shelfOpen();
+    pb = send(pb, { type: "button", button: "top" });
+    expect(pb.state.shelf).toBeUndefined();
+    expect(sceneNow(pb).panes.map((p) => p.widget)).toEqual(["web"]);
   });
 });

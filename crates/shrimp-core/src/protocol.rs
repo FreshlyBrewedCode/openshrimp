@@ -788,6 +788,9 @@ pub enum Event {
     Dismiss {
         widget: String,
     },
+    /// Open the shelf (#252): the ladder's second step, the hold on an even split, the edge swipe.
+    /// Sent only to a hub whose `welcome` carried `shelf` 2 or more.
+    Shelf,
     /// A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched
     /// (it opens; the open pane goes full screen; full screen goes back to the stack).
     Tap {
@@ -870,6 +873,7 @@ impl Event {
                 put("kind", "dismiss".into());
                 put("widget", widget.as_str().into());
             }
+            Event::Shelf => put("kind", "shelf".into()),
             Event::Tap { widget } => {
                 put("kind", "tap".into());
                 put("widget", widget.as_str().into());
@@ -1180,6 +1184,14 @@ mod tests {
     }
 
     #[test]
+    fn writes_the_shelf_event() {
+        assert_eq!(
+            Event::Shelf.to_json(Some(7)),
+            r#"{"kind":"shelf","n":7,"t":"event"}"#
+        );
+    }
+
+    #[test]
     fn writes_the_talk_events() {
         assert_eq!(
             Event::ListenStart { audio: None }.to_json(Some(3)),
@@ -1271,7 +1283,7 @@ mod tests {
         .unwrap() else {
             panic!("not a define")
         };
-        let Kind::Entities { items, pointer } = &w.elements[0].kind else {
+        let Kind::Entities { items, pointer, .. } = &w.elements[0].kind else {
             panic!("not Entities")
         };
         assert_eq!(w.elements[0].kind.type_name(), "Entities");

@@ -3,6 +3,7 @@ import {
   nextDeadline,
   reduce,
   sceneOf,
+  shelfSpec,
   toInput,
   type OsInput,
   type OsState,
@@ -16,6 +17,7 @@ import {
   gridPress,
   gridTouch,
   NO_GRID,
+  shelfChoice,
   type GridLocal,
   type GridTouch,
 } from "./grid.ts";
@@ -26,6 +28,7 @@ import {
   type Status,
   type WidgetSpec,
 } from "@openshrimp/schema";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 
 /**
  * The simulator's local scene source: a scenario played through the OS reducer, step by step,
@@ -92,9 +95,19 @@ export function advance(pb: Playback, t: number): Playback {
   return followed({ ...pb, state, widgets, next, t });
 }
 
+/**
+ * The widgets the device has: the playback's, and the shelf's while it is open (`shelfSpec`,
+ * as the hub composes `os:shelf`, #252).
+ */
+function withShelf(pb: Playback): LiveWidgets {
+  if (!pb.state.shelf) return pb.widgets;
+  const shelf = shelfSpec(pb.state, (id) => pb.widgets[id], clockOf(pb));
+  return shelf ? { ...pb.widgets, [SHELF_WIDGET]: shelf } : pb.widgets;
+}
+
 /** The grids' device state after the scene or the specs changed (`gridFollow`). */
 function followed(pb: Playback): Playback {
-  const grid = gridFollow(pb.grid, sceneOf(pb.state), pb.widgets);
+  const grid = gridFollow(pb.grid, sceneOf(pb.state), withShelf(pb));
   return grid === pb.grid ? pb : { ...pb, grid };
 }
 
@@ -130,7 +143,7 @@ export function specsNow(pb: Playback): LiveWidgets {
 export function sentSpecs(pb: Playback): LiveWidgets {
   const answers: Record<string, Answer | undefined> = {};
   for (const w of pb.state.widgets) if (w.answered) answers[w.id] = w.answered;
-  return withAnswers(pb.widgets, answers);
+  return withAnswers(withShelf(pb), answers);
 }
 
 /** Start again and run to `t` (hand-made changes are dropped). */
@@ -146,8 +159,12 @@ export function seek(pb: Playback, t: number): Playback {
 export function send(pb: Playback, input: OsInput): Playback {
   // A grid alone full screen takes left, right and middle itself, as the board does (#222).
   if (input.type === "button" && (input.press ?? "short") === "short") {
-    const grid = gridPress(pb.grid, sceneOf(pb.state), pb.widgets, input.button);
+    const grid = gridPress(pb.grid, sceneOf(pb.state), withShelf(pb), input.button);
     if (grid) return { ...pb, grid };
+    // The shelf (#252): middle brings the pointed widget back (the device's `choose`).
+    const c =
+      input.button === "middle" ? shelfChoice(pb.grid, sceneOf(pb.state), withShelf(pb)) : null;
+    if (c) return send(pb, { type: "input", widget: SHELF_WIDGET, event: "choose", ...c });
   }
   const state = reduce(pb.state, input, pb.t);
   if (state === pb.state) return pb;
@@ -156,13 +173,13 @@ export function send(pb: Playback, input: OsInput): Playback {
 
 /** A tap on the roster of the grid alone full screen points at item `index` (#223). */
 export function point(pb: Playback, index: number): Playback {
-  const grid = gridPoint(pb.grid, sceneOf(pb.state), pb.widgets, index);
+  const grid = gridPoint(pb.grid, sceneOf(pb.state), withShelf(pb), index);
   return grid ? { ...pb, grid } : pb;
 }
 
 /** The grid whose roster takes taps now (`gridTouch`). */
 export function touchGrid(pb: Playback): GridTouch | null {
-  return gridTouch(pb.grid, sceneOf(pb.state), pb.widgets);
+  return gridTouch(pb.grid, sceneOf(pb.state), withShelf(pb));
 }
 
 /**

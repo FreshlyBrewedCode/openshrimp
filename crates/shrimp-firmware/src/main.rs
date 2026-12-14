@@ -2285,10 +2285,25 @@ fn main() -> anyhow::Result<()> {
                                 None
                             };
                         }
-                        // An answer acts while held (its guard); putting away on the release.
+                        // An answer acts while held (its guard); putting away on the release, and
+                        // the ladder's second step opens the shelf at 1.6 s where something is
+                        // on it (#252); nothing looked at (an even split, the empty screen): the
+                        // shelf at 0.8 s.
+                        let on_hub = b == Button::Top
+                            && !woke
+                            && !cc.open
+                            && matches!(showing, Showing::Hub(_))
+                            && to != shrimp_core::screen::Takes::Overlay;
                         let hold = match &new_side {
-                            Some(Side::PutAway(..)) => Hold::Release,
+                            Some(Side::PutAway(_, how)) => hub
+                                .frame
+                                .as_ref()
+                                .map_or(Hold::Release, |f| shelf::left_hold(f, Some(*how), hub.shelf)),
                             Some(_) => Hold::Now,
+                            None if on_hub => hub
+                                .frame
+                                .as_ref()
+                                .map_or(Hold::No, |f| shelf::left_hold(f, None, hub.shelf)),
                             None => Hold::No,
                         };
                         if cc.button_down(&mut presses, b, ms, hold, woke) {
@@ -2307,6 +2322,8 @@ fn main() -> anyhow::Result<()> {
                                     Some(Side::Confirm(_)) =>
                                         " (a hold answers the confirm)".into(),
                                     Some(Side::Shrimp) => " (a hold answers This shrimp)".into(),
+                                    None if hold == Hold::Shelf =>
+                                        " (a hold opens the shelf)".into(),
                                     None => String::new(),
                                 }
                             );
@@ -3455,6 +3472,27 @@ fn main() -> anyhow::Result<()> {
                                 to_hub_event!(HubEvent::Dismiss { widget }, ms);
                                 "dismiss"
                             }
+                            // The edge swipe (#252): the shelf opens.
+                            TouchAction::Shelf => {
+                                to_hub_event!(HubEvent::Shelf, ms);
+                                "shelf"
+                            }
+                            // The shelf's hero or pointed icon: that widget comes back.
+                            TouchAction::Bring => {
+                                let Some((element, value)) = hub.shelf_choice() else {
+                                    continue;
+                                };
+                                to_hub_event!(
+                                    HubEvent::Choose {
+                                        widget: shelf::SHELF_WIDGET.to_string(),
+                                        element,
+                                        value,
+                                        rev: None,
+                                    },
+                                    ms
+                                );
+                                "bring_back"
+                            }
                             TouchAction::Tiles => continue,
                         };
                     } else if let Showing::NoHub(w) = &showing {
@@ -3802,6 +3840,14 @@ fn main() -> anyhow::Result<()> {
                     }
                     None => {}
                 },
+                // The ladder's second step, or the hold where nothing is looked at: the shelf
+                // opens (#252); the release after it does nothing.
+                Act::Shelf => {
+                    side = None;
+                    log::info!("input: top held: opens the shelf");
+                    to_hub_event!(HubEvent::Shelf, ms);
+                    dirty = true;
+                }
                 Act::Tiles => {
                     if cc.open {
                         // Leaving on purpose: on the trust question its No (`Control::leave`).
@@ -3869,6 +3915,18 @@ fn main() -> anyhow::Result<()> {
             }
             if talk.open() || cc.open || !matches!(showing, Showing::Hub(_)) {
                 log::info!("input: middle dropped (the screen changed under it)");
+            } else if let Some((element, value)) = hub.shelf_choice() {
+                // The shelf (#252): middle brings the pointed widget back.
+                to_hub_event!(
+                    HubEvent::Choose {
+                        widget: shelf::SHELF_WIDGET.to_string(),
+                        element,
+                        value,
+                        rev: None,
+                    },
+                    now_ms
+                );
+                dirty = true;
             } else if hub.press(Button::Middle) {
                 // A grid alone full screen: middle opens its pointed item, or goes back to the
                 // grid (#222); the hub never sees it.
@@ -4609,11 +4667,10 @@ fn main() -> anyhow::Result<()> {
                             }
                             _ => None,
                         };
+                        // On the way to the shelf (#252) the mark carries the shelf's glyph.
                         if let Some(m) = v.mark {
-                            match put {
-                                Some(how) => {
-                                    control::push_mark_glyph(&mut l, v.button, m, how.glyph())
-                                }
+                            match shelf::mark_glyph(v.shelf, put) {
+                                Some(g) => control::push_mark_glyph(&mut l, v.button, m, g),
                                 None => control::push_mark(&mut l, v.button, m, false),
                             }
                         }

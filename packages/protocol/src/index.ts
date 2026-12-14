@@ -48,6 +48,8 @@ export {
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   SHELF_LEVEL,
+  SHELF_WIDGET,
+  ShelfEvent,
   SAY_MAX,
   SayEvent,
   SceneMessage,

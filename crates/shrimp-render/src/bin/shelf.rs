@@ -9,6 +9,13 @@
 //! that was behind it, alone, with the shelf's hint on the left edge). Then the same on a finished
 //! agent ("Dismiss", the check), and on an older hub (a living widget: no mark, nothing).
 //! One PNG per screen as well (`hold-<n>.png`).
+//!
+//! `screen.png`, four across (#252), on a hub that opens the shelf (level 2): the hint on the
+//! left edge; the ladder at 1.2 s (the word "Hide" stays, the ring runs a second time towards
+//! the shelf); the shelf open, as the hub composes it (`os:shelf`, a roster grid titled "Shelf")
+//! with one widget and with eight; the pointer stepped once; the widget chosen, back full screen;
+//! and an even split held at 0.55 s (nothing looked at: the mark alone, the shelf at 0.8 s).
+//! One PNG per screen as well (`screen-<n>.png`).
 
 use shrimp_core::buttons::Button;
 use shrimp_core::control;
@@ -18,7 +25,7 @@ use shrimp_core::hub::Hub;
 use shrimp_core::press::{Act, Hold, Presses};
 use shrimp_core::protocol::HubMessage;
 use shrimp_core::raster::{Area, Options};
-use shrimp_core::shelf::{looked_at, put_away};
+use shrimp_core::shelf::{left_hold, looked_at, mark_glyph, put_away, SHELF_WIDGET};
 use shrimp_render::{render, rgb, write_png, Cut};
 
 /// 2026-12-10T10:04:00Z: four minutes after the agents' `since`.
@@ -78,13 +85,16 @@ fn held(h: &Hub, p: &Presses, t: i64) -> DisplayList {
         &FontMeasure,
     );
     let Some(v) = p.view(t) else { return l };
-    let id = looked_at(&frame).unwrap();
-    let w = h.widget(id).unwrap();
-    let how = put_away(w, h.shelf);
-    if let (Some(how), Some(m)) = (how, v.mark) {
+    let w = looked_at(&frame).and_then(|id| h.widget(id));
+    let how = w.and_then(|w| put_away(w, h.shelf));
+    let Some(m) = v.mark else { return l };
+    if let (Some(w), Some(how)) = (w, how) {
         let mut cache = LayoutCache::default();
         control::push_hold_word(&mut l, &frame, w, how.word(), NOW, &FontMeasure, &mut cache);
-        control::push_mark_glyph(&mut l, v.button, m, how.glyph());
+    }
+    match mark_glyph(v.shelf, how) {
+        Some(g) => control::push_mark_glyph(&mut l, v.button, m, g),
+        None => control::push_mark(&mut l, v.button, m, false),
     }
     l
 }
@@ -135,6 +145,166 @@ fn main() {
         );
     }
     board(&out.join("hold.png"), &screens, 4);
+    screen(&out, &draw);
+}
+
+/// The hidden widgets on the shelf as the hub sends them (`shelfSpec` in `packages/os`): an id
+/// `w<seq>`, the widget's label as the name, its headline (else a plain value, else its detail),
+/// its status, kind and `since`.
+const SHELVED: [(&str, &str, &str, &str, &str, &str); 8] = [
+    (
+        "w2",
+        "api",
+        "Fixing the login redirect",
+        "working",
+        "agent",
+        "10:01:46",
+    ),
+    ("w3", "Pasta", "of 20 minutes", "calm", "timer", ""),
+    (
+        "w7",
+        "web",
+        "Writing the settings page",
+        "working",
+        "agent",
+        "09:58:10",
+    ),
+    (
+        "w6",
+        "deploy",
+        "Running the migrations",
+        "working",
+        "agent",
+        "10:02:30",
+    ),
+    ("w9", "Laundry", "of 45 minutes", "calm", "timer", ""),
+    (
+        "w5",
+        "docs",
+        "Waiting for a prompt",
+        "calm",
+        "agent",
+        "09:40:00",
+    ),
+    ("w8", "Tea", "of 4 minutes", "calm", "timer", ""),
+    (
+        "w4",
+        "ci",
+        "Nightly build green",
+        "calm",
+        "agent",
+        "08:12:00",
+    ),
+];
+
+/// The define of `os:shelf` with the first `n` of [`SHELVED`] (its rev: `n`).
+fn shelf_define(n: usize) -> String {
+    let items: Vec<String> = SHELVED[..n]
+        .iter()
+        .map(|(id, name, head, status, kind, since)| {
+            let since = if since.is_empty() {
+                String::new()
+            } else {
+                format!(r#","since":{{"$elapsed":"2026-12-10T{since}Z"}}"#)
+            };
+            format!(
+                r#"{{"id":"{id}","name":"{name}","headline":"{head}","status":"{status}","kind":"{kind}"{since}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"t":"define","id":"{SHELF_WIDGET}","rev":{n},"status":"calm","elements":[{{"key":"items","type":"Entities","props":{{"items":[{}],"roster":true,"title":"Shelf"}}}}]}}"#,
+        items.join(",")
+    )
+}
+
+/// The shelf screen (#252): see the module's doc.
+fn screen(out: &std::path::Path, draw: &dyn Fn(&DisplayList) -> Vec<u8>) {
+    let mut screens = Vec::new();
+    let apply = |h: &mut Hub, m: &str| {
+        h.apply(HubMessage::parse(m).unwrap());
+    };
+
+    // The hint: two widgets on the shelf, the agent looked at.
+    let mut h = hub(2, "api", "grey");
+    apply(&mut h, &scene("api", "grey", 2));
+    let p = Presses::new(6000, 800);
+    screens.push(draw(&held(&h, &p, 0)));
+
+    // The ladder at 1.2 s: "Hide" stays, the ring half way round again; the shelf at 1.6 s.
+    let frame = h.frame.clone().unwrap();
+    let how = put_away(h.widget("api").unwrap(), h.shelf);
+    assert_eq!(left_hold(&frame, how, h.shelf), Hold::Ladder);
+    let mut p = Presses::new(6000, 800);
+    p.down(Button::Top, 0, Hold::Ladder, false);
+    assert_eq!(p.poll(1200), None);
+    screens.push(draw(&held(&h, &p, 1200)));
+    assert_eq!(p.poll(1600), Some(Act::Shelf));
+
+    // The shelf open: one widget, then eight (no hint on the shelf).
+    let open = format!(
+        r#"{{"t":"scene","scene":{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{SHELF_WIDGET}","size":"full","length":240,"surface":"black"}}]}}}}"#
+    );
+    let idle = Presses::new(6000, 800);
+    apply(&mut h, &shelf_define(1));
+    apply(&mut h, &open);
+    screens.push(draw(&held(&h, &idle, 0)));
+    // Closed (the scene underneath, then the forget, the screen at rest), and another opening
+    // with eight: the pointer starts on the first.
+    apply(&mut h, &scene("api", "grey", 1));
+    apply(
+        &mut h,
+        &format!(r#"{{"t":"forget","id":"{SHELF_WIDGET}"}}"#),
+    );
+    h.settled(&h.frame.clone().unwrap());
+    apply(&mut h, &shelf_define(8));
+    apply(&mut h, &open);
+    screens.push(draw(&held(&h, &idle, 0)));
+    assert_eq!(
+        h.shelf_choice(),
+        Some(("items".into(), "w2".into())),
+        "the first is pointed"
+    );
+
+    // The pointer stepped once (bottom): the timer is the hero now; middle would bring it back.
+    assert!(h.step_pointer(true));
+    screens.push(draw(&held(&h, &idle, 0)));
+    assert_eq!(h.shelf_choice(), Some(("items".into(), "w3".into())));
+
+    // Chosen: the hub forgets the shelf and shows the timer full screen, seven still hidden.
+    apply(&mut h, &scene("pasta", "black", 7));
+    apply(
+        &mut h,
+        &format!(r#"{{"t":"forget","id":"{SHELF_WIDGET}"}}"#),
+    );
+    screens.push(draw(&held(&h, &idle, 0)));
+
+    // An even split: nothing is looked at, so a hold of left opens the shelf at 0.8 s.
+    apply(
+        &mut h,
+        r#"{"t":"scene","scene":{"profile":"square-240","layout":"stack","direction":"vertical","shelf":2,"panes":[
+            {"widget":"api","size":"half","length":119,"surface":"grey"},
+            {"widget":"pasta","size":"half","length":119,"surface":"black"}]}}"#,
+    );
+    let frame = h.frame.clone().unwrap();
+    assert_eq!(looked_at(&frame), None);
+    assert_eq!(left_hold(&frame, None, h.shelf), Hold::Shelf);
+    let mut p = Presses::new(6000, 800);
+    p.down(Button::Top, 0, Hold::Shelf, false);
+    screens.push(draw(&held(&h, &p, 550)));
+    assert_eq!(p.poll(800), Some(Act::Shelf));
+    screens.push(draw(&held(&h, &idle, 0)));
+
+    for (i, s) in screens.iter().enumerate() {
+        let a = Area::screen();
+        write_png(
+            &out.join(format!("screen-{i}.png")),
+            s,
+            a.w as u32,
+            a.h as u32,
+        );
+    }
+    board(&out.join("screen.png"), &screens, 4);
 }
 
 /// The screens `across` to a row on grey.

@@ -9,33 +9,48 @@ import { P, surfaceColors } from "../render/tokens.ts";
 import type { Frame } from "./frame.ts";
 import type { DeviceButton } from "./Device.tsx";
 import {
-  HOLD_GLYPHS,
+  markGlyphOf,
   HOLD_WORDS,
   holdView,
+  shelfAt,
   type Hold,
   type HoldKind,
   type PutAway,
 } from "./hold.ts";
 
 /**
- * The put-away hold of a simulator page: `find` says, as left goes down, what it would put away
- * (the widget looked at and how; null: nothing, the hold then acts as before). `holdOf` and
- * `onUp` go to the buttons (`Screens`, `useButtonKeys`); `hold` to `HoldMark`; `take` gives the
- * hold whose release is the `long` press now arriving (once).
+ * The hold of left on a simulator page (round 9, #251, #252): `find` says, as left goes down,
+ * what it would put away (the widget looked at and how) and what the hold is (`leftHold`: the
+ * ladder where the shelf opens; `shelf` where nothing is looked at); null: nothing, the hold then
+ * acts as before. `onShelf` opens the shelf when the hold reaches its step, while held. `holdOf`
+ * and `onUp` go to the buttons (`Screens`, `useButtonKeys`); `hold` to `HoldMark`; `take` gives
+ * the hold whose release is the `long` press now arriving (once).
  */
-export function usePutAwayHold(find: () => { widget: string; how: PutAway } | null) {
+export function usePutAwayHold(
+  find: () => { widget?: string; how?: PutAway; kind: HoldKind } | null,
+  onShelf: () => void = () => {},
+) {
   const ref = useRef<Hold | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hold, setHold] = useState<Hold | null>(null);
   const set = (h: Hold | null) => {
     ref.current = h;
     setHold(h);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const at = h ? shelfAt(h.kind) : null;
+    if (h && at !== null)
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        if (ref.current === h) onShelf();
+      }, at);
   };
   return {
     hold,
     holdOf: (b: DeviceButton): HoldKind => {
       const t = b === "top" ? find() : null;
-      set(t ? { button: b, at: performance.now(), kind: "release", ...t } : null);
-      return t ? "release" : "now";
+      set(t && t.kind !== "no" ? { button: b, at: performance.now(), ...t } : null);
+      return t && t.kind !== "no" ? t.kind : "now";
     },
     onUp: () => set(null),
     take: (): Hold | null => {
@@ -58,7 +73,9 @@ const CY = 17;
  * (`control::push_mark_glyph`, `control::push_hold_word`; round 9, #251): from 0.3 s the mark
  * under the held button with its glyph (the check for "Dismiss", the arrow down for "Hide"), its
  * ring closing to 0.8 s and then staying whole until the release, and the word in the byline's
- * time slot. In design units, inside the device's screen. Redraws itself on animation frames while
+ * time slot. Where the hold goes on to the shelf (#252) the ring runs a second time to 1.6 s with
+ * the shelf's glyph (the left edge, an arrow out of it); on an even split it runs once to 0.8 s,
+ * the mark alone. In design units, inside the device's screen. Redraws itself on animation frames while
  * a hold is under way.
  */
 export function HoldMark({
@@ -82,13 +99,18 @@ export function HoldMark({
     });
     return () => cancelAnimationFrame(raf);
   }, [hold]);
-  if (!hold || hold.kind !== "release" || !hold.how) return null;
+  if (!hold || (hold.kind !== "release" && hold.kind !== "ladder" && hold.kind !== "shelf"))
+    return null;
   const v = holdView(hold, t);
   if (v.mark === null) return null;
   const cx = BUTTON_X[hold.button];
+  const glyph = markGlyphOf(v.shelf, hold.how);
   return (
-    <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }} data-hold={hold.how}>
-      <Word hold={hold} frame={frame} widgets={widgets} now={now} />
+    <div
+      style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+      data-hold={hold.how ?? hold.kind}
+    >
+      {hold.how && <Word hold={hold} frame={frame} widgets={widgets} now={now} />}
       <svg
         style={{ position: "absolute", left: cx - 15, top: CY - 15 }}
         width={30}
@@ -111,13 +133,15 @@ export function HoldMark({
           />
         )}
       </svg>
-      <Glyph
-        name={HOLD_GLYPHS[hold.how]}
-        colors={{ mark: W, hide: W }}
-        width={14}
-        height={14}
-        style={{ position: "absolute", left: cx - 7, top: CY - 7 }}
-      />
+      {glyph && (
+        <Glyph
+          name={glyph}
+          colors={{ mark: W, hide: W, shelf: W }}
+          width={14}
+          height={14}
+          style={{ position: "absolute", left: cx - 7, top: CY - 7 }}
+        />
+      )}
     </div>
   );
 }

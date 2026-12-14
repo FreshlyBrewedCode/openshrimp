@@ -47,7 +47,13 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   glyph and the word in the byline's time slot from 0.3 s; at 0.8 s it is armed and the release
   puts the widget away: the local OS's `put-away`, or `dismiss` to the hub (`usePutAwayHold`,
   and `holdOf` / `onButtonUp` on `Device` and `useButtonKeys`). A question's hold acts at 0.8 s
-  while held, as before.
+  while held, as before. **The shelf** (#252, `leftHold`, `shelfAt`): where something is on the
+  shelf the hold is the ladder, and at 1.6 s (0.8 s where nothing is looked at) it opens the shelf
+  while held, the mark with the shelf's glyph (`markGlyphOf`): the local OS's `shelf` input, or
+  the `shelf` event to the hub (`client.openShelf`). The shelf is the grid `os:shelf` that
+  `shelfSpec` (`packages/os`) composes; in the local simulator `playback.ts` adds it while open
+  (`withShelf`), and middle or a tap on its hero chooses (`shelfChoice`: the OS's `choose`, or
+  the hub's). A flick right from the left edge (`SHELF_BAND`) opens it too.
   Space plays and pauses, `r` restarts.
 - **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
   events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser

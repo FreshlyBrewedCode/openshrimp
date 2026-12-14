@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { P } from "../render/tokens.ts";
-import { releaseOf, type HoldKind } from "./hold.ts";
+import { onRelease, releaseOf, type HoldKind } from "./hold.ts";
 
 export type DeviceButton = "top" | "middle" | "bottom";
 export type Press = "short" | "long";
@@ -200,7 +200,7 @@ function HitArea({
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
-    if (!cancel && down.current.kind === "release") {
+    if (!cancel && onRelease(down.current.kind)) {
       const r = releaseOf({ button, ...down.current }, performance.now());
       if (r) onButton?.(button, r);
     } else if (!cancel && !fired.current) onButton?.(button, "short");
@@ -222,7 +222,7 @@ function HitArea({
         timer.current = setTimeout(() => {
           fired.current = true;
           // A put-away hold is armed here and acts on its release.
-          if (down.current.kind !== "release") onButton?.(button, "long");
+          if (!onRelease(down.current.kind)) onButton?.(button, "long");
         }, LONG_PRESS_MS);
       }}
       onPointerUp={() => release(false)}

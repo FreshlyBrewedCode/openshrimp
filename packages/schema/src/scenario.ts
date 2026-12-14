@@ -7,8 +7,8 @@ import { validateWidget, type Issue, type WidgetSpec } from "./widget.ts";
 /**
  * Scenarios: plain JSON files both renderers play. A scenario holds widget specs, a hint for
  * the scene it starts in, and a timeline of timed steps. The steps are the inputs the OS
- * reducer takes (widget added, updated, status changed, dismissed, put away, brought back; button
- * pressed; touch input), so the OS simulator can play them without knowing about scenarios.
+ * reducer takes (widget added, updated, status changed, dismissed, put away, brought back; the
+ * shelf opened; button pressed; touch input), so the OS simulator can play them without knowing about scenarios.
  */
 
 const Key = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
@@ -43,6 +43,11 @@ export const ScenarioStep = z.discriminatedUnion("type", [
   z
     .strictObject({ at, note, type: z.literal("bring-back"), widget: Key })
     .describe("back from the shelf, full screen"),
+  z
+    .strictObject({ at, note, type: z.literal("shelf") })
+    .describe(
+      "open the shelf (#252: the edge swipe, the ladder's second step); a press or a choice closes it",
+    ),
   z.strictObject({
     at,
     note,

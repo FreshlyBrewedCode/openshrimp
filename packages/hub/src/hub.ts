@@ -9,6 +9,9 @@ import {
   putAwayAs,
   reduce,
   sceneOf,
+  shelfItemId,
+  shelfSpec,
+  shelved,
   type OsInput,
   type Scene,
   type OsState,
@@ -28,6 +31,7 @@ import {
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   SHELF_LEVEL,
+  SHELF_WIDGET,
   type ERROR_CODES,
   type Event,
   type Hello,
@@ -551,6 +555,13 @@ export class Hub {
   /** Firmware updates over the air (ADR 0015): who may get one, and what devices answer. */
   private updateHooks: UpdateHooks | null = null;
   private os: OsState = createState({ profile: "square-240" });
+  /**
+   * The shelf's widget (`SHELF_WIDGET`, #252) while the shelf is open, as the devices have it:
+   * the hidden widgets as a grid (`shelfSpec`). Not one of `widgets`: no tool, owner or list
+   * sees it; it is defined before the scene that shows it and forgotten after the one that no
+   * longer does.
+   */
+  private shelfLive: Live | null = null;
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
   private readonly attention = new AttentionOrder();
@@ -706,6 +717,11 @@ export class Hub {
       const denied = this.denied(live, { owner, compose: opts.compose ?? false });
       if (denied) return denied;
     }
+    if (opts.id?.startsWith("os:"))
+      return {
+        ok: false,
+        error: `"${opts.id}": ids starting "os:" are the hub's own (the shelf).`,
+      };
     const checked = this.check(input, undefined);
     if (!checked.ok) return checked;
     const id = opts.id ?? this.newId();
@@ -1213,12 +1229,78 @@ export class Hub {
   private input(input: OsInput) {
     const now = this.clock.now();
     const next = this.arranged(reduce(this.os, input, now), now);
-    if (next === this.os) return;
+    if (next === this.os) {
+      // A hidden widget's new content: the open shelf shows it.
+      this.showShelf();
+      return;
+    }
     this.os = next;
     const gone = [...this.widgets.keys()].filter((id) => !next.widgets.some((w) => w.id === id));
+    this.showShelf();
     this.sendScene();
+    this.forgetShelf();
     for (const id of gone) this.drop(id);
     this.armTick();
+  }
+
+  /** The open shelf's widget, defined or patched on every device (before its scene). */
+  private showShelf(only?: Session) {
+    if (!this.os.shelf) return;
+    const spec = shelfSpec(
+      this.os,
+      (id) => {
+        const w = this.widgets.get(id);
+        return w && ({ ...w.spec, state: w.state } as WidgetSpec);
+      },
+      this.clock.now(),
+    );
+    if (!spec) return;
+    const shape = shapeOf(spec);
+    const w: Live = this.shelfLive ?? {
+      id: SHELF_WIDGET,
+      spec,
+      state: {},
+      rev: 0,
+      shape,
+      owner: "hub",
+      lastFlush: 0,
+      timer: null,
+      settled: false,
+    };
+    if (w.shape !== shape) w.rev++;
+    w.spec = spec;
+    w.shape = shape;
+    this.shelfLive = w;
+    for (const d of only ? [only] : this.devices) if (d.hello) this.sendWidget(d, w);
+  }
+
+  /** The closed shelf's widget, forgotten on every device that has it (after the scene). */
+  private forgetShelf() {
+    if (this.os.shelf || !this.shelfLive) return;
+    this.shelfLive = null;
+    for (const d of this.devices)
+      if (d.sent.delete(SHELF_WIDGET)) this.send(d, { t: "forget", id: SHELF_WIDGET });
+  }
+
+  /**
+   * The device's `shelf` (#252): open the shelf, while something is on it. `choose` on the
+   * shelf's grid: the item's widget comes back full screen and the shelf closes. A tap on it is
+   * the device's own (the OS ignores it).
+   */
+  private shelfEvent(d: Session, e: Event) {
+    const device = describeDevice(d.who!);
+    if (e.kind === "shelf") {
+      if (!shelved(this.os).length) return this.log(`shelf: empty, not opened on device ${device}`);
+      this.input({ type: "shelf" });
+      return this.log(`shelf: opened on device ${device}`);
+    }
+    if (e.kind === "tap") return this.input({ type: "tap", widget: SHELF_WIDGET });
+    if (e.kind !== "choose") return this.error(d, "invalid", `no ${e.kind} on the shelf`);
+    const entry = shelved(this.os).find((w) => shelfItemId(w) === e.value);
+    if (!entry || !this.os.shelf)
+      return this.error(d, "invalid", `"${e.value}" is not on the shelf (it changed meanwhile)`);
+    this.bringBack(entry.id);
+    this.log(`${entry.id}: brought back from the shelf on device ${device}`);
   }
 
   /**
@@ -1662,13 +1744,14 @@ export class Hub {
       ...(d.who?.name ? { name: d.who.name } : {}),
       // The talk state as it is now, idle too (#100): a device that reconnects shows the truth.
       talk: this.talkFor(d),
-      // The device's `dismiss` hides what is alive (ADR 0017, #251).
+      // The device's `dismiss` hides what is alive (ADR 0017, #251); `shelf` opens it (#252).
       shelf: SHELF_LEVEL,
     });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);
       if (w) this.sendWidget(d, w);
     }
+    this.showShelf(d);
     this.sendScene(d);
     // Again on its own, for firmware that does not read `welcome`'s `talk`.
     if (this.talk.state !== "idle") this.send(d, this.talkFor(d));
@@ -1831,6 +1914,8 @@ export class Hub {
   private handleEvent(d: Session, e: Event) {
     if (e.kind === "button")
       return this.input({ type: "button", button: e.button, press: e.press });
+    if (e.kind === "shelf" || ("widget" in e && e.widget === SHELF_WIDGET))
+      return this.shelfEvent(d, e);
     if (
       e.kind === "say" ||
       e.kind === "talk" ||

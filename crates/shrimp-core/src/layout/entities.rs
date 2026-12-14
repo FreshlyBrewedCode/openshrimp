@@ -154,8 +154,17 @@ fn count_words(kind: WidgetKind, n: usize) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-/// Lays out the grid: the text rows, the hero and the roster, or the count.
-pub(crate) fn entities(ctx: &Ctx, el: &El, items: &[EntityItem], pointer: usize) -> Arranged {
+/// Lays out the grid: the text rows, the hero and the roster, or the count. A `roster` grid
+/// (the shelf) takes the hero and the roster from the first item; a `title` is a caption over
+/// the hero (the shelf's "Shelf"), in that form only.
+pub(crate) fn entities(
+    ctx: &Ctx,
+    el: &El,
+    items: &[EntityItem],
+    pointer: usize,
+    roster: bool,
+    title: Option<&str>,
+) -> Arranged {
     let n = items.len();
     let pointer = pointer.min(n.saturating_sub(1));
     let draws = if let Some(cols) = column_cols(ctx) {
@@ -163,11 +172,15 @@ pub(crate) fn entities(ctx: &Ctx, el: &El, items: &[EntityItem], pointer: usize)
     } else {
         match el.form {
             Form::Roster => {
-                let up_to = M.text_up_to.get(ctx.step) as usize;
+                let up_to = if roster {
+                    0
+                } else {
+                    M.text_up_to.get(ctx.step) as usize
+                };
                 if n <= up_to {
                     text_rows(ctx, el.index, items)
                 } else {
-                    roster_form(ctx, el.index, items, pointer)
+                    roster_form(ctx, el.index, items, pointer, title)
                 }
             }
             _ => count(ctx, el.index, items),
@@ -590,7 +603,13 @@ fn roster(
     Block::new(h, above, 0.0, draws)
 }
 
-fn roster_form(ctx: &Ctx, el: u8, items: &[EntityItem], pointer: usize) -> Vec<Keyed> {
+fn roster_form(
+    ctx: &Ctx,
+    el: u8,
+    items: &[EntityItem],
+    pointer: usize,
+    title: Option<&str>,
+) -> Vec<Keyed> {
     let n = items.len();
     let places = M.places.get(ctx.step) as usize;
     let per_row = M.per_row as usize;
@@ -643,7 +662,30 @@ fn roster_form(ctx: &Ctx, el: u8, items: &[EntityItem], pointer: usize) -> Vec<K
         M.per_row as usize,
         ctx.pad_x,
     );
-    place(ctx, alloc::vec![head, r]).0
+    let mut blocks = alloc::vec![head, r];
+    if let Some(t) = title {
+        blocks.insert(0, caption(ctx, el, t));
+    }
+    place(ctx, blocks).0
+}
+
+/// The caption over the hero (the shelf's "Shelf"): one line in the label's type and the dim
+/// ink, centred, `titleGap` above the hero.
+fn caption(ctx: &Ctx, el: u8, title: &str) -> Block {
+    let w = ctx.size.w - 2.0 * ctx.pad_x;
+    let run = Run::new(
+        type_scale::LABEL,
+        type_scale::LABEL.first(ctx.step, 15.0),
+        ctx.color(ColorRole::Dim),
+        Str::plain(title),
+    );
+    let run = ctx.fit(&run, w);
+    let lh = run.line_box();
+    let draw = Keyed {
+        key: key(el, Part::Title),
+        draw: ctx.line(&run, ctx.pad_x, 0.0, w, lh, 0.5),
+    };
+    Block::new(lh, 0.0, M.title_gap, alloc::vec![draw])
 }
 
 // --- a column of a horizontal stack ---------------------------------------------------------
@@ -664,13 +706,13 @@ fn column_cols_in(w: f32, h: f32) -> Option<usize> {
 /// Whether a grid of `n` items draws a time in a pane of `w` × `h`: only the hero's byline does
 /// (the roster form; the half's strip may show the headline there instead). The text rows, the
 /// count line and a column draw none, so the pointed item's time ticks nothing there.
-pub(crate) fn draws_time(n: usize, w: f32, h: f32) -> bool {
+pub(crate) fn draws_time(n: usize, roster: bool, w: f32, h: f32) -> bool {
     if column_cols_in(w, h).is_some() {
         return false;
     }
     let step = Step::for_size(w, h);
     crate::tokens::drop_form("Entities", step) == Some(Form::Roster)
-        && n > M.text_up_to.get(step) as usize
+        && (roster || n > M.text_up_to.get(step) as usize)
 }
 
 /// A grid in a column: no room for a hero or for words, so the roster alone, `cols` to a row,

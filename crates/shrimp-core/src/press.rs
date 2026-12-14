@@ -6,9 +6,9 @@
 //! | ------------------------ | ------------------------------------------------- | --------------------------------------------- |
 //! | under 0.3 s              | nothing shows; the release is a short press       | the same                                      |
 //! | from 0.3 s               | the hold mark; a release now does nothing         | the same, and the option fills                |
-//! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down; a put-away hold is armed, it acts on the release |
+//! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down; a put-away hold is armed, it acts on the release; on an even split the shelf opens ([`Act::Shelf`]) |
 //! | `hold_tiles` (0.8 s)     | the tiles open or close ([`Act::Tiles`])          |                                               |
-//! | twice that (1.6 s)       | "Keep holding to power off" ([`Act::KeepHolding`]) |                                              |
+//! | twice that (1.6 s)       | "Keep holding to power off" ([`Act::KeepHolding`]) | left, the ladder's second step: the shelf opens ([`Act::Shelf`]), the release then does nothing |
 //! | 0.75·T, at most T − 1.5 s | "Off", decided ([`Act::Off`])                    |                                               |
 //! | T − 0.3 s                | the power goes ([`Act::PowerOff`])                |                                               |
 //!
@@ -20,8 +20,11 @@
 //! device's own questions) acts at 0.8 s with the button still down, its guard; putting away
 //! the widget you look at (left: "Dismiss" or "Hide", round 9, #251) is the first step of a
 //! ladder and acts when the button goes up after 0.8 s. From 0.8 s it is armed: the ring is
-//! whole, the word stays, and letting go acts; letting go before does nothing, as before. Later
-//! steps of the ladder (the shelf, #252) come after the first.
+//! whole, the word stays, and letting go acts; letting go before does nothing, as before. With
+//! something on the shelf the hold is the whole ladder ([`Hold::Ladder`], #252): from 0.8 s the
+//! ring runs a second time (the word stays the first step's, and letting go still does it), and
+//! at 1.6 s ([`SHELF_MS`]) the shelf opens with the button still down. Where nothing is looked
+//! at (an even split) a hold of left opens the shelf at 0.8 s ([`Hold::Shelf`]).
 //!
 //! T is the power chip's own power-key hold time (read at boot). Where a hold on left or right
 //! means nothing, nothing shows and the release is a short press however long it took. A press
@@ -38,6 +41,8 @@ use crate::time::Ms;
 pub const MARK_MS: Ms = 300;
 /// Left or right act here, where a hold means something.
 pub const SIDE_MS: Ms = 800;
+/// The ladder's second step (#252): the shelf opens here, twice the first.
+pub const SHELF_MS: Ms = 2 * SIDE_MS;
 /// The middle button opens (or closes) the tiles here by default (`tune hold_tiles`).
 pub const TILES_MS: Ms = 800;
 /// The range `hold_tiles` is clamped to.
@@ -65,6 +70,12 @@ pub enum Hold {
     /// Putting away the widget looked at (round 9): armed at [`SIDE_MS`], [`Act::Long`] when the
     /// button goes up after that; let go before, nothing.
     Release,
+    /// The whole ladder (#252): [`Hold::Release`], and at [`SHELF_MS`] [`Act::Shelf`] with the
+    /// button still down (the release then does nothing). Where something is on the shelf.
+    Ladder,
+    /// Nothing looked at, something on the shelf (#252): [`Act::Shelf`] at [`SIDE_MS`], the
+    /// button still down.
+    Shelf,
 }
 
 impl From<bool> for Hold {
@@ -87,6 +98,9 @@ pub enum Act {
     /// option of the ask you look at ([`Hold::Now`], while held), or putting away the widget you
     /// look at (left, [`Hold::Release`]: on the release after [`SIDE_MS`]).
     Long(Button),
+    /// Open the shelf (#252): left held to [`SHELF_MS`] ([`Hold::Ladder`]) or to [`SIDE_MS`]
+    /// ([`Hold::Shelf`]), the button still down.
+    Shelf,
     /// The middle button held to `hold_tiles` ([`TILES_MS`]): the tiles open, or close if open.
     Tiles,
     /// Held to twice that: "Keep holding to power off".
@@ -122,6 +136,9 @@ pub struct View {
     pub keep: Option<f32>,
     /// "Off" shows.
     pub off: bool,
+    /// The ring runs towards the shelf (#252): the ladder's second run, or a hold that opens it
+    /// at once. The mark then carries the shelf's glyph; the word stays what a release does.
+    pub shelf: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -286,7 +303,7 @@ impl Presses {
             None
         } else if h.hold == Hold::No || held < MARK_MS {
             Some(Act::Short(b))
-        } else if h.hold == Hold::Release && held >= SIDE_MS {
+        } else if matches!(h.hold, Hold::Release | Hold::Ladder) && held >= SIDE_MS {
             Some(Act::Long(b)) // armed: the release puts away
         } else {
             None // let go before it acted: the fill drains, nothing happens
@@ -305,11 +322,17 @@ impl Presses {
         }
         let t = now - h.at;
         if h.button != Button::Middle {
-            if h.hold == Hold::Now && !h.fired && t >= SIDE_MS {
-                h.fired = true;
-                return Some(Act::Long(h.button));
+            let due = match h.hold {
+                Hold::Now if t >= SIDE_MS => Some(Act::Long(h.button)),
+                Hold::Shelf if t >= SIDE_MS => Some(Act::Shelf),
+                Hold::Ladder if t >= SHELF_MS => Some(Act::Shelf),
+                _ => None,
+            };
+            if h.fired || due.is_none() {
+                return None;
             }
-            return None;
+            h.fired = true;
+            return due;
         }
         let (next, act) = match h.stage {
             Stage::Pressed if t >= MARK_MS => (Stage::Mark, None),
@@ -342,8 +365,10 @@ impl Presses {
             }
             if now - h.at < MARK_MS {
                 step(MARK_MS)
-            } else {
+            } else if now - h.at < SIDE_MS {
                 step(SIDE_MS)
+            } else {
+                step(SHELF_MS) // the ladder's second run
             }
         } else {
             match h.stage {
@@ -375,6 +400,7 @@ impl Presses {
             fill: None,
             keep: None,
             off: false,
+            shelf: false,
         };
         if h.void {
             return Some(v);
@@ -382,7 +408,13 @@ impl Presses {
         if h.button != Button::Middle {
             if h.hold != Hold::No && !h.fired && t >= MARK_MS {
                 let p = frac(MARK_MS, SIDE_MS);
-                v.mark = Some(p);
+                // The ladder's ring runs a second time towards the shelf.
+                v.mark = Some(if h.hold == Hold::Ladder && t >= SIDE_MS {
+                    frac(SIDE_MS, SHELF_MS)
+                } else {
+                    p
+                });
+                v.shelf = h.hold == Hold::Shelf || (h.hold == Hold::Ladder && t >= SIDE_MS);
                 // An option fills only where the hold answers; a put-away hold shows its word.
                 v.fill = (h.hold == Hold::Now).then_some(p);
             }
@@ -671,6 +703,52 @@ mod tests {
         );
         assert_eq!(Hold::from(true), Hold::Now);
         assert_eq!(Hold::from(false), Hold::No);
+    }
+
+    #[test]
+    fn the_ladder_opens_the_shelf_at_1_6_s_while_held() {
+        // Held on: the ring closes, runs a second time, and the shelf opens at 1.6 s.
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Top, 0, Hold::Ladder, false);
+        assert_eq!(p.view(550).unwrap().mark, Some(0.5));
+        assert_eq!(p.view(550).unwrap().fill, None);
+        assert!(
+            !p.view(799).unwrap().shelf,
+            "the first run: what putting away does"
+        );
+        assert_eq!(p.view(1200).unwrap().mark, Some(0.5), "the second run");
+        assert!(
+            p.view(800).unwrap().shelf,
+            "the second run: towards the shelf"
+        );
+        assert_eq!(p.next_at(900, 33), Some(924), "frames while it runs");
+        assert_eq!(run(&mut p, 0, 2000), [(SHELF_MS, Act::Shelf)]);
+        assert_eq!(p.view(2000).unwrap().mark, None);
+        assert_eq!(p.next_at(2000, 33), None);
+        assert_eq!(p.up(Button::Top, 2000), None, "the release after: nothing");
+        // Let go between the steps: the first step (put away), as a put-away hold.
+        for (up, act) in [
+            (1599, Some(Act::Long(Button::Top))),
+            (800, Some(Act::Long(Button::Top))),
+            (799, None),
+            (299, Some(Act::Short(Button::Top))),
+        ] {
+            p.down(Button::Top, 0, Hold::Ladder, false);
+            assert!(run(&mut p, 0, up).is_empty(), "let go at {up}");
+            assert_eq!(p.up(Button::Top, up), act, "let go at {up}");
+        }
+    }
+
+    #[test]
+    fn on_an_even_split_the_hold_opens_the_shelf_at_0_8_s() {
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Top, 0, Hold::Shelf, false);
+        let v = p.view(550).unwrap();
+        assert_eq!((v.mark, v.fill, v.shelf), (Some(0.5), None, true));
+        assert_eq!(run(&mut p, 0, 1200), [(SIDE_MS, Act::Shelf)]);
+        assert_eq!(p.up(Button::Top, 1200), None);
+        p.down(Button::Top, 0, Hold::Shelf, false);
+        assert_eq!(p.up(Button::Top, 700), None);
     }
 
     #[test]

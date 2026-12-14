@@ -301,6 +301,31 @@
               },
               "type": {
                 "type": "string",
+                "const": "shelf"
+              }
+            },
+            "required": [
+              "at",
+              "type"
+            ],
+            "additionalProperties": false,
+            "description": "open the shelf (#252: the edge swipe, the ladder's second step); a press or a choice closes it"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "milliseconds after the scenario's start"
+              },
+              "note": {
+                "description": "what happens, for people watching",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
                 "const": "button"
               },
               "button": {

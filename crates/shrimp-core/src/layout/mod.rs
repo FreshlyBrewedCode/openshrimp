@@ -154,6 +154,8 @@ pub enum Part {
     More,
     Pointer,
     Name,
+    /// The grid's caption (`title`: the shelf's "Shelf").
+    Title,
     Count,
     CountBadge(u8),
     CountNumber(u8),
@@ -381,11 +383,16 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
     let hero = has("Headline") || has("Value");
     let choice = els.iter().find(|e| matches!(e.kind, Kind::Choice { .. }));
     let grid = els.iter().find_map(|e| match e.kind {
-        Kind::Entities { items, pointer } => Some((e, items, *pointer)),
+        Kind::Entities {
+            items,
+            pointer,
+            roster,
+            title,
+        } => Some((e, items, *pointer, *roster, title.as_deref())),
         _ => None,
     });
-    let a = if let Some((e, items, pointer)) = grid {
-        entities::entities(&ctx, e, items, pointer)
+    let a = if let Some((e, items, pointer, roster, title)) = grid {
+        entities::entities(&ctx, e, items, pointer, roster, title)
     } else if narrow {
         row::narrow(&ctx, &els)
     } else if let (Some(c), true) = (choice, hero || step == Step::Third) {

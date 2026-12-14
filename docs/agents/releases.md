@@ -292,3 +292,84 @@ install registers the plugin from the hub's root, and Bun resolves `import.meta.
 `current`. Pruning that release later would leave Claude Code's plugin pointing at nothing. The
 installer must register `<install root>/current` (or move the registration at each switch) before
 it prunes.
+
+## Guardrails
+
+What keeps the workflows from being turned against a release, without a secret or a GitHub
+setting (#233). Everything here is a file in the repo; the settings that would make it binding
+(rulesets, environments) are the owner's to make and are listed at the end.
+
+**Actions pinned by SHA.** Every `uses:` in `.github/` names its action by the full commit SHA,
+with the version as a comment:
+
+```yaml
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+```
+
+A tag or a branch can be moved to other code by whoever controls the action's repository; a
+commit SHA cannot. `scripts/check-actions.ts` is part of the gate (`bun run lint` runs it first,
+its tests run with `bun test`). It parses every YAML file in `.github/` and every `action.yml` in
+the repo (composite actions) and checks each `uses` value wherever it sits and however it is
+written (block, `{uses: …}`, `"uses":`, `uses :`): it fails on one that is not a full commit SHA
+or names a Docker image without its digest; local actions (`./…`) pass. Comments are not in the
+parsed tree, so a second pass finds each pinned value in the file's text and fails when a line
+that holds it has no `# <version>` after it (or when no single line holds it). To add or move an
+action:
+
+```sh
+gh api repos/<owner>/<repo>/commits/<tag> --jq .sha    # the SHA the tag points at now
+```
+
+and write `<owner>/<repo>@<sha> # <tag>`. Pin the exact release (`v4.4.0`), not the moving major
+(`v4`), in the comment, so the comment says what the SHA is.
+
+**Dependabot** (`.github/dependabot.yml`) opens one grouped PR a week that moves the pins and
+their comments to each action's newest release. Only GitHub Actions: Bun, Cargo and the Nix
+inputs are updated by hand. Read the action's changes before merging such a PR: it is the one
+moment new action code enters CI.
+
+**Least permissions.** Every workflow starts with `permissions: {}` (the token can do nothing),
+and each job asks for what it needs: `contents: read` to check out; the website's `deploy` job
+`pages: write` and `id-token: write`. A job that pushes or publishes (only a release's publish
+step, later) is the only one that may ask for `contents: write`. No workflow uses
+`pull_request_target`, and no job a pull request runs gets a secret.
+
+**`persist-credentials: false`** on every checkout: the token is not left in `.git/config` for a
+later step (or a compromised action) to push with. A job that pushes sets it on its own
+checkout, and nothing else.
+
+**Only this repository publishes.** A job that deploys, publishes or runs on a schedule carries
+`if: github.repository == 'FreshlyBrewedCode/openshrimp'`, so a fork's copy of the workflows
+builds and checks but never deploys the site or runs the weekly jobs on its own account. The
+checks (`ci.yml`, the firmware build) carry no such guard: a fork's contributor should see them
+run.
+
+**Caches.** GitHub scopes a cache by branch, not by workflow: a pull request's run saves into its
+own ref's scope (and reads `main`'s), while anything that runs on `main` (any workflow, any job)
+can save an entry that a later run on `main` restores, prefix fallbacks included. So nothing a
+release is made of comes from a cache: **a release build restores no cache and saves none**,
+neither the Nix store nor cargo's registry and `target/` (it starts cold, from the flake and
+cache.nixos.org), and a release's publish step will do the same. Ordinary runs keep their
+caches for speed; that a cold build gives the same image as a warm one is what the firmware's
+`repro` job checks.
+
+**CODEOWNERS** (`.github/CODEOWNERS`) names the owner for the paths that decide what a release
+is and how it is built: the workflows; the release scripts and the gate's `check-*` scripts;
+the root `package.json` and `bun.lock`; the keys and the verification of a release and its
+firmware (`packages/protocol/src/release.ts`, `packages/hub/src/update/`, `ota.rs`); and what
+the firmware image is built from (its flake, toolchain, ESP-IDF patches, `.cargo/config.toml`,
+`Cargo.toml`, `sdkconfig.defaults`, the component lock, `build.rs`, `image.sh`). On its own it only makes
+GitHub request the owner's review on a PR that touches them (not on the owner's own PRs). It
+becomes a gate only with a ruleset that requires a code owner's review, and that cannot work
+while agents open PRs as the owner (nobody can approve their own PR): the real gate for a release
+stays the release environment's branch policy.
+
+**Settings, not files** (the owner's to make; nothing in the repo makes them):
+
+- a tag ruleset for `v*`: no update, no deletion, creation only by the release workflow;
+- the `prerelease` and `release` environments, with their branch policies and secrets;
+- a ruleset on `main` (required checks; code-owner review once someone other than the author
+  can approve).
+
+A workflow that names an environment that does not exist creates it, unprotected: a job that
+names one must not run until the owner has made it (gate it on a repository variable).

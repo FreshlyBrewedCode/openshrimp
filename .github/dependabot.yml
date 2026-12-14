@@ -1,0 +1,14 @@
+# Keeps the actions the workflows pin by SHA fresh: a weekly PR moves a pin (and its `# vX`
+# comment) to the action's newest release. Only GitHub Actions: Bun, Cargo and Nix inputs are
+# updated by hand. See docs/agents/releases.md, "Guardrails".
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"

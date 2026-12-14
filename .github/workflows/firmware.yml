@@ -24,12 +24,14 @@ concurrency:
   group: firmware-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
+# Nothing by default; each job asks for what it needs (docs/agents/releases.md, Guardrails).
+permissions: {}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     defaults:
       run:
@@ -37,9 +39,10 @@ jobs:
     # No build-time Wi-Fi or hub values: since setup over USB (#168) the default build is the
     # secret-free one a board is set up for over the cable, and that is the one checked here.
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: nixbuild/nix-quick-install-action@v34
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
         with:
           nix_conf: |
             keep-env-derivations = true
@@ -47,7 +50,7 @@ jobs:
 
       # The Nix store (ESP-IDF, the riscv gcc, the pinned nightly), keyed by the flake's inputs.
       - name: Restore and save the Nix store
-        uses: nix-community/cache-nix-action@v7
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
@@ -62,7 +65,7 @@ jobs:
       # failing run does not throw the slow part away.
       - name: Restore cargo and the build
         id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -106,7 +109,7 @@ jobs:
 
       - name: Save cargo and the build
         if: always() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry

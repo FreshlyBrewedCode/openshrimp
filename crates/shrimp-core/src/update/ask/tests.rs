@@ -422,3 +422,458 @@ fn while_updating_a_hold_of_left_only_says_buttons_pause() {
     // A hold that is not left's keeps what the caller gave it (an answer's `Hold::Now`).
     assert_eq!(left_hold(false, Hold::Now), Hold::Now);
 }
+
+/// Update given, past its check: approved and due.
+fn approved() -> (Question, Offer) {
+    let (mut q, o) = on_screen(1_000);
+    q.answer(Choice::Update, 2_000, false, 2_000, None);
+    q.tick(3_000);
+    assert_eq!(q.stage(), Some(Stage::Approved));
+    (q, o)
+}
+
+#[test]
+fn the_yes_below_the_power_rule_reaches_the_hub_as_a_pull_of_no_chunks() {
+    let (mut q, _) = approved();
+    assert_eq!(
+        q.waits_for_power(3_100),
+        Out::Pull {
+            id: 7,
+            offset: 0,
+            credit: 0
+        },
+        "said once: the person said Update, the shrimp waits for the cable"
+    );
+    assert_eq!(
+        Out::Pull {
+            id: 7,
+            offset: 0,
+            credit: 0
+        }
+        .to_json()
+        .unwrap(),
+        r#"{"t":"update-state","id":7,"state":"pull","offset":0,"credit":0}"#
+    );
+    assert_eq!(q.waits_for_power(4_000), Out::None, "once");
+    q.woke(60_000);
+    assert_eq!(
+        q.waits_for_power(60_000),
+        Out::None,
+        "a wake says nothing more"
+    );
+    // A hub that has no such update answers it with `update-cancel`: the question goes.
+    assert!(q.cancel(7));
+    assert_eq!(q.stage(), None);
+}
+
+#[test]
+fn a_hub_that_does_not_offer_it_again_has_forgotten_it() {
+    // The hub restarted, or gave the update up while the shrimp was away.
+    let (mut q, o) = approved();
+    q.link_lost(4_000);
+    assert!(!q.tick(5_000), "the link is down: it waits");
+    q.link_back(10_000);
+    assert!(!q.tick(10_000 + AGAIN_MS - 1));
+    assert!(q.tick(10_000 + AGAIN_MS), "not offered again: it goes");
+    assert_eq!(q.stage(), None);
+    assert!(q.due().is_none());
+    assert!(!q.on_screen(10_000 + AGAIN_MS));
+    // Offered again in time: it goes on, and the clock is off.
+    let (mut q, _) = approved();
+    q.link_lost(4_000);
+    q.link_back(10_000);
+    assert_eq!(q.offered(&o, &asked(&o), 12_000, None), Offered::Again);
+    assert!(!q.tick(10_000 + 10 * AGAIN_MS));
+    assert!(q.due().is_some());
+    // The offer came before the `welcome`: nothing to wait for.
+    let (mut q, _) = approved();
+    q.link_lost(4_000);
+    q.offered(&o, &asked(&o), 9_000, None);
+    q.link_back(10_000);
+    assert!(!q.tick(10_000 + AGAIN_MS));
+    assert!(q.due().is_some());
+}
+
+#[test]
+fn after_the_yes_the_same_offer_again_goes_on_as_approved() {
+    // The transfer failed `memory` or `gap` and the hub offers it again (the same id).
+    let (mut q, o) = approved();
+    q.started();
+    assert_eq!(q.stage(), None);
+    assert_eq!(
+        q.offered(&o, &asked(&o), 10_000, None),
+        Offered::Approved(Offer {
+            origin: Origin::Approved,
+            ..o.clone()
+        }),
+        "never asks again"
+    );
+    assert_eq!(q.stage(), None);
+    // Another id is another update: it asks.
+    let other = Offer { id: 8, ..o.clone() };
+    assert_eq!(
+        q.offered(&other, &asked(&other), 11_000, None),
+        Offered::Asking
+    );
+    assert_eq!(
+        q.offered(&o, &asked(&o), 12_000, None),
+        Offered::Asking,
+        "the Yes went with the other question"
+    );
+    // A cancel takes the Yes with it.
+    let (mut q, o) = approved();
+    q.started();
+    assert!(!q.cancel(7), "no question held");
+    assert_eq!(q.offered(&o, &asked(&o), 10_000, None), Offered::Asking);
+    // A question that started without a Yes (none) keeps none.
+    let (mut q, o) = on_screen(1_000);
+    q.started();
+    assert_eq!(q.offered(&o, &asked(&o), 10_000, None), Offered::Asking);
+}
+
+#[test]
+fn a_press_or_a_tap_on_plug_me_in_dismisses_it_and_the_yes_stays() {
+    let (mut q, _) = approved();
+    q.waits_for_power(3_100);
+    assert!(q.plug(3_200));
+    assert!(q.dismiss_plug(3_200));
+    assert!(!q.plug(3_200) && !q.on_screen(3_200));
+    assert!(!q.dismiss_plug(3_300), "nothing more to dismiss");
+    assert!(q.due().is_some(), "the Yes stays given");
+    q.woke(60_000);
+    assert!(q.plug(60_000), "it shows again at the next wake");
+}
+
+#[test]
+fn an_update_given_waits_for_an_open_screen_to_close() {
+    let ready = Moment {
+        power: true,
+        live: true,
+        idle: true,
+        open: false,
+    };
+    assert_eq!(ready.start(), Start::Now);
+    // The tiles (a preview, the power-off) open: it never starts underneath them.
+    let tiles = Moment {
+        open: true,
+        ..ready
+    };
+    assert_eq!(tiles.start(), Start::Later);
+    for m in [
+        Moment {
+            live: false,
+            ..ready
+        },
+        Moment {
+            idle: false,
+            ..ready
+        },
+    ] {
+        assert_eq!(m.start(), Start::Later, "{m:?}");
+    }
+    // Below the power rule "Plug me in" says so, the tiles open or not.
+    assert_eq!(
+        Moment {
+            power: false,
+            ..tiles
+        }
+        .start(),
+        Start::Power
+    );
+}
+
+/// The question's cases as the lab replays them (`ask-vectors.json`, checked by
+/// `packages/lab/src/device/update.test.ts`): each step's call, what it returned, and the stage
+/// after it. The lab has no power rule, no dark panel and no local day, so the cases leave those
+/// out. After a deliberate change: `SHRIMP_ASK_WRITE=1 cargo test -p shrimp-core ask_vectors`.
+#[test]
+fn the_ask_vectors_are_the_cores() {
+    use crate::sign_in::to_base64url;
+    use serde_json::{json, Value};
+    extern crate std;
+
+    fn stage(q: &Question) -> &'static str {
+        match q.stage() {
+            None => "none",
+            Some(Stage::Waiting) => "waiting",
+            Some(Stage::Shown { seen: None }) => "shown",
+            Some(Stage::Shown { seen: Some(_) }) => "seen",
+            Some(Stage::Chosen {
+                choice: Choice::Later,
+                ..
+            }) => "chosen-later",
+            Some(Stage::Chosen {
+                choice: Choice::Update,
+                ..
+            }) => "chosen-update",
+            Some(Stage::Approved) => "approved",
+        }
+    }
+    fn n(v: &Value) -> i64 {
+        v.as_i64().unwrap()
+    }
+    fn choice(v: &Value) -> Choice {
+        if v == "later" {
+            Choice::Later
+        } else {
+            Choice::Update
+        }
+    }
+    // One step: the call, run on `q`, gives its result.
+    fn run(q: &mut Question, step: &[Value]) -> Value {
+        let op = step[0].as_str().unwrap();
+        match op {
+            "offer" => {
+                let mut o = offer(n(&step[1]) as u32, n(&step[2]) as u8);
+                let mut assessed = asked(&o);
+                if step[3] == "owner" {
+                    o.origin = Origin::Owner;
+                    if let Ok((_, d)) = assessed.as_mut() {
+                        *d = Decision::Install;
+                    }
+                }
+                json!(match q.offered(&o, &assessed, n(&step[4]), None) {
+                    Offered::NotMine => "not-mine",
+                    Offered::Asking => "asking",
+                    Offered::Again => "again",
+                    Offered::Answer(_) => "answer",
+                    Offered::Approved(_) => "approved",
+                })
+            }
+            "mayOpen" => json!(q.may_open(n(&step[1]), step[2].as_bool().unwrap(), n(&step[3]))),
+            "open" => json!(q.open()),
+            "seen" => {
+                q.seen(n(&step[1]));
+                Value::Null
+            }
+            "unseen" => {
+                q.unseen();
+                Value::Null
+            }
+            "accepts" => json!(q.accepts(n(&step[1]))),
+            "close" => {
+                q.close(n(&step[1]));
+                Value::Null
+            }
+            "answer" => {
+                match q.answer(
+                    choice(&step[1]),
+                    n(&step[2]),
+                    step[3] == "tap",
+                    n(&step[4]),
+                    None,
+                ) {
+                    None => Value::Null,
+                    Some(Answered::Later(out)) => {
+                        // Later goes out at once: `refused` `approval`.
+                        assert_eq!(
+                            out,
+                            Out::Refused {
+                                id: q.id().unwrap(),
+                                reason: Reason::Approval
+                            }
+                        );
+                        json!("later")
+                    }
+                    Some(Answered::Update) => json!("update"),
+                }
+            }
+            "tick" => json!(q.tick(n(&step[1]))),
+            "onScreen" => json!(q.on_screen(n(&step[1]))),
+            "chosen" => json!(q.chosen(n(&step[1])).map(|c| c.name())),
+            "due" => json!(q.due().map(|o| o.id)),
+            "started" => {
+                q.started();
+                Value::Null
+            }
+            "linkLost" => {
+                q.link_lost(n(&step[1]));
+                Value::Null
+            }
+            "linkBack" => {
+                q.link_back(n(&step[1]));
+                Value::Null
+            }
+            "cancel" => json!(q.cancel(n(&step[1]) as u32)),
+            _ => panic!("no such step: {op}"),
+        }
+    }
+
+    let later_ms = LATER_MS;
+    let scripts: Vec<(&str, Value)> = alloc::vec![
+        (
+            "it waits for calm and a quiet minute; stepping back counts as activity",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["mayOpen", 59_999, true, 0],
+                ["mayOpen", 60_000, false, 0],
+                ["mayOpen", 60_000, true, 0],
+                ["mayOpen", 65_000, true, 5_001],
+                ["open"],
+                ["open"],
+                ["close", 70_000],
+                ["mayOpen", 129_999, true, 0],
+                ["mayOpen", 130_000, true, 0],
+                ["open"],
+                ["onScreen", 130_000]
+            ]),
+        ),
+        (
+            "the guard counts from when it was seen, not from when it opened",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["open"],
+                ["accepts", 10_000],
+                ["answer", "update", 10_000, "hold", 10_000],
+                ["seen", 1_000],
+                ["seen", 5_000],
+                ["accepts", 1_499],
+                ["accepts", 1_500],
+                ["answer", "update", 1_499, "hold", 2_000],
+                ["answer", "update", 1_500, "tap", 2_000],
+                ["chosen", 2_999],
+                ["onScreen", 2_999],
+                ["due"],
+                ["tick", 2_999],
+                ["tick", 3_000],
+                ["onScreen", 3_000],
+                ["due"],
+                ["started"],
+                ["due"]
+            ]),
+        ),
+        (
+            "Later goes out at once, wears its check, and holds for the image",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["open"],
+                ["seen", 0],
+                ["answer", "later", 500, "tap", 600],
+                ["answer", "update", 500, "tap", 700],
+                ["chosen", 1_599],
+                ["tick", 1_600],
+                ["offer", 9, 1, "auto", 5_000],
+                ["offer", 10, 2, "auto", 5_000],
+                ["offer", 11, 1, "auto", later_ms + 599],
+                ["offer", 12, 1, "auto", later_ms + 600]
+            ]),
+        ),
+        (
+            "the same offer is the same id and the same manifest",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["open"],
+                ["offer", 7, 1, "auto", 1_000],
+                ["offer", 7, 2, "auto", 2_000],
+                ["offer", 8, 2, "auto", 3_000]
+            ]),
+        ),
+        (
+            "an offer of another origin replaces the question",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["open"],
+                ["offer", 8, 1, "owner", 1_000],
+                ["onScreen", 1_000]
+            ]),
+        ),
+        (
+            "a dropped link hides it; offered again it goes on, not offered within 30 s it goes",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["open"],
+                ["seen", 0],
+                ["linkLost", 1_000],
+                ["mayOpen", 100_000, true, 0],
+                ["linkBack", 2_000],
+                ["linkBack", 20_000],
+                ["tick", 31_999],
+                ["offer", 7, 1, "auto", 3_000],
+                ["tick", 100_000],
+                ["mayOpen", 61_000, true, 0],
+                ["linkLost", 200_000],
+                ["linkBack", 201_000],
+                ["tick", 230_999],
+                ["tick", 231_000]
+            ]),
+        ),
+        (
+            "an Update given waits for its hub, and its Yes is kept for the transfer",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["open"],
+                ["seen", 0],
+                ["answer", "update", 500, "hold", 500],
+                ["tick", 1_500],
+                ["linkLost", 2_000],
+                ["due"],
+                ["offer", 7, 1, "auto", 3_000],
+                ["due"],
+                ["started"],
+                ["offer", 7, 1, "auto", 4_000],
+                ["offer", 8, 1, "auto", 5_000],
+                ["cancel", 8],
+                ["offer", 7, 1, "auto", 6_000]
+            ]),
+        ),
+        (
+            "a cancel drops the question, and a Yes kept for the same offer",
+            json!([
+                ["offer", 7, 1, "auto", 0],
+                ["cancel", 8],
+                ["cancel", 7],
+                ["offer", 7, 1, "auto", 1_000],
+                ["open"],
+                ["seen", 1_000],
+                ["answer", "update", 2_000, "hold", 2_000],
+                ["tick", 3_000],
+                ["started"],
+                ["cancel", 7],
+                ["offer", 7, 1, "auto", 4_000]
+            ]),
+        ),
+    ];
+    let manifests: serde_json::Map<String, Value> = [1u8, 2]
+        .iter()
+        .map(|&seed| {
+            (
+                alloc::format!("{seed}"),
+                json!(to_base64url(&manifest("0.3.0", seed))),
+            )
+        })
+        .collect();
+    let cases: Vec<Value> = scripts
+        .into_iter()
+        .map(|(name, steps)| {
+            let mut q = Question::default();
+            let steps: Vec<Value> = steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| {
+                    let call = s.as_array().unwrap().clone();
+                    let result = run(&mut q, &call);
+                    json!({ "do": call, "is": result, "stage": stage(&q) })
+                })
+                .collect();
+            json!({ "name": name, "steps": steps })
+        })
+        .collect();
+    let now = json!({
+        "_": "The question \"Update?\" (crates/shrimp-core/src/update/ask.rs, Question), case by case: each step's call, what it returned and the stage after it; offers are `offer` id, manifest seed (`manifests`), origin, now. Checked by the core and the lab (packages/lab/src/device/update.test.ts).",
+        "quietMs": QUIET_MS,
+        "gotItMs": GOT_IT_MS,
+        "guardMs": GUARD_MS,
+        "laterMs": LATER_MS,
+        "againMs": AGAIN_MS,
+        "manifests": manifests,
+        "cases": cases,
+    });
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/update/ask-vectors.json");
+    if std::env::var("SHRIMP_ASK_WRITE").is_ok() {
+        std::fs::write(path, serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
+    }
+    let recorded: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap())
+        .expect("ask-vectors.json: SHRIMP_ASK_WRITE=1 writes it");
+    assert_eq!(recorded, now);
+}

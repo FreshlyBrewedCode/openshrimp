@@ -171,6 +171,34 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
   }
 }
 
+/**
+ * `openshrimp device update --cancel <name>`: withdraws the update under way for the shrimp
+ * (offered, asking "Update?" on its screen, or sending; not once it restarts into the image).
+ * The shrimp hears `update-cancel` now, or when it is back.
+ */
+export async function cancelCommand(o: {
+  name: string;
+  call: Caller;
+  out?: Out;
+  err?: Out;
+}): Promise<number> {
+  const out = o.out ?? console.log;
+  const err = o.err ?? console.error;
+  const found = await o.call(`?${new URLSearchParams({ device: o.name })}`, { method: "GET" });
+  if (found.status !== 200) {
+    err(String(found.body.error ?? `the hub answered ${found.status}`));
+    return 1;
+  }
+  const id = Number(found.body.id);
+  const r = await o.call(`/${id}`, { method: "DELETE" });
+  if (r.status !== 200) {
+    err(`Not cancelled: ${String(r.body.error ?? r.status)}`);
+    return 1;
+  }
+  out(`Cancelled update #${id} of ${o.name}.`);
+  return 0;
+}
+
 /** One event in words. */
 export function describe(e: NumberedUpdateEvent, name: string): string | null {
   switch (e.kind) {
@@ -179,6 +207,8 @@ export function describe(e: NumberedUpdateEvent, name: string): string | null {
       return e.ask
         ? `Offered; ${name} asks "Update?" on its screen once it is calm (a quiet minute); waiting for Update or Later…`
         : `Offered; waiting for ${name}…`;
+    case "approved":
+      return `The person said Update on ${name}; it starts once plugged in (its battery is at 50 % or below)…`;
     case "from-start":
       return `${name} restarted, so the image goes over again from the start (attempt ${e.attempt} of ${MAX_ATTEMPTS}).`;
     case "progress":

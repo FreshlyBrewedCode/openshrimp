@@ -1816,7 +1816,11 @@ fn main() -> anyhow::Result<()> {
         // pinned hub only.
         let pinned = keys.pin.is_some();
         // Every byte is in and "Checking" had a round to be drawn: the check, then `done` (or
-        // why not).
+        // why not). A round, not a frame: while a moment still moves (the progress card's
+        // fade into "Checking"), the check's second or two of flash reads may come before
+        // "Checking" is on the glass, and the card shows a moment late. Harmless (the progress
+        // card at 100 % stays meanwhile); waiting for the drawn frame would need the moment's
+        // own clock here.
         for m in ota.verify(keys.pin.as_ref()) {
             if let Some(n) = net.as_mut() {
                 if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
@@ -1839,19 +1843,40 @@ fn main() -> anyhow::Result<()> {
             ota.question_tick(ms);
             let (usb, pct) = update_power;
             if ota.question_due() {
-                let idle_now = !talk.open() && capture.sink().is_none();
-                if !shrimp_core::update::power_holds(usb, pct) {
-                    ota.question_waits_for_power(ms);
-                } else if idle_now && link == Link::Live {
-                    if let Some(n) = net.as_mut() {
-                        if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
-                            let room = room_for_update(&mut capture);
-                            for m in ota.question_start(keys.pin.as_ref(), usb, pct, true, room) {
-                                n.send(&m);
+                // `update::ask::Moment`: the power rule first ("Plug me in"), then idle, the
+                // link, and no screen the person has open (the tiles, a preview, the power-off):
+                // the update's own screen never takes the place of one under the hand.
+                let moment = update_ask::Moment {
+                    power: shrimp_core::update::power_holds(usb, pct),
+                    live: link == Link::Live,
+                    idle: !talk.open() && capture.sink().is_none(),
+                    open: cc.open || preview.is_some() || power_at.is_some() || off_until.is_some(),
+                };
+                match moment.start() {
+                    update_ask::Start::Power => {
+                        // The first time the hub hears the Yes waits for the cable.
+                        let msgs = ota.question_waits_for_power(ms);
+                        if let Some(n) = net.as_mut() {
+                            if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
+                                for m in msgs {
+                                    n.send(&m);
+                                }
                             }
-                            dirty = true;
                         }
                     }
+                    update_ask::Start::Now => {
+                        if let Some(n) = net.as_mut() {
+                            if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
+                                let room = || room_for_update(&mut capture);
+                                for m in ota.question_start(keys.pin.as_ref(), usb, pct, true, room)
+                                {
+                                    n.send(&m);
+                                }
+                                dirty = true;
+                            }
+                        }
+                    }
+                    update_ask::Start::Later => {}
                 }
             }
             // An update under way keeps the screen on, dimmed at most.
@@ -2873,8 +2898,9 @@ fn main() -> anyhow::Result<()> {
                                     Outgoing::UpdateState,
                                 );
                                 // The transfer's buffers, reserved before it is accepted (or
-                                // already, for the same offer again after a dropped link).
-                                let room = idle && room_for_update(&mut capture);
+                                // already, for the same offer again after a dropped link); only
+                                // for an offer that goes to a transfer now (`Ota::offer`).
+                                let room = || room_for_update(&mut capture);
                                 // "Later" holds until the next local day when the device knows
                                 // its clock and zone (`update::ask::local_day`).
                                 let day = utc_offset
@@ -3469,6 +3495,12 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     if !cc.open && matches!(showing, Showing::Updating(_)) {
+                        // "Plug me in": a tap (any touch) dismisses it, the Yes stays.
+                        if ota.question_dismiss_plug(ms) {
+                            log::info!("input: touch dismisses Plug me in");
+                            dirty = true;
+                            continue;
+                        }
                         if let Gesture::Tap { x, y } = g {
                             if ota.question_shown() {
                                 match Choice::at(x, y) {
@@ -3919,6 +3951,13 @@ fn main() -> anyhow::Result<()> {
                     {
                         // "Update?" takes a hold of left or right, or a tap on a pill.
                         log::info!("input: {} short on Update?; a hold answers", b.name());
+                    } else if !cc.open
+                        && matches!(showing, Showing::Updating(_))
+                        && ota.question_dismiss_plug(ms)
+                    {
+                        // "Plug me in" goes (the Yes stays; it shows again at the next wake).
+                        log::info!("input: {} dismisses Plug me in", b.name());
+                        dirty = true;
                     } else if cc.open {
                         let st = cc_status!();
                         let eff = cc.press(b, ms, &st);

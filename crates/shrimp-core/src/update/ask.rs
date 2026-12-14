@@ -28,7 +28,20 @@
 //!   the Yes and at every wake ([`Question::plug`]), and on the cable it starts by itself.
 //! - **A dropped link** keeps the question but hides it ([`Question::link_lost`]): the hub offers
 //!   the same id again when the shrimp is back ([`Offered::Again`]), and it goes on where it was
-//!   (an Update given stays given). Another offer replaces it; `update-cancel` drops it.
+//!   (an Update given stays given). Another offer replaces it; `update-cancel` drops it. A hub
+//!   that does not offer it again within [`AGAIN_MS`] of the link being back
+//!   ([`Question::link_back`]; it restarted, or gave the update up while the shrimp was away)
+//!   has forgotten it: the question goes ([`Question::tick`]).
+//! - **The Yes below the power rule is said** with a `pull` of no chunks (`credit` 0, offset 0;
+//!   [`Question::waits_for_power`]): the frozen message, nothing new. The hub then knows the
+//!   person said Update and the shrimp waits for the cable; a hub that has no such update
+//!   answers it with `update-cancel`, and the question goes.
+//! - **The Yes is kept for the transfer** ([`Question::started`]): the same offer again in this
+//!   boot (the hub's retry after `memory` or `gap`) goes straight on as approved
+//!   ([`Offered::Approved`]), never asks again.
+//! - **Only the own hub's offers** reach it: the policy also asks about a guest hub's offers
+//!   (`Decision::Ask`), but the firmware takes offers from its pinned hub only (`HubRole::Own`);
+//!   a guest's would need a question of its own.
 
 use alloc::string::String;
 
@@ -45,6 +58,9 @@ pub const GOT_IT_MS: Ms = 1_000;
 pub const PLUG_MS: Ms = 5_000;
 /// Later, without the device's clock: the same image is not asked about again for this long.
 pub const LATER_MS: Ms = 24 * 60 * 60_000;
+/// The link is back: a hub that does not offer the question again within this long has
+/// forgotten it (its own `connected` offers again at once).
+pub const AGAIN_MS: Ms = 30_000;
 /// A day in ms (the local day from the clock and the zone).
 pub const DAY_MS: i64 = 86_400_000;
 /// The guard: a press or a touch counts only when it began this long after the card was seen
@@ -98,6 +114,44 @@ pub fn left_hold(updating: bool, hold: Hold) -> Hold {
         Hold::No
     } else {
         hold
+    }
+}
+
+/// Whether an Update given ([`Question::due`]) starts now: the moment as the caller sees it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moment {
+    /// The power rule holds ([`crate::update::power_holds`]).
+    pub power: bool,
+    /// The link to its hub is up.
+    pub live: bool,
+    /// Idle: no overlay, no listen (ADR 0015: never mid-listen or mid-talk).
+    pub idle: bool,
+    /// A screen the person has open: the tiles, a preview, the power-off. The update's own
+    /// screen would take its place under the hand: it waits until that closes.
+    pub open: bool,
+}
+
+/// What an Update given does at a [`Moment`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Start the transfer (the caller reserves its memory first).
+    Now,
+    /// Below the power rule: "Plug me in" ([`Question::waits_for_power`]).
+    Power,
+    /// Wait: not idle, no link, or a screen open.
+    Later,
+}
+
+impl Moment {
+    /// The power rule first ("Plug me in" says so, whatever else is going on), then the rest.
+    pub fn start(self) -> Start {
+        if !self.power {
+            Start::Power
+        } else if self.live && self.idle && !self.open {
+            Start::Now
+        } else {
+            Start::Later
+        }
     }
 }
 
@@ -164,6 +218,9 @@ pub enum Offered {
     Again,
     /// Said at once: this image was put off with Later earlier today (`refused` `approval`).
     Answer(Out),
+    /// The same offer the person said Update to in this boot (the hub's retry after `memory`
+    /// or `gap`): take it as approved, the caller the usual way (`crate::update::on_offer`).
+    Approved(Offer),
 }
 
 /// An answer the person gave ([`Question::answer`]).
@@ -189,6 +246,9 @@ struct Held {
     told: bool,
     /// "Plug me in" from here.
     plug_at: Option<Ms>,
+    /// Hidden by a dropped link, and the link back since: the hub offers it again by
+    /// [`AGAIN_MS`] after, or it goes.
+    back_at: Option<Ms>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -205,6 +265,9 @@ pub struct Question {
     later: Option<Later>,
     /// When it last closed unanswered: the quiet before it shows again counts from here too.
     stepped_back: Option<Ms>,
+    /// The Yes of a transfer that started: (offer id, image), kept until the hub withdraws it
+    /// or another offer is asked about.
+    yes: Option<(u32, [u8; 32])>,
 }
 
 /// The local day of a clock (UTC ms) in a zone (minutes east of UTC), for "the next day".
@@ -277,6 +340,7 @@ impl Question {
         if let Some(h) = self.held.as_mut() {
             if h.offer.id == offer.id && h.offer.manifest == offer.manifest {
                 h.here = true;
+                h.back_at = None;
                 return Offered::Again;
             }
         }
@@ -286,6 +350,13 @@ impl Question {
             return Offered::NotMine;
         };
         self.held = None;
+        if self.yes == Some((offer.id, a.sha256)) {
+            return Offered::Approved(Offer {
+                origin: Origin::Approved,
+                ..offer.clone()
+            });
+        }
+        self.yes = None;
         if self.later_holds(&a.sha256, now, day) {
             return Offered::Answer(Out::Refused {
                 id: offer.id,
@@ -303,6 +374,7 @@ impl Question {
             here: true,
             told: false,
             plug_at: None,
+            back_at: None,
         });
         Offered::Asking
     }
@@ -452,10 +524,17 @@ impl Question {
 
     /// Every loop: after its check, Later's card goes and Update's waits to start. True when
     /// something changed (redraw).
+    ///
+    /// A question the hub did not offer again within [`AGAIN_MS`] of the link being back goes
+    /// too (true; [`Question::stage`] is None then).
     pub fn tick(&mut self, now: Ms) -> bool {
         let Some(h) = self.held.as_mut() else {
             return false;
         };
+        if h.back_at.is_some_and(|t| now - t >= AGAIN_MS) {
+            self.held = None;
+            return true;
+        }
         match h.stage {
             Stage::Chosen { choice, at } if now >= at + GOT_IT_MS => {
                 match choice {
@@ -481,13 +560,33 @@ impl Question {
     }
 
     /// Update was chosen and the power rule does not hold: "Plug me in" shows now for
-    /// [`PLUG_MS`] (once after the Yes; [`Question::woke`] again at every wake).
-    pub fn waits_for_power(&mut self, now: Ms) {
+    /// [`PLUG_MS`] (once after the Yes; [`Question::woke`] again at every wake). The first
+    /// time, the hub hears it: a `pull` of no chunks (`credit` 0), the Yes waiting for the
+    /// cable (returned; send it).
+    pub fn waits_for_power(&mut self, now: Ms) -> Out {
         if let Some(h) = self.held.as_mut() {
             if h.stage == Stage::Approved && h.plug_at.is_none() {
                 h.plug_at = Some(now);
+                return Out::Pull {
+                    id: h.offer.id,
+                    offset: 0,
+                    credit: 0,
+                };
             }
         }
+        Out::None
+    }
+
+    /// A press or a tap on "Plug me in": the card goes (the Yes stays given; it shows again at
+    /// the next wake). True if it showed.
+    pub fn dismiss_plug(&mut self, now: Ms) -> bool {
+        if !self.plug(now) {
+            return false;
+        }
+        if let Some(h) = self.held.as_mut() {
+            h.plug_at = Some(now - PLUG_MS);
+        }
+        true
     }
 
     /// The screen woke: "Plug me in" shows again while the update waits for the cable.
@@ -509,8 +608,13 @@ impl Question {
     }
 
     /// The transfer started (or the start was answered with a refusal): the question is done.
+    /// Its Yes is kept: the same offer again goes on as approved ([`Offered::Approved`]).
     pub fn started(&mut self) {
-        self.held = None;
+        if let Some(h) = self.held.take() {
+            if h.stage == Stage::Approved {
+                self.yes = Some((h.offer.id, h.sha256));
+            }
+        }
     }
 
     /// The link to the hub dropped: the question waits, hidden, for the same offer again.
@@ -518,11 +622,24 @@ impl Question {
         self.close(now);
         if let Some(h) = self.held.as_mut() {
             h.here = false;
+            h.back_at = None;
         }
     }
 
-    /// The hub withdrew the offer (`update-cancel`): the question goes, unanswered.
+    /// The link to the hub is back (`welcome`) at `now`: a hidden question waits [`AGAIN_MS`]
+    /// for its offer again, then goes ([`Question::tick`]).
+    pub fn link_back(&mut self, now: Ms) {
+        if let Some(h) = self.held.as_mut().filter(|h| !h.here) {
+            h.back_at.get_or_insert(now);
+        }
+    }
+
+    /// The hub withdrew the offer (`update-cancel`): the question goes, unanswered, and a Yes
+    /// kept for it with it.
     pub fn cancel(&mut self, id: u32) -> bool {
+        if self.yes.is_some_and(|(y, _)| y == id) {
+            self.yes = None;
+        }
         if self.id() == Some(id) {
             self.held = None;
             return true;

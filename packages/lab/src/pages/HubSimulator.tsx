@@ -641,7 +641,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const held = (["top", "bottom"] as const).find((b) => pressed.has(b));
   const heldMs = held !== undefined ? wall - (downAt[held] ?? wall) : 0;
   const fill: [updateAsk.Choice, number] | null =
-    held !== undefined && heldMs >= 300 && !asked?.chosen
+    held !== undefined && heldMs >= 300 && asked?.stage.kind === "shown"
       ? [held === "top" ? "later" : "update", Math.min(100, ((heldMs - 300) / 500) * 100)]
       : null;
   const questionCard =
@@ -653,7 +653,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
             version: asked.version,
             covers: "this shrimp",
             fill,
-            chosen: asked.chosen?.choice ?? null,
+            chosen: updateAsk.chosen(state.updateAsk, wall),
           },
         }}
       />

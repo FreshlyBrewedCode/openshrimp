@@ -1430,10 +1430,16 @@ tap on a pill (`Choice::at`, the top band) answers; a short press does nothing o
 the next local day (the clock and the hub's zone), else 24 h. Update waits 1 s on its check,
 then, once the power rule holds (the battery read once a second while anything of an update is
 about) and the shrimp is idle, reserves the transfer's buffers and starts it as the owner's Yes
-(`origin` `approved`, every check again): the first `pull`. Below the power rule "Plug me in"
-shows for 5 s after the Yes and at every wake. Anything that takes the screen closes it
-unanswered (`NUM|ota|question|steps_back|why=…`); a dropped link hides it until the hub offers
-the same id again; `update-cancel` drops it.
+(`origin` `approved`, every check again): the first `pull`. It never starts under the tiles, a
+preview or the power-off (`update_ask::Moment`: it waits until they close). Below the power rule
+"Plug me in" shows for 5 s after the Yes and at every wake (any press or tap dismisses it,
+`NUM|ota|question|plug_dismissed`), and the hub hears the Yes once as a `pull` of no chunks
+(`NUM|ota|question|waits_for_power`). Anything that takes the screen closes it unanswered
+(`NUM|ota|question|steps_back|why=…`); a dropped link hides it until the hub offers the same id
+again, and a hub that does not within 30 s of the `welcome` has forgotten it
+(`NUM|ota|question|ends`); `update-cancel` drops it. The Yes is kept for the transfer: the hub's
+retry of the same offer goes on as approved (`NUM|ota|question|again_approved`). An `auto` offer
+while a transfer waits after a dropped link takes its place as a question (`NUM|ota|gives_way`).
 
 **The update's screens cost nothing per frame:** `Ota::refresh` compares a small key (what the
 screen says) and builds the `splash::Card` only when it changes (`Showing::Updating(n)` carries a
@@ -1441,7 +1447,8 @@ number, not the card; the moment is cloned only when that number moves). Held: t
 (an `Offer` of about 360 bytes with the manifest, the version), the card (under 100 bytes of
 strings), the from/to strings; nothing else. The 8 gauge glyphs are baked at 176 px (about 124 KB
 of flash, `SPLASH_SIZES`), drawn from flash. The transfer's buffers (about 41 KB) are reserved
-before a transfer starts, as before, never while it only asks.
+before a transfer starts, as before, never while it only asks: `Ota::offer` takes the reservation
+as a closure and calls it only for an offer that goes to a transfer now.
 
 **What is kept in NVS** (namespace `shrimp`, all blobs, `shrimp_core::update::device`):
 `fw_manifest` (the running image's manifest: its order, its release), `ota_try` and `ota_try_id`

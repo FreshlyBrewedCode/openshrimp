@@ -1,100 +1,149 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type UpdateOffer } from "@openshrimp/protocol";
+import * as ask from "./update.ts";
 import {
-  BOARD_C6,
-  CHIP_C6,
-  encodeManifest,
-  LAYOUT_OTA_7M,
-  toBase64url,
-  type UpdateOffer,
-} from "@openshrimp/protocol";
-import {
-  answer,
+  AGAIN_MS,
   type Around,
   calm,
-  cancel,
   choiceAt,
-  close,
   GOT_IT_MS,
   GUARD_MS,
   LATER_MS,
   mayOpen,
   NO_ASK,
   offered,
-  onScreen,
   open,
   QUIET_MS,
   quiet,
-  tick,
+  seen,
+  simulatorTick,
+  type UpdateAsk,
 } from "./update.ts";
 
-// "Update?" in the simulator: the core's rules (`shrimp_core::update::ask`, its tests), and the
-// simulator's own answer to Update (it takes no firmware: `slot`).
+// "Update?" in the simulator: the core's question (`shrimp_core::update::ask`), case for case
+// from its vectors, and the simulator's own answer to Update (it takes no firmware: `slot`).
 
-function offer(id: number, origin = "auto", seed = 1): UpdateOffer {
-  const manifest = encodeManifest({
-    name: "openshrimp",
-    version: "0.3.0",
-    order: 31,
-    minOrder: 0,
-    floor: 0,
-    protocol: 3,
-    chip: CHIP_C6,
-    board: BOARD_C6,
-    layout: LAYOUT_OTA_7M,
-    size: 4096,
-    sha256: new Uint8Array(32).fill(seed),
-    keyId: new Uint8Array(8),
-    signature: new Uint8Array(64),
-  });
-  return { t: "update", id, manifest: toBase64url(manifest), origin };
+const vectors = JSON.parse(
+  readFileSync(
+    join(import.meta.dir, "../../../../crates/shrimp-core/src/update/ask-vectors.json"),
+    "utf8",
+  ),
+) as {
+  quietMs: number;
+  gotItMs: number;
+  guardMs: number;
+  laterMs: number;
+  againMs: number;
+  manifests: Record<string, string>;
+  cases: { name: string; steps: { do: unknown[]; is: unknown; stage: string }[] }[];
+};
+
+const offerOf = (id: number, seed: number, origin: string): UpdateOffer => ({
+  t: "update",
+  id,
+  manifest: vectors.manifests[String(seed)]!,
+  origin,
+});
+
+/** One step of the core's vectors, run on the simulator's question. */
+function run(s: UpdateAsk, step: unknown[]): { next: UpdateAsk; is: unknown } {
+  const [op, ...a] = step as [string, ...(number | string | boolean)[]];
+  const n = (i: number) => a[i] as number;
+  switch (op) {
+    case "offer": {
+      const r = offered(s, offerOf(n(0), n(1), a[2] as string), n(3));
+      return { next: r.next, is: r.out.kind };
+    }
+    case "mayOpen":
+      return { next: s, is: mayOpen(s, n(0), a[1] as boolean, n(2)) };
+    case "open": {
+      const r = open(s);
+      return { next: r.next, is: r.first };
+    }
+    case "seen":
+      return { next: seen(s, n(0)), is: null };
+    case "unseen":
+      return { next: ask.unseen(s), is: null };
+    case "accepts":
+      return { next: s, is: ask.accepts(s, n(0)) };
+    case "close":
+      return { next: ask.close(s, n(0)), is: null };
+    case "answer": {
+      const r = ask.answer(s, a[0] as ask.Choice, n(1), a[2] as "hold" | "tap", n(3));
+      if (!r) return { next: s, is: null };
+      if (a[0] === "later")
+        expect(r.reply).toEqual({
+          t: "update-state",
+          id: s.asked!.id,
+          state: "refused",
+          reason: "approval",
+        });
+      else expect(r.reply).toBeNull();
+      return { next: r.next, is: a[0] };
+    }
+    case "tick": {
+      const r = ask.tick(s, n(0));
+      return { next: r.next, is: r.changed };
+    }
+    case "onScreen":
+      return { next: s, is: ask.onScreen(s, n(0)) };
+    case "chosen":
+      return { next: s, is: ask.chosen(s, n(0)) };
+    case "due":
+      return { next: s, is: ask.due(s) };
+    case "started":
+      return { next: ask.started(s), is: null };
+    case "linkLost":
+      return { next: ask.linkLost(s, n(0)), is: null };
+    case "linkBack":
+      return { next: ask.linkBack(s, n(0)), is: null };
+    case "cancel": {
+      const r = ask.cancel(s, n(0));
+      return { next: r.next, is: r.dropped };
+    }
+  }
+  throw new Error(`no such step: ${op}`);
 }
 
 describe('"Update?" in the simulator', () => {
-  test("only the hub's own offer asks; the owner's is ignored as before", () => {
-    expect(offered(NO_ASK, offer(7, "owner"), 0)).toBeNull();
-    const r = offered(NO_ASK, offer(7), 0)!;
-    expect(r.reply).toBeNull();
-    expect(r.next.asked).toMatchObject({ id: 7, version: "0.3.0", shown: null });
+  test("the core's constants", () => {
+    expect([QUIET_MS, GOT_IT_MS, GUARD_MS, LATER_MS, AGAIN_MS]).toEqual([
+      vectors.quietMs,
+      vectors.gotItMs,
+      vectors.guardMs,
+      vectors.laterMs,
+      vectors.againMs,
+    ]);
   });
 
-  test("it waits for a calm, quiet minute, and a guard after it showed", () => {
-    let s = offered(NO_ASK, offer(7), 0)!.next;
-    expect(mayOpen(s, QUIET_MS - 1, true, 0)).toBe(false);
-    expect(mayOpen(s, QUIET_MS, false, 0)).toBe(false);
-    expect(mayOpen(s, QUIET_MS, true, 0)).toBe(true);
-    s = open(s, 60_000);
-    expect(onScreen(s, 60_000)).toBe(true);
-    expect(answer(s, "update", 59_000, "hold", 61_000)).toBeNull();
-    expect(answer(s, "update", 60_000 + GUARD_MS - 1, "tap", 61_000)).toBeNull();
-    expect(answer(s, "update", 60_000 + GUARD_MS, "tap", 61_000)).not.toBeNull();
-    // Closed unanswered: the quiet minute counts again from there.
-    const back = close(s, 70_000);
-    expect(onScreen(back, 70_000)).toBe(false);
-    expect(mayOpen(back, 70_000 + QUIET_MS - 1, true, 0)).toBe(false);
-    expect(mayOpen(back, 70_000 + QUIET_MS, true, 0)).toBe(true);
+  for (const c of vectors.cases)
+    test(`the core's case: ${c.name}`, () => {
+      let s = NO_ASK;
+      for (const [i, step] of c.steps.entries()) {
+        const r = run(s, step.do);
+        s = r.next;
+        expect({ step: i, do: step.do, is: r.is, stage: ask.stageName(s) }).toEqual({
+          step: i,
+          do: step.do,
+          is: step.is,
+          stage: step.stage,
+        });
+      }
+    });
+
+  test("Update: the simulator has no firmware slot, so it says `slot` once it is due", () => {
+    let s = offered(NO_ASK, offerOf(7, 1, "auto"), 0).next;
+    s = seen(open(s).next, 1_000);
+    s = ask.answer(s, "update", 1_000 + GUARD_MS, "tap", 2_000)!.next;
+    expect(simulatorTick(s, 2_000 + GOT_IT_MS - 1).reply).toBeNull();
+    const r = simulatorTick(s, 2_000 + GOT_IT_MS);
+    expect(r.reply).toEqual({ t: "update-state", id: 7, state: "refused", reason: "slot" });
+    expect(r.next.asked).toBeNull();
   });
 
-  test("Later: `approval` after the check, and the same image is not asked again that day", () => {
-    let s = open(offered(NO_ASK, offer(7), 0)!.next, 60_000);
-    s = answer(s, "later", 61_000, "hold", 61_800)!;
-    expect(tick(s, 61_800 + GOT_IT_MS - 1).reply).toBeNull();
-    const r = tick(s, 61_800 + GOT_IT_MS);
-    expect(r.reply).toEqual({ t: "update-state", id: 7, state: "refused", reason: "approval" });
-    expect(offered(r.next, offer(8), 100_000)!.reply).toMatchObject({ id: 8, reason: "approval" });
-    expect(offered(r.next, offer(8), 61_800 + LATER_MS)!.reply).toBeNull();
-    expect(offered(r.next, offer(9, "auto", 2), 100_000)!.reply).toBeNull();
-  });
-
-  test("Update: the simulator has no firmware slot, so it says `slot`", () => {
-    let s = open(offered(NO_ASK, offer(7), 0)!.next, 60_000);
-    s = answer(s, "update", 61_000, "tap", 61_100)!;
-    expect(tick(s, 61_100 + GOT_IT_MS).reply).toMatchObject({ state: "refused", reason: "slot" });
-  });
-
-  test("a cancel drops it; a tap answers from its half of the top band", () => {
-    const s = offered(NO_ASK, offer(7), 0)!.next;
-    expect(cancel(s, 8)).toBe(s);
-    expect(cancel(s, 7).asked).toBeNull();
+  test("a tap answers from its half of the top band", () => {
     expect(choiceAt(40, 20)).toBe("later");
     expect(choiceAt(200, 45)).toBe("update");
     expect(choiceAt(200, 46)).toBeNull();
@@ -113,7 +162,7 @@ describe('"Update?" in the simulator', () => {
       expect(quiet(a)).toBe(false);
     }
     // The release of the hold is an input: the minute counts from it.
-    const s = offered(NO_ASK, offer(7), 0)!.next;
+    const s = offered(NO_ASK, offerOf(7, 1, "auto"), 0).next;
     expect(mayOpen(s, 2 * QUIET_MS, quiet(shelf), 0)).toBe(false);
     expect(mayOpen(s, 2 * QUIET_MS + 1_599, quiet(still), QUIET_MS + 1_600)).toBe(false);
     expect(mayOpen(s, 2 * QUIET_MS + 1_600, quiet(still), QUIET_MS + 1_600)).toBe(true);

@@ -277,7 +277,8 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   it. While "Updating", "Restarting" or safe mode shows, the shrimp overlay is
   covered: a listen ends, none starts, nothing streams, no press reaches it, and an approval
   that cannot show is answered `unshown` at once so the phone app or the CLI can answer it.
-  An update offer is still refused `busy` mid-listen or mid-talk.
+  An `owner` offer is still refused `busy` mid-listen or mid-talk; an `auto` offer is held for
+  "Update?" (it never asks mid-talk), and an Update given starts only once the shrimp is idle.
 - **Releases:** semantic-release on GitHub, a **pre-release on every merge to main**, and an
   opt-in pre-release channel in the hub. **Release signing runs in CI**, with these guardrails to
   start with: a protected GitHub environment with a required approval holds the key; releases are
@@ -542,10 +543,26 @@ field, a requirement or a constant changes. A decision changes that one place. D
 ### Built: "Update?" and the progress (#265, design round 10's moments 1 and 2)
 
 - **No new message.** "Update?" is the shrimp's answer to an `update` whose `origin` is `auto`:
-  the policy's "ask on the panel" (section 2), from its own hub only. Nothing goes to the hub
-  while it asks. **Update** is the transfer's first `pull` (the shrimp starts it as the owner's
-  Yes, `origin` `approved`, with every check again); **Later** is `refused` `approval`. The
-  frozen set is unchanged (`shrimp_core::update::ask`).
+  the policy's "ask on the panel" (section 2), from its own hub only (the policy also asks about
+  a guest hub's offers, but the firmware takes offers from its pinned hub only). Nothing goes to
+  the hub while it asks. **Update** is the transfer's first `pull` (the shrimp starts it as the
+  owner's Yes, `origin` `approved`, with every check again); **Later** is `refused` `approval`,
+  at once. **Update below the power rule** is a `pull` of no chunks (`credit` 0, offset 0): the
+  hub sends nothing, notes that the person said Update (`approved` in the CLI) and keeps waiting.
+  The frozen set is unchanged, messages and fields (`shrimp_core::update::ask`).
+- **Nothing is left waiting on either side.** When the hub gives an asked update up (no answer
+  within the day, `no-answer`; away 10 minutes mid-transfer, `gone`; stalled; restarted too
+  often) it sends `update-cancel`, or keeps it for the shrimp's return, and the question or the
+  receiver goes. The day counts from the first offer, not from each reconnect, and an ask not
+  answered yet is not `gone` while the shrimp is away (the question waits there, hidden). A `pull`
+  for an update the hub does not run (it ended, or the hub restarted since it offered) is
+  answered `update-cancel`. A question its hub does not offer again within 30 s of the link
+  being back (`ask::AGAIN_MS`; a restarted hub never does) goes on the shrimp by itself, so a hub
+  restart leaves no question behind, whether it waits, shows or waits for the cable.
+- **A retry keeps the Yes.** The person's Update is kept with its offer's id and image for this
+  boot: the hub's retry of the same offer (after `memory` or `gap`) goes on as approved, never
+  asks again. While a transfer waits after a dropped link, another `auto` offer from the hub
+  (which then gave the first up) asks "Update?" in its place rather than being refused.
 - **Who offers `auto`:** `openshrimp device update --ask` today (the system update, #237, later).
   The hub waits up to a day for the answer (`ASK_MS`), but only for a shrimp whose `hello` says
   its image (firmware that knows updates: any of it answers an `auto` offer at least with
@@ -555,7 +572,8 @@ field, a requirement or a constant changes. A decision changes that one place. D
 - **Compatibility:** firmware from before this answers `auto` with `refused` `approval` at once
   (its policy asked and could not), so the hub ends the update `refused` in words; this firmware
   with an older hub never sees `auto` (that hub offers `owner` only) and updates as before.
-- **When it asks** (one rule, `ask::Around`, the lab's `Around` the same): the link to its hub
+- **When it asks** (one rule, `ask::Around`; the lab's simulator uses the same function shape
+  with what it has: no preview, hand-over, power-off or dark panel there): the link to its hub
   up, the hub's scene on screen, nothing of the device's own over it (the tiles, the overlay, a
   listen, a preview, the hand-over, the power-off), no ask in the hub's scene and the shelf
   closed (calm); then no button down (a hold of left towards the shelf), no finger on the glass
@@ -573,14 +591,27 @@ field, a requirement or a constant changes. A decision changes that one place. D
   zone, else for 24 h; an offer of it meanwhile is answered `approval` at once. A restart forgets
   it: the hub's rhythm decides when it offers again.
 - **Update below the power rule:** "Plug me in" (the level, "it starts above 50 %") for 5 s after
-  the Yes and at every wake; on the cable it starts by itself. It never starts mid-listen or
-  mid-talk, and the transfer's memory is reserved first, as for any offer.
+  the Yes and at every wake; any press or tap dismisses it (the Yes stays given). On the cable
+  it starts by itself (`ask::Moment`): never mid-listen or mid-talk, and never under a screen
+  the person has open (the tiles, a preview, the power-off): it waits until that closes. The
+  transfer's memory is reserved only then, never for an offer the question only holds.
+- **The CLI:** `--ask` says what the shrimp does ("asks once it is calm", "the person said Update;
+  it starts once plugged in") and how it ended in words of its own ("nobody answered "Update?"
+  within a day", "the person said Update, but it was not plugged in within a day"), never the
+  "older firmware" words of a shrimp that did not answer at all. `openshrimp device update
+--cancel <name>` withdraws an update under way (the 409 of a second update names it).
+- **The lab's simulator** keeps the core's question case for case: the core exports its cases
+  (`update/ask-vectors.json`) and the lab replays them. It has no power rule, no dark panel and
+  no local day; once Update is due it answers `refused` `slot` (no firmware there).
 - **While it runs:** the shrimp fills in eight parts (one per 12.5 %), "from → to" under the
   percentage, "Keep me plugged in" / "Leave me on", "Waiting for <hub>" while the link is down;
   a press or a tap says "Buttons pause for now" for 2 s and does nothing else (not even the
   tiles; nor a hold of left, which has no mark, no put-away and no shelf, `ask::left_hold`, nor
-  the edge swipe; a hold begun on the scene just before the update started only says the same); the screen dims but never goes off. When every byte is in, "Checking" is drawn first,
-  then the check runs (a second or two of flash reads), then "Restarting".
+  the edge swipe; a hold begun on the scene just before the update started only says the same);
+  the screen dims but never goes off. When every byte is in, "Checking" is drawn first, then the
+  check runs (a second or two of flash reads), then "Restarting". (Drawn first means a main-loop
+  round first: while the progress card still fades into "Checking", the check may come before
+  the card is on the glass, and it shows a moment late.)
 - **Not here yet:** the moments after the restart (#266), "Downgrade to <version>?" as H1
   (#267), the version page and Check (#268), the system update's scope and "Hub first" (#269:
   they need a message outside the frozen set, for the system update), the phone app's Updates

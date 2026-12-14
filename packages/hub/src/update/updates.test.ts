@@ -12,8 +12,11 @@ import {
 import { ManualClock } from "../test-kit.ts";
 import { buildTestImage, checkImage } from "./image.ts";
 import { manifestFor, signManifest } from "./manifest.ts";
+import { cancelCommand, describe as describeEvent, type Caller } from "./cli-update.ts";
+import { handleUpdate } from "./update-api.ts";
 import {
   ANSWER_MS,
+  ASK_ENDED,
   ASK_MS,
   AWAY_MS,
   fileRecords,
@@ -53,6 +56,16 @@ function setup() {
   const manifest = signManifest(fields.fields, new Uint8Array(32).fill(5));
   const start = () => updates.start("desk", img.image, manifest);
   return { clock, log, updates, sent, chunks, peer, start, image: img.image, manifest };
+}
+
+/** An `--ask` offer to firmware that says its image (it asks "Update?"), on connection 2. */
+function asking() {
+  const e = setup();
+  e.updates.disconnected(1);
+  e.updates.connected({ ...e.peer(2), image: "cd".repeat(32), order: 1 });
+  const r = e.updates.start("desk", e.image, e.manifest, { ask: true });
+  if (!r.ok) throw new Error(r.error);
+  return e;
 }
 
 const pull = (offset: number, credit = 8) =>
@@ -167,6 +180,144 @@ describe("the hub's update sessions", () => {
     silent.updates.start("desk", silent.image, silent.manifest, { ask: true });
     silent.clock.advance(ASK_MS);
     expect(silent.updates.session(7)!.events.at(-1)).toMatchObject({ reason: "no-answer" });
+  });
+
+  test("an ask that ends unanswered is withdrawn: `update-cancel` now, or when it is back", () => {
+    // Connected: the cancel goes at once, and the words say what happened.
+    const e = asking();
+    e.clock.advance(ASK_MS);
+    expect(e.updates.session(7)!.events.at(-1)).toMatchObject({
+      kind: "failed",
+      reason: "no-answer",
+      message: ASK_ENDED.unanswered,
+    });
+    expect(e.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+    expect(describeEvent(e.updates.session(7)!.events.at(-1)!, "desk")).toContain(
+      'nobody answered "Update?"',
+    );
+    expect(describeEvent(e.updates.session(7)!.events.at(-1)!, "desk")).not.toContain("USB");
+
+    // Away when the day ends: the cancel waits for its return (as the owner's cancel does).
+    const away = asking();
+    away.updates.disconnected(2);
+    away.clock.advance(ASK_MS);
+    expect(away.updates.session(7)!.events.at(-1)).toMatchObject({ reason: "no-answer" });
+    expect(away.sent.filter((m) => m.t === "update-cancel")).toEqual([]);
+    away.updates.connected({ ...away.peer(3), image: "cd".repeat(32), order: 1 });
+    expect(away.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+  });
+
+  test("an ask waits out its day while the shrimp is away, from the first offer", () => {
+    const e = asking();
+    // Away 11 minutes: an ask that is not answered yet is not `gone` (the question waits).
+    e.updates.disconnected(2);
+    e.clock.advance(AWAY_MS + 60_000);
+    expect(e.updates.session(7)!.phase).toBe("offered");
+    // Back: offered again, but the day still counts from the first offer.
+    e.updates.connected({ ...e.peer(3), image: "cd".repeat(32), order: 1 });
+    e.clock.advance(ASK_MS / 2);
+    e.updates.disconnected(3);
+    e.updates.connected({ ...e.peer(4), image: "cd".repeat(32), order: 1 });
+    e.clock.advance(ASK_MS / 2 - AWAY_MS - 60_000 - 1);
+    expect(e.updates.session(7)!.phase).toBe("offered");
+    e.clock.advance(1);
+    expect(e.updates.session(7)!.events.at(-1)).toMatchObject({ reason: "no-answer" });
+    expect(e.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+  });
+
+  test("Update below the power rule: a pull of no chunks; a day later the words say so", () => {
+    const e = asking();
+    e.updates.state(2, pull(0, 0));
+    const s = e.updates.session(7)!;
+    expect(s.phase).toBe("offered");
+    expect(s.events.at(-1)).toEqual({ kind: "approved", n: s.events.length });
+    expect(e.chunks).toEqual([]);
+    expect(describeEvent(s.events.at(-1)!, "desk")).toContain("plugged in");
+    // Said again after a reconnect: one event.
+    e.updates.state(2, pull(0, 0));
+    expect(s.events.filter((x) => x.kind === "approved")).toHaveLength(1);
+    // The cable never came: the day ends with its own words.
+    e.clock.advance(ASK_MS);
+    expect(s.events.at(-1)).toMatchObject({
+      reason: "no-answer",
+      message: ASK_ENDED.unplugged,
+    });
+    expect(e.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+    // Plugged in in time: the real pull starts the transfer.
+    const plugged = asking();
+    plugged.updates.state(2, pull(0, 0));
+    plugged.clock.advance(ASK_MS - 1);
+    plugged.updates.state(2, pull(0));
+    expect(plugged.updates.session(7)!.phase).toBe("sending");
+    expect(plugged.chunks.length).toBeGreaterThan(0);
+  });
+
+  test("away too long mid-transfer: `gone`, and the shrimp hears `update-cancel` when back", () => {
+    const e = setup();
+    e.start();
+    e.updates.state(1, pull(0));
+    e.updates.disconnected(1);
+    e.clock.advance(AWAY_MS);
+    expect(e.updates.session(7)!.events.at(-1)).toMatchObject({ reason: "gone" });
+    expect(e.sent.filter((m) => m.t === "update-cancel")).toEqual([]);
+    e.updates.connected(e.peer(2));
+    expect(e.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+  });
+
+  test("a pull for an update this hub does not run (ended, or before a restart): cancelled", () => {
+    // A hub that restarted knows no update: the shrimp's pull (a Yes, or one of no chunks)
+    // gets `update-cancel`, and its question or its receiver goes.
+    const fresh = setup();
+    fresh.updates.state(1, { t: "update-state", id: 41, state: "pull", offset: 0, credit: 0 });
+    expect(fresh.sent.at(-1)).toEqual({ t: "update-cancel", id: 41 });
+    fresh.updates.state(1, { t: "update-state", id: 42, state: "pull", offset: 0, credit: 8 });
+    expect(fresh.sent.at(-1)).toEqual({ t: "update-cancel", id: 42 });
+    expect(fresh.chunks).toEqual([]);
+    // An update that ended (a day without an answer): the late Update is cancelled too.
+    const e = asking();
+    e.clock.advance(ASK_MS);
+    e.sent.length = 0;
+    e.updates.state(2, pull(0));
+    expect(e.sent).toEqual([{ t: "update-cancel", id: 7 }]);
+    expect(e.chunks).toEqual([]);
+    // Another update under way: a pull for an older id is cancelled, the running one goes on.
+    const two = setup();
+    two.start();
+    two.updates.state(1, { t: "update-state", id: 3, state: "pull", offset: 0, credit: 8 });
+    expect(two.sent.at(-1)).toEqual({ t: "update-cancel", id: 3 });
+    expect(two.updates.session(7)!.over).toBe(false);
+  });
+
+  test("busy with an ask: the 409 says how to withdraw it, and `--cancel <name>` does", async () => {
+    const e = asking();
+    const again = e.updates.start("desk", e.image, e.manifest, { ask: true });
+    expect(again).toMatchObject({ ok: false, status: 409 });
+    if (again.ok) throw new Error("not refused");
+    expect(again.error).toContain('asking "Update?"');
+    expect(again.error).toContain("openshrimp device update --cancel desk");
+    // The CLI over the API: finds the update by name, then the existing DELETE.
+    const call: Caller = async (path, init) => {
+      const res = await handleUpdate(
+        new Request(`http://127.0.0.1/api/device-update${path}`, init),
+        `/api/device-update${path.split("?")[0]}`.replace(/\/$/, ""),
+        e.updates,
+        null,
+      );
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    const out: string[] = [];
+    const err: string[] = [];
+    expect(
+      await cancelCommand({ name: "desk", call, out: (l) => out.push(l), err: (l) => err.push(l) }),
+    ).toBe(0);
+    expect(out).toEqual(["Cancelled update #7 of desk."]);
+    expect(e.sent.at(-1)).toEqual({ t: "update-cancel", id: 7 });
+    expect(e.updates.session(7)!.phase).toBe("cancelled");
+    // Nothing under way any more: said so.
+    expect(
+      await cancelCommand({ name: "desk", call, out: (l) => out.push(l), err: (l) => err.push(l) }),
+    ).toBe(1);
+    expect(err.at(-1)).toBe("no update under way for desk");
   });
 
   test("--ask to firmware that never said its image: the usual 20 s for an answer", () => {

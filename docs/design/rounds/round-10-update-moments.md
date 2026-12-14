@@ -95,7 +95,11 @@ Decided in the build, in the round's spirit (recorded in
   below the power rule. "OpenShrimp <version>" falls back to the version alone where it does
   not fit (a pre-release fits whole, up to 16 characters).
 - **"Plug me in"** after an Update below the power rule: the battery with its level, "to update
-  to <version>", "<n> % · it starts above 50 %", for 5 s after the Yes and at every wake.
+  to <version>", "<n> % · it starts above 50 %", for 5 s after the Yes and at every wake. Any
+  press or tap dismisses it at once and does nothing else (the review of #273: a card that
+  swallows every press for 5 s at each wake is in the way); the Yes stays given, and on the
+  cable the update starts by itself, though never under the tiles or another screen the person
+  has open.
 - **The gauge:** eight parts (the head with the antennae, six segments, the tail fan), lit from
   the head, one per 12.5 %; the rest in the orange at half; the eye black. "from → to" is 17 /
   600 where it fits, else 14 / 500, else "→ to" alone; the arrow is a shape, not a character.

@@ -384,8 +384,14 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   once it is calm and nothing was pressed or touched for a minute (design round 10, #265);
   Update starts the transfer, Later ends it `refused` (`approval`, and the shrimp does not ask
   about that image again before the next day). The hub waits up to a day for the answer
-  (`ASK_MS`) when the shrimp's `hello` says its image (or it is the lab's simulator), else the
-  usual 20 s. Without `--ask` the command is the owner's own Yes (`owner`) and starts at once.
+  (`ASK_MS`, from the first offer, however often the shrimp comes back) when the shrimp's `hello`
+  says its image (or it is the lab's simulator), else the usual 20 s. A `pull` of no chunks says
+  the person said Update below the power rule (the `approved` event). An asked update that ends
+  unanswered, and one that ends `gone` or stalled, is withdrawn (`update-cancel` now, or when
+  the shrimp is back); a `pull` for an update the hub does not run is answered `update-cancel`.
+  `openshrimp device update --cancel <name>` withdraws the update under way (`GET
+/api/device-update?device=<name>` finds it, the DELETE cancels it). Without `--ask` the command
+  is the owner's own Yes (`owner`) and starts at once.
 - **A downgrade** (a lower order number than what the hub installed there last; the hub keeps that
   in `<data dir>/firmware.json`) needs `--allow-downgrade`; the shrimp never goes below its floor.
   `--release <version>` names the release a build belongs to (default: the hub's version marked

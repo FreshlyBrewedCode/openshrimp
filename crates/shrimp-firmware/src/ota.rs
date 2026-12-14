@@ -776,8 +776,9 @@ impl Ota {
     }
 
     /// The hub's offer (over the encrypted link to the pinned hub). Returns the messages to send.
-    /// `room`: the transfer's frame buffers are reserved (`net::frames`); they are released
-    /// again unless a transfer is under way afterwards.
+    /// `room`: reserves the transfer's frame buffers (`net::frames`), true if it could; called
+    /// only when the offer goes to a transfer now (never for one the question holds), and they
+    /// are released again unless a transfer is under way afterwards.
     ///
     /// `now`: uptime ms; `day`: the local day when the device knows its clock and zone (for
     /// "Later", `shrimp_core::update::ask::local_day`).
@@ -789,7 +790,7 @@ impl Ota {
         usb: bool,
         battery: Option<u8>,
         idle: bool,
-        room: bool,
+        room: impl FnOnce() -> bool,
         now: Ms,
         day: Option<i64>,
     ) -> Vec<String> {
@@ -800,7 +801,9 @@ impl Ota {
             offer.origin.name()
         );
         let keys = trusted(self.nvs.as_ref(), pin);
-        let ctx = Ctx {
+        // Always the own hub: the firmware takes offers from its pinned hub only (a guest hub's
+        // `Ask` is not the question's, `ask::Question::offered`).
+        let mut ctx = Ctx {
             running: self.running,
             proven: !self.proof.pending(),
             chip: update::CHIP_C6,
@@ -812,14 +815,34 @@ impl Ota {
             hub: HubRole::Own,
             keys: &keys,
             idle,
-            room,
+            room: false,
         };
-        // The question's (round 10): an offer the policy asks about, while no transfer runs. Held
-        // until the person answers; nothing goes to the hub meanwhile.
-        if self.rx.is_none() {
+        let mut offer = offer;
+        // The question's (round 10): an offer the policy asks about, while no transfer runs, or
+        // one that takes the place of a transfer paused by a dropped link (the hub gave that one
+        // up: it never keeps two). Held until the person answers; nothing goes to the hub
+        // meanwhile.
+        if self
+            .rx
+            .as_ref()
+            .is_none_or(|r| r.over() || r.replaceable_by(&offer, HubRole::Own))
+        {
             let assessed = assess(&offer, &ctx, Slot::next().slot_size());
-            match self.question.offered(&offer, &assessed, now, day) {
+            let o = self.question.offered(&offer, &assessed, now, day);
+            if matches!(o, Offered::Asking | Offered::Answer(_)) {
+                if let Some(r) = self.rx.take() {
+                    log::info!("NUM|ota|gives_way|id={}|to={}", r.id, offer.id);
+                    drop(r.give_up());
+                }
+            }
+            match o {
                 Offered::NotMine => {}
+                // The same offer the person said Update to (the hub's retry after `memory` or
+                // `gap`): on as the owner's Yes, never asked again.
+                Offered::Approved(yes) => {
+                    log::info!("NUM|ota|question|again_approved|id={}", yes.id);
+                    offer = yes;
+                }
                 Offered::Asking => {
                     if let Ok(m) = Manifest::parse(&offer.manifest) {
                         (self.from, self.to) =
@@ -849,6 +872,9 @@ impl Ota {
                 }
             }
         }
+        // Reserved only now: an offer the question holds never takes the memory (nor ends a
+        // lingering capture for it). Not idle: refused `busy` without reserving.
+        ctx.room = ctx.idle && room();
         let was = self.rx.as_ref().map(|r| r.id);
         let out = on_offer(&mut self.rx, &offer, &ctx, Slot::next);
         match (&out, self.rx.as_ref()) {
@@ -1101,9 +1127,13 @@ impl Ota {
         })
     }
 
-    /// Every loop: the question's check ends (Later's card goes; Update's waits to start).
+    /// Every loop: the question's check ends (Later's card goes; Update's waits to start), and
+    /// one its hub did not offer again after the link came back goes.
     pub fn question_tick(&mut self, now: Ms) {
-        self.question.tick(now);
+        let held = self.question.id();
+        if self.question.tick(now) && self.question.stage().is_none() && held.is_some() {
+            log::info!("NUM|ota|question|ends|id={held:?}");
+        }
     }
 
     /// Update was chosen and its hub is there: the start waits for the power rule and idle.
@@ -1111,9 +1141,25 @@ impl Ota {
         self.question.due().is_some()
     }
 
-    /// Update was chosen below the power rule: "Plug me in" (once after the Yes).
-    pub fn question_waits_for_power(&mut self, now: Ms) {
-        self.question.waits_for_power(now);
+    /// Update was chosen below the power rule: "Plug me in" (once after the Yes). Returns what
+    /// to send: the first time, a `pull` of no chunks (the hub hears the Yes waits for the
+    /// cable; a hub that has no such update answers `update-cancel`).
+    pub fn question_waits_for_power(&mut self, now: Ms) -> Vec<String> {
+        let out = self.question.waits_for_power(now);
+        if out != Out::None {
+            log::info!("NUM|ota|question|waits_for_power|id={:?}", self.question.id());
+        }
+        out.to_json().into_iter().collect()
+    }
+
+    /// A press or a tap on "Plug me in": the card goes (the Yes stays; it shows again at the
+    /// next wake). True if it was showing (the press does nothing else).
+    pub fn question_dismiss_plug(&mut self, now: Ms) -> bool {
+        let d = self.question.dismiss_plug(now);
+        if d {
+            log::info!("NUM|ota|question|plug_dismissed");
+        }
+        d
     }
 
     /// The screen woke: "Plug me in" again while the update waits for the cable.
@@ -1130,7 +1176,7 @@ impl Ota {
         usb: bool,
         battery: Option<u8>,
         idle: bool,
-        room: bool,
+        room: impl FnOnce() -> bool,
     ) -> Vec<String> {
         let Some(offer) = self.question.due() else {
             return Vec::new();
@@ -1146,6 +1192,9 @@ impl Ota {
     /// it, and with it a `welcome` that does not count).
     pub fn welcomed(&mut self, encrypted: bool, pinned: bool) {
         self.proof.welcomed(encrypted, pinned, true);
+        // A question hidden by the dropped link: its hub offers it again now, or has forgotten
+        // it (`ask::AGAIN_MS`).
+        self.question.link_back(now_us() / 1000);
     }
 
     /// Every loop: a transfer the hub left (`idle`), the proof. `frames`: frames drawn since

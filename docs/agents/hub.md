@@ -595,7 +595,9 @@ check's time) takes this hub and every paired shrimp to the newest release found
   `device update`) or on newer firmware is left as it is, in words; with automatic updates, so
   is one whose firmware does not say its order. A pre-release is installed only while the hub
   follows the pre-release channel at that moment: after `update channel stable`, nothing found
-  or held on the pre-release channel is installed, by hand or automatically.
+  or held on the pre-release channel is installed, by hand or automatically, and a run on a
+  pre-release ends (if the switch came during the install, the hub still restarts into it; its
+  firmware goes to no further shrimp, also once it is in place, except by `device update`).
 - **What `status` says** while it runs and after: "System update: 0.4.0-pre.3 (openshrimp update
   install), restarting: …", a line per shrimp (`queued`, `updating`, `waiting`, `updated`,
   `current`, `failed`, `rolled-back`, `not-started`, `skipped`), and at the end one sentence:
@@ -606,10 +608,11 @@ check's time) takes this hub and every paired shrimp to the newest release found
   `status` names the shrimps left behind, and `openshrimp update install <the hub's version>`
   (or the phone's Update for it) updates them, firmware only; the shrimp that went back is not
   offered that firmware again (`device update` by hand).
-- **A release that went back or failed here is held back:** `status` says "Held back: …"; it is
-  not asked about again and automatic updates do not install it, until a newer release appears.
+- **A release that went back or failed here is held back:** `status` says "Held back:
+  0.4.0-pre.3 did not work here on <date>: …"; it is not asked about again and automatic updates do not install it, until a newer release appears.
   `openshrimp update install <version>` tries it once more (a release whose folder is still in
-  the install root is refused before anything is fetched: delete the folder to try again).
+  the install root is refused before anything is fetched: delete the folder to try again). A
+  full or read-only disk is this machine's problem, said so, and not held against the release.
 - **A new release that does not prove itself** within 7 minutes (no health mark) ends the run in
   words, no shrimp touched; cancel works once the new release runs on trial.
 - **A shrimp that is away, below its power rule or busy waits:** the others go on; it is

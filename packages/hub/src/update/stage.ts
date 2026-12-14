@@ -200,14 +200,20 @@ export function promoteFirmware(firmwareDir: string, version: string): string[] 
 }
 
 /**
- * At start: finishes a promotion a crash cut short (a staged manifest whose image already
- * moved). Staged folders with both files are left to the run that staged them. Returns the
- * versions finished.
+ * At start: a promotion a crash cut short (a staged manifest whose image already moved to
+ * `firmware/`). For `running`, the release this hub runs, it is finished: that firmware goes
+ * with this hub. For any other release (the hub went back, or another was installed since) it is
+ * undone: the moved image and the board's old manifest, which no longer names it, are removed
+ * with the staged folder, so the hub offers nothing for that board until its next update. Staged
+ * folders with both files are left to the run that staged them.
  */
-export function finishPromotions(firmwareDir: string): string[] {
+export function finishPromotions(
+  firmwareDir: string,
+  running: string,
+): { finished: string[]; undone: string[] } {
+  const out = { finished: [] as string[], undone: [] as string[] };
   const root = join(firmwareDir, STAGED_DIR);
-  if (!existsSync(root)) return [];
-  const done: string[] = [];
+  if (!existsSync(root)) return out;
   for (const version of readdirSync(root)) {
     const dir = join(root, version);
     let names: string[];
@@ -216,15 +222,24 @@ export function finishPromotions(firmwareDir: string): string[] {
     } catch {
       continue;
     }
-    const half = names.some(
-      (f) => f.endsWith(".manifest") && !names.includes(`${f.slice(0, -".manifest".length)}.bin`),
-    );
-    if (half) {
+    const half = names
+      .filter((f) => f.endsWith(".manifest"))
+      .map((f) => f.slice(0, -".manifest".length))
+      .filter((board) => !names.includes(`${board}.bin`));
+    if (half.length === 0) continue;
+    if (version === running) {
       promoteFirmware(firmwareDir, version);
-      done.push(version);
+      out.finished.push(version);
+    } else {
+      for (const board of half) {
+        rmSync(join(firmwareDir, `${board}.bin`), { force: true });
+        rmSync(join(firmwareDir, `${board}.manifest`), { force: true });
+      }
+      dropStaged(firmwareDir, version);
+      out.undone.push(version);
     }
   }
-  return done;
+  return out;
 }
 
 /** Removes a release's staged firmware (a run that ended before the shrimps). */

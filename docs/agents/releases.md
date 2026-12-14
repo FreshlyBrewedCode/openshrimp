@@ -806,8 +806,11 @@ Code: `packages/hub/src/update/system.ts` (the run), `stage.ts` (the firmware), 
    runs for its shrimps either.
 2. **The index** the check verified (or a check now). **The channel rule** (`channel.ts`): a
    pre-release only while the hub follows the pre-release channel at that moment, checked here,
-   in staging and again before the install or the shrimps; a channel switch forgets what was
-   found and a Later. Never backwards: a release older than the running hub is refused. A
+   in staging and again before the install or the shrimps, and after the install: before the
+   restart, before the firmware is put in place and before every offer to a shrimp (a run on a
+   pre-release ends once the hub follows stable; its firmware goes to no further shrimp, even
+   once it is in place; `device update` by hand and a shrimp's own lifeline request stay); a
+   channel switch forgets what was found and a Later. Never backwards: a release older than the running hub is refused. A
    release whose folder is already in the install root is refused here (the installer never
    installs over it).
 3. **The firmware, staged** (`<data dir>/firmware/staged/<version>/`): each board's image named
@@ -817,7 +820,8 @@ Code: `packages/hub/src/update/system.ts` (the run), `stage.ts` (the firmware), 
    hub serves. **A pre-release's manifest is signed again with the hub's firmware key** (no
    shrimp trusts or contains the pre-release key); a stable one goes out as the release key
    signed it. A failure here changes nothing. Putting it in place later moves the image, then
-   the manifest (the commit point); a start finishes a move a crash cut short.
+   the manifest (the commit point); a start finishes a move a crash cut short for the release
+   it runs, and undoes one for another release.
 4. **The hub:** installed beside the running release, `current` switched, the run written
    (`restarting`), exit 75. The launcher starts the new release on trial.
 5. **The new hub** finds the run in `updates/state.json`, says it runs on trial, and waits for its
@@ -835,13 +839,15 @@ Code: `packages/hub/src/update/system.ts` (the run), `stage.ts` (the firmware), 
    left, for as long as it takes.
 7. **Remembered:** a release that went back, did not prove itself, was refused or failed its
    install here, or that a shrimp went back from, is held back (not asked about, not installed
-   automatically) until a newer release; by hand it may be tried once more.
+   automatically) until a newer release; by hand it may be tried once more. Not a fault of this
+   machine (`ENOSPC`, `EIO`, `EROFS`, `EACCES`, …: said as such), and not a release whose health
+   mark came after the 7 minutes (dropped from the memory once the hub runs it, proven).
 
 **Stored data:** the run is the `system` field of `updates/state.json`, with its own `v` (1),
 read field by field (a run that does not read is no run, logged once); the release before keeps
 the field when it writes the file (it keeps unknown fields). A `system` in another format (a
-newer release wrote it) is no run and is left as it is until the owner starts or holds an
-update.
+newer release wrote it) is no run and is left as it is until an update is started (by the
+owner or by automatic updates) or held, which writes over it.
 
 **Tests:** `system-e2e.test.ts` (the launcher with fake hubs on a temp install root, the fake
 GitHub, the fake receiver's shrimps: one Yes from N to N+1 then two shrimps; a shrimp that goes

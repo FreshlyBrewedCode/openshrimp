@@ -80,6 +80,11 @@ export const PROOF_POLL_MS = 5_000;
 export const PROOF_LIMIT_MS = 7 * 60_000;
 /** The format of the system update's part of `updates/state.json`. */
 export const SYSTEM_FORMAT = 1;
+/**
+ * An error of this machine, not of the release (a full or read-only disk, no access): such a
+ * failure is not held against the release.
+ */
+const MACHINE_FAULT = /\b(ENOSPC|EDQUOT|EIO|EROFS|EACCES|EPERM)\b/;
 /** How many releases that failed here are remembered. */
 const FAILED_KEPT = 8;
 
@@ -405,9 +410,15 @@ export class SystemUpdate {
       );
     }
     this.stored = bad.length ? { later: null, run: null, failed: [] } : stored;
-    if (this.o.dataDir)
-      for (const v of finishPromotions(this.firmwareDir))
+    if (this.o.dataDir) {
+      const p = finishPromotions(this.firmwareDir, this.o.version.version);
+      for (const v of p.finished)
         this.o.log(`system update: finished putting ${v}'s firmware in place (cut short before)`);
+      for (const v of p.undone)
+        this.o.log(
+          `system update: undid putting ${v}'s firmware in place (cut short, and this hub runs ${this.o.version.version}): that board has no firmware here until the next update`,
+        );
+    }
     if (this.o.ready) {
       this.keyRead = false;
       const go = () => {
@@ -422,6 +433,7 @@ export class SystemUpdate {
     });
     this.o.checks.attach(this);
     this.resume();
+    this.reconcile();
   }
 
   stop(): void {
@@ -525,7 +537,7 @@ export class SystemUpdate {
     if (!a || !f) return null;
     return {
       version: a.version,
-      text: `${f.text} It is not asked about again until a newer release; openshrimp update install ${a.version} tries it once more.`,
+      text: `${a.version} did not work here on ${new Date(f.at).toISOString().slice(0, 10)}: ${f.text} It is not asked about again until a newer release; openshrimp update install ${a.version} tries it once more.`,
     };
   }
 
@@ -534,6 +546,10 @@ export class SystemUpdate {
     const run = this.run;
     if (!run || !isEnd(run.phase) || this.stepping || !this.can().ok) return null;
     if (run.version !== this.o.version.version || run.phase === "replaced") return null;
+    // The channel rule: no Yes is shown for a pre-release's firmware on a hub that follows stable.
+    if (!channelAllows(this.o.checks.settings().channel, run.channel)) return null;
+    // The hub itself failed with it here (no proof in time): no Yes for its firmware.
+    if (this.failedRelease(run.version)?.why === "failed") return null;
     const paired = new Set(this.o.shrimps().map((s) => s.key));
     const behind = run.shrimps.filter((s) => s.step === "not-started" && paired.has(s.key));
     if (!behind.length) return null;
@@ -546,6 +562,7 @@ export class SystemUpdate {
   }
 
   state(): SystemUpdateState {
+    this.reconcile();
     const r = this.run;
     const l = this.stored.later;
     return {
@@ -609,6 +626,40 @@ export class SystemUpdate {
       { version: run.version, order: run.order, why, text, at: this.o.clock.now(), shrimps },
       ...this.stored.failed.filter((f) => f.version !== run.version),
     ].slice(0, FAILED_KEPT);
+  }
+
+  /**
+   * A health mark that came after the run gave up on it (the 7 minutes): the hub runs that
+   * release, proven, so it is not held as failed here; `rest` offers its firmware to the
+   * shrimps (the run marked them not started).
+   */
+  private reconcile(): void {
+    const run = this.run;
+    const running = this.o.version.version;
+    if (!run || run.phase !== "failed" || run.version !== running || !this.o.installRoot) return;
+    const f = this.failedRelease(running);
+    if (!f || f.why !== "failed" || !isProven(this.o.installRoot, running)) return;
+    this.stored.failed = this.stored.failed.filter((x) => x !== f);
+    this.o.log(
+      `system update: ${running} proved itself after all (its health mark came late): it is not held back`,
+    );
+    this.save();
+  }
+
+  /**
+   * **The channel rule after the install** (channel.ts): a run whose release is a pre-release
+   * ends once the hub follows the stable channel. Its staged firmware goes, no further shrimp
+   * is offered it. True when the run ended.
+   */
+  private offChannel(run: Run, words = ""): boolean {
+    if (channelAllows(this.o.checks.settings().channel, run.channel)) return false;
+    if (this.o.dataDir) dropStaged(this.firmwareDir, run.version);
+    this.dropRest("not started: the hub follows the stable channel now");
+    this.end(
+      "failed",
+      `Ended: the hub follows the stable channel now, and ${run.version} is a pre-release: its firmware is given to no further shrimp${words}; ${doneWords(run)}.`,
+    );
+    return true;
   }
 
   // ---------- the owner's operations ----------
@@ -758,9 +809,17 @@ export class SystemUpdate {
 
   /** The channel changed: a Later was for the other channel's release. */
   channelChanged(): void {
-    if (!this.stored.later) return;
-    this.stored.later = null;
-    this.save();
+    if (this.stored.later) {
+      this.stored.later = null;
+      this.save();
+    }
+    // A run on a pre-release ends at once when the hub follows stable now (the hub's own step
+    // checks before its restart; an offer under way finishes first).
+    const run = this.run;
+    if (!run || isEnd(run.phase) || this.stepping) return;
+    if (channelAllows(this.o.checks.settings().channel, run.channel)) return;
+    if (run.phase === "restarting") this.waitProof();
+    else this.next();
   }
 
   /**
@@ -864,10 +923,14 @@ export class SystemUpdate {
     try {
       await this.hubStepInner(id);
     } catch (e) {
-      if (this.current(id))
+      if (this.current(id)) {
+        const m = (e as Error).message;
         this.failRun(
-          `The update stopped before the hub's switch: ${(e as Error).message}. Nothing changed.`,
+          MACHINE_FAULT.test(m)
+            ? `The update stopped before the hub's switch, a problem of this machine (not of the release): ${m}. Nothing changed; once it is fixed, the update can run again.`
+            : `The update stopped before the hub's switch: ${m}. Nothing changed.`,
         );
+      }
     }
   }
 
@@ -907,7 +970,10 @@ export class SystemUpdate {
     run = this.current(id);
     if (!run) return;
     if (!staged.ok) {
-      const text = `Not updated: ${staged.message}. The hub and the shrimps run as before.`;
+      const machine = staged.transient && MACHINE_FAULT.test(staged.message);
+      const text = machine
+        ? `Not updated, a problem of this machine (not of ${index.version}): ${staged.message}. The hub and the shrimps run as before; once it is fixed, the update can run again.`
+        : `Not updated: ${staged.message}. The hub and the shrimps run as before.`;
       if (!staged.transient) this.remember(run, "failed", text);
       return this.failRun(text);
     }
@@ -943,29 +1009,60 @@ export class SystemUpdate {
     run = this.current(id);
     if (!run) return;
     if (!r.ok) {
-      const text = `The hub was not updated (${r.step}): ${r.message}. The hub and the shrimps run as before.`;
-      // A download that did not come (or the lock) is tried again another day; the rest is the
-      // release's own.
-      if (r.step !== "download" && r.step !== "lock") this.remember(run, "failed", text);
+      // A download that did not come, the lock, or this machine's disk (full, read-only, no
+      // access): tried again another day. The rest is the release's own, and remembered.
+      const machine = MACHINE_FAULT.test(r.message);
+      const text = machine
+        ? `The hub was not updated (${r.step}): a problem of this machine, not of ${index.version}: ${r.message}. The hub and the shrimps run as before; once it is fixed, the update can run again.`
+        : `The hub was not updated (${r.step}): ${r.message}. The hub and the shrimps run as before.`;
+      if (!machine && r.step !== "download" && r.step !== "lock")
+        this.remember(run, "failed", text);
       return this.failRun(text);
     }
-    run.phase = "restarting";
-    run.hub = "restarting";
-    this.say(
-      `The hub restarts into ${index.version}; once it proved itself healthy, the shrimps follow.`,
+    // The channel may have changed during the install: the release is `current` now and the hub
+    // restarts into it all the same (it was installed before the switch), but its firmware goes
+    // to no shrimp.
+    const switched = this.offChannel(
+      run,
+      ` (it was installed before the switch and the hub restarts into it; openshrimp hub install of a stable release replaces it)`,
     );
-    this.save();
-    this.emit({ step: "hub-restarting", version: index.version });
+    if (!switched) {
+      run.phase = "restarting";
+      run.hub = "restarting";
+      this.say(
+        `The hub restarts into ${index.version}; once it proved itself healthy, the shrimps follow.`,
+      );
+      this.save();
+      this.emit({ step: "hub-restarting", version: index.version });
+    }
     this.o.restart();
   }
 
   // ---------- after a restart ----------
 
   /** At start: a run found in the state goes on, or ends in words. */
+  /** Why the hub runs the release it came from again: the launcher's words, if it said. */
+  private wentBackWords(run: Run): string {
+    const l = this.o.installRoot ? readLaunch(this.o.installRoot) : null;
+    return l && typeof l === "object" && l.outcome === "went-back" && l.version === run.version
+      ? launchWords(l)
+      : `The hub runs ${this.o.version.version} again, not ${run.version}.`;
+  }
+
   private resume(): void {
     const run = this.run;
-    if (!run || isEnd(run.phase)) return;
     const running = this.o.version.version;
+    if (run && isEnd(run.phase) && run.hub === "on-trial" && running === run.from) {
+      // Ended on trial (cancelled, or the channel switched), then the launcher went back: that
+      // release went back here all the same, and is remembered so.
+      const why = this.wentBackWords(run);
+      run.hub = "went-back";
+      this.remember(run, "went-back", why);
+      this.o.log(`system update: ${why}`);
+      this.save();
+      return;
+    }
+    if (!run || isEnd(run.phase)) return;
     if (run.phase === "hub" || run.phase === "restarting") {
       if (running === run.version) {
         const can = this.can();
@@ -997,11 +1094,7 @@ export class SystemUpdate {
       if (running === run.from) {
         run.hub = "went-back";
         this.dropRest("not started: the hub went back");
-        const l = this.o.installRoot ? readLaunch(this.o.installRoot) : null;
-        const why =
-          l && typeof l === "object" && l.outcome === "went-back" && l.version === run.version
-            ? launchWords(l)
-            : `The hub runs ${running} again, not ${run.version}.`;
+        const why = this.wentBackWords(run);
         if (this.o.dataDir) dropStaged(this.firmwareDir, run.version);
         this.remember(run, "went-back", why);
         this.emit({ step: "hub-went-back", version: run.version, text: why });
@@ -1050,6 +1143,7 @@ export class SystemUpdate {
     this.proofTimer();
     const run = this.run;
     if (!run || run.phase !== "restarting" || this.stopped) return;
+    if (this.offChannel(run)) return;
     if (this.o.installRoot && isProven(this.o.installRoot, run.version)) {
       run.hub = "updated";
       this.emit({ step: "hub-updated", version: run.version });
@@ -1087,6 +1181,9 @@ export class SystemUpdate {
     // No offer before the hub's firmware key was read: a hub-signed image would look missing.
     if (!this.keyRead) return;
     if (run.shrimps.some((s) => s.step === "updating")) return;
+    // The channel rule, before every offer: a run on a pre-release ends once the hub follows
+    // stable (a shrimp that signs in days later is not given it).
+    if (this.offChannel(run)) return;
     const now = this.o.clock.now();
     const paired = new Set(this.o.shrimps().map((s) => s.key));
     const peers = this.o.updates.connectedPeers();

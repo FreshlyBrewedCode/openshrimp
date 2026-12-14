@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -833,5 +834,208 @@ describe("the hub's firmware key is read at start in the background", () => {
     read();
     await waitFor(() => ended(hub), "the run ends");
     expect(hub.system.state().run!.shrimps[0]!.step).toBe("updated");
+  });
+});
+
+describe("the channel rule after the install: a pre-release's firmware goes to no further shrimp once the hub follows stable", () => {
+  const STABLE_NOW = "not started: the hub follows the stable channel now";
+  const firmwareIn = (w: ReturnType<typeof world>) =>
+    existsSync(join(w.dirs.data, "firmware", `${BOARD_C6}.manifest`));
+
+  test("switched during the install: the hub still restarts into it, the run ends, no shrimp gets its firmware", async () => {
+    const desk = shrimp("desk");
+    const w = world([desk]);
+    const hub = await w.start(release(N));
+    await trustAll(hub, [desk]);
+    await hub.checks.check("t");
+    w.setInstaller(async (v) => {
+      saveSettings(w.dirs.config, { channel: "stable" });
+      return { ok: true, version: v, from: N.version, trial: true, removed: [] };
+    });
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(w.restarted).toEqual([N.version]);
+    const run = hub.system.state().run!;
+    expect(run.phase).toBe("failed");
+    expect(run.text).toContain("the hub follows the stable channel now");
+    expect(run.text).toContain("installed before the switch and the hub restarts into it");
+    expect(run.shrimps.map((s) => `${s.name} ${s.step} ${s.text}`)).toEqual([
+      `desk not-started ${STABLE_NOW}`,
+    ]);
+    expect(existsSync(stagedDir(join(w.dirs.data, "firmware"), N1.version))).toBe(false);
+    await hub.stop();
+    // The new hub proves itself: nothing is promoted, no shrimp offered, no Yes shown for it.
+    const again = await w.start(release(N1));
+    writeHealthMark(w.root, N1.version, Date.now());
+    w.clock.advance(PROOF_POLL_MS);
+    await settle();
+    expect(again.system.state().run?.phase).toBe("failed");
+    expect(again.system.state().rest).toBeNull();
+    expect(firmwareIn(w)).toBe(false);
+    expect(desk.offers).toEqual([]);
+  });
+
+  test("switched while the new hub is on trial: its firmware is not put in place, no shrimp offered", async () => {
+    const desk = shrimp("desk");
+    const w = await toRestart([desk]);
+    const hub = await w.start(release(N1));
+    expect(hub.system.state().run).toMatchObject({ phase: "restarting", hub: "on-trial" });
+    // By hand (the CLI from another process): the next look for the proof sees it.
+    saveSettings(w.dirs.config, { channel: "stable" });
+    writeHealthMark(w.root, N1.version, Date.now());
+    w.clock.advance(PROOF_POLL_MS);
+    await waitFor(() => ended(hub), "the run ends");
+    const run = hub.system.state().run!;
+    expect(run.phase).toBe("failed");
+    expect(run.shrimps.map((s) => s.text)).toEqual([STABLE_NOW]);
+    expect(firmwareIn(w)).toBe(false);
+    expect(existsSync(stagedDir(join(w.dirs.data, "firmware"), N1.version))).toBe(false);
+    await settle();
+    expect(desk.offers).toEqual([]);
+    expect(hub.system.state().rest).toBeNull();
+  });
+
+  test("switched in the app while on trial: the run ends at once", async () => {
+    const desk = shrimp("desk");
+    const w = await toRestart([desk]);
+    const hub = await w.start(release(N1));
+    hub.checks.change({ channel: "stable" }, "t");
+    expect(hub.system.state().run?.phase).toBe("failed");
+    expect(desk.offers).toEqual([]);
+  });
+
+  test("a run that waits, the hub restarted after the switch: the away shrimp that signs in is not offered the firmware already in place", async () => {
+    const desk = shrimp("desk");
+    const away = shrimp("away");
+    const { w, hub } = await onN1([desk, away]);
+    away.off = true;
+    away.drop();
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => hub.system.state().run?.phase === "waiting", "waiting for away");
+    expect(firmwareIn(w)).toBe(true);
+    await hub.stop();
+    saveSettings(w.dirs.config, { channel: "stable" });
+    const again = await w.start(release(N1));
+    away.off = false;
+    away.connect(again.hub);
+    await settle();
+    const run = again.system.state().run!;
+    expect(run.phase).toBe("failed");
+    expect(run.shrimps.map((s) => `${s.name} ${s.step} ${s.text}`)).toEqual([
+      `desk updated ${run.shrimps[0]!.text}`,
+      `away not-started ${STABLE_NOW}`,
+    ]);
+    expect(away.offers).toEqual([]);
+    expect(again.system.state().rest).toBeNull();
+    // The firmware stays: the hub runs that release, and a shrimp's own request or device update may use it.
+    expect(firmwareIn(w)).toBe(true);
+  }, 30_000);
+});
+
+describe("a fault of this machine is not held against the release", () => {
+  test("a full disk at the install: said as the machine's problem, and the release is still asked about", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    w.setInstaller(async () => ({
+      ok: false,
+      step: "unpack",
+      message: "ENOSPC: no space left on device, write",
+    }));
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run!.text).toContain(
+      `a problem of this machine, not of ${N1.version}`,
+    );
+    expect(hub.system.state().held).toBeNull();
+    expect(hub.system.state().question?.version).toBe(N1.version);
+  });
+
+  test("a firmware folder it cannot write: said as the machine's problem, not held", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    const fw = join(w.dirs.data, "firmware");
+    mkdirSync(fw, { recursive: true });
+    chmodSync(fw, 0o500);
+    cleanups.push(() => chmodSync(fw, 0o700));
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run!.text).toContain(
+      "a problem of this machine (not of the release)",
+    );
+    expect(hub.system.state().run!.text).toContain("EACCES");
+    expect(hub.system.state().held).toBeNull();
+    expect(w.installs).toEqual([]);
+  });
+
+  test("the release's own fault: held, in neutral words", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    w.setInstaller(async () => ({ ok: false, step: "selfcheck", message: "it did not start" }));
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    const day = new Date(w.clock.now()).toISOString().slice(0, 10);
+    expect(hub.system.state().held?.text).toStartWith(
+      `${N1.version} did not work here on ${day}: `,
+    );
+  });
+});
+
+describe("a health mark that comes after the 7 minutes", () => {
+  test("the release proved itself after all: not held, and its firmware is offered for the shrimps", async () => {
+    const desk = shrimp("desk");
+    const w = await toRestart([desk]);
+    const hub = await w.start(release(N1));
+    w.clock.advance(PROOF_LIMIT_MS);
+    expect(hub.system.state().run?.phase).toBe("failed");
+    expect(hub.system.state().rest).toBeNull();
+    const failed = () => JSON.parse(readFileSync(w.stateFile, "utf8")).system.failed as unknown[];
+    expect(failed()).toHaveLength(1);
+    writeHealthMark(w.root, N1.version, Date.now());
+    const st = hub.system.state();
+    expect(failed()).toEqual([]);
+    expect(st.rest).toMatchObject({ version: N1.version, shrimps: ["desk"] });
+    const r = await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    expect(r.ok ? r.text : "").not.toContain("before");
+  });
+
+  test("at the next start too", async () => {
+    const w = await toRestart([]);
+    const hub = await w.start(release(N1));
+    w.clock.advance(PROOF_LIMIT_MS);
+    await hub.stop();
+    writeHealthMark(w.root, N1.version, Date.now());
+    expect(JSON.parse(readFileSync(w.stateFile, "utf8")).system.failed).toHaveLength(1);
+    await w.start(release(N1));
+    expect(JSON.parse(readFileSync(w.stateFile, "utf8")).system.failed).toEqual([]);
+  });
+});
+
+describe("cancelled on trial, then the launcher went back", () => {
+  test("that release went back here all the same: remembered", async () => {
+    const w = await toRestart([]);
+    const hub = await w.start(release(N1));
+    expect(hub.system.cancel("t").ok).toBe(true);
+    await hub.stop();
+    const back = await w.start(release(N));
+    await back.checks.check("t");
+    expect(back.system.state().held?.version).toBe(N1.version);
+    expect(back.system.state().question).toBeNull();
+  });
+});
+
+describe("putting the firmware in place, cut short, for another release than the one running", () => {
+  test("undone: the moved image and the board's stale manifest go, nothing half is offered", async () => {
+    const w = await toRestart([]);
+    const fw = join(w.dirs.data, "firmware");
+    const staged = stagedDir(fw, N1.version);
+    writeFileSync(join(fw, `${BOARD_C6}.manifest`), "an older manifest");
+    renameSync(join(staged, `${BOARD_C6}.bin`), join(fw, `${BOARD_C6}.bin`));
+    await w.start(release(N));
+    expect(existsSync(join(fw, `${BOARD_C6}.bin`))).toBe(false);
+    expect(existsSync(join(fw, `${BOARD_C6}.manifest`))).toBe(false);
+    expect(existsSync(staged)).toBe(false);
   });
 });

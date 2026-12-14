@@ -933,8 +933,18 @@ those a review added (each with a test):
   checked when the index is taken (from memory or a check), before the firmware is fetched, by
   the staging itself, and again before the install or the shrimps; switching the channel
   forgets what was found and a Later, and a check that finds nothing newer forgets the last
-  find. A shrimp updated to a pre-release before a switch to stable keeps it until a newer
-  stable release.
+  find. **After the install too:** a run on a pre-release ends once the hub follows stable,
+  checked before the restart, before its firmware is put in place, and before every offer to a
+  shrimp (and at once when the channel is switched in the app or the CLI): its staged firmware
+  is dropped, the shrimps not yet updated are marked "not started: the hub follows the stable
+  channel now", and no Yes is shown for them (`rest`). Switched during the install itself, the
+  release is already `current`: the hub restarts into it all the same (it is said), and only its
+  firmware goes to no shrimp; the next stable release replaces it. **A pre-release's firmware
+  already in place** in `<data dir>/firmware/` (the hub runs that pre-release) stays there: the
+  hub that runs it keeps the firmware that goes with it, for a shrimp's own request from the
+  lifeline (the owner's Yes on the shrimp) and for `openshrimp device update` by hand; no system
+  run and no automatic update offers it to a further shrimp. A shrimp updated to a pre-release
+  before a switch to stable keeps it until a newer stable release.
 - **Who may say Yes:** the owner on the CLI (loopback with the local key) and a trusted phone.
   A phone set to not trusted cannot start an update (installing loosens, ADR 0014), nor turn
   automatic updates on; it may say Later and Cancel. A phone's Yes names the version it was
@@ -959,7 +969,9 @@ those a review added (each with a test):
   health mark), so a hub that goes back keeps the firmware that goes with it, and the staged
   folder is dropped. Putting it in place moves each board's image, then its manifest (the
   commit point: until then the old manifest matches no image, so nothing is offered for that
-  board); a hub that starts finishes a move a crash cut short.
+  board); a hub that starts finishes a move a crash cut short if it is for the release it runs,
+  and undoes it for any other (the moved image and the board's old manifest, which no longer
+  names it, are removed: nothing is offered for that board until its next update).
 - **The hub first.** Staged, then installed beside the running release (the install of #236),
   `current` switched, exit 75; the new hub, on trial, finds the run and waits for its own health
   mark before it touches any shrimp, for 7 minutes at most (the launcher's trial is 5): a hub
@@ -987,10 +999,19 @@ install <the hub's version>` (or the phone's Update for it, `rest`) updates the 
 - **A release that went back or failed here is remembered** (in the stored part, the last 8):
   one the launcher went back from, one that did not prove itself in time, one whose files were
   refused or whose install failed (not a download that did not come: that is tried again), and
-  one a shrimp went back from. It is **not asked about again, and never installed by automatic
-  updates, until a newer release appears** (the state's `held` says so); `openshrimp update
-install <version>` may still try it once more, by the owner's hand, and the installer's own
-  refusal of a folder that is there still holds.
+  one a shrimp went back from (its words say that `openshrimp update install <version>` tries
+  again). A release cancelled while on trial and then gone back from by the launcher is
+  remembered as gone back all the same. **A fault of this machine is not the release's:** a full
+  disk, a read-only file system, an I/O error or a refused access (`ENOSPC`, `EDQUOT`, `EIO`,
+  `EROFS`, `EACCES`, `EPERM`) in the install or the staging ends the run "a problem of this
+  machine", and the release is asked about again. A remembered release is **not asked about
+  again, and never installed by automatic updates, until a newer release appears** (the state's
+  `held`: "`<version>` did not work here on `<date>`: why"); `openshrimp update install
+<version>` may still try it once more, by the owner's hand, and the installer's own refusal of
+  a folder that is there still holds. **A health mark that comes after the 7 minutes** (a slow
+  machine) is not held against it: a hub that runs that release, proven, drops it from the
+  memory (at start and whenever the state is read), and `rest` offers its firmware for the
+  shrimps the run did not start.
 - **Restarts.** The run is kept in `updates/state.json` (a `system` field with its own `v: 1`)
   before each step that can end the process, and a hub that starts resumes it or ends it in
   words: before the switch (the old release runs, phase `hub`) it ends `failed`, "nothing
@@ -1000,8 +1021,10 @@ install <version>` may still try it once more, by the owner's hand, and the inst
   the shrimps' turn resumes, a shrimp whose update the restart cut off is offered again; another
   release altogether ends the run. What does not read there, or a format other than 1 (a newer
   release wrote it and the launcher went back), is no run, said once, and **left as it is**
-  until the owner starts or holds an update, so the newer release still reads it after a later
-  update.
+  until an update is started or held, so the newer release still reads it after a later update.
+  Started means by the owner or by automatic updates after the daily check: an automatic run
+  writes over that file too (with its own format; the newer release then reads no run there,
+  said once).
 - **Later** holds the question until the next local midnight; automatic updates wait too. An
   install by hand stays possible meanwhile.
 - **Cancel** stops the shrimps' turn (the shrimps not started stay as they are, the update under

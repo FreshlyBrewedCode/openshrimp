@@ -75,3 +75,33 @@ queue below it.
 - **What would remove it:** the moves feel jumpy or the hands lose their place after all. Then
   `--agents-order`, `order.ts` and the OS's `arrange` go, and this ADR is marked superseded with
   the reason.
+
+## Amendment (2026-12-13): the agents' grid (#215)
+
+With `serve --agents-view grid` the agents are one widget, an `Entities` grid, plus an ask
+widget per open question (docs/agents/hub.md, "The agents grid"). The grid's items are ordered by
+the hub too (the element's order is the sender's, ADR 0002 amendment 3), and four things the
+design round does not settle were decided here:
+
+- **12 shown for now, because of the device's memory; 32 once the firmware patches in place.**
+  The element takes 32 items, but the firmware keeps the grid's JSON beside the parsed items
+  and copies the widget on every patch and define: at a patch's peak 51 KB more heap for 12
+  items, 75 KB for 18, 99 KB for 24 and 132 KB for 32, against 105 to 128 KB free on the
+  ESP32-C6, where a failed allocation restarts the device. So the hub shows the 12 that need the
+  user most (`GRID_SHOWN_MAX` in agents.ts); the others wait, kept and timed, with their asks
+  shown, and move in as places free up.
+
+- **The order inside the grid** follows round 5 ("among equals the older first"), not this
+  ADR's widget order: news is older first too, not newest first. The tiers are the same
+  (`attentionTier`), so the grid and the stack agree on what needs the user; within a tier the
+  roster reads like a queue, and working agents still never swap. The asks beside the grid are
+  widgets and keep this ADR's order (the oldest ask first). `--agents-order fixed` orders the
+  items by arrival.
+- **Waking:** a widget's new spec is news (its notice restarts, a quiet one wakes); for the grid
+  that would make every working agent's new headline wake the screen. So only a newly finished
+  agent is news for the grid (`Hub.show`'s `news`), and the grid wakes the screen at most as
+  often as the agents' own widgets did.
+- **Full screen:** a finished agent does not wait for the user to leave a full-screen grid (only
+  its item goes); the grid's last agent does, as a widget did. Otherwise a grid alone on the
+  screen, full screen by its first news, would keep every finished agent until another widget
+  came.

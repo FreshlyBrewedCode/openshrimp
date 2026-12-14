@@ -12,6 +12,7 @@ import {
   lanListen,
   agentsDoneAfter,
   agentsOrder,
+  agentsView,
   resolvePort,
   mcpFullSchema,
   stateDir,
@@ -118,6 +119,9 @@ Options:
                       (the default): asks first (the oldest on top), then failed, done, working.
                       fixed: by arrival (env OPENSHRIMP_AGENTS_ORDER). Another value refuses to
                       start; in the env it falls back to attention with a warning
+  --agents-view each|grid  serve: one widget per agent (each, the default) or one grid for all
+                      of them (grid), with an ask widget beside it for each open question (env
+                      OPENSHRIMP_AGENTS_VIEW). Another value refuses to start
   --secrets <backend> serve, secret: keep secrets in systemd-creds or file (the encrypted file),
                       env OPENSHRIMP_SECRETS. Default: the backend that holds them, else the
                       strongest here. The file's key: OPENSHRIMP_SECRETS_KEY(_FILE), else
@@ -532,6 +536,7 @@ async function main(argv: string[]): Promise<number> {
     const order = agentsOrder(values["agents-order"], process.env, (line) =>
       console.error(`openshrimp: ${line}`),
     );
+    const view = agentsView(values["agents-view"]);
     const devices = new DeviceStore(configDir(values["config-dir"]));
     const publicUrl = publicUrlOf(values["public-url"] ?? process.env.OPENSHRIMP_PUBLIC_URL);
     if (publicUrl && !allowHosts.includes(new URL(publicUrl).hostname))
@@ -571,6 +576,7 @@ async function main(argv: string[]): Promise<number> {
       dev: values.dev,
       agentsDoneAfterMs: agentsDoneAfter(values["agents-done-after"]),
       agentsOrder: order,
+      agentsView: view,
       voiceIdleMs: voiceIdle(values["voice-idle"]),
       secrets,
       ...(publicUrl ? { publicUrl } : {}),
@@ -601,6 +607,8 @@ async function main(argv: string[]): Promise<number> {
       `  link    key ${linkKey.fingerprint}  (protocol version 3: /device?v=3, encrypted)`,
     );
     if (order === "fixed") console.log("  order   agents by arrival (--agents-order fixed)");
+    if (view === "grid")
+      console.log("  view    agents in one grid, asks beside it (--agents-view grid)");
     console.log(
       values.dev
         ? "  dev     --dev: the simulator gets in on loopback WITHOUT PAIRING (development only)"

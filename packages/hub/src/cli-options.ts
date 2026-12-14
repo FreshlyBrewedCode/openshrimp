@@ -18,6 +18,7 @@ export const CLI_OPTIONS = {
   lan: { type: "string" },
   "agents-done-after": { type: "string" },
   "agents-order": { type: "string" },
+  "agents-view": { type: "string" },
   headline: { type: "string" },
   "lan-allow-unsigned": { type: "boolean", default: false },
   "remote-talk": { type: "boolean", default: false },

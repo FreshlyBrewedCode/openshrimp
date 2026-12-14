@@ -109,8 +109,12 @@ export const Since = z.union([text(8), Elapsed]);
  * Most items of an Entities element. The roster shows 18 places at full screen (17 icons and
  * "+N" in the last); the items past them are reached by stepping right through the hero, one by
  * one, so the list must hold more than it shows. 32 keeps that walk short enough to be worth
- * taking and a define under 8 KB (an item is at most about 200 bytes); past it, one grid per
- * project is the better form (the integration's setting, round 5's "What each grid needs").
+ * taking; past it, one grid per project is the better form (the integration's setting, round 5's
+ * "What each grid needs"). The size: a full grid's define, every text at its limit in three-byte
+ * characters (CJK), measured 10,538 bytes (an item about 330 bytes), well under the link's
+ * message (65,518 bytes of body, the Noise limit; `maxBody` in shrimp-link), so the item count
+ * is the bound, not the bytes
+ * (checked in the hub's agents-grid.test.ts).
  */
 export const ENTITIES_MAX = 32;
 

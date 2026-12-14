@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateWidget, type EntityItem } from "@openshrimp/schema";
+import { GRID_ID, type AgentsView } from "./agents.ts";
 import { FakeBrain } from "./brain/fake.ts";
 import { DeviceStore } from "./devices.ts";
 import { serve, type Serving } from "./server.ts";
@@ -43,6 +45,7 @@ const dirs = (): Dirs => {
 function start(
   d: Dirs,
   cheap = "Language: English\nShort one",
+  view: AgentsView = "each",
 ): { serving: Serving; lines: string[] } {
   const lines: string[] = [];
   const serving = serve({
@@ -53,6 +56,7 @@ function start(
     log: (l) => lines.push(l),
     version: "test",
     dataDir: d.data,
+    agentsView: view,
     makeBrain: (role) => new FakeBrain(() => (role === "cheap" ? [{ text: cheap }] : [])),
   });
   return { serving, lines };
@@ -135,6 +139,59 @@ describe("a hub with data from before starts", () => {
     const again = start(d);
     cleanups.push(() => again.serving.stop());
     expect(again.serving.port).toBeGreaterThan(0);
+  });
+});
+
+/** The grid's item of an agent (grid mode). */
+const item = (s: Serving, id: string) =>
+  (
+    s.hub.get(GRID_ID)?.spec.elements as
+      | Record<string, { props: { items?: EntityItem[] } }>
+      | undefined
+  )?.agents?.props.items?.find((i) => i.id === id);
+
+describe("a hub with data from before starts in grid mode (#215)", () => {
+  test("grid → grid → each → grid on the same data: the short headlines, the ask, no orphans", async () => {
+    const d = dirs();
+    new DeviceStore(d.config).add("desk", deviceKey().key);
+    const { serving } = start(d, undefined, "grid");
+    new FakeDevice(serving.hub).send(hello());
+    await report(serving, d, "s1", { headline: LONG });
+    await report(serving, d, "s2", { headline: "Fix it", headlineFrom: "title", prompt: PROMPT });
+    await report(serving, d, "s3", {
+      state: "needs-you",
+      question: "Push?",
+      choices: ["Yes", "No"],
+    });
+    await waitFor(
+      () =>
+        item(serving, "s1")?.headline === "Short one" &&
+        item(serving, "s2")?.headline === "Short one",
+      "the short headlines in the grid",
+    );
+    expect(serving.hub.ids().sort()).toEqual(["agent-s3", GRID_ID]);
+    expect(validateWidget(serving.hub.get(GRID_ID)!.spec).ok).toBe(true);
+    await serving.stop();
+
+    // Again in grid mode: the same grid, nothing asked of the model.
+    const again = start(d, "Language: English\nShould not run", "grid");
+    expect(again.serving.hub.ids().sort()).toEqual(["agent-s3", GRID_ID]);
+    expect(item(again.serving, "s1")?.headline).toBe("Short one");
+    expect(item(again.serving, "s3")?.status).toBe("needs-you");
+    await again.serving.stop();
+
+    // Switched to one widget per agent: no grid left over.
+    const each = start(d, "Language: English\nShould not run");
+    expect(each.serving.hub.ids().sort()).toEqual(["agent-s1", "agent-s2", "agent-s3"]);
+    expect(headline(each.serving, "s2")).toBe("Short one");
+    await each.serving.stop();
+
+    // And back: no widget per agent left over but the ask.
+    const grid = start(d, "Language: English\nShould not run", "grid");
+    cleanups.push(() => grid.serving.stop());
+    expect(grid.serving.hub.ids().sort()).toEqual(["agent-s3", GRID_ID]);
+    const health = await (await fetch(`${grid.serving.url}/health`)).json();
+    expect(health).toMatchObject({ brain: { assistant: "stopped", cheap: "stopped" } });
   });
 });
 

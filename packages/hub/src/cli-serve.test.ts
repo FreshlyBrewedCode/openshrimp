@@ -121,10 +121,18 @@ test("openshrimp serve starts again on the data it wrote, and stops cleanly", as
   await seed.stop();
 
   // The CLI's hub starts on that, takes a report with a long prompt through the plugin's API,
-  // and stops; then starts again on what it wrote itself.
-  for (const round of [1, 2]) {
-    const hub = await cliServe(env, config, data);
+  // and stops; then starts again on what it wrote itself; then twice more with the agents in one
+  // grid (#215: the setting from the environment), and once more one widget per agent.
+  for (const round of [1, 2, 3, 4, 5]) {
+    const grid = round === 3 || round === 4;
+    const hub = await cliServe(
+      { ...env, OPENSHRIMP_AGENTS_VIEW: grid ? "grid" : "each" },
+      config,
+      data,
+    );
     expect(hub.out).toContain(`data    ${data}`);
+    if (grid) expect(hub.out).toContain("  view    agents in one grid");
+    else expect(hub.out).not.toContain("  view ");
     const health = (await (await fetch(`${hub.url}/health`)).json()) as {
       ok: boolean;
       brain: Record<string, string>;
@@ -139,6 +147,7 @@ test("openshrimp serve starts again on the data it wrote, and stops cleanly", as
         headers: { Authorization: `Bearer ${token}` },
       });
       expect([id, s.status]).toEqual([id, 200]);
+      expect((await s.json()).widget).toBe(grid ? "agents" : `agent-${id}`);
     }
     const r = await put(hub.url, `round-${round}`, {
       headline: "Please find out why the OTA update…",

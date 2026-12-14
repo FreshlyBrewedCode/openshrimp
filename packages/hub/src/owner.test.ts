@@ -39,7 +39,8 @@ import { deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import { writeTools } from "./connections/tools.ts";
 import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
-import { storeWords } from "./owner/state.ts";
+import { entitiesLine, storeWords } from "./owner/state.ts";
+import { gridWidget } from "./agents.ts";
 import { ManualClock } from "./test-kit.ts";
 import { toolQuestion } from "./question.ts";
 
@@ -478,6 +479,37 @@ describe("the owner role: the state it pushes", () => {
     const all = JSON.stringify([hubTopic.get(), shrimps.get(), screen.get(), settings.get()]);
     expect(all).not.toContain("super-secret-value-123");
     void s;
+  });
+
+  test("the agents' grid (#215): the shrimp's line says how many and what needs you", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const shrimps = await topic<ShrimpItem[]>(p.link, "shrimps");
+    await shrimp(h);
+    await until(() => shrimps.get()?.[0]?.online === true);
+    const item = (id: string, status: string, mark?: string) => ({
+      id,
+      name: id,
+      headline: `Task ${id}`,
+      status,
+      ...(mark ? { mark } : {}),
+    });
+    const grid = gridWidget(
+      [
+        item("a", "needs-you"),
+        item("b", "notice", "cross"),
+        item("c", "notice", "check"),
+        item("d", "notice", "check"),
+        item("e", "working"),
+      ] as never,
+      "notice",
+    );
+    expect(h.serving.hub.show(grid, { id: "agents", owner: "agents" }).ok).toBe(true);
+    await until(() => shrimps.get()![0]!.showing !== "");
+    expect(shrimps.get()![0]).toMatchObject({
+      showing: "5 agents: 1 needs you, 1 failed, 2 done",
+      brief: "5 agents",
+    });
   });
 
   test("a change sends only what changed", async () => {
@@ -1086,5 +1118,27 @@ describe("the owner client", () => {
     await until(() => p.link.state.get().kind !== "connected");
     await until(() => p.link.state.get().kind === "connected", 8000);
     expect(hubTopic.get()!.phone).toBe("pixel");
+  });
+});
+
+describe("the shrimp's line for a grid (entitiesLine)", () => {
+  const grid = (items: object[]) => gridWidget(items as never, "working");
+  const item = (id: string, status = "working", mark?: string) => ({
+    id,
+    name: `p-${id}`,
+    headline: `Task ${id}`,
+    status,
+    ...(mark ? { mark } : {}),
+  });
+  test("one item reads as its own widget; more: the count and what matters", () => {
+    expect(entitiesLine(grid([item("a")]))).toEqual({ head: "Task a", line: "p-a: Task a" });
+    expect(entitiesLine(grid([item("a"), item("b")]))).toEqual({
+      head: "2 agents",
+      line: "2 agents",
+    });
+    expect(
+      entitiesLine(grid([item("a", "needs-you"), item("b", "needs-you"), item("c")]))!.line,
+    ).toBe("3 agents: 2 need you");
+    expect(entitiesLine(ASK as never)).toBeNull();
   });
 });

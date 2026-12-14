@@ -741,7 +741,7 @@ export class AcpBrain implements Brain {
 
 /**
  * The tool an approval request is for. The adapter names it in `_meta` only for MCP tools and
- * subagents; for Claude Code's own tools the request has just a title (`Read /home/u/x.md`, found
+ * subagents; for Claude Code's own tools the request has just a title (`Read /srv/notes/x.md`, found
  * in #115's review with a real run). The call's `tool_call` update, which comes first and shares
  * its id, names it; failing that, the title's first word when it is one of Claude Code's tool
  * names. Without this the policy table would never see `Read` or `Write`.

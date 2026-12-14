@@ -62,12 +62,12 @@ that disagree), with the reason on stderr, and 2 for a wrong call.
 **The hub's own version** ([`packages/hub/src/version.ts`](../../packages/hub/src/version.ts),
 `{version, order, kind}`) depends on how it was installed:
 
-| Kind       | When                                    | Version                                                                                                            | Order         |
-| ---------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------- |
-| `release`  | the install's root holds `RELEASE.json` | the release's (`0.4.0-pre.12`)                                                                                     | the release's |
-| `checkout` | a git checkout (`.git` at the root)     | `0.4.0-pre.12+3.abc1234-dev` (3 commits after the newest release tag, by version); `0.0.0-dev` with no release tag | 0             |
-| `nix`      | run from `/nix/store/…`                 | its `RELEASE.json`'s, else `0.0.0-dev`                                                                             | the same      |
-| `unknown`  | anything else                           | `0.0.0-dev`                                                                                                        | 0             |
+| Kind       | When                                                                 | Version                                                                                                            | Order         |
+| ---------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `release`  | the install's root holds `RELEASE.json`                              | the release's (`0.4.0-pre.12`)                                                                                     | the release's |
+| `checkout` | a git checkout (`.git` at the root, no `RELEASE.json`; `isCheckout`) | `0.4.0-pre.12+3.abc1234-dev` (3 commits after the newest release tag, by version); `0.0.0-dev` with no release tag | 0             |
+| `nix`      | run from `/nix/store/…`                                              | its `RELEASE.json`'s, else `0.0.0-dev`                                                                             | the same      |
+| `unknown`  | anything else                                                        | `0.0.0-dev`                                                                                                        | 0             |
 
 `openshrimp --version` prints it (`openshrimp 0.0.0-dev (checkout)`); `serve` says it in its
 first line, `/health` and the owner role (`hub.version`, the phone app) carry it, and a firmware
@@ -153,3 +153,142 @@ bun scripts/release/sign.ts manifest <file> --out <file>            # its fields
   that did not change since the release before, or to sign again what a dry run signed with a
   throwaway key).
 - Exit 0 when signed, 1 when refused (in words, on stderr), 2 for a wrong call.
+
+## The hub's release tarball
+
+**One tarball for every platform** (ADR 0015, section 6): `openshrimp-hub-<version>.tar.gz`,
+made by [`scripts/release/pack-hub.ts`](../../scripts/release/pack-hub.ts). It holds the sources
+the hub runs and the built bundles, no `node_modules`, no test and no native binary; the target
+installs the dependencies itself from the lockfile the tarball carries. So nothing of a third
+party is re-hosted (above all the Claude Code binary the brain's adapter pulls in, 409 MB, under
+Anthropic's terms), and the tarball has no platform part: a new target is a Bun pin and an
+install test.
+
+```sh
+nix develop -c bun run lab:build && nix develop -c bun run app:build
+nix develop -c bun scripts/release/pack-hub.ts --version 0.4.0-pre.1 --order 1 --out dist
+# Packed dist/openshrimp-hub-0.4.0-pre.1.tar.gz: 227 files, 4.6 MB unpacked, 1.5 MB packed; sha256 …
+nix develop -c bun scripts/release/install-test.ts dist/openshrimp-hub-0.4.0-pre.1.tar.gz --port 7975
+```
+
+**What is in it**, under one folder `openshrimp-hub-<version>/`, laid out as in a checkout (so
+`import.meta.dir` lookups, the speech worker and the adapter work unchanged):
+
+- the root `package.json`, `bun.lock` and `LICENSE.md`, and **every workspace's `package.json`**
+  (the lockfile names them all; the lab, app, owner-client and website ship nothing else);
+- the sources of `packages/{hub,os,protocol,schema,link}` as git tracks them (a file that is not
+  committed does not ship), without tests (`*.test.ts`), `fixtures/`, `scripts/`, `eval/`,
+  `tsconfig.json` and `bunfig.toml`, with their data (`generated/`, the scenarios, the tokens,
+  `instructions.md`, the link's WebAssembly) and their `LICENSE` and `NOTICE.md`;
+- **code only when the hub can load it**: the script walks the imports from the hub's entries
+  (`cli.ts`, and `voice/worker.ts`, which it spawns), through relative imports and the
+  workspaces' `exports`. What no entry reaches stays out (today the test helpers: `test-kit.ts`,
+  the `fake-*.ts`, `index.ts`). A bare import must be a `dependencies` entry of the importing
+  workspace, because the target installs with `--production`: a run-time import of a
+  devDependency is refused here, not found broken on the target;
+- `packages/lab/dist` and `packages/app/dist`, as built by the job: only what a build makes
+  (`.html`, `.css`, `.js`, `.json`, `.webmanifest`, `.wasm`, images and fonts), no dotfile, no
+  source map, no link;
+- `integrations/` and `.claude-plugin/`, so `connect claude-code` takes the plugin from the
+  release, not from the public repository;
+- **`RELEASE.json`, the stamp** (below).
+
+**It packs HEAD**: the stamp names HEAD's commit (there is no option to name another), and every
+file that ships, or that the bundles are built from (the lab, the app and every workspace they
+depend on, followed through their package.json files), must match it: changed or untracked
+files there are refused (`--allow-dirty` for a trial, never for a release). The bundles
+themselves are built by the job from that same tree.
+
+It **refuses** (exit 1, in words) a test file, anything under `node_modules`, the Claude Code SDK,
+a native binary (by name: `.node`, `.so`, …; and by its first bytes: ELF, Mach-O, PE), WebAssembly
+other than the link's (the bundles carry copies of it), a file over 8 MB, a link or anything else
+that is not a plain file, anything in a bundle a build does not make (above), **a build machine's
+paths** in any file (a home folder, `/home/<user>/`, `/Users/<user>/`, `C:\Users\`, or a Nix
+store path `/nix/store/<hash>-`: the repo is public, and a user name is private; the message
+never quotes it), an import as above and missing bundles. A test in the gate runs the same path
+check on every committed file that would ship. It then unpacks its own tarball with
+`Bun.Archive`, as a hub will, and checks that it reads as a release of that version and order,
+never trusts the TEST key, and holds exactly the files packed. **The tarball is reproducible:**
+entries sorted by bytes, owner 0, every time the commit's, gzip without a name or time; the same
+commit and bundles make the same bytes **with the same Bun** (its gzip, and its bundler for the
+bundles).
+
+**The stamp, `RELEASE.json`** (at the root of the unpacked release):
+
+```json
+{
+  "version": "0.4.0-pre.1",
+  "order": 1,
+  "channel": "prerelease",
+  "commit": "<40 hex>",
+  "protocol": 3,
+  "runtime": { "bun": "1.4.2" }
+}
+```
+
+`version.ts` reads `version` and `order` (a root with it is a `release` install, see
+[Versions](#versions)); `selfcheck` reads `runtime.bun`. It is not a copy of the signed index:
+the index names the tarball's SHA-256, which a file inside the tarball cannot know. Its fields
+have the index's names and forms. **Only a checkout trusts the TEST release key**:
+`TRUST_TEST_RELEASE_KEY` (`packages/hub/src/update/manifest.ts`) is the development switch
+(`TEST_RELEASE_KEY_SWITCH`, mirrored from the firmware) and a git checkout, by the same test the
+hub's version uses (`isCheckout` in `version.ts`: `.git` at the hub's root, no `RELEASE.json`,
+not in the Nix store). Everything else never trusts it: a release, a Nix package, GitHub's source
+archive of a tag, an install whose stamp went missing. The pack step checks this on the unpacked
+tarball, and `selfcheck` fails on any install that trusts the key and is not a checkout.
+
+**Next to the tarball**, `openshrimp-hub-<version>.json` holds what the release index needs from
+this step: `version`, `order`, `channel`, `commit`, `protocol`, `hub` (`file`, `size`,
+`sha256`) and `runtime`: Bun's version and, per target, the official zip's URL and SHA-256,
+**read from `flake.nix`** (the dev shell's pins: dev shell and releases stay in step; the SRI
+hash becomes hex). Targets: `linux-x64` and `linux-arm64` (Bun's zip is `bun-linux-aarch64`);
+macOS comes with its service manager. The zips' sizes are not in the flake: the release workflow
+adds them when it downloads each zip and checks its hash. Each field is checked with the
+index's own schema ([above](#the-release-index-and-signing), `ReleaseIndex`) before it is
+written, so the workflow only joins: the runtime sizes, the firmware, `minHubOrder`, `format`.
+It is a workflow artifact, not a release asset.
+
+**Installing on the target** (proven by the install test; Bun 1.4.2):
+
+```sh
+cd openshrimp-hub-<version>
+bun install --frozen-lockfile --production --ignore-scripts --filter @openshrimp/hub
+```
+
+- The frozen lockfile matches with every workspace's `package.json` present and only the
+  shipped sources. (Bun 1.4.2 would also accept a missing workspace, with a note; the tarball
+  carries them all, so the lockfile is matched as it is.)
+- `--filter @openshrimp/hub` installs the hub's 117 packages (308 without it: React, Vite,
+  Astro). `--production` leaves out devDependencies, the owner-client among them.
+  `--ignore-scripts`: no lifecycle script runs. Without it Bun runs a dependency's install
+  scripts when the package is in the project's `trustedDependencies` **or on Bun's built-in
+  default trusted list**; with it, neither (checked with a trusted local package's
+  `postinstall`). None of the hub's 117 packages needs one today (they declare only `prepare`
+  scripts, which never run for a registry package).
+- It installs the platform's native packages from npm: the speech addon
+  (`sherpa-onnx-linux-x64`, 33 MB) and the Claude Code binary. **Bun has no libc filter**, so on
+  linux-x64 both the glibc (409 MB) and the musl (394 MB) Claude Code binaries are installed.
+- **Measured** (linux-x64, 2026-12-14): the tarball 1.5 MB (4.6 MB unpacked, 227 files);
+  `node_modules` 941 MB of files; the install about 30 s with an empty cache (the download), a
+  fraction of a second from a warm one (files are hard-linked from Bun's cache, so a second
+  release on the same disk costs little).
+- The chain of trust: the signed index names the tarball's SHA-256, the tarball holds
+  `bun.lock`, and `bun.lock` holds each package's integrity hash.
+
+**The install test**, [`scripts/release/install-test.ts`](../../scripts/release/install-test.ts),
+does what a target does, in a temp dir: check the tarball's size and SHA-256 against the
+`openshrimp-hub-<version>.json` next to it before reading it (a hub checks the signed index's),
+unpack with `Bun.Archive`, install as above with the Bun
+that runs it, run the unpacked hub's `openshrimp selfcheck` (see
+[hub.md](hub.md#start-it)), then start its `serve` (`--port`, default any free port) and fetch
+`/health` (ok, at the release's version), `/` and `/app/`. Every run of the hub gets temp config,
+data and state dirs, no brain and no speech model; the temp dir is removed (`--keep` keeps it).
+**CI** runs it on every PR and push (`ci.yml`, job `hub-pack`, linux-x64) on a tarball packed
+with a stand-in version (`0.0.0-pre.1`); the release workflow packs with the real one.
+
+**For the install task** (a later subtask of the epic): `connect claude-code` from a release
+install registers the plugin from the hub's root, and Bun resolves `import.meta.dir` through the
+`current` link, so the registered path is the **versioned** folder (`releases/<version>/`), not
+`current`. Pruning that release later would leave Claude Code's plugin pointing at nothing. The
+installer must register `<install root>/current` (or move the registration at each switch) before
+it prunes.

@@ -15,6 +15,9 @@ import { metric } from "../render/tokens.ts";
  *   again goes back. With an item open, left and right open the neighbouring one.
  * - **The opened item closes** when the grid is no longer alone full screen, when the item
  *   leaves it, or when the grid falls to text rows (`gridFollow`).
+ * - **Touch** (#223): a tap on a roster icon points at it (`gridPoint`), a tap on the pointed
+ *   one opens it, a tap on the opened item goes back (`sim/touch.ts` decides, `gridTouch` says
+ *   which grid takes taps); flicks step as left and right do.
  */
 export interface GridLocal {
   /** Each grid's pointed item, by the grid's widget id. */
@@ -100,6 +103,40 @@ export function openedSpec(spec: WidgetSpec, item: EntityItem, gridKey: string):
       [OPENED_NAME]: { type: "Label", props: { text: item.name } },
     },
   } as WidgetSpec;
+}
+
+/** The grid whose roster takes taps (`Hub::pointer_grid`, `sceneAction`'s `grid`). */
+export interface GridTouch {
+  id: string;
+  /** One of its items is open: a tap on it goes back. */
+  open: boolean;
+  /** The pointed item's index. */
+  pointer: number;
+}
+
+/** The grid alone full screen with a pointer, if any: touch on its roster is the device's. */
+export function gridTouch(local: GridLocal, scene: Scene, specs: LiveWidgets): GridTouch | null {
+  const id = aloneFull(scene);
+  const p = id === null ? null : pointed(local, id, specs[id]);
+  return id !== null && p ? { id, open: local.open === id, pointer: p.at } : null;
+}
+
+/**
+ * A tap on the roster points at item `index` (`Hub::point`): the new state, else null (an item
+ * open, no grid alone full screen with a pointer, no such item, or the pointer there already).
+ */
+export function gridPoint(
+  local: GridLocal,
+  scene: Scene,
+  specs: LiveWidgets,
+  index: number,
+): GridLocal | null {
+  const id = aloneFull(scene);
+  if (id === null || local.open !== null) return null;
+  const p = pointed(local, id, specs[id]);
+  const to = p?.items[index];
+  if (!p || !to || index === p.at) return null;
+  return { ...local, pointers: { ...local.pointers, [id]: to.id } };
 }
 
 /**

@@ -620,7 +620,8 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
 | tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
 | tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
 | tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
-| flick up / down              | the next / the previous widget or pane                                     | right / left                                     |
+| tap a roster icon, "+N"      | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
+| flick up / down              | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
 | flick to the side            | dismisses what is finished (a notice, a settled answer, a quiet outcome)   | hold left ("Dismiss")                            |
 | flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
 | flick down on the overlay    | the shrimp sinks                                                           | left                                             |
@@ -644,6 +645,19 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
   from its half of the top band, 120 × 46), the bubble sends while the shrimp listens, a flick
   down dismisses, a tap anywhere sends away a reply that ends and closes an error. Opening it
   stays on the button (the double press: the microphone opens from a button you can feel).
+- **The grid's roster** (#223; a grid alone full screen in its hero-and-roster form, where the
+  buttons step the pointer): a tap on an icon points at its item (the nearest icon wins: each
+  answers from its cell of 30 × 36, from half a row gap above the icon to half one below its
+  bar); a tap on "+N" points at the first item without an icon. A tap on the place the bar is
+  under opens the item, as middle does, and a tap anywhere on the opened item goes back to the
+  grid. Like an option, the roster and the opened item take a tap only on a scene at rest for
+  0.4 s; during a move (the grid growing into focus, the bar sliding) a tap there does nothing.
+  A tap that opens while a middle press waits for its double-press window is that press: one
+  toggle, not two. A tap on the hero is a tap on the pane, as before. Flicks step the pointer as left and
+  right do, and page on at its ends. In a stack, a split or a column the grid is one pane, and a
+  tap opens it. Pointing is the device's own, as the buttons' steps are: the hub never hears of
+  it. The map of the hit areas and three taps: the build's `touch.png` (`cargo run -p
+shrimp-render --bin grid`).
 - **In the tiles:** a tap on a tile rings and presses it (each answers from its cell of 63 × 63);
   a tap on the battery's detail or "This shrimp" goes back to the tiles; on "Power off?" a tap on
   Cancel or Turn off answers; a flick up closes the control centre from any page.
@@ -688,18 +702,18 @@ larger than the picture, and two neighbours meet in the middle of their gap. **A
 navigates** may be as low as **30 units at the full width**: a miss is the wrong pane, which shows
 at once and costs one tap. Nothing is drawn larger for touch.
 
-| Element                               | Drawn (units)    | On the panel  | Touch                                                                                                     |
-| ------------------------------------- | ---------------- | ------------- | --------------------------------------------------------------------------------------------------------- |
-| choice buttons, full                  | 85 × 46          | 13.7 × 7.4 mm | a target as drawn                                                                                         |
-| choice buttons, opened pane and half  | 85 × 40          | 13.7 × 6.5 mm | hit area down into the padding to the pane's bottom (≥ 44), split in the middle                           |
-| choice buttons, a third               | 86 × 34, 8 apart | 13.9 × 5.5 mm | hit area: the pane's lower 44 (or more), split in the middle                                              |
-| a tile                                | 54, 9 apart      | 8.7 mm        | a target; cell 63 × 63                                                                                    |
-| the overlay's pills                   | 56 × 28          | 9.1 × 4.5 mm  | hit area 120 × 46 each (half the top band)                                                                |
-| a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                                                                                 |
-| a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                                                                            |
-| a roster icon (the grid)              | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins; to be tried (fallback: a tap on the roster steps on, `ROSTER_STEPS_ON`) |
-| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44                                                           |
-| position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                            |
+| Element                               | Drawn (units)    | On the panel  | Touch                                                                                                            |
+| ------------------------------------- | ---------------- | ------------- | ---------------------------------------------------------------------------------------------------------------- |
+| choice buttons, full                  | 85 × 46          | 13.7 × 7.4 mm | a target as drawn                                                                                                |
+| choice buttons, opened pane and half  | 85 × 40          | 13.7 × 6.5 mm | hit area down into the padding to the pane's bottom (≥ 44), split in the middle                                  |
+| choice buttons, a third               | 86 × 34, 8 apart | 13.9 × 5.5 mm | hit area: the pane's lower 44 (or more), split in the middle                                                     |
+| a tile                                | 54, 9 apart      | 8.7 mm        | a target; cell 63 × 63                                                                                           |
+| the overlay's pills                   | 56 × 28          | 9.1 × 4.5 mm  | hit area 120 × 46 each (half the top band)                                                                       |
+| a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                                                                                        |
+| a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                                                                                   |
+| a roster icon, "+N" (the grid)        | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins (#223); to be tried (fallback: a tap on the roster steps on, `ROSTER_STEPS_ON`) |
+| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44                                                                  |
+| position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                                   |
 
 The numbers are `metrics.Touch` in `tokens.json`: `tapTravel` 12, `tapMs` 500, `flickTravel` 24,
 `flickMs` 400, `straight` 2, `palmQuietMs` 500, `edgeBand` 24, `liveMs` 400, `target` 44,
@@ -1050,7 +1064,8 @@ and 3), plus the root.
   slides when the pointer steps). The device keeps of the version before only what that move
   needs (`Widget::before`: every item's state, the words of the pointed one), so a grid of 32
   costs its heap a few KB, not a second copy (`tests/memory.rs` holds the budget).
-- **Not built yet:** touch on the roster (#223), a morph of re-sorted icons by `id` (#224). In focus, leaving a grid of many agents takes one press per agent to its end
+- **Touch** on the roster points and opens (#223): see the Touch section above.
+- **Not built yet:** a morph of re-sorted icons by `id` (#224). In focus, leaving a grid of many agents takes one press per agent to its end
   (the press past the last item pages on); holding left dismisses the whole grid.
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and

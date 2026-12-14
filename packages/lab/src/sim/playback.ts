@@ -9,7 +9,16 @@ import {
   type Scene,
 } from "@openshrimp/os";
 import { withAnswers, type Answer } from "../render/answered.ts";
-import { drawnSpecs, gridFollow, gridPress, NO_GRID, type GridLocal } from "./grid.ts";
+import {
+  drawnSpecs,
+  gridFollow,
+  gridPoint,
+  gridPress,
+  gridTouch,
+  NO_GRID,
+  type GridLocal,
+  type GridTouch,
+} from "./grid.ts";
 import {
   applyStep,
   type LiveWidgets,
@@ -143,6 +152,17 @@ export function send(pb: Playback, input: OsInput): Playback {
   const state = reduce(pb.state, input, pb.t);
   if (state === pb.state) return pb;
   return followed({ ...pb, state, widgets: held(pb.widgets, pb.widgets, state) });
+}
+
+/** A tap on the roster of the grid alone full screen points at item `index` (#223). */
+export function point(pb: Playback, index: number): Playback {
+  const grid = gridPoint(pb.grid, sceneOf(pb.state), pb.widgets, index);
+  return grid ? { ...pb, grid } : pb;
+}
+
+/** The grid whose roster takes taps now (`gridTouch`). */
+export function touchGrid(pb: Playback): GridTouch | null {
+  return gridTouch(pb.grid, sceneOf(pb.state), pb.widgets);
 }
 
 /**

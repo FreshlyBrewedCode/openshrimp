@@ -48,7 +48,10 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   a tap on an option answers at once once the scene has been still 0.4 s, flick up / down are the
   right / left buttons, a flick to the side dismisses a notice, a flick down from the top band
   says it would open the tiles (the simulator has no control centre), and while the shrimp
-  overlay is up every touch is its (`overlay.ts` `touch`). The panel says what the last gesture
+  overlay is up every touch is its (`overlay.ts` `touch`). On a grid alone full screen (#223) a
+  tap on a roster icon or "+N" points at it, a tap on the pointed one opens it and a tap on the
+  opened item goes back, as on the board (`gridTouch`, `gridPoint`); flicks step it as the
+  buttons do. The panel says what the last gesture
   did. Hold a press on the glass 0.5 s: nothing (a grip); two fingers: nothing.
   An answered choice shows confirmed (the chosen button filled with a check, the other
   dimmed) while the OS holds the widget 1 s before it goes (the "got it"). A pane you opened or
@@ -117,7 +120,8 @@ How it is built (`src/sim/`):
   last, #226). Tested (`grid.test.ts`).
 - `touch.ts`: touch as the device does it (#145): the recogniser (`Recogniser`: a tap, a flick
   in four directions, the top edge, the grip and palm rules), the hit areas (`optionAreas`,
-  `targetAt`) and the rule set on the scene (`sceneAction`), on `metrics.Touch`. Tests
+  `targetAt`, the grid's roster: `rosterAt`) and the rule set on the scene (`sceneAction`; its
+  `grid` is the grid whose roster takes taps), on `metrics.Touch`. Tests
   (`touch.test.ts`) play the shared gesture traces (`packages/schema/touch-gestures.json`) that
   the core's tests play too.
 - `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same

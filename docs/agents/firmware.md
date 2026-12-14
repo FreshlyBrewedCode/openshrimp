@@ -618,6 +618,14 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   left or right does not answer an ask that changed while it was held either. A gesture goes to the tiles (`touch::rules::control`), the overlay
   (`Overlay::touch`) or the scene (`touch::rules::scene`: `tap`, `choose` with "got it",
   `button top|bottom`, `dismiss`); a flick down from the top band opens the tiles from anywhere.
+- **The grid's roster** (#223): on a grid alone full screen with a pointer
+  (`Hub::pointer_grid`, given to the rules as `Scene::grid`) a tap on a roster icon or "+N"
+  points at its item on the device (`TouchAction::Point`, `Hub::point`: the bar and the hero
+  morph as after a step), a tap on the pointed place or on the opened item is the grid's middle
+  (`TouchAction::Open`, `Hub::press(Middle)`). A flick goes to `Hub::press` first, as a short
+  left or right does, and to the hub only when that is false. None of it reaches the hub. The
+  hit test lays the grid out once per tap and reads the icons' places off its draws
+  (`touch::target::roster_at`): nothing per frame, no list of places.
 - **The hold's word:** left held on a notice shows "Dismiss" where its byline's time was
   (`control::push_hold_word`), from 0.3 s, as `control-centre.md` drew "Seen".
 - **Serial:** `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge` inject a

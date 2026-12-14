@@ -58,6 +58,44 @@ fn a_second_press_within_the_window_is_a_double_press() {
     assert!(!d.poll(5000));
 }
 
+/// A grid's Open by tap while a single middle waits (#223): one middle, one toggle. The
+/// firmware's seam: `TouchAction::Open` joins the waiting press, then `Hub::press(Middle)` once.
+#[test]
+fn a_tap_that_means_middle_uses_up_the_waiting_press() {
+    let mut d = DoublePress::default();
+    assert!(!d.join(), "nothing waits: the tap alone");
+    d.first(1000);
+    assert!(d.join());
+    assert!(!d.pending());
+    assert!(
+        !d.poll(1000 + DOUBLE_MS),
+        "the press does not act a second time"
+    );
+    // Through the hub's grid: the press and the tap toggle once.
+    let mut h = crate::hub::Hub::default();
+    let items: alloc::vec::Vec<alloc::string::String> = (0..5)
+        .map(|i| {
+            alloc::format!(r#"{{"id":"s{i}","name":"s{i}","headline":"On it","status":"working"}}"#)
+        })
+        .collect();
+    for m in [
+        alloc::format!(
+            r#"{{"t":"define","id":"g","rev":1,"status":"working","kind":"agent","elements":[{{"key":"g","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+            items.join(",")
+        ),
+        r#"{"t":"scene","scene":{"profile":"square-240","layout":"focus","panes":[{"widget":"g","size":"full","length":240,"surface":"black"}]}}"#.into(),
+    ] {
+        h.apply(crate::protocol::HubMessage::parse(&m).unwrap());
+    }
+    d.first(2000); // the physical middle, released
+    d.join(); // the tap's Open
+    assert!(h.press(crate::buttons::Button::Middle));
+    if d.poll(2000 + DOUBLE_MS) {
+        h.press(crate::buttons::Button::Middle);
+    }
+    assert_eq!(h.opened(), Some("g"), "opened once, not opened and closed");
+}
+
 #[test]
 fn a_single_press_acts_when_the_window_has_passed() {
     let mut d = DoublePress::default();

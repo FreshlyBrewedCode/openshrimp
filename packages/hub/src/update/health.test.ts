@@ -14,7 +14,16 @@ import { join } from "node:path";
 import { serve } from "../server.ts";
 import { TokenStore } from "../tokens.ts";
 import { askHealth, HEALTHY_AFTER_MS, watchHealth } from "./health.ts";
-import { adoptLauncher, healthMark, LAUNCHER_IN_RELEASE, writeHealthMark } from "./install-root.ts";
+import { LAUNCHER } from "../../launcher/fake-root.ts";
+import {
+  adoptLauncher,
+  healthMark,
+  LAUNCHER_IN_RELEASE,
+  LAUNCHER_PREVIOUS,
+  shellReads,
+  writeHealthMark,
+} from "./install-root.ts";
+import { checkLauncher } from "./launcher-check.ts";
 
 /** A release folder with a launcher of `text`, and a launcher there now of `now` (or none). */
 function withLaunchers(root: string, version: string, text: string, now?: string) {
@@ -23,7 +32,10 @@ function withLaunchers(root: string, version: string, text: string, now?: string
   writeFileSync(file, text);
   if (now !== undefined) writeFileSync(join(root, "launcher"), now, { mode: 0o755 });
 }
-const GOOD = "#!/bin/sh\necho new launcher\n";
+/** A launcher that passes its own trial: this checkout's. */
+const GOOD = readFileSync(LAUNCHER, "utf8");
+/** Only `sh -n` (the trial of the real one is tested below, once). */
+const readsOnly = async (f: string) => shellReads(f);
 
 // The health mark: a real hub (in-process, port 0, temp dirs) asks its own /health on loopback
 // after its time up (shortened here) and writes `<root>/health/<version>.ok`; a hub whose
@@ -71,30 +83,36 @@ test("healthy: /health answers at this version, data and brains there, its time 
   const mark = healthMark(root, "0.4.0-pre.2");
   for (let i = 0; i < 100 && !existsSync(mark); i++) await Bun.sleep(20);
   expect(JSON.parse(readFileSync(mark, "utf8"))).toMatchObject({ v: 1, version: "0.4.0-pre.2" });
+  // The launcher's own trial takes a few seconds.
+  for (let i = 0; i < 1000 && lines.length < 2; i++) await Bun.sleep(20);
   expect(lines).toEqual([
     "release: 0.4.0-pre.2 is healthy (health mark written)",
-    "release: the launcher of 0.4.0-pre.2 is in place (it takes effect at the launcher's next start)",
+    "release: the launcher of 0.4.0-pre.2 is in place, after its own trial (it takes effect at the launcher's next start; the one before is launcher.previous)",
   ]);
+  expect(readFileSync(join(root, LAUNCHER_PREVIOUS), "utf8")).toBe(
+    "#!/bin/sh\necho old launcher\n",
+  );
   // Its launcher replaced the one there once it proved itself (#272 review 5).
   expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
 });
 
-test("the launcher comes only with a release that proved itself, and only one sh reads (#272 review 5)", () => {
+test("the launcher comes only with a release that proved itself, and only one sh reads (#272 review 5)", async () => {
   const root = temp("adopt");
   withLaunchers(root, "0.4.0-pre.2", GOOD, "#!/bin/sh\necho old\n");
   // Not proven: nothing changes.
-  expect(adoptLauncher(root, "0.4.0-pre.2")).toBeNull();
+  expect(await adoptLauncher(root, "0.4.0-pre.2", readsOnly)).toBeNull();
   expect(readFileSync(join(root, "launcher"), "utf8")).toBe("#!/bin/sh\necho old\n");
   writeHealthMark(root, "0.4.0-pre.2", 1);
-  expect(adoptLauncher(root, "0.4.0-pre.2")).toContain("is in place");
+  expect(await adoptLauncher(root, "0.4.0-pre.2", readsOnly)).toContain("is in place");
   expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
+  expect(readFileSync(join(root, LAUNCHER_PREVIOUS), "utf8")).toBe("#!/bin/sh\necho old\n");
   // The same again: nothing to do.
-  expect(adoptLauncher(root, "0.4.0-pre.2")).toBeNull();
+  expect(await adoptLauncher(root, "0.4.0-pre.2", readsOnly)).toBeNull();
   // A launcher sh cannot read stays out; the one there stays.
   withLaunchers(root, "0.4.0-pre.3", "#!/bin/sh\nif then fi (\n");
   writeHealthMark(root, "0.4.0-pre.3", 1);
-  expect(adoptLauncher(root, "0.4.0-pre.3")).toStartWith(
-    "the launcher of 0.4.0-pre.3 does not read (",
+  expect(await adoptLauncher(root, "0.4.0-pre.3", readsOnly)).toStartWith(
+    "the launcher of 0.4.0-pre.3 was not put in place (",
   );
   expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
   expect(readdirSync(root).filter((n) => n.startsWith(".launcher"))).toEqual([]);
@@ -109,12 +127,37 @@ test("the launcher comes only with a release that proved itself, and only one sh
     dataOpened: true,
     brainsMade: true,
     log: (l) => lines.push(l),
+    adopt: (r, v) => adoptLauncher(r, v, readsOnly),
   });
+  for (let i = 0; i < 100 && lines.length < 1; i++) await Bun.sleep(10);
   expect(readFileSync(join(root, "launcher"), "utf8")).toBe(GOOD);
-  expect(lines).toEqual([
-    "release: the launcher of 0.4.0-pre.2 is in place (it takes effect at the launcher's next start)",
-  ]);
+  expect(lines[0]).toStartWith("release: the launcher of 0.4.0-pre.2 is in place");
 });
+
+test("a launcher that reads but does not go back is not put in place: its own trial fails (#272 review2 4)", async () => {
+  // This checkout's launcher passes its trial: healthy, crash → back, never healthy → back.
+  const t0 = Date.now();
+  expect(await checkLauncher(LAUNCHER)).toBeNull();
+  expect(Date.now() - t0).toBeLessThan(20_000);
+  const root = temp("adopt-trial");
+  // One that runs current and nothing more: `sh -n` reads it, and it can never go back.
+  const naive = [
+    "#!/bin/sh",
+    'v=$(readlink "$OPENSHRIMP_HOME/current")',
+    'exec "$OPENSHRIMP_HOME/runtimes/bun-1.0.0/bun" "$OPENSHRIMP_HOME/$v/packages/hub/src/cli.ts" "$@"',
+    "",
+  ].join("\n");
+  withLaunchers(root, "0.4.0-pre.3", naive, "#!/bin/sh\necho old\n");
+  writeHealthMark(root, "0.4.0-pre.3", 1);
+  const said = await adoptLauncher(root, "0.4.0-pre.3", checkLauncher);
+  expect(said).toStartWith(
+    "the launcher of 0.4.0-pre.3 was not put in place (its own trial failed: ",
+  );
+  expect(said).toContain("crash: ");
+  expect(said).toContain("never: ");
+  expect(readFileSync(join(root, "launcher"), "utf8")).toBe("#!/bin/sh\necho old\n");
+  expect(existsSync(join(root, LAUNCHER_PREVIOUS))).toBe(false);
+}, 60_000);
 
 test("not healthy: another version, no answer, no data dir, or stopped first: no mark", async () => {
   const serving = hub();

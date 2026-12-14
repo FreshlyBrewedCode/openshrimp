@@ -1,11 +1,12 @@
 import type { Log } from "../hub.ts";
 import { adoptLauncher, healthMark, writeHealthMark } from "./install-root.ts";
+import { checkLauncher } from "./launcher-check.ts";
 import { existsSync } from "node:fs";
 
 /**
  * The health mark (docs/agents/releases.md, "Going back"; epic #227, #236): a hub under the
  * launcher writes `<install root>/health/<version>.ok` once it is healthy, and only then. While
- * its release is on trial the launcher waits for that file (3 minutes) and goes back to the
+ * its release is on trial the launcher waits for that file (5 minutes from its start: up to 3 to serve, then the 2 below) and goes back to the
  * release before when it does not come. Nothing but the hub writes it.
  *
  * **Healthy** means all of:
@@ -20,8 +21,10 @@ import { existsSync } from "node:fs";
  * time runs out and it stops this hub).
  *
  * Once the release has proved itself (now, or at an earlier start), its launcher replaces the
- * one in the install root when it differs and `sh -n` reads it (`adoptLauncher`): the launcher
- * is never on trial itself, so it changes only with a release that is known to be good.
+ * one in the install root when it differs and passes its own trial (`adoptLauncher`,
+ * launcher-check.ts: `sh -n`, then healthy, crash → back and never healthy → back in throwaway
+ * roots): a launcher changes only with a release that is known to be good, and only to one
+ * that is seen to go back. The one before stays as `launcher.previous`.
  */
 
 export const HEALTHY_AFTER_MS = 120_000;
@@ -43,7 +46,7 @@ export interface HealthOptions {
   retryMs?: number;
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
-  adopt?: (root: string, version: string) => string | null;
+  adopt?: (root: string, version: string) => Promise<string | null>;
 }
 
 /** Asks the hub's own `/health`: null when it answers ok at this version, else why not. */
@@ -80,8 +83,12 @@ export function watchHealth(o: HealthOptions): () => void {
   }
   // A release that proved itself brings its launcher (after `sh -n`): see adoptLauncher.
   const adopt = () => {
-    const said = (o.adopt ?? adoptLauncher)(o.root, o.version);
-    if (said) o.log(`release: ${said}`);
+    void (o.adopt ?? ((r, v) => adoptLauncher(r, v, checkLauncher)))(o.root, o.version).then(
+      (said) => {
+        if (said) o.log(`release: ${said}`);
+      },
+      (e: unknown) => o.log(`release: the launcher was not put in place (${(e as Error).message})`),
+    );
   };
   if (existsSync(mark)) {
     adopt();

@@ -1,6 +1,15 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   RELEASE_REPOSITORY,
   releaseFileUrl,
@@ -39,6 +48,12 @@ import { loadSettings } from "./settings.ts";
  * line; drop-ins are named. The config, data and state dirs stay where they are (the unit names
  * them only when this command was given other ones), so pairings, tokens, the secret store and
  * the data move with no copy. An install that used `OPENSHRIMP_BUN` writes it into the unit.
+ *
+ * Before it installs anything it asks systemd, read-only (`systemctl --user show`), where the
+ * unit and its drop-ins are: a unit that lives outside `$XDG_CONFIG_HOME/systemd/user` (a
+ * system-wide one, one a configuration manager writes) is not shadowed by a second one here. And
+ * the unit it proposes is checked with `systemd-analyze --user verify`, on a temp copy, before it
+ * says how to switch to it.
  */
 
 export const HUB_HELP = `  hub install [--channel stable|prerelease] [--service] [-- <serve flags>]
@@ -92,6 +107,10 @@ export interface HubCommandOptions {
   env?: Record<string, string>;
   /** Tests: the time in the backup's name. */
   now?: Date;
+  /** Where systemd has the unit (default: `systemctl --user show`, read-only). */
+  unitLocation?: () => Promise<UnitLocation | null>;
+  /** The check of the new unit (default: `systemd-analyze --user verify` on a temp copy). */
+  verifyUnit?: (text: string) => Promise<string | null>;
   out?: Out;
   err?: Out;
 }
@@ -101,11 +120,14 @@ export function userUnitDir(env: Record<string, string | undefined> = process.en
   return join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "systemd", "user");
 }
 
-/** A word for `ExecStart=`: quoted when it must be, `%` doubled (systemd's specifiers). */
+/** A word for `Environment=`: quoted when it must be, `%` doubled (systemd's specifiers). */
 function unitWord(s: string): string {
   const t = s.replace(/%/g, "%%");
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(t) ? t : `"${t.replace(/(["\\])/g, "\\$1")}"`;
 }
+
+/** A word for `ExecStart=`: as `unitWord`, and `$` doubled (systemd expands `$NAME` there). */
+const execWord = (s: string): string => unitWord(s).replace(/\$/g, "$$$$");
 
 // ---------- the unit ----------
 
@@ -171,11 +193,12 @@ export function parseUnit(text: string): UnitEntry[] {
 }
 
 /**
- * The assignments of an `Environment=` value, unquoted as systemd reads them: words split by
- * blanks, a word quoted with "…" or '…' (in part or whole), `\` escaping the next character.
+ * The words of a unit's value, unquoted as systemd reads them: split by blanks, a word quoted
+ * with "…" or '…' (in part or whole), `\` escaping the next character. Each with where it ends
+ * in the value.
  */
-export function envAssignments(value: string): string[] {
-  const words: string[] = [];
+export function unitWords(value: string): { word: string; end: number }[] {
+  const words: { word: string; end: number }[] = [];
   let word = "";
   let inWord = false;
   let quote: string | null = null;
@@ -191,7 +214,7 @@ export function envAssignments(value: string): string[] {
       quote = c;
       inWord = true;
     } else if (/\s/.test(c)) {
-      if (inWord) words.push(word);
+      if (inWord) words.push({ word, end: i });
       word = "";
       inWord = false;
     } else {
@@ -199,21 +222,46 @@ export function envAssignments(value: string): string[] {
       inWord = true;
     }
   }
-  if (inWord) words.push(word);
-  return words.filter((w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+  if (inWord) words.push({ word, end: value.length });
+  return words;
+}
+
+/** The assignments of an `Environment=` value, as systemd reads them. */
+export function envAssignments(value: string): string[] {
+  return unitWords(value)
+    .map((w) => w.word)
+    .filter((w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
 }
 
 /** The names an entry's `Environment=` assigns. */
 const envNames = (e: UnitEntry): string[] =>
   e.key === "Environment" ? envAssignments(e.value).map((a) => a.slice(0, a.indexOf("="))) : [];
 
-/** The `serve` flags of an `ExecStart=` value (null when it runs no `serve`). */
-function serveFlagsOf(value: string): string | null {
-  const m = /(?:^|\s)serve(?:\s+(.*))?$/.exec(value);
-  return m ? (m[1] ?? "").trim() : null;
+/**
+ * The `serve` flags of an `ExecStart=` value, as written there (null when `serve` is not a word
+ * of the command line itself: inside a `sh -c "…"`, or a script such as `bun run hub:serve`).
+ * Split as systemd splits it, so the flags are whole words of the command line, quoting and
+ * `$NAME` as they were.
+ */
+export function serveFlagsOf(value: string): string | null {
+  // The prefixes systemd allows before the program (`-`, `@`, `:`, `+`, `!`).
+  const body = value.replace(/^[-@:+!]+/, "");
+  const words = unitWords(body);
+  const at = words.findIndex((w, i) => i > 0 && w.word === "serve");
+  return at === -1 ? null : body.slice(words[at]!.end).trim();
 }
 
+/** A folder a value names is the install root or inside it (a `-` before it: may be missing). */
+const insideRoot = (root: string, v: string) => {
+  const p = v.replace(/^-/, "").replace(/%%/g, "%");
+  return p === root || p.startsWith(`${root.replace(/\/$/, "")}/`);
+};
+
 export interface UnitPlan {
+  /** Why the unit cannot be made (nothing is installed then), or null. */
+  refusal: string | null;
+  /** What the owner should look at before switching (a relative dir, …). */
+  warnings: string[];
   text: string;
   /** What changed against the unit there, line by line: `- old`, `+ new  (why)`. */
   changes: string[];
@@ -254,25 +302,38 @@ export function planUnit(o: {
     return names.length === 1 && managed.has(names[0]!);
   };
   let oldServe: string | null = null;
+  let oldExec: string | null = null;
   for (const e of base)
-    if (e.section === "Service" && e.key === "ExecStart") {
-      const f = serveFlagsOf(e.value);
-      if (f !== null) oldServe = f;
+    if (e.section === "Service" && e.key === "ExecStart" && e.value !== "") {
+      oldExec = e.value;
+      oldServe = serveFlagsOf(e.value);
     }
-  const serve = o.serveFlags !== null ? o.serveFlags.map(unitWord).join(" ") : (oldServe ?? "");
+  const refusal =
+    o.serveFlags === null && oldExec !== null && oldServe === null
+      ? `the unit there runs ${JSON.stringify(oldExec)}, where serve is not a word of the command line itself (a shell command line, or a script such as bun run hub:serve): its flags cannot be carried over safely. Give them after --, as in: openshrimp hub install --service -- --port 7970 (or -- alone for none). Nothing was changed`
+      : null;
+  const serve = o.serveFlags !== null ? o.serveFlags.map(execWord).join(" ") : (oldServe ?? "");
   const svc = base.filter((e) => e.section === "Service" && e.key);
   const has = (key: string) => svc.some((e) => e.key === key);
   const assigned = new Set(svc.flatMap(envNames));
   const typeOk = (v: string) => ["simple", "exec", "idle"].includes(v);
 
+  const workingElsewhere = (e: UnitEntry) =>
+    e.key === "WorkingDirectory" && !insideRoot(o.root, e.value);
   const dropped = (e: UnitEntry) =>
     e.section === "Service" &&
     (e.key === "ExecStart" ||
       (e.key === "KillMode" && e.value !== "mixed") ||
       (e.key === "Type" && !typeOk(e.value)) ||
+      workingElsewhere(e) ||
       isManagedEnv(e));
 
   const added: { line: string; why: string; comment?: string }[] = [];
+  if (svc.some(workingElsewhere))
+    added.push({
+      line: `WorkingDirectory=${o.root.replace(/%/g, "%%")}`,
+      why: "the hub starts in its release's folder: a checkout's folder would give it the checkout's .env and bunfig.toml, and one that is gone would stop systemd before the launcher",
+    });
   if (svc.some((e) => e.key === "Type" && !typeOk(e.value)))
     added.push({
       line: "Type=simple",
@@ -320,7 +381,7 @@ export function planUnit(o: {
       : "the install root",
   });
   added.push({
-    line: `ExecStart=${unitWord(join(o.root, LAUNCHER_FILE))} serve${serve ? ` ${serve}` : ""}`,
+    line: `ExecStart=${execWord(join(o.root, LAUNCHER_FILE))} serve${serve ? ` ${serve}` : ""}`,
     why: "the launcher runs the release, and goes back when a new one is not healthy",
   });
 
@@ -363,31 +424,141 @@ export function planUnit(o: {
     }
     for (const a of added) if (!oldLines.has(a.line)) changes.push(`+ ${a.line}  (${a.why})`);
   }
-  return { text, changes, kept, serve, serveFromUnit: o.serveFlags === null && oldServe !== null };
+  // Relative dirs meant the folder the unit started in; the hub now starts in its release's.
+  const warnings: string[] = [];
+  for (const e of base.filter((x) => x.section === "Service" && !dropped(x)))
+    for (const a of envAssignments(e.key === "Environment" ? e.value : "")) {
+      const [name, value] = [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)];
+      if (/^OPENSHRIMP_(CONFIG|DATA|STATE)_DIR$/.test(name) && value && !isAbsolute(value))
+        warnings.push(
+          `${name}=${value} is relative: the hub now starts in its release's folder, so make it a full path`,
+        );
+    }
+  const flagWords = unitWords(serve).map((w) => w.word);
+  flagWords.forEach((w, i) => {
+    const m = /^--(config|data)-dir(?:=(.*))?$/.exec(w);
+    const v = m ? (m[2] ?? flagWords[i + 1]) : undefined;
+    if (m && v && !isAbsolute(v))
+      warnings.push(
+        `--${m[1]}-dir ${v} is relative: the hub now starts in its release's folder, so make it a full path`,
+      );
+  });
+  return {
+    refusal,
+    warnings,
+    text,
+    changes,
+    kept,
+    serve,
+    serveFromUnit: o.serveFlags === null && oldServe !== null,
+  };
 }
 
-/** The drop-ins of a unit (`<unit>.d/*.conf`) and whether each sets `ExecStart=`. */
-export function dropIns(unitFile: string): { file: string; setsExecStart: boolean }[] {
-  const dir = `${unitFile}.d`;
-  let names: string[];
+/**
+ * The drop-ins of a unit: `<unit>.d/*.conf` beside it, and those systemd names (any folder), each
+ * with what in it works against the launcher: an `ExecStart=` (it replaces the launcher's), a
+ * `KillMode=` other than `mixed`, a `Type=` the launcher cannot be, a `WorkingDirectory=` outside
+ * the install root.
+ */
+export function dropIns(
+  unitFile: string,
+  o: { root?: string; also?: readonly string[] } = {},
+): { file: string; setsExecStart: boolean; against: string[] }[] {
+  const files = new Set<string>(o.also ?? []);
   try {
-    names = readdirSync(dir).filter((n) => n.endsWith(".conf"));
+    const dir = `${unitFile}.d`;
+    for (const n of readdirSync(dir)) if (n.endsWith(".conf")) files.add(join(dir, n));
   } catch {
-    return [];
+    // None beside it.
   }
-  return names.sort().map((n) => {
-    const file = join(dir, n);
+  return [...files].sort().map((file) => {
     let text = "";
     try {
       text = readFileSync(file, "utf8");
     } catch {
       // Listed all the same.
     }
-    return {
-      file,
-      setsExecStart: parseUnit(text).some((e) => e.key === "ExecStart" && e.value !== ""),
-    };
+    const entries = parseUnit(text).filter((e) => e.section === "Service");
+    const against: string[] = [];
+    for (const e of entries) {
+      if (e.key === "ExecStart" && e.value !== "")
+        against.push("sets ExecStart=, which replaces the launcher's");
+      if (e.key === "KillMode" && e.value !== "mixed")
+        against.push(
+          `sets KillMode=${e.value}, so systemd would stop the hub itself, not through the launcher (it needs mixed)`,
+        );
+      if (e.key === "Type" && !["simple", "exec", "idle"].includes(e.value))
+        against.push(
+          `sets Type=${e.value}, which the launcher is not (it neither notifies systemd nor forks)`,
+        );
+      if (e.key === "WorkingDirectory" && o.root && !insideRoot(o.root, e.value))
+        against.push(
+          `sets WorkingDirectory=${e.value}, outside the install root (systemd fails at the start if it is gone)`,
+        );
+    }
+    return { file, setsExecStart: against.some((a) => a.startsWith("sets ExecStart")), against };
   });
+}
+
+/** Where systemd has the unit, read-only: its file and drop-ins, or null (not asked, or no answer). */
+export interface UnitLocation {
+  /** The unit file systemd loaded (empty: none). */
+  fragment: string | null;
+  dropIns: string[];
+}
+
+/** `systemctl --user show -p FragmentPath -p DropInPaths openshrimp-hub.service`, read-only. */
+export async function systemdUnitLocation(): Promise<UnitLocation | null> {
+  if (!Bun.which("systemctl")) return null;
+  try {
+    const p = Bun.spawn(
+      ["systemctl", "--user", "show", "-p", "FragmentPath", "-p", "DropInPaths", "--", UNIT_NAME],
+      { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+    );
+    const timer = setTimeout(() => p.kill("SIGKILL"), 5_000);
+    const [text, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    clearTimeout(timer);
+    if (code !== 0) return null;
+    const field = (k: string) => new RegExp(`^${k}=(.*)$`, "m").exec(text)?.[1]?.trim() ?? "";
+    return {
+      fragment: field("FragmentPath") || null,
+      dropIns: field("DropInPaths").split(/\s+/).filter(Boolean),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `systemd-analyze --user verify` on a temp copy of the unit (never loaded into the running
+ * manager): null when it passes or there is no systemd-analyze, else what it said.
+ */
+export async function verifyUnitText(text: string): Promise<string | null> {
+  if (!Bun.which("systemd-analyze")) return null;
+  const dir = mkdtempSync(join(tmpdir(), "openshrimp-unit-"));
+  try {
+    const file = join(dir, UNIT_NAME);
+    writeFileSync(file, text);
+    const p = Bun.spawn(["systemd-analyze", "--user", "verify", file], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const timer = setTimeout(() => p.kill("SIGKILL"), 20_000);
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ]);
+    clearTimeout(timer);
+    if (code === 0) return null;
+    const said = `${out}${err}`.trim().split("\n").filter(Boolean).slice(-6).join(" / ");
+    return said || `it exited ${code}`;
+  } catch (e) {
+    return `it did not run (${(e as Error).message})`;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** `YYYYMMDD-HHMMSS`, local time: a backup's name that does not overwrite an earlier one. */
@@ -479,6 +650,33 @@ export async function hubCommand(
     return 1;
   }
 
+  // The unit first: what cannot be carried over, or would be shadowed, stops before anything
+  // is installed.
+  const unitFile = join(o.unitDir, UNIT_NAME);
+  const existing = existsSync(unitFile) ? readFileSync(unitFile, "utf8") : null;
+  const plan = planUnit({
+    root: o.root,
+    existing,
+    serveFlags: o.serveFlags,
+    dirs: o.dirs,
+    ...(o.bun ? { bun: o.bun } : {}),
+  });
+  if (plan.refusal) {
+    err(`hub install: ${plan.refusal}.`);
+    return 2;
+  }
+  const where = await (o.unitLocation ?? systemdUnitLocation)();
+  const elsewhere =
+    where?.fragment && resolve(dirname(where.fragment)) !== resolve(o.unitDir)
+      ? where.fragment
+      : null;
+  if (elsewhere && f.service) {
+    err(
+      `systemd loads ${UNIT_NAME} from ${elsewhere}, not from ${o.unitDir}: a unit written here would shadow that one. Change that unit yourself (the unit this command proposes is printed without --service), or remove it first. Nothing was changed.`,
+    );
+    return 2;
+  }
+
   out(`Install root: ${o.root}`);
   out(`Looking for the newest release on the ${channel} channel (${source.name})…`);
   const found = await findRelease({
@@ -523,15 +721,6 @@ export async function hubCommand(
   if (result.removed.length) out(`Removed what is no longer needed: ${result.removed.join(", ")}.`);
 
   // The unit.
-  const unitFile = join(o.unitDir, UNIT_NAME);
-  const existing = existsSync(unitFile) ? readFileSync(unitFile, "utf8") : null;
-  const plan = planUnit({
-    root: o.root,
-    existing,
-    serveFlags: o.serveFlags,
-    dirs: o.dirs,
-    ...(o.bun ? { bun: o.bun } : {}),
-  });
   const text = plan.text;
   const launcher = join(o.root, LAUNCHER_FILE);
   const same = existing === text;
@@ -543,16 +732,39 @@ export async function hubCommand(
       `  Kept as they were: ${plan.kept} other line(s) (the environment, credentials, PATH, …)${plan.serveFromUnit ? "; the serve flags are the old ExecStart's" : ""}.`,
     );
   }
-  const drops = dropIns(unitFile);
+  for (const w of plan.warnings) out(`  Warning: ${w}.`);
+  if (where === null)
+    out(`(systemd could not be asked where ${UNIT_NAME} is: looked in ${o.unitDir} only.)`);
+  const drops = dropIns(unitFile, { root: o.root, also: where?.dropIns ?? [] });
   if (drops.length) {
     out("");
+    out(`Drop-ins still apply on top of the unit: ${drops.map((d) => d.file).join(", ")}.`);
+    for (const d of drops)
+      for (const a of d.against)
+        out(
+          `  Warning: ${d.file} ${a}: the release would not run as it should under its launcher. Change that line (or the file) before you switch.`,
+        );
+  }
+  if (elsewhere) {
+    // Only printed (with --service it stopped above): the owner changes that unit.
+    out("");
+    out(`The unit this command would make (not written):`);
+    out("");
+    for (const l of text.trimEnd().split("\n")) out(`  ${l}`);
+    out("");
     out(
-      `Drop-ins in ${unitFile}.d/ still apply on top of the unit: ${drops.map((d) => d.file).join(", ")}.`,
+      `systemd loads ${UNIT_NAME} from ${elsewhere}: a unit in ${o.unitDir} would shadow it, so none is proposed there. Change that unit yourself to run ${sh(join(o.root, LAUNCHER_FILE))} serve as above.`,
     );
-    for (const d of drops.filter((x) => x.setsExecStart))
-      out(
-        `  Warning: ${d.file} sets ExecStart=, which replaces the launcher's: the release would not run under its launcher. Remove that line (or the file) before you switch.`,
-      );
+    return 0;
+  }
+  // The proposal, checked by systemd itself (on a temp copy) before the steps to switch to it.
+  const refused = same ? null : await (o.verifyUnit ?? verifyUnitText)(text);
+  if (refused) {
+    err(
+      `systemd-analyze verify does not accept the unit this command made: ${refused}. ${result.version} is installed in ${o.root}; the unit was not written. Please report this.`,
+    );
+    if (!f.service) for (const l of text.trimEnd().split("\n")) out(`  ${l}`);
+    return 1;
   }
 
   let target = unitFile;
@@ -591,7 +803,7 @@ export async function hubCommand(
   }
   if (result.trial)
     out(
-      `The hub that runs now (${result.from}) runs until then. At its start ${result.version} is on trial: if it is not healthy within 3 minutes, the launcher goes back to ${result.from} by itself.`,
+      `The hub that runs now (${result.from}) runs until then. At its start ${result.version} is on trial: if it is not healthy within 5 minutes, the launcher goes back to ${result.from} by itself.`,
     );
   out(`Its commands: ${sh(launcher)} <command> (for example ${sh(launcher)} update status).`);
   if (!f.dev && f.channel && f.channel !== settingsChannel)

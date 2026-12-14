@@ -602,22 +602,39 @@ nix develop -c bun run hub hub install --dev --from <dir|url> --key <public key 
   stops or restarts anything**. It **never replaces an existing unit file:** a different one
   gets `openshrimp-hub.service.new` beside it and the commands to switch (a backup with the date
   and time in its name, so an earlier one is never overwritten; move;
-  `systemctl --user daemon-reload`; restart); the same one is "unchanged".
+  `systemctl --user daemon-reload`; restart); the same one is "unchanged". **Before it installs
+  anything it asks systemd where the unit is**, read-only (`systemctl --user show -p
+FragmentPath,DropInPaths`): a unit systemd loads from elsewhere (`/etc/systemd/user`, one a
+  configuration manager writes) is never shadowed by a second one in `~/.config`; with
+  `--service` that is refused in words, without it the proposal is printed for the owner to put
+  into that unit. **The proposal is checked** with `systemd-analyze --user verify` on a temp copy
+  (never loaded) before the steps to switch are printed; one it does not accept is not written.
 - **Your unit stays yours:** the new unit is the one there with every line kept, in its place,
   but these: every `ExecStart=` (the new one runs `<install root>/launcher serve` with the
-  flags after `--`, else the old `serve` flags), a `KillMode=` other than `mixed`, and a
-  `Type=` the launcher cannot be (`notify`, `forking`, …: it becomes `simple`). So the
-  environment in every quoting form, `EnvironmentFile=`, credentials (`LoadCredential*=`,
-  `SetCredential*=`: the secret store's key, ADR 0013), `WorkingDirectory=`, `Restart*=` and
-  `PATH` (the hub finds `systemd-creds`, `claude` and the connections' programs with it) carry
-  over. Added when missing: `Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=78`,
+  flags after `--`, else the old `serve` flags), a `KillMode=` other than `mixed`, a `Type=` the
+  launcher cannot be (`notify`, `forking`, …: it becomes `simple`), and a `WorkingDirectory=`
+  outside the install root (it becomes the install root: the launcher starts the hub in its
+  release's folder anyway, so a checkout's `.env` and `bunfig.toml` never reach it, and a
+  checkout that is deleted later would stop systemd before the launcher). So the environment in
+  every quoting form, `EnvironmentFile=`, credentials (`LoadCredential*=`, `SetCredential*=`: the
+  secret store's key, ADR 0013), `Restart*=` and `PATH` (the hub finds `systemd-creds`, `claude`
+  and the connections' programs with it) carry over. A relative `OPENSHRIMP_*_DIR` or
+  `--data-dir` is warned about: it meant the folder the old unit started in.
+- **The old `serve` flags** are carried only when `serve` is a word of the old `ExecStart=`
+  itself, split as systemd splits it (quoting and `$NAME` as they were). One that runs a shell
+  command line (`/bin/sh -c "… bun run hub serve --port 7970"`) or a script (`bun run
+hub:serve`) is refused before anything is installed: give the flags after `--` (`--` alone for
+  none). Flags given after `--` are written as words, `%` and `$` doubled (systemd would read
+  them as specifiers and variables). Added when missing: `Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=78`,
   `KillMode=mixed`, `TimeoutStopSec=30`, the dirs given to `hub install` (flags or
   `OPENSHRIMP_*_DIR`) unless the unit sets them, `Environment=OPENSHRIMP_BUN=…` when the install
   used one (the launcher needs it under systemd too), and `Environment=OPENSHRIMP_HOME=…` after
   the owner's environment. The command prints **what changed and why**, line by line (`- old`,
   `+ new (why)`), and how many lines stayed as they were.
-- **Drop-ins** (`openshrimp-hub.service.d/*.conf`) are named: they still apply on top of the
-  unit. One that sets `ExecStart=` is warned about (it would replace the launcher's).
+- **Drop-ins** (`openshrimp-hub.service.d/*.conf`, and any systemd names elsewhere) are named:
+  they still apply on top of the unit. One that sets `ExecStart=` (it would replace the
+  launcher's), a `KillMode=` other than `mixed`, a `Type=` the launcher is not, or a
+  `WorkingDirectory=` outside the install root is warned about.
 - **The unit** when there is none (no version in it, so the next release finds it unchanged):
 
 ```ini
@@ -642,7 +659,7 @@ TimeoutStopSec=30
   release is on trial, and while `current` has not proved itself yet (installed, but not run
   under the launcher for 2 minutes). Once the release that runs has proved itself, an install
   puts the next one beside it: `current` moves to it at once, on trial, and the hub that runs
-  keeps running until the service restarts; then the new release has 3 minutes to prove itself
+  keeps running until the service restarts; then the new release has 5 minutes to prove itself
   healthy, or the launcher goes back. Restart before you install again. A release that is
   current already is "already the current release"; one that went back is never installed
   over.

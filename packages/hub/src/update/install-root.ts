@@ -26,6 +26,8 @@ import { parseVersion } from "../version.ts";
  * ```
  * <root>/                     OPENSHRIMP_HOME, else $XDG_DATA_HOME/openshrimp-hub (~/.local/share/openshrimp-hub)
  *   launcher                  the launcher (POSIX sh): the first install's, then the newest proven release's
+ *   launcher.previous         the launcher before (kept when a proven release's replaced it)
+ *   launcher.pid              the launcher that runs (pid and start time; one per root)
  *   runtimes/bun-<v>/bun      Bun's official binary, once per version
  *   releases/<version>/       an unpacked release with its node_modules (the newest two kept, plus the running one)
  *   current -> releases/<v>   what the launcher runs
@@ -124,6 +126,8 @@ export interface Trial {
   from: string | null;
   /** How often it exited before it was healthy (the launcher counts). */
   crashes: number;
+  /** Why it failed its trial with nothing to go back to (the launcher's mark), or null. */
+  failed?: string | null;
 }
 
 /** The trial record, or null (none, or one that does not read). */
@@ -145,6 +149,7 @@ export function readTrial(root: string): Trial | null {
     version: f.version,
     from: f.from && isReleaseName(f.from) ? f.from : null,
     crashes: /^\d+$/.test(f.crashes ?? "") ? Number(f.crashes) : 0,
+    ...(f.failed && /^[a-z-]+$/.test(f.failed) ? { failed: f.failed } : {}),
   };
 }
 
@@ -214,7 +219,7 @@ export function readLaunch(root: string): LaunchRecord | null | string {
 
 const WHY_WORDS: Record<LaunchWhy, string> = {
   crashed: "it stopped twice before it was healthy",
-  "no-health": "it was not healthy within 3 minutes",
+  "no-health": "it was not healthy within 5 minutes",
   runtime: "its runtime (Bun) does not run here",
   record: "its trial record could not be written (a full disk?), so its exits could not be counted",
 };
@@ -347,18 +352,23 @@ function isLeftover(p: string): boolean {
 
 // ---------- the launcher itself ----------
 
+/** Where the launcher before the last one adopted is kept. */
+export const LAUNCHER_PREVIOUS = "launcher.previous";
+
 /**
  * Puts the launcher of release `version` in place, when it differs from the one there: only for
  * a release that proved itself (the hub calls this once its health mark is written), and only a
- * launcher that `sh -n` reads, renamed over the old one (atomic). So a broken launcher in a new
- * release never replaces the one that can go back, and a launcher change takes effect at the
- * next start of the launcher. Returns what it did, in words, or null when nothing changed.
+ * launcher that passes `check` (launcher-check.ts: `sh -n`, then its own trial in throwaway roots:
+ * healthy, crash → back, never healthy → back). The one there is kept as `launcher.previous`,
+ * then the new one is renamed over it (atomic). So a launcher that cannot go back never replaces
+ * the one that can, and a launcher change takes effect at the launcher's next start. Returns
+ * what it did, in words, or null when nothing changed.
  */
-export function adoptLauncher(
+export async function adoptLauncher(
   root: string,
   version: string,
-  check: (file: string) => string | null = shellReads,
-): string | null {
+  check: (file: string) => Promise<string | null> | string | null,
+): Promise<string | null> {
   if (!isProven(root, version)) return null;
   const from = join(root, RELEASES, version, LAUNCHER_IN_RELEASE);
   const to = join(root, LAUNCHER_FILE);
@@ -368,8 +378,10 @@ export function adoptLauncher(
   } catch {
     return `the launcher of ${version} was not found (${from}); the one there stays`;
   }
+  let old: Buffer | null = null;
   try {
-    if (readFileSync(to).equals(text)) return null;
+    old = readFileSync(to);
+    if (old.equals(text)) return null;
   } catch {
     // None there yet.
   }
@@ -377,17 +389,18 @@ export function adoptLauncher(
   try {
     writeFileSync(tmp, text, { mode: 0o755, flag: "wx" });
     chmodSync(tmp, 0o755);
-    const why = check(tmp);
+    const why = await check(tmp);
     if (why !== null) {
       rmSync(tmp, { force: true });
-      return `the launcher of ${version} does not read (${why}); the one there stays`;
+      return `the launcher of ${version} was not put in place (${why}); the one there stays`;
     }
+    if (old !== null) writeAtomic(join(root, LAUNCHER_PREVIOUS), old, 0o755);
     renameSync(tmp, to);
   } catch (e) {
     rmSync(tmp, { force: true });
     return `the launcher of ${version} could not be put in place (${(e as Error).message}); the one there stays`;
   }
-  return `the launcher of ${version} is in place (it takes effect at the launcher's next start)`;
+  return `the launcher of ${version} is in place, after its own trial (it takes effect at the launcher's next start; the one before is ${LAUNCHER_PREVIOUS})`;
 }
 
 /** `sh -n <file>`: null when the shell reads it, else what the shell said. */

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -427,6 +428,97 @@ describe("installing a release", () => {
     expect(r).toMatchObject({ ok: false, step: "selfcheck" });
     if (!r.ok) expect(r.message).toStartWith("the release's launcher does not read (sh -n:");
     untouched(w.root, "0.4.0-pre.2");
+  });
+});
+
+describe("installing a release (#272 review2)", () => {
+  test("two installs that find the same stale lock: only one goes on (10)", async () => {
+    const w = world();
+    const index = await publish(w, "0.4.0-pre.1", 1);
+    mkdirSync(join(w.root, "releases"), { recursive: true });
+    writeFileSync(join(w.root, "install.lock"), `${2 ** 22 + 1}\n`);
+    // Between this install's judging the lock stale and removing it, another took it over.
+    const r = await install(w, index, {
+      onStaleLock: () => writeFileSync(join(w.root, "install.lock"), `${process.ppid} other\n`),
+    });
+    expect(r).toMatchObject({ ok: false, step: "lock" });
+    if (!r.ok) expect(r.message).toContain(`process ${process.ppid}`);
+    expect(readFileSync(join(w.root, "install.lock"), "utf8")).toBe(`${process.ppid} other\n`);
+    expect(linkedRelease(w.root, CURRENT)).toBeNull();
+  });
+
+  test("a folder of the release there already: the case and the folder are named (11)", async () => {
+    const w = world();
+    await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
+    // A switch cut short: the folder is there, current is not it, it never proved itself.
+    const there = join(w.root, "releases", "0.4.0-pre.2");
+    mkdirSync(there);
+    const index = await publish(w, "0.4.0-pre.2", 2);
+    const cut = await install(w, index);
+    expect(cut).toMatchObject({ ok: false, step: "check" });
+    if (!cut.ok) {
+      expect(cut.message).toContain("an install was cut short at its switch");
+      expect(cut.message).toContain(`delete ${there} to install it again`);
+    }
+    // One that went back: launch.json says so.
+    writeFileSync(
+      join(w.root, "launch.json"),
+      '{"v":1,"writtenBy":"launcher","outcome":"went-back","version":"0.4.0-pre.2","from":"0.4.0-pre.1","why":"crashed","at":1800000000}\n',
+    );
+    const back = await install(w, index);
+    if (!back.ok) {
+      expect(back.message).toStartWith("0.4.0-pre.2 went back here on 2027-01-15T08:00:00.000Z");
+      expect(back.message).toContain("it stopped twice before it was healthy");
+    } else throw new Error("installed over a release that went back");
+    // Deleted by the owner: installed.
+    rmSync(there, { recursive: true });
+    expect((await install(w, index)).ok).toBe(true);
+  });
+
+  test("a pruning that fails after the switch: the install is done all the same (9)", async () => {
+    const w = world();
+    await install(w, await publish(w, "0.4.0-pre.1", 1));
+    proved(w.root, "0.4.0-pre.1");
+    // Something the prune removes, and cannot.
+    const junk = join(w.root, "releases", "junk", "locked");
+    mkdirSync(junk, { recursive: true });
+    writeFileSync(join(junk, "file"), "x");
+    chmodSync(junk, 0o500);
+    cleanups.push(() => chmodSync(junk, 0o755));
+    const lines: string[] = [];
+    const r = await install(w, await publish(w, "0.4.0-pre.2", 2), { log: (l) => lines.push(l) });
+    expect(r).toMatchObject({ ok: true, version: "0.4.0-pre.2", trial: true });
+    expect(linkedRelease(w.root, CURRENT)).toBe("0.4.0-pre.2");
+    if (process.getuid?.() !== 0)
+      expect(lines.some((l) => l.includes("removing what is no longer needed stopped"))).toBe(true);
+  });
+
+  test("over a release that failed its trial with nothing to go back to: installed, no trial (2)", async () => {
+    const w = world();
+    await install(w, await publish(w, "0.4.0-pre.1", 1));
+    // The launcher's mark: pre.1 failed, nothing to go back to.
+    writeFileSync(join(w.root, "trial"), "version=0.4.0-pre.1\nfrom=\ncrashes=2\nfailed=crashed\n");
+    expect(readTrial(w.root)).toEqual({
+      version: "0.4.0-pre.1",
+      from: null,
+      crashes: 2,
+      failed: "crashed",
+    });
+    const lines: string[] = [];
+    const r = await install(w, await publish(w, "0.4.0-pre.2", 2), { log: (l) => lines.push(l) });
+    expect(r).toMatchObject({
+      ok: true,
+      version: "0.4.0-pre.2",
+      from: "0.4.0-pre.1",
+      trial: false,
+    });
+    expect(lines).toContain(
+      "0.4.0-pre.1 failed its trial (crashed) with nothing to go back to: installing over it",
+    );
+    expect(readTrial(w.root)).toBeNull();
+    expect(linkedRelease(w.root, PREVIOUS)).toBeNull();
+    expect(linkedRelease(w.root, CURRENT)).toBe("0.4.0-pre.2");
   });
 });
 

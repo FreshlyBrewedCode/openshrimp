@@ -16,9 +16,10 @@ export const LAUNCHER = join(import.meta.dir, "launcher.sh");
 const FAKE_HUB = join(import.meta.dir, "fake-hub.ts");
 
 export interface Behavior {
-  mode: "healthy" | "crash" | "never" | "switch" | "exit75";
+  mode: "healthy" | "crash" | "never" | "switch" | "exit75" | "healthy75";
   afterMs?: number;
   to?: string;
+  probe?: boolean;
 }
 
 /** The files of a fake release (relative paths → text), as a tarball or a folder holds them. */

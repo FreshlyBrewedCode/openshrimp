@@ -403,7 +403,7 @@ export class ReleaseChecks {
         version: trial.version,
         from: trial.from,
         at: null,
-        text: `On trial: ${trial.version}${trial.from ? ` (updated from ${trial.from})` : ""} must be healthy within 3 minutes of its start, or the launcher goes back${trial.from ? ` to ${trial.from}` : ""}.`,
+        text: `On trial: ${trial.version}${trial.from ? ` (updated from ${trial.from})` : ""} must be healthy within 5 minutes of its start, or the launcher goes back${trial.from ? ` to ${trial.from}` : ""}.`,
       };
     const r = readLaunch(root);
     if (typeof r === "string") {

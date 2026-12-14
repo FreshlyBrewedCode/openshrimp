@@ -23,6 +23,7 @@ import {
   healthMark,
   installedReleases,
   isProven,
+  launchWords,
   LAUNCHER_FILE,
   LAUNCHER_IN_RELEASE,
   linkedRelease,
@@ -30,6 +31,7 @@ import {
   PREVIOUS,
   prune,
   RELEASES,
+  readLaunch,
   readTrial,
   RUNTIMES,
   shellReads,
@@ -105,6 +107,8 @@ export interface InstallOptions {
   installTimeoutMs?: number;
   /** How long one download may take, the body included (default 10 minutes). */
   downloadTimeoutMs?: number;
+  /** Tests: runs after a stale lock was judged stale, before it is removed (another install's turn). */
+  onStaleLock?: () => void;
 }
 
 /** Bun's target for this machine, as a release index names it, or null when there is none. */
@@ -182,34 +186,69 @@ export async function bunVersionOf(bun: string): Promise<string | null> {
   return r.code === 0 ? r.out.trim() : null;
 }
 
-/** One install at a time per root: `install.lock` names the process; a dead one's is taken over. */
-function lock(root: string): () => void {
+/** Whether the process a lock file names runs still. */
+function lockAlive(text: string): boolean {
+  const pid = Number(text.trim().split(/\s+/)[0]);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * One install at a time per root: `install.lock` names the process (and a token of this take).
+ * A dead process's lock is taken over only while it still says what was judged stale, and a
+ * lock is ours only if it still says our token once made: two installs that find the same stale
+ * lock cannot both go on.
+ */
+function lock(root: string, onStale?: () => void): () => void {
   const file = join(root, "install.lock");
+  const mine = `${process.pid} ${randomBytes(6).toString("hex")}\n`;
+  const read = () => {
+    try {
+      return readFileSync(file, "utf8");
+    } catch {
+      return null;
+    }
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(file, "wx", 0o644);
-      writeSync(fd, `${process.pid}\n`);
+      writeSync(fd, mine);
       closeSync(fd);
-      return () => rmSync(file, { force: true });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const pid = Number(readFileSync(file, "utf8").trim());
-      let alive = false;
-      try {
-        process.kill(pid, 0);
-        alive = Number.isInteger(pid) && pid > 0;
-      } catch (err) {
-        alive = (err as NodeJS.ErrnoException).code === "EPERM";
-      }
-      if (alive)
+      const seen = read();
+      if (seen === null) continue;
+      if (lockAlive(seen))
         throw new Refused(
           "lock",
-          `another install runs in ${root} (process ${pid}); if none does, delete ${file}`,
+          `another install runs in ${root} (process ${seen.trim().split(/\s+/)[0]}); if none does, delete ${file}`,
         );
-      rmSync(file, { force: true });
+      onStale?.();
+      // Removed only while it says what was judged stale (another install may have taken it).
+      if (read() === seen) rmSync(file, { force: true });
+      continue;
     }
+    if (read() !== mine)
+      throw new Refused(
+        "lock",
+        `another install took ${file} at the same time; nothing was changed`,
+      );
+    return () => {
+      if (read() === mine) rmSync(file, { force: true });
+    };
   }
-  throw new Refused("lock", `${join(root, "install.lock")} could not be taken`);
+  const other = read();
+  if (other !== null && lockAlive(other))
+    throw new Refused(
+      "lock",
+      `another install runs in ${root} (process ${other.trim().split(/\s+/)[0]}); if none does, delete ${file}`,
+    );
+  throw new Refused("lock", `${file} could not be taken`);
 }
 
 /** A tarball entry's path inside the top folder, or why it is refused. */
@@ -393,7 +432,7 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     const version = index.version;
     mkdirSync(join(o.root, RELEASES), { recursive: true, mode: 0o755 });
     step = "lock";
-    unlock = lock(o.root);
+    unlock = lock(o.root, o.onStaleLock);
     step = "check";
     const current = linkedRelease(o.root, CURRENT);
     const installed = installedReleases(o.root);
@@ -404,27 +443,50 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     // release that runs must stay. So no install while a release is on trial, and none while
     // `current` has not proved itself (installed, but not run under the launcher yet).
     const trial = readTrial(o.root);
-    if (trial && trial.version === current)
+    // A release that failed its trial with nothing to go back to: the launcher starts it no
+    // more, and an install over it is how the owner gets out (with no trial: nothing proven to
+    // go back to, as at a first install).
+    const failed = trial !== null && trial.version === current && Boolean(trial.failed);
+    if (trial && trial.version === current && !failed)
       throw new Refused(
         "check",
         `${current} is on trial (installed over ${trial.from ?? "nothing"}): it must prove itself healthy, or the launcher goes back, before another release is installed. Restart the hub to start its trial`,
       );
-    if (trial || existsSync(join(o.root, TRIAL_FILE))) {
+    if (failed)
+      log(
+        `${current} failed its trial (${trial.failed}) with nothing to go back to: installing over it`,
+      );
+    else if (trial || existsSync(join(o.root, TRIAL_FILE))) {
       // A trial record for a release that is not current, found under the install lock: an
       // install that was cut short before its switch. It names nothing to try.
       rmSync(join(o.root, TRIAL_FILE), { force: true });
       log("removed a trial record an earlier install left behind");
     }
-    if (current && !isProven(o.root, current))
+    if (current && !failed && !isProven(o.root, current))
       throw new Refused(
         "check",
         `${current} is current but has not proved itself yet (no health mark: it has not run under the launcher for 2 minutes). Start it first (the unit, or ${join(o.root, LAUNCHER_FILE)} serve); then install the next release`,
       );
-    if (existsSync(join(o.root, RELEASES, version)))
+    const there = join(o.root, RELEASES, version);
+    if (existsSync(there)) {
+      // Not current (checked above). Either it went back (it stays until pruned, and is not
+      // installed again: it failed here), or an install was cut short at its switch. Which one,
+      // launch.json says when it was the last trial.
+      const last = readLaunch(o.root);
+      const back =
+        last !== null &&
+        typeof last !== "string" &&
+        last.version === version &&
+        last.outcome !== "updated"
+          ? last
+          : null;
       throw new Refused(
         "check",
-        `${version} is installed in ${o.root} already (it is not current: it went back, or was replaced); a release is never installed over an existing one`,
+        back
+          ? `${version} went back here on ${new Date(back.at).toISOString()} (${launchWords(back)}); it stays in ${there} and is not installed again. To try it once more, delete that folder`
+          : `${there} is there, but ${version} is not current and never proved itself: an install was cut short at its switch, or it went back before the last update. A release is never installed over a folder: delete ${there} to install it again`,
       );
+    }
     if (running && index.order <= running.order)
       throw new Refused(
         "check",
@@ -508,10 +570,13 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
     staging = null;
     try {
       rmSync(healthMark(o.root, version), { force: true });
-      if (current) {
+      if (current && !failed) {
         // `current` proved itself (checked above): the way back.
         writeTrial(o.root, { version, from: current, crashes: 0 });
         pointLink(o.root, PREVIOUS, current);
+      } else if (failed) {
+        // Its record goes with it; `previous` stays what it was.
+        rmSync(join(o.root, TRIAL_FILE), { force: true });
       }
       // The launcher of the first install; later ones bring theirs once they proved themselves
       // (adoptLauncher, by the hub): the launcher that can go back is never replaced by one
@@ -534,13 +599,21 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
       }
       throw new Refused("switch", `the switch to ${version} failed: ${(e as Error).message}`);
     }
-    const removed = prune(o.root);
+    // `current` switched: whatever the pruning meets, the install is done.
+    let removed: string[] = [];
+    try {
+      removed = prune(o.root);
+    } catch (e) {
+      log(
+        `${version} is installed, but removing what is no longer needed stopped: ${(e as Error).message} (the next install tries again)`,
+      );
+    }
     log(
-      current
+      current && !failed
         ? `${version} is current (from ${current}); it is on trial until it is healthy`
         : `${version} is current`,
     );
-    return { ok: true, version, from: current, trial: current !== null, removed };
+    return { ok: true, version, from: current, trial: current !== null && !failed, removed };
   } catch (e) {
     if (staging) rmSync(staging, { recursive: true, force: true });
     for (const f of made) rmSync(f, { recursive: true, force: true });

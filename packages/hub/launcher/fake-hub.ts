@@ -15,13 +15,17 @@ import { pointLink, PREVIOUS, CURRENT, writeTrial } from "../src/update/install-
  * release's `RELEASE.json` and `behavior.json` through the path the launcher started it by
  * (`<root>/releases/<version>/…`), and logs what it does to `<root>/hub.log` (`<version> <what>`).
  *
- * `behavior.json`: `{"mode": "healthy" | "crash" | "never" | "switch" | "exit75", "afterMs": n, "to": v}`
+ * `behavior.json`: `{"mode": "healthy" | "crash" | "never" | "switch" | "exit75" | "healthy75", "afterMs": n, "to": v, "probe": bool}`
  * - healthy: writes its health mark after `afterMs` and runs on;
  * - crash: exits 1 after `afterMs`;
  * - never: runs on, never healthy;
  * - switch: healthy, then after `afterMs` switches `current` to `to` (with a trial record, as
  *   the installer does) and exits 75;
- * - exit75: exits 75 after `afterMs` without switching anything (a hub that is wrong about it).
+ * - exit75: exits 75 after `afterMs` without switching anything (a hub that is wrong about it);
+ * - healthy75: writes its health mark and at once exits 75, switching nothing.
+ *
+ * `probe`: first logs `probe cwd=<its folder> env=<$DOTENV_PROBE> preload=<what a preload set>`
+ * (what Bun read from the folder it was started in).
  *
  * Any mode: when `<root>/restart-<version>` appears, it exits 75 (a hub that installed an update).
  */
@@ -33,9 +37,10 @@ const { version } = JSON.parse(readFileSync(join(release, "RELEASE.json"), "utf8
   version: string;
 };
 const b = JSON.parse(readFileSync(join(release, "behavior.json"), "utf8")) as {
-  mode: "healthy" | "crash" | "never" | "switch" | "exit75";
+  mode: "healthy" | "crash" | "never" | "switch" | "exit75" | "healthy75";
   afterMs?: number;
   to?: string;
+  probe?: boolean;
 };
 const log = (what: string) => appendFileSync(join(root, "hub.log"), `${version} ${what}\n`);
 const mark = () => {
@@ -44,6 +49,10 @@ const mark = () => {
   log("healthy");
 };
 
+if (b.probe)
+  log(
+    `probe cwd=${process.cwd()} env=${process.env.DOTENV_PROBE ?? ""} preload=${String((globalThis as { openshrimpProbe?: unknown }).openshrimpProbe ?? "")}`,
+  );
 const [command, ...rest] = process.argv.slice(2);
 if (command !== "serve") {
   log(`ran ${[command, ...rest].join(" ")} launcher=${process.env.OPENSHRIMP_LAUNCHER ?? ""}`);
@@ -61,6 +70,11 @@ if (b.mode === "crash")
     process.exit(1);
   }, after);
 if (b.mode === "healthy") setTimeout(mark, after);
+if (b.mode === "healthy75") {
+  mark();
+  log("exit 75");
+  process.exit(75);
+}
 if (b.mode === "exit75")
   setTimeout(() => {
     log("exit 75");

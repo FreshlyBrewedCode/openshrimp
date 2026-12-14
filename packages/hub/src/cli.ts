@@ -741,7 +741,7 @@ async function main(argv: string[]): Promise<number> {
     if (releaseRoot) {
       const trial = readTrial(releaseRoot);
       console.log(
-        `  release ${join(releaseRoot, CURRENT)}${trial?.version === hubVersion().version ? `  (on trial: healthy within 3 minutes, or the launcher goes back${trial.from ? ` to ${trial.from}` : ""})` : ""}`,
+        `  release ${join(releaseRoot, CURRENT)}${trial?.version === hubVersion().version ? `  (on trial: healthy within 5 minutes, or the launcher goes back${trial.from ? ` to ${trial.from}` : ""})` : ""}`,
       );
       const hu = serving.updates?.hubUpdate();
       if (hu && hu.outcome !== "on-trial") console.log(`  last    ${hu.text}`);

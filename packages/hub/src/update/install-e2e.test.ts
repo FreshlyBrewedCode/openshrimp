@@ -24,7 +24,7 @@ import { verifyIndex } from "./verified.ts";
 // launcher (POSIX sh) and fake hubs. A good release becomes current and proves itself; a release
 // that crashes, and one that is never healthy, go back within the trial's time, and the old hub
 // says why (the update state that `update status` and the phone read). Pruning keeps the newest
-// two plus the running one. The trial is 3 s here (180 s for real).
+// two plus the running one. The trial is 3 s here (300 s for real).
 
 const TRIAL_SECONDS = 3;
 const key = fixtureKey();
@@ -148,7 +148,7 @@ test("install, update, crash and go back, never healthy and go back, prune", asy
   expect(says("0.4.0-pre.2", 2).hubUpdate).toMatchObject({
     outcome: "went-back",
     version: "0.4.0-pre.4",
-    text: "Went back from 0.4.0-pre.4 to 0.4.0-pre.2: it was not healthy within 3 minutes.",
+    text: "Went back from 0.4.0-pre.4 to 0.4.0-pre.2: it was not healthy within 5 minutes.",
   });
 
   // Pruning: the newest two (pre.4, pre.3) and the running pre.2; pre.1 is gone.

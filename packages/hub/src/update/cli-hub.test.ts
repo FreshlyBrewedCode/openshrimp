@@ -17,6 +17,7 @@ import {
   envAssignments,
   hubCommand,
   planUnit,
+  serveFlagsOf,
   UNIT_NAME,
   type HubCommandOptions,
 } from "./cli-hub.ts";
@@ -26,8 +27,9 @@ import { CURRENT, linkedRelease, writeHealthMark } from "./install-root.ts";
 
 // `openshrimp hub install`: the first install from a fake GitHub (fixture keys given as the
 // built-in ones) or a folder (`--dev`), into a temp install root; the systemd user unit printed,
-// or written with --service, never over an existing one. No systemctl is ever run (none is
-// called anywhere in the code), and nothing outside the root and the unit folder is written.
+// or written with --service, never over an existing one. The code asks systemd only read-only
+// (`systemctl --user show`, `systemd-analyze verify` on a temp copy); here both are stand-ins,
+// and nothing outside the root and the unit folder is written.
 
 const key = fixtureKey();
 const BUN_URL = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip";
@@ -69,6 +71,9 @@ async function run(
     fetch,
     target: "linux-x64",
     env: cleanEnv(),
+    // Never the machine's systemd: no unit known to it, and the proposal accepted.
+    unitLocation: async () => ({ fragment: null, dropIns: [] }),
+    verifyUnit: async () => null,
     out: (l) => out.push(l),
     err: (l) => err.push(l),
     ...o,
@@ -268,7 +273,6 @@ describe("the unit (#272 review 6)", () => {
     const t = plan.text;
     for (const kept of [
       "Description=OpenShrimp hub (checkout)",
-      "WorkingDirectory=/srv/openshrimp",
       `Environment="TZ=Europe/Berlin" 'OPENSHRIMP_DATA_DIR=/srv/openshrimp data'`,
       "Environment=PATH=/run/wrappers/bin:/usr/bin",
       "EnvironmentFile=-/srv/openshrimp/hub.env",
@@ -281,6 +285,9 @@ describe("the unit (#272 review 6)", () => {
     expect(t).not.toContain("nix develop");
     expect(t).not.toContain("Type=notify");
     expect(t).not.toContain("KillMode=control-group");
+    // The checkout's folder goes: the hub would read its .env and bunfig.toml (#272 review2 1).
+    expect(t).not.toContain("WorkingDirectory=/srv/openshrimp");
+    expect(t).toContain("WorkingDirectory=/srv/my hub/100%%\n");
     expect(t).toContain(
       'ExecStart="/srv/my hub/100%%/launcher" serve --port 7970 --allow-host desk.example --secrets systemd-creds',
     );
@@ -292,8 +299,10 @@ describe("the unit (#272 review 6)", () => {
     expect(t).not.toContain("Restart=on-failure");
     expect(plan.changes).toEqual([
       "- Type=notify",
+      "- WorkingDirectory=/srv/openshrimp",
       "- ExecStart=/usr/bin/env nix develop -c bun run hub serve --port 7970 \\\n  --allow-host desk.example --secrets systemd-creds",
       "- KillMode=control-group",
+      "+ WorkingDirectory=/srv/my hub/100%%  (the hub starts in its release's folder: a checkout's folder would give it the checkout's .env and bunfig.toml, and one that is gone would stop systemd before the launcher)",
       "+ Type=simple  (the launcher neither notifies systemd nor forks)",
       "+ RestartSec=5  (none was set)",
       "+ RestartPreventExitStatus=78  (78: the launcher has nothing it can run; starting it again would not help)",
@@ -359,7 +368,7 @@ describe("the unit (#272 review 6)", () => {
     );
     const all = r.out.join("\n");
     expect(all).toContain(
-      `Drop-ins in ${unitDir}/${UNIT_NAME}.d/ still apply on top of the unit: ${unitDir}/${UNIT_NAME}.d/10-port.conf, ${unitDir}/${UNIT_NAME}.d/20-exec.conf.`,
+      `Drop-ins still apply on top of the unit: ${unitDir}/${UNIT_NAME}.d/10-port.conf, ${unitDir}/${UNIT_NAME}.d/20-exec.conf.`,
     );
     expect(all).toContain(
       `Warning: ${unitDir}/${UNIT_NAME}.d/20-exec.conf sets ExecStart=, which replaces the launcher's`,
@@ -371,5 +380,156 @@ describe("the unit (#272 review 6)", () => {
       "10-port.conf",
       "20-exec.conf",
     ]);
+  });
+});
+
+describe("the unit (#272 review2)", () => {
+  const plan = (existing: string | null, serveFlags: string[] | null = null) =>
+    planUnit({ root: "/srv/hub", existing, serveFlags, dirs: [] });
+  const unitWith = (exec: string, more = "") =>
+    `[Service]\n${more}ExecStart=${exec}\n\n[Install]\nWantedBy=default.target\n`;
+
+  test("ExecStart's flags only when serve is a word of the command line itself (3)", () => {
+    // Inside sh -c: not carried (it was a line systemd would not load), and said.
+    const shc = plan(
+      unitWith(
+        '/bin/sh -c "cd /srv/checkout && exec nix develop -c bun run hub serve --port 7970"',
+      ),
+    );
+    expect(shc.refusal).toContain("serve is not a word of the command line itself");
+    expect(shc.refusal).toContain("openshrimp hub install --service -- --port 7970");
+    // A script that runs serve: its flags are not lost without a word.
+    expect(plan(unitWith("/usr/bin/bun run hub:serve --port 7970")).refusal).toContain(
+      "bun run hub:serve",
+    );
+    // With the flags given after `--`: made, and nothing refused.
+    const given = plan(unitWith('/bin/sh -c "exec bun run hub serve"'), ["--port", "7970"]);
+    expect(given.refusal).toBeNull();
+    expect(given.text).toContain("ExecStart=/srv/hub/launcher serve --port 7970\n");
+    // A top-level serve: the flags as written, quoting and $NAME kept for systemd to read.
+    expect(serveFlagsOf('-/usr/bin/env bun cli.ts serve --allow-host "a b" --port ${PORT}')).toBe(
+      '--allow-host "a b" --port ${PORT}',
+    );
+    expect(serveFlagsOf("/usr/bin/env bun cli.ts serves")).toBeNull();
+    // Flags after `--` are the owner's words: a $ in them is a $ (systemd would expand it).
+    expect(plan(null, ["--public-url", "https://h/$HOME", "--port", "7975"]).text).toContain(
+      'ExecStart=/srv/hub/launcher serve --public-url "https://h/$$HOME" --port 7975\n',
+    );
+  });
+
+  test("a relative dir in the unit is said (1)", () => {
+    const p = plan(
+      unitWith(
+        "/usr/bin/bun cli.ts serve --data-dir data",
+        "Environment=OPENSHRIMP_CONFIG_DIR=cfg\n",
+      ),
+    );
+    expect(p.warnings).toEqual([
+      "OPENSHRIMP_CONFIG_DIR=cfg is relative: the hub now starts in its release's folder, so make it a full path",
+      "--data-dir data is relative: the hub now starts in its release's folder, so make it a full path",
+    ]);
+  });
+
+  test("a unit that cannot carry its flags, or that systemd has elsewhere: nothing installed (3, 12)", async () => {
+    const github = new FakeGitHub();
+    const unitDir = temp("units");
+    writeFileSync(
+      join(unitDir, UNIT_NAME),
+      unitWith('/bin/sh -c "cd /srv/checkout && exec bun run hub serve --port 7970"'),
+    );
+    const root = join(temp("home"), "openshrimp-hub");
+    const r = await run(
+      { root, unitDir, flags: { channel: "prerelease", service: true } },
+      github.fetch,
+    );
+    expect(r.code).toBe(2);
+    expect(r.err[0]).toContain("serve is not a word of the command line itself");
+    expect(github.requests).toEqual([]);
+    expect(existsSync(root)).toBe(false);
+    // systemd loads the unit from a folder this command does not write: refused, not shadowed.
+    rmSync(join(unitDir, UNIT_NAME));
+    const elsewhere = await run(
+      {
+        root,
+        unitDir,
+        flags: { channel: "prerelease", service: true },
+        unitLocation: async () => ({
+          fragment: "/etc/systemd/user/openshrimp-hub.service",
+          dropIns: [],
+        }),
+      },
+      github.fetch,
+    );
+    expect(elsewhere.code).toBe(2);
+    expect(elsewhere.err[0]).toStartWith(
+      `systemd loads ${UNIT_NAME} from /etc/systemd/user/openshrimp-hub.service, not from ${unitDir}`,
+    );
+    expect(github.requests).toEqual([]);
+    expect(existsSync(root)).toBe(false);
+    expect(readdirSync(unitDir)).toEqual([]);
+  });
+
+  test("drop-ins systemd names, anywhere: those working against the launcher are warned about (12)", async () => {
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.1",
+      prerelease: true,
+      files: releaseFiles("0.4.0-pre.1", 1, zip({ "bun-linux-x64/bun": fakeBunScript("1.4.2") })),
+    });
+    github.elsewhere[BUN_URL] = zip({ "bun-linux-x64/bun": fakeBunScript("1.4.2") });
+    const other = temp("dropins");
+    writeFileSync(join(other, "50-kill.conf"), "[Service]\nKillMode=control-group\nType=notify\n");
+    writeFileSync(join(other, "60-wd.conf"), "[Service]\nWorkingDirectory=/srv/checkout\n");
+    const unitDir = temp("units");
+    const root = join(temp("home"), "openshrimp-hub");
+    const r = await run(
+      {
+        root,
+        unitDir,
+        flags: { channel: "prerelease" },
+        unitLocation: async () => ({
+          fragment: join(unitDir, UNIT_NAME),
+          dropIns: [join(other, "50-kill.conf"), join(other, "60-wd.conf")],
+        }),
+      },
+      github.fetch,
+    );
+    expect(r.code).toBe(0);
+    const all = r.out.join("\n");
+    expect(all).toContain(`Warning: ${join(other, "50-kill.conf")} sets KillMode=control-group`);
+    expect(all).toContain(`Warning: ${join(other, "50-kill.conf")} sets Type=notify`);
+    expect(all).toContain(
+      `Warning: ${join(other, "60-wd.conf")} sets WorkingDirectory=/srv/checkout`,
+    );
+  });
+
+  test("a unit systemd-analyze verify does not accept: not written, no steps to switch (3)", async () => {
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.1",
+      prerelease: true,
+      files: releaseFiles("0.4.0-pre.1", 1, zip({ "bun-linux-x64/bun": fakeBunScript("1.4.2") })),
+    });
+    github.elsewhere[BUN_URL] = zip({ "bun-linux-x64/bun": fakeBunScript("1.4.2") });
+    const unitDir = temp("units");
+    const root = join(temp("home"), "openshrimp-hub");
+    const seen: string[] = [];
+    const r = await run(
+      {
+        root,
+        unitDir,
+        flags: { channel: "prerelease", service: true },
+        verifyUnit: async (text) => {
+          seen.push(text);
+          return "openshrimp-hub.service:18: Unbalanced quoting";
+        },
+      },
+      github.fetch,
+    );
+    expect(r.code).toBe(1);
+    expect(seen[0]).toContain(`ExecStart=${root}/launcher serve`);
+    expect(r.err[0]).toContain("systemd-analyze verify does not accept the unit this command made");
+    expect(existsSync(join(unitDir, UNIT_NAME))).toBe(false);
+    expect(r.out.join("\n")).not.toContain("systemctl --user");
   });
 });

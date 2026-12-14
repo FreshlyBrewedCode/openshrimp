@@ -40,4 +40,7 @@ files, oxlint and oxfmt cover the whole repo. Run `bun install` to link it into 
 
 Create `crates/<name>/` with a `Cargo.toml` using `version.workspace = true`,
 `edition.workspace = true` and `publish.workspace = true`. The workspace takes `crates/*`
-automatically. Crates meant for the device and the browser stay `no_std` + `alloc`.
+automatically. Add its directory to `exclude` in `crates/Cargo.toml` (the firmware's own
+workspace, [firmware.md](firmware.md#reproducible-images)), or cargo says the crate "believes
+it's in a workspace when it's not". Crates meant for the device and the browser stay `no_std` +
+`alloc`.

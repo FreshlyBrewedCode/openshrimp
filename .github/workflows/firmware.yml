@@ -2,11 +2,20 @@ name: firmware
 
 # The firmware crate is outside the root workspace (it needs the ESP toolchain: its own nightly
 # and ESP-IDF, from crates/shrimp-firmware/flake.nix), so the gate in ci.yml never builds it.
-# This job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf, and the
-# app image for updates over the air (image.sh), and that the release checks refuse the TEST
-# release key. ESP-IDF comes patched (patches/, ADR 0015).
+# The `build` job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf,
+# and the app image for updates over the air (image.sh), and that the release checks refuse the
+# TEST release key. ESP-IDF comes patched (patches/, ADR 0015).
 # Separate from `check`, so the main gate's time stays the same, and only when something the
 # firmware is built from changes: the firmware, its path dependency shrimp-core, or this file.
+#
+# A release's firmware (#231, epic #227): another workflow calls this one with `release: true`
+# (SHRIMP_RELEASE=1, --no-default-features: no TEST release key) and gets the image as the
+# artifact `firmware-c6-amoled-2.16`. By hand: Actions → firmware → Run workflow → release.
+#
+# The `repro` job (weekly, or by hand with `repro`) proves the image is reproducible: the same
+# commit built cold from a second checkout path and warm from the cache must give the same
+# SHA-256, and so must a commit given as `against` that changes nothing the firmware is built
+# from (docs/agents/firmware.md, "Reproducible images").
 
 on:
   pull_request:
@@ -18,30 +27,65 @@ on:
     paths:
       - "crates/**"
       - ".github/workflows/firmware.yml"
+  schedule:
+    - cron: "23 4 * * 1" # Mondays: the repro job only
   workflow_dispatch:
+    inputs:
+      release:
+        description: "A release build (no TEST release key), uploaded as an artifact"
+        type: boolean
+        default: false
+      repro:
+        description: "Also run the reproducibility check (cold vs warm, two checkout paths)"
+        type: boolean
+        default: false
+      against:
+        description: "repro: also build this commit; it must give the same image when crates/ is unchanged"
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      release:
+        description: "A release build (no TEST release key), uploaded as an artifact"
+        type: boolean
+        default: false
+    outputs:
+      sha256:
+        description: "The image's SHA-256"
+        value: ${{ jobs.build.outputs.sha256 }}
 
 concurrency:
-  group: firmware-${{ github.ref }}
-  cancel-in-progress: true
+  # A release build is never cancelled by a push, and never cancels one.
+  group: firmware-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release && 'release' || 'dev' }}-${{ github.event_name == 'schedule' && 'repro' || 'build' }}
+  cancel-in-progress: ${{ !inputs.release }}
 
 # Nothing by default; each job asks for what it needs (docs/agents/releases.md, Guardrails).
 permissions: {}
 
+env:
+  BOARD: c6-amoled-2.16
+
 jobs:
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.image.outputs.sha256 }}
     defaults:
       run:
         working-directory: crates/shrimp-firmware
+    env:
+      RELEASE: ${{ inputs.release && '1' || '' }}
     # No build-time Wi-Fi or hub values: since setup over USB (#168) the default build is the
     # secret-free one a board is set up for over the cable, and that is the one checked here.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
       - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
         with:
           nix_conf: |
@@ -49,20 +93,28 @@ jobs:
             keep-outputs = true
 
       # The Nix store (ESP-IDF, the riscv gcc, the pinned nightly), keyed by the flake's inputs.
+      # A release build restores but never saves a cache: what a release is built from is only
+      # ever written by an ordinary run. (GitHub scopes caches by ref: a pull request's cache is
+      # never restored on main.)
       - name: Restore and save the Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
           gc-max-store-size-linux: 6G
+          save: ${{ !inputs.release }}
 
       - name: Enter the firmware's dev shell (fetches the toolchain)
         run: nix develop -c bash -c 'rustc --version && echo "IDF_PATH=$IDF_PATH"'
 
+      - name: The build cache's key
+        id: key
+        run: echo "key=firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+
       # cargo's registry and the target directory (std built from source, ESP-IDF built by
       # esp-idf-sys, the downloaded components). The key's prefix names the patched ESP-IDF
-      # (ADR 0015): a build tree made with the unpatched one is never restored into it. Saved even when a step below fails, so a
-      # failing run does not throw the slow part away.
+      # (ADR 0015): a build tree made with the unpatched one is never restored into it. Saved
+      # even when a step below fails, so a failing run does not throw the slow part away.
       - name: Restore cargo and the build
         id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -72,29 +124,56 @@ jobs:
             ~/.cargo/git
             crates/shrimp-firmware/target
             crates/shrimp-firmware/.embuild
-          key: firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}
+          key: ${{ steps.key.outputs.key }}
           restore-keys: |
             firmware-build-idf-patched-${{ runner.os }}-
 
+      # A release build turns the TEST release key off (--no-default-features); build.rs refuses
+      # SHRIMP_RELEASE=1 with it on.
       - name: Clippy (-D warnings)
-        run: nix develop -c cargo clippy --release -- -D warnings
-
-      - name: Build (release)
         run: |
-          nix develop -c cargo build --release
+          if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; set -- --no-default-features; fi
+          nix develop -c cargo clippy --release "$@" -- -D warnings
+
+      - name: Build (release profile${{ inputs.release && ', a release' || '' }})
+        run: |
+          if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; set -- --no-default-features; fi
+          nix develop -c cargo build --release "$@"
           ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
           df -h /
 
       # The app image a shrimp takes over the air (ADR 0015): its app description names the
-      # project and carries no version, commit or date; its size and SHA-256 go to the log.
-      # Not uploaded (yet): release CI is epic #174's task 9.
+      # project and carries no version, commit, date or path of the build machine; its size and
+      # SHA-256 go to the log and the run's summary.
       - name: The update image
-        run: nix develop -c ./image.sh "$RUNNER_TEMP/shrimp-firmware.bin"
+        id: image
+        run: |
+          if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; fi
+          out="$RUNNER_TEMP/image/shrimp-firmware-$BOARD.bin"
+          mkdir -p "$(dirname "$out")"
+          nix develop -c ./image.sh "$out"
+          sha=$(sha256sum "$out" | cut -d' ' -f1)
+          echo "$sha  shrimp-firmware-$BOARD.bin" > "$out.sha256"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "**shrimp-firmware-$BOARD.bin** ($([ "$RELEASE" = 1 ] && echo release || echo development) build): $(stat -c %s "$out") bytes, sha256 \`$sha\` (firmware ${sha:0:7})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the release image
+        if: inputs.release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware-${{ env.BOARD }}
+          path: |
+            ${{ runner.temp }}/image/shrimp-firmware-${{ env.BOARD }}.bin
+            ${{ runner.temp }}/image/shrimp-firmware-${{ env.BOARD }}.bin.sha256
+          if-no-files-found: error
+          retention-days: 14
 
       # The TEST release key (#186) must never reach a release: this development build trusts it
       # (the default feature `insecure-test-release-key`), so both release checks must refuse it,
-      # each with its own words (not just any failure).
+      # each with its own words (not just any failure). A release build has no key to refuse:
+      # its image went through `SHRIMP_RELEASE=1 ./image.sh` above.
       - name: The release checks refuse the TEST release key
+        if: ${{ !inputs.release }}
         run: |
           if SHRIMP_RELEASE=1 nix develop -c ./image.sh "$RUNNER_TEMP/release.bin" > "$RUNNER_TEMP/image-release.log" 2>&1; then
             echo "image.sh took a TEST-key image under SHRIMP_RELEASE=1"; exit 1
@@ -108,7 +187,7 @@ jobs:
           echo "both refuse it"
 
       - name: Save cargo and the build
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && !inputs.release && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -116,4 +195,114 @@ jobs:
             ~/.cargo/git
             crates/shrimp-firmware/target
             crates/shrimp-firmware/.embuild
-          key: firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/Cargo.lock', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}
+          key: ${{ steps.key.outputs.key }}
+
+  # Reproducible images (ADR 0015 5.4): the hub compares firmware by its SHA-256, so the same
+  # sources must give the same bytes. The release build of this commit, three ways:
+  # cold (no cargo cache, empty target) from a second checkout path, and warm from the cache in
+  # the usual path; with `against`, that commit too (warm). Saves no cache.
+  repro:
+    if: github.repository == 'FreshlyBrewedCode/openshrimp' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.repro))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 90
+    env:
+      AGAINST: ${{ inputs.against }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+        with:
+          nix_conf: |
+            keep-env-derivations = true
+            keep-outputs = true
+
+      - name: Restore the Nix store
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
+          save: false
+
+      # The release build of the checkout in $1, its image to $2, its SHA-256 printed.
+      - name: The build
+        run: |
+          cat > "$RUNNER_TEMP/build.sh" <<'EOF'
+          set -euo pipefail
+          cd "$1/crates/shrimp-firmware"
+          SHRIMP_RELEASE=1 nix develop -c cargo build --release --no-default-features >&2
+          SHRIMP_RELEASE=1 nix develop -c ./image.sh "$2" >&2
+          sha256sum "$2" | cut -d' ' -f1
+          EOF
+
+      - name: Cold, from a second checkout path
+        id: cold
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/elsewhere" HEAD
+          sha=$(bash "$RUNNER_TEMP/build.sh" "$RUNNER_TEMP/elsewhere" "$RUNNER_TEMP/cold.bin")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "cold, $RUNNER_TEMP/elsewhere: $sha"
+          rm -rf "$RUNNER_TEMP/elsewhere/crates/shrimp-firmware/target"
+
+      - name: The build cache's key
+        id: key
+        run: echo "key=firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cargo and the build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/shrimp-firmware/target
+            crates/shrimp-firmware/.embuild
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: |
+            firmware-build-idf-patched-${{ runner.os }}-
+
+      - name: Warm, from the usual path
+        id: warm
+        run: |
+          sha=$(bash "$RUNNER_TEMP/build.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/warm.bin")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "warm, $GITHUB_WORKSPACE: $sha"
+
+      - name: The commit to compare with (warm)
+        id: against
+        if: env.AGAINST != ''
+        run: |
+          git checkout --detach --quiet "$AGAINST"
+          sha=$(bash "$RUNNER_TEMP/build.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/against.bin")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "against $AGAINST: $sha"
+          if git diff --quiet "$AGAINST" "$GITHUB_SHA" -- crates; then same=yes; else same=no; fi
+          echo "crates-unchanged=$same" >> "$GITHUB_OUTPUT"
+          git checkout --detach --quiet "$GITHUB_SHA"
+
+      - name: Compare
+        env:
+          COLD: ${{ steps.cold.outputs.sha256 }}
+          WARM: ${{ steps.warm.outputs.sha256 }}
+          OTHER: ${{ steps.against.outputs.sha256 }}
+          UNCHANGED: ${{ steps.against.outputs.crates-unchanged }}
+        run: |
+          {
+            echo "### Reproducible firmware ($GITHUB_SHA, release build)"
+            echo "- cold, second checkout path: \`$COLD\`"
+            echo "- warm, usual path: \`$WARM\`"
+            if [ -n "$AGAINST" ]; then echo "- \`$AGAINST\` (crates/ unchanged: $UNCHANGED): \`$OTHER\`"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          fail=0
+          if [ "$COLD" != "$WARM" ]; then echo "::error::cold and warm builds differ"; fail=1; fi
+          if [ -n "$AGAINST" ] && [ "$UNCHANGED" = yes ] && [ "$OTHER" != "$WARM" ]; then
+            echo "::error::$AGAINST changes nothing in crates/ but gives another image"; fail=1
+          fi
+          if [ -n "$AGAINST" ] && [ "$UNCHANGED" = no ]; then
+            echo "$AGAINST changes crates/: its image is shown, not compared"
+          fi
+          [ "$fail" = 0 ] && echo "reproducible: $WARM"
+          exit "$fail"

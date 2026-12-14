@@ -7,22 +7,12 @@ license-file = "../../LICENSE.md"
 publish = false
 
 # Not a member of the repo's workspace (root Cargo.toml excludes it): it builds only for
-# riscv32imac-esp-espidf with its own nightly and ESP-IDF, from this directory's flake.
-[workspace]
+# riscv32imac-esp-espidf with its own nightly and ESP-IDF, from this directory's flake. Its own
+# workspace is crates/Cargo.toml (the profiles, Cargo.lock): see there for why.
 
 [[bin]]
 name = "shrimp-firmware"
 harness = false
-
-[profile.release]
-opt-level = 3
-debug = false
-codegen-units = 1
-lto = "fat"
-
-[profile.dev]
-opt-level = "s"
-debug = true
 
 [features]
 # INSECURE, for development only: trust the TEST release key (ota.rs, #186) for updates over the

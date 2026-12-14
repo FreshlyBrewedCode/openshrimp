@@ -1396,10 +1396,9 @@ running or the tried manifest's size; the hub refuses an image file with anythin
 image's end, so the two agree). `image.sh` checks the release build's `.bin` and prints its size
 and SHA-256; it refuses an image built with Wi-Fi or hub values (`with-env.sh`: setup.rs puts a
 marker in every image saying whether it has them) and, with `SHRIMP_RELEASE=1`, one that
-carries the TEST release key. **Still in the
-image** (task 8, reproducible builds): absolute source paths in panic locations (the build
-machine's home and checkout directories, the Nix store's toolchain path); a release build must
-trim them (`trim-paths`). The bootloader carries its build date (`CONFIG_BOOTLOADER_COMPILE_TIME_DATE`),
+carries the TEST release key. It also refuses an image that holds a path of the build machine
+(the checkout, `$HOME`, cargo's home, `/home/`, `/nix/store/`, a CI runner's directories): the
+image is reproducible ([Reproducible images](#reproducible-images)). The bootloader carries its build date (`CONFIG_BOOTLOADER_COMPILE_TIME_DATE`),
 but it is not part of an update. Also known: `ota.rs`'s app description names ESP-IDF `v5.5.2`
 by hand (a compile-time check fails the build when esp-idf-sys's version differs), and
 `sdkconfig.defaults` still says `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE`: the table ESP-IDF
@@ -1490,7 +1489,8 @@ marked; the hub's or none), a transfer under way, a report due.
 
 Everything comes from the crate's own flake: run `nix develop` in `crates/shrimp-firmware` (the
 repo root's shell has no ESP tools, and the root workspace excludes this crate, so the gate
-`bun run check` never builds it).
+`bun run check` never builds it). Its own workspace is `crates/Cargo.toml` ([Reproducible
+images](#reproducible-images)).
 
 - **ESP-IDF v5.5.2** and Espressif's prebuilt `riscv32-esp-elf` gcc come from
   [nixpkgs-esp-dev](https://github.com/mirrexagon/nixpkgs-esp-dev) (`esp-idf-riscv`), patched to
@@ -1572,6 +1572,42 @@ made the default) and uploads nothing. The Nix store and the cargo registry plus
 cached (the build's key names the patched ESP-IDF, so a tree built with the unpatched one is
 never restored); a cold run takes about 8 minutes, a warm one less. Still build and clippy the crate
 yourself before a commit that touches it: the job only tells you afterwards.
+The same workflow makes a release's image (`workflow_call` or a manual run with `release`) and
+checks reproducibility weekly (the `repro` job): [releases.md](releases.md#firmware-builds).
+
+## Reproducible images
+
+The same sources give the same image, byte for byte, wherever and however they are built (#231):
+the hub tells firmware apart by its SHA-256 (ADR 0015 5.4), so a build that differed would make
+every shrimp update for nothing. What made it differ, and what fixes it:
+
+- **Absolute paths in panic locations** (the checkout, `~/.cargo/registry`, the Nix store's
+  rust-src for std): the release profile sets `trim-paths = "all"` (unstable, on the pinned
+  nightly), so they read `shrimp-core/src/…`, `/cargo/registry/…` and `/rustc/<commit>/…`.
+  ESP-IDF's C code already writes `/IDF/…` (`CONFIG_COMPILER_HIDE_PATHS_MACROS`, on by default).
+  `image.sh` refuses an image that still holds a path of the build machine.
+- **The checkout's place in every symbol:** cargo hashes a path dependency's place into the
+  crate's identity, relative to the workspace root when it is inside it and absolute otherwise.
+  The mangled names then differ by checkout, and rustc and LLVM order code by them: same size,
+  different bytes. So the firmware's workspace root is **`crates/Cargo.toml`** (not this
+  directory): its only member is `shrimp-firmware`, every other crate in `crates/` is in its
+  `exclude` list (and belongs to the root workspace), and `shrimp-core` is inside it. The
+  profiles and `Cargo.lock` live there; `.cargo/config.toml` keeps the build in this directory's
+  `target/` and points esp-idf-sys at this directory (`CARGO_WORKSPACE_DIR`), where it finds the
+  extra components and `sdkconfig.defaults`. **A new crate in `crates/` goes into that `exclude`
+  list** (cargo fails with "current package believes it's in a workspace when it's not"
+  otherwise).
+- **Already absent:** no version, commit, time or date (the app description is `ota.rs`'s own,
+  `build.rs` reads no git; `image.sh` checks); the bootloader's build date is not in an update.
+- **Do not set `CARGO_TARGET_DIR`:** esp-idf-sys finds its options from the target directory's
+  place; one elsewhere silently drops the WebSocket component (the build then fails).
+
+Checked on a dev machine (#231): the default build cold from two checkout paths, warm after
+touching sources in both crates, and a commit that changes only hub code (cold, from the other
+path) gave one image; the release build cold from one path and warm from the other gave one
+image. To check it yourself: build in two checkouts (each with its own `target/`) and compare
+`image.sh`'s SHA-256. CI's `repro` job ([releases.md](releases.md#firmware-builds)) does the same
+on GitHub's runners.
 
 ## Run a hub for the board
 

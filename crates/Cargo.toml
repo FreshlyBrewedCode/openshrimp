@@ -1,0 +1,35 @@
+# The firmware's own workspace (docs/agents/firmware.md, "Reproducible images"). Its only member is
+# shrimp-firmware; every other crate here belongs to the repo's workspace (/Cargo.toml) and is
+# excluded, so cargo looking for their workspace passes over this file to the root one.
+# ADD EVERY NEW CRATE IN crates/ TO `exclude`: cargo run inside one that is missing takes this
+# file for its workspace and fails (the gate checks: scripts/check-firmware-workspace.ts).
+#
+# Why here and not in crates/shrimp-firmware: cargo hashes a path dependency's place into the
+# crate's identity (and so into every symbol, which decides the code's order in the image): as a
+# path relative to the workspace root when the dependency is inside it, as its absolute path
+# otherwise. With the root here, shrimp-core and the crates it uses are inside it, and the image
+# no longer depends on where the checkout is.
+
+# trim-paths is unstable on the pinned nightly.
+cargo-features = ["trim-paths"]
+
+[workspace]
+resolver = "2"
+members = ["shrimp-firmware"]
+exclude = ["shrimp-core", "shrimp-link", "shrimp-link-wasm", "shrimp-manifest", "shrimp-render"]
+
+# Profiles live in the workspace root.
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 1
+lto = "fat"
+# No path of the build machine in the image (#231): panic locations name source files, and "all"
+# writes the workspace's crates as `shrimp-core/src/…`, the registry's as `/cargo/registry/…`
+# and std (built from the toolchain's rust-src) as `/rustc/<commit>/…`, so neither the
+# checkout's place, $HOME nor the Nix store path reaches it. image.sh refuses one that does.
+trim-paths = "all"
+
+[profile.dev]
+opt-level = "s"
+debug = true

@@ -172,6 +172,7 @@ export {
   type ManifestError,
 } from "./manifest.ts";
 export {
+  duplicateKey,
   encodeReleaseSignature,
   RELEASE_CHANNELS,
   RELEASE_CONTEXT,
@@ -179,6 +180,7 @@ export {
   RELEASE_INDEX_MAX,
   RELEASE_KEY_ID_BYTES,
   RELEASE_MANIFEST_BYTES,
+  RELEASE_RESERVED_FILES,
   RELEASE_RUNTIME_MAX,
   RELEASE_SIG_BYTES,
   ReleaseFirmware,
@@ -191,6 +193,7 @@ export {
   type ReleaseChannel,
   type ReleaseCheck,
   type ReleaseError,
+  type ReleaseKey,
   type VerifyOptions,
 } from "./release.ts";
 export {

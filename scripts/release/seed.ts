@@ -35,6 +35,21 @@ export function keyOf(seed: Uint8Array): Key {
 /** Whether a key's seed is published or it is for tests only: it never signs a release. */
 export const isTestKey = (k: Key): boolean => TEST_KEY_IDS.includes(k.id);
 
+/**
+ * Whether a path is inside a git work tree, this repository's or any other (a seed must never be
+ * where a commit could pick it up).
+ */
+export function insideWorkTree(path: string): boolean {
+  if (insideRepo(path)) return true;
+  let dir = resolve(dirname(path));
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  const p = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--is-inside-work-tree"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return p.exitCode === 0 && p.stdout.toString().trim() === "true";
+}
+
 /** Whether a path is inside this repository (a seed must never be written there). */
 export function insideRepo(path: string): boolean {
   const want = resolve(dirname(path));

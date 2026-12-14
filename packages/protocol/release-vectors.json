@@ -6,12 +6,14 @@
     "01": {
       "seed": "6f70656e736872696d702f6875622d7631205445535420564543544f52203031",
       "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
-      "keyId": "cda052766b40aa61"
+      "keyId": "cda052766b40aa61",
+      "channels": ["prerelease"]
     },
     "02": {
       "seed": "6f70656e736872696d702f6875622d7631205445535420564543544f52203032",
       "public": "e578f2518fdae705d930f82185f2ec8dc0fb81bce257ec592ccfbcdbe0b8b978",
-      "keyId": "44f3c26dccf1b842"
+      "keyId": "44f3c26dccf1b842",
+      "channels": ["stable", "prerelease"]
     }
   },
   "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
@@ -21,35 +23,60 @@
       "why": "a changed byte (the order)",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 13,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "cda052766b40aa618db80089d525f35fc301d49ddbc7cf161030e6f869d7ee114367fb7c8f98a1f3ee4a36440d98496e709d2ecfab2af47749b98f6e8bc1eac8dc5ad7a006288804",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "signature"
     },
     {
       "why": "a wrong context: signed as a firmware manifest is (openshrimp/fw-v1)",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "cda052766b40aa618cbd4a00d680133ae599675ce7a636eda4e0034022b19f06780460d53e1471d83a434a1f02741a7ca67f94d9f79a3a0f996eae5957a60127921e3ecfb6c1c808",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "signature"
     },
     {
       "why": "no context: the bytes alone signed",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "cda052766b40aa614cf872ec5bd9cf8d9f75f36f07648d54a866c51e2cf4a88436606b7b2a2758cab00fe1d4f940d7530f97f69b62501d8052be476a3707d27926d24e0f6b4e080f",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "signature"
     },
     {
       "why": "another key, not trusted",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "44f3c26dccf1b842188e2a1057c8b0635815d7d6fffad9daca9dd01c1d93fc66af991549e1f65b53bb9581eb761fd17707d1b2121ff4415bb13d46f1e1d58c742463a7b5798e5009",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "unknown-key"
     },
     {
       "why": "a wrong key id: a trusted key's signature under an id no key has",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "00000000000000018db80089d525f35fc301d49ddbc7cf161030e6f869d7ee114367fb7c8f98a1f3ee4a36440d98496e709d2ecfab2af47749b98f6e8bc1eac8dc5ad7a006288804",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "unknown-key"
     },
     {
@@ -57,8 +84,14 @@
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "44f3c26dccf1b8428db80089d525f35fc301d49ddbc7cf161030e6f869d7ee114367fb7c8f98a1f3ee4a36440d98496e709d2ecfab2af47749b98f6e8bc1eac8dc5ad7a006288804",
       "keys": [
-        "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
-        "e578f2518fdae705d930f82185f2ec8dc0fb81bce257ec592ccfbcdbe0b8b978"
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        },
+        {
+          "public": "e578f2518fdae705d930f82185f2ec8dc0fb81bce257ec592ccfbcdbe0b8b978",
+          "channels": ["stable", "prerelease"]
+        }
       ],
       "error": "signature"
     },
@@ -66,35 +99,144 @@
       "why": "a signature cut short",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "cda052766b40aa618db80089d525f35fc301d49ddbc7cf161030e6f869d7ee114367fb7c8f98a1f3ee4a36440d98496e709d2ecfab2af47749b98f6e8bc1eac8dc5ad7a0062888",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "signature-length"
     },
     {
       "why": "a small-order key in the list: its forged signature (R = identity, S = 0)",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "01d0fabd251fcbbe01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-      "keys": ["0100000000000000000000000000000000000000000000000000000000000000"],
+      "keys": [
+        {
+          "public": "0100000000000000000000000000000000000000000000000000000000000000",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "signature"
     },
     {
       "why": "signed, but of another format",
       "index": "{\n  \"format\": \"openshrimp/hub-v2\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "cda052766b40aa61cc8b0047105bf30fca825bb9f502b4fcd2d8d5f25d56d0633985ae9703aab75d2814806afe062ad096e4ba23bdf70c4190464b085f0345a01524478c6b8c880f",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "format"
     },
     {
       "why": "signed, but a file name with a path",
       "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"../openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
       "signature": "cda052766b40aa61496d7d9d229af2e8ee6c1cea0810b167961414ab324985017cc66f7dc3861f87248965ea21b52f2ea24fa889daf7c454f0f0deb522db0763f9ac97ddba5dc609",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "format"
     },
     {
       "why": "signed, but not JSON",
       "index": "release 0.4.0-pre.12\n",
       "signature": "cda052766b40aa61f06d3c231407cdc197ff39b339705c94a0b1ee50122894d51c96eb754802c5c23eeb7bf104cd8cba11c1f7b445df0e3341ef552f627ad205a160ceb46c67f501",
-      "keys": ["fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558"],
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
+      "error": "format"
+    },
+    {
+      "why": "a malleated signature (S + L)",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "cda052766b40aa618db80089d525f35fc301d49ddbc7cf161030e6f869d7ee114367fb7c8f98a1f3db1e2ca127fb5bc6463a26728a24d38c49b98f6e8bc1eac8dc5ad7a006288814",
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
+      "error": "signature"
+    },
+    {
+      "why": "a pre-release key signing a stable release",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0\",\n  \"order\": 12,\n  \"channel\": \"stable\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "cda052766b40aa61e04545e140444279ae2410d3e235ec3fb56698971b84dd3b9287842704d683db21fcff9a59144d519a29b9a8587528f90bf1d508dc6e5c7e609490866e24b507",
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
+      "error": "channel"
+    },
+    {
+      "why": "signed, but a stable release with a pre-release version",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"stable\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "44f3c26dccf1b842472de270b8af40e7872e6f0cc0b4daeff443502ec2c7a7a592e60c673495abde429c3fd678d47feacc85b5d4af96deefb0f0a2b8632b72441159365519b0ba0a",
+      "keys": [
+        {
+          "public": "e578f2518fdae705d930f82185f2ec8dc0fb81bce257ec592ccfbcdbe0b8b978",
+          "channels": ["stable", "prerelease"]
+        }
+      ],
+      "error": "format"
+    },
+    {
+      "why": "signed, but a pre-release with a stable version",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "cda052766b40aa617d11f1d7678d6cde1625e6d6c1208cf19599cec263ae4bb24c8a8ba03cbbe5a9d7a815c88a55908f8451b987bfe0b6368160be410de9f5d0145a8709ad26e300",
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
+      "error": "format"
+    },
+    {
+      "why": "signed, but a key named twice (the last would win in JSON.parse)",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"order\": 99,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "cda052766b40aa612562b823c2d690dae76294e1c943a1853a7cc99f1c51c4adf863e9724e23ce838a20269e3d33e4ee7e3c601a11ad509d4933381229ff4f5219949efd4c922c04",
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
+      "error": "format"
+    },
+    {
+      "why": "signed, but two entries naming one file",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"openshrimp-hub-0.4.0-pre.12.tar.gz\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "cda052766b40aa61349bec55b84de3e252e4e6bc15dfe331d82a1e625299c6d311dc5f81bcf8082e157c39529c80fda9b168b9e7171273e5273ed1fd7aaaaf2413755394fa0a450c",
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
+      "error": "format"
+    },
+    {
+      "why": "signed, but a file named as the index",
+      "index": "{\n  \"format\": \"openshrimp/hub-v1\",\n  \"version\": \"0.4.0-pre.12\",\n  \"order\": 12,\n  \"channel\": \"prerelease\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"protocol\": 3,\n  \"minHubOrder\": 1,\n  \"hub\": {\n    \"file\": \"release.json.sig\",\n    \"size\": 7340032,\n    \"sha256\": \"1111111111111111111111111111111111111111111111111111111111111111\"\n  },\n  \"runtime\": {\n    \"bun\": \"1.4.2\",\n    \"targets\": {\n      \"linux-x64\": {\n        \"url\": \"https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip\",\n        \"size\": 41943040,\n        \"sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n      }\n    }\n  },\n  \"firmware\": {\n    \"c6-amoled-2.16\": {\n      \"file\": \"shrimp-firmware-c6-amoled-2.16.bin\",\n      \"size\": 5662310,\n      \"sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n      \"manifest\": \"shrimp-firmware-c6-amoled-2.16.manifest\",\n      \"firstShipped\": \"0.4.0-pre.9\",\n      \"order\": 9\n    }\n  }\n}\n",
+      "signature": "cda052766b40aa61aecdd255e4fe2185eb5adcfb03a198088478da2e39b06132d447288de253823cc20e2489df7db29187ed02e554a4a044f5450101f652399bddf2e83a87ecdc0a",
+      "keys": [
+        {
+          "public": "fe4dc44f00ca4a02954e8ccd16a691131692dae6cf7185fb7350011bf3d9a558",
+          "channels": ["prerelease"]
+        }
+      ],
       "error": "format"
     }
   ]

@@ -8,9 +8,12 @@ import {
   RELEASE_INDEX_MAX,
   releaseKeyId,
   releaseSignedBytes,
+  duplicateKey,
   TEST_KEY_IDS,
   verifyRelease,
+  type ReleaseChannel,
   type ReleaseError,
+  type ReleaseKey,
 } from "./release.ts";
 
 // The release index's test vectors (`release-vectors.json`), made here with node:crypto's
@@ -75,11 +78,31 @@ const INDEX = {
   },
 };
 
+/** A key as the vectors give it: its public half (hex), the channels it may sign for. */
+interface VectorKey {
+  public: string;
+  channels: ReleaseChannel[];
+}
+const toKey = (k: VectorKey): ReleaseKey => ({ public: unhex(k.public), channels: k.channels });
+
+/** Ed25519's group order L, little endian: S + L is the same S to a lax verifier. */
+const L = unhex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+function malleate(sigHex: string): string {
+  const b = unhex(sigHex);
+  let carry = 0;
+  for (let i = 0; i < 32; i++) {
+    const t = b[40 + i]! + L[i]! + carry;
+    b[40 + i] = t & 0xff;
+    carry = t >> 8;
+  }
+  return hex(b);
+}
+
 interface Refused {
   why: string;
   index: string;
   signature: string;
-  keys: string[];
+  keys: VectorKey[];
   error: ReleaseError;
 }
 
@@ -92,7 +115,13 @@ async function makeVectors() {
   const sig = (seed: Uint8Array, keyId: Uint8Array, payload: Uint8Array) =>
     hex(encodeReleaseSignature(keyId, ed(seed, payload)));
   const signed = (text: string) => sig(k1.seed, k1.keyId, releaseSignedBytes(enc.encode(text)));
-  const k1Only = [hex(k1.public)];
+  // In the vectors key 01 is a pre-release key, key 02 a release key (both channels).
+  const pre = { public: hex(k1.public), channels: ["prerelease"] } as VectorKey;
+  const rel = { public: hex(k2.public), channels: ["stable", "prerelease"] } as VectorKey;
+  const k1Only = [pre];
+  const stable = index
+    .replace('"version": "0.4.0-pre.12"', '"version": "0.4.0"')
+    .replace('"channel": "prerelease"', '"channel": "stable"');
   const ident = new Uint8Array(32);
   ident[0] = 1;
   const refused: Refused[] = [
@@ -139,7 +168,7 @@ async function makeVectors() {
       why: "a wrong key id: one trusted key's signature under the other's id",
       index,
       signature: sig(k1.seed, k2.keyId, releaseSignedBytes(bytes)),
-      keys: [hex(k1.public), hex(k2.public)],
+      keys: [pre, rel],
       error: "signature",
     },
     {
@@ -158,7 +187,7 @@ async function makeVectors() {
           new Uint8Array([...ident, ...new Uint8Array(32)]),
         ),
       ),
-      keys: [hex(ident)],
+      keys: [{ public: hex(ident), channels: ["prerelease"] }],
       error: "signature",
     },
     {
@@ -184,14 +213,92 @@ async function makeVectors() {
       keys: k1Only,
       error: "format",
     },
+    {
+      why: "a malleated signature (S + L)",
+      index,
+      signature: malleate(signed(index)),
+      keys: k1Only,
+      error: "signature",
+    },
+    {
+      why: "a pre-release key signing a stable release",
+      index: stable,
+      signature: signed(stable),
+      keys: k1Only,
+      error: "channel",
+    },
+    {
+      why: "signed, but a stable release with a pre-release version",
+      index: stable.replace('"version": "0.4.0"', '"version": "0.4.0-pre.12"'),
+      signature: sig(
+        k2.seed,
+        k2.keyId,
+        releaseSignedBytes(
+          enc.encode(stable.replace('"version": "0.4.0"', '"version": "0.4.0-pre.12"')),
+        ),
+      ),
+      keys: [rel],
+      error: "format",
+    },
+    {
+      why: "signed, but a pre-release with a stable version",
+      index: index.replace('"version": "0.4.0-pre.12"', '"version": "0.4.0"'),
+      signature: signed(index.replace('"version": "0.4.0-pre.12"', '"version": "0.4.0"')),
+      keys: k1Only,
+      error: "format",
+    },
+    {
+      why: "signed, but a key named twice (the last would win in JSON.parse)",
+      index: index.replace('"order": 12,', '"order": 12,\n  "order": 99,'),
+      signature: signed(index.replace('"order": 12,', '"order": 12,\n  "order": 99,')),
+      keys: k1Only,
+      error: "format",
+    },
+    {
+      why: "signed, but two entries naming one file",
+      index: index.replace(
+        '"manifest": "shrimp-firmware-c6-amoled-2.16.manifest"',
+        '"manifest": "shrimp-firmware-c6-amoled-2.16.bin"',
+      ),
+      signature: signed(
+        index.replace(
+          '"manifest": "shrimp-firmware-c6-amoled-2.16.manifest"',
+          '"manifest": "shrimp-firmware-c6-amoled-2.16.bin"',
+        ),
+      ),
+      keys: k1Only,
+      error: "format",
+    },
+    {
+      why: "signed, but a file named as the index",
+      index: index.replace(
+        '"file": "openshrimp-hub-0.4.0-pre.12.tar.gz"',
+        '"file": "release.json.sig"',
+      ),
+      signature: signed(
+        index.replace('"file": "openshrimp-hub-0.4.0-pre.12.tar.gz"', '"file": "release.json.sig"'),
+      ),
+      keys: k1Only,
+      error: "format",
+    },
   ];
   return {
     _: "TEST VECTORS for the release index (openshrimp/hub-v1, packages/protocol/src/release.ts). The keys are made up and their seeds are public: they are never a release key (verifyRelease refuses them unless asked for test keys; scripts/release/sign.ts refuses to sign with them). Made by release.test.ts.",
     context: RELEASE_CONTEXT,
     maxBytes: RELEASE_INDEX_MAX,
     keys: {
-      "01": { seed: hex(k1.seed), public: hex(k1.public), keyId: hex(k1.keyId) },
-      "02": { seed: hex(k2.seed), public: hex(k2.public), keyId: hex(k2.keyId) },
+      "01": {
+        seed: hex(k1.seed),
+        public: hex(k1.public),
+        keyId: hex(k1.keyId),
+        channels: pre.channels,
+      },
+      "02": {
+        seed: hex(k2.seed),
+        public: hex(k2.public),
+        keyId: hex(k2.keyId),
+        channels: rel.channels,
+      },
     },
     index,
     signature: signed(index),
@@ -205,7 +312,7 @@ if (process.env.OPENSHRIMP_WRITE_VECTORS === "1")
 
 describe("the release index's test vectors", () => {
   const file = existsSync(FILE) ? (JSON.parse(readFileSync(FILE, "utf8")) as typeof vectors) : null;
-  const trusted = [unhex(vectors.keys["01"].public)];
+  const trusted = [toKey(vectors.keys["01"])];
 
   test("the file is reproduced from the seeds", () => {
     expect(file).toEqual(vectors);
@@ -220,7 +327,7 @@ describe("the release index's test vectors", () => {
 
   test("each refused case is refused, in words", async () => {
     for (const c of file!.refused) {
-      const r = await verifyRelease(enc.encode(c.index), unhex(c.signature), c.keys.map(unhex), {
+      const r = await verifyRelease(enc.encode(c.index), unhex(c.signature), c.keys.map(toKey), {
         testKeys: true,
       });
       expect([c.why, r.ok, !r.ok && r.error]).toEqual([c.why, false, c.error]);
@@ -231,7 +338,7 @@ describe("the release index's test vectors", () => {
   test("the messages", async () => {
     const byWhy = (why: string) => file!.refused.find((c) => c.why.startsWith(why))!;
     const message = async (c: Refused) => {
-      const r = await verifyRelease(enc.encode(c.index), unhex(c.signature), c.keys.map(unhex), {
+      const r = await verifyRelease(enc.encode(c.index), unhex(c.signature), c.keys.map(toKey), {
         testKeys: true,
       });
       return r.ok ? "" : r.message;
@@ -270,20 +377,36 @@ describe("the release index's test vectors", () => {
     });
   });
 
-  test("the firmware manifest vectors' keys and the firmware's TEST key are test keys too", () => {
+  test("the firmware manifest vectors' keys and the firmware's TEST key are test keys too", async () => {
     const fw = JSON.parse(
       readFileSync(
         join(import.meta.dir, "../../../crates/shrimp-manifest/tests/vectors.json"),
         "utf8",
       ),
     );
-    expect(TEST_KEY_IDS).toContain(fw.release.keyId);
-    expect(TEST_KEY_IDS).toContain(fw.hub.keyId);
+    for (const who of ["release", "hub"])
+      expect(TEST_KEY_IDS).toContain(hex(await releaseKeyId(unhex(fw[who].public))));
+    // The TEST key's public half as ota.rs compiles it in, hashed here.
     const ota = readFileSync(
       join(import.meta.dir, "../../../crates/shrimp-firmware/src/ota.rs"),
       "utf8",
     );
-    expect(ota).toContain("5bb8534e5eeee865");
-    expect(TEST_KEY_IDS).toContain("5bb8534e5eeee865");
+    const def = /const TEST_RELEASE_KEY: \[u8; 32\] = \[([^\]]*)\];/.exec(ota);
+    expect(def).not.toBeNull();
+    const bytes = def![1]!
+      .split(",")
+      .map((b) => b.trim())
+      .filter(Boolean)
+      .map(Number);
+    expect(bytes).toHaveLength(32);
+    expect(TEST_KEY_IDS).toContain(hex(await releaseKeyId(new Uint8Array(bytes))));
+  });
+
+  test("duplicateKey finds a key named twice at any depth, and only then", () => {
+    expect(duplicateKey('{"a":1,"b":{"a":2}}')).toBeNull();
+    expect(duplicateKey('{"a":[{"x":1},{"x":2}]}')).toBeNull();
+    expect(duplicateKey('{"a":{"x":"\\"x\\":","x":2}}')).toBe("x");
+    expect(duplicateKey('{"\\u0061":1,"a":2}')).toBe("a");
+    expect(duplicateKey('{"a":"a","b":["a","a"]}')).toBeNull();
   });
 });

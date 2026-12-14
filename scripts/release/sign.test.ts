@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { decodeManifest, verifyRelease } from "../../packages/protocol/src/index.ts";
 import { buildTestImage } from "../../packages/hub/src/update/image.ts";
 import { checkManifest } from "../../packages/hub/src/update/manifest.ts";
-import { insideRepo, keyOf, parseSeed, REPO_ROOT, SEED_ENV } from "./seed.ts";
+import { insideRepo, insideWorkTree, keyOf, parseSeed, REPO_ROOT, SEED_ENV } from "./seed.ts";
 
 // The release tools as the release workflow and the owner run them: real processes, their
 // whole output kept, so a test can look for the seed in it.
@@ -71,7 +71,9 @@ describe("sign.ts", () => {
     );
     const sig = new Uint8Array(readFileSync(`${file}.sig`));
     expect(sig.length).toBe(72);
-    const check = await verifyRelease(new Uint8Array(readFileSync(file)), sig, [key.public]);
+    const check = await verifyRelease(new Uint8Array(readFileSync(file)), sig, [
+      { public: key.public, channels: ["prerelease"] },
+    ]);
     expect(check.ok && check.keyId).toBe(key.id);
   });
 
@@ -140,6 +142,19 @@ describe("sign.ts", () => {
     });
   });
 
+  test("manifest never signs over its input: --out is required", () => {
+    const fw = JSON.parse(
+      readFileSync(join(REPO_ROOT, "crates/shrimp-manifest/tests/vectors.json"), "utf8"),
+    );
+    const file = join(dir, "keep.manifest");
+    writeFileSync(file, Buffer.from(fw.signedByRelease, "hex"));
+    expect(run(SIGN, ["manifest", file], { seed: seedHex })).toMatchObject({
+      code: 2,
+      err: "manifest: say where the new manifest goes (--out <file>)\n",
+    });
+    expect(readFileSync(file).toString("hex")).toBe(fw.signedByRelease);
+  });
+
   test("refusals, in words", () => {
     const file = join(dir, "release.json");
     expect(run(SIGN, ["release", file]).err).toContain(`no seed: set ${SEED_ENV}`);
@@ -198,15 +213,31 @@ describe("keygen.ts", () => {
     expect(readFileSync(file, "utf8")).toBe("keep me\n");
   });
 
-  test("never inside the repository", () => {
+  test("never inside a repository: this one, or any other", () => {
     const file = join(REPO_ROOT, "scripts/release/never.seed");
     const r = run(KEYGEN, [file]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("is inside the repository");
+    expect(r.err).toBe(
+      `${file} is inside a git repository: a seed is kept outside every repository, never committed\n`,
+    );
     expect(existsSync(file)).toBe(false);
     expect(insideRepo(join(REPO_ROOT, "x"))).toBe(true);
     expect(insideRepo(join(REPO_ROOT, "..", "elsewhere", "x"))).toBe(false);
     expect(insideRepo(join(dir, "x"))).toBe(false);
+    // Another repository, and a folder in it that does not exist yet.
+    const other = join(dir, "other-repo");
+    Bun.spawnSync(["git", "init", "-q", other]);
+    for (const f of [join(other, "k.seed"), join(other, "deep", "er", "k.seed")]) {
+      expect(insideWorkTree(f)).toBe(true);
+      expect(run(KEYGEN, [f]).code).toBe(1);
+      expect(existsSync(f)).toBe(false);
+    }
+    expect(insideWorkTree(join(dir, "k.seed"))).toBe(false);
+  });
+
+  test("the repository ignores seed files", () => {
+    const p = Bun.spawnSync(["git", "-C", REPO_ROOT, "check-ignore", "-q", "somewhere/key.seed"]);
+    expect(p.exitCode).toBe(0);
   });
 
   test("a seed as an argument is refused", () => {

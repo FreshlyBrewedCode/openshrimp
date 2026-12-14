@@ -32,6 +32,8 @@ export const RELEASE_SIG_BYTES = RELEASE_KEY_ID_BYTES + 64;
 export const RELEASE_HUB_MAX = 128 * 1024 * 1024;
 export const RELEASE_RUNTIME_MAX = 256 * 1024 * 1024;
 export const RELEASE_CHANNELS = ["stable", "prerelease"] as const;
+/** The names a release's own files may not take. */
+export const RELEASE_RESERVED_FILES: readonly string[] = ["release.json", "release.json.sig"];
 export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
 
 const U32 = 0xffffffff;
@@ -85,27 +87,58 @@ export const ReleaseRuntime = z.object({
     .refine((t) => Object.keys(t).length <= 16, "at most 16 targets"),
 });
 
-export const ReleaseIndex = z.object({
-  format: z.literal(RELEASE_CONTEXT),
-  version,
-  /** What updates are decided by (newer, older): one past the release before, on both channels. */
-  order,
-  /** A pre-release index is valid only on the pre-release channel. */
-  channel: z.enum(RELEASE_CHANNELS),
-  /** The commit on main it was built from. */
-  commit: z.string().regex(/^[0-9a-f]{40}$/, "a full commit hash"),
-  /** The protocol version its hub and firmware speak (`PROTOCOL_VERSION`). */
-  protocol: z.number().int().min(1).max(0xffff),
-  /** The lowest order of a running hub that may update itself to this one (0: any). */
-  minHubOrder: z.number().int().min(0).max(U32),
-  /** The hub: one tarball for every target. */
-  hub: z.object({ file: fileName, size: size(RELEASE_HUB_MAX), sha256 }),
-  runtime: ReleaseRuntime,
-  /** The firmware per board (`c6-amoled-2.16`). */
-  firmware: z
-    .record(name, ReleaseFirmware)
-    .refine((f) => Object.keys(f).length <= 16, "at most 16 boards"),
-});
+export const ReleaseIndex = z
+  .object({
+    format: z.literal(RELEASE_CONTEXT),
+    version,
+    /** What updates are decided by (newer, older): one past the release before, on both channels. */
+    order,
+    /** A pre-release index is valid only on the pre-release channel. */
+    channel: z.enum(RELEASE_CHANNELS),
+    /** The commit on main it was built from. */
+    commit: z.string().regex(/^[0-9a-f]{40}$/, "a full commit hash"),
+    /** The protocol version its hub and firmware speak (`PROTOCOL_VERSION`). */
+    protocol: z.number().int().min(1).max(0xffff),
+    /** The lowest order of a running hub that may update itself to this one (0: any). */
+    minHubOrder: z.number().int().min(0).max(U32),
+    /** The hub: one tarball for every target. */
+    hub: z.object({ file: fileName, size: size(RELEASE_HUB_MAX), sha256 }),
+    runtime: ReleaseRuntime,
+    /** The firmware per board (`c6-amoled-2.16`). */
+    firmware: z
+      .record(name, ReleaseFirmware)
+      .refine((f) => Object.keys(f).length <= 16, "at most 16 boards"),
+  })
+  .superRefine((r, ctx) => {
+    // A stable release has a stable version, a pre-release a pre-release version.
+    if ((r.channel === "stable") === r.version.includes("-pre."))
+      ctx.addIssue({
+        code: "custom",
+        path: ["version"],
+        message: `a ${r.channel === "stable" ? "stable release's version has no -pre.N" : "pre-release's version ends in -pre.N"}`,
+      });
+    // Every file a release names is a file of its own, none of them the index or its signature.
+    const files = [
+      ["hub", "file", r.hub.file],
+      ...Object.entries(r.firmware).flatMap(([board, f]) => [
+        ["firmware", board, "file", f.file],
+        ["firmware", board, "manifest", f.manifest],
+      ]),
+    ] as [string, ...string[]][];
+    const seen = new Set<string>(RELEASE_RESERVED_FILES);
+    for (const path of files) {
+      const file = path.pop()!;
+      if (seen.has(file))
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: RELEASE_RESERVED_FILES.includes(file)
+            ? `${file} is the index's own name`
+            : `${file} is named twice`,
+        });
+      seen.add(file);
+    }
+  });
 export type ReleaseIndex = z.infer<typeof ReleaseIndex>;
 export type ReleaseFirmware = z.infer<typeof ReleaseFirmware>;
 
@@ -196,11 +229,19 @@ export type ReleaseError =
   | "unknown-key"
   | "test-key"
   | "signature"
-  | "format";
+  | "format"
+  | "channel";
 
 export type ReleaseCheck =
   | { ok: true; index: ReleaseIndex; keyId: string }
   | { ok: false; error: ReleaseError; message: string };
+
+/** A key a hub trusts for releases: its public half, and the channels it may sign for. */
+export interface ReleaseKey {
+  public: Uint8Array;
+  /** A pre-release key signs `prerelease` only; a release key may sign both. */
+  channels: readonly ReleaseChannel[];
+}
 
 export interface VerifyOptions {
   /** Accept the test keys (`TEST_KEY_IDS`) when they are in the list: for tests only. */
@@ -209,12 +250,17 @@ export interface VerifyOptions {
 
 /**
  * Checks a release index: its size, then its signature with the key its signature names (among
- * `keys`, public halves), and only then reads it. The message is a sentence for people.
+ * `keys`), and only then reads it; last, that this key may sign for the index's channel. The
+ * message is a sentence for people.
+ *
+ * The index has no expiry: an old one, replayed, still verifies. It cannot make a hub go back
+ * (the order decides, and a lower one is never an update), but it can hold updates back: a hub
+ * compares what it finds with the newest index it has seen, not only with its own order.
  */
 export async function verifyRelease(
   bytes: Uint8Array,
   sig: Uint8Array,
-  keys: readonly Uint8Array[],
+  keys: readonly ReleaseKey[],
   o: VerifyOptions = {},
 ): Promise<ReleaseCheck> {
   const fail = (error: ReleaseError, message: string): ReleaseCheck => ({
@@ -238,24 +284,38 @@ export async function verifyRelease(
       "test-key",
       `the release index is signed by key ${keyId}, a test key: never trusted for a release`,
     );
-  let key: Uint8Array | null = null;
-  for (const k of keys) if (hex(await releaseKeyId(k)) === keyId) key = k;
+  let key: ReleaseKey | null = null;
+  for (const k of keys) if (hex(await releaseKeyId(k.public)) === keyId) key = k;
   if (!key)
     return fail(
       "unknown-key",
       `the release index is signed by key ${keyId}, which is not one this hub trusts`,
     );
-  if (!(await ed25519Verify(key, releaseSignedBytes(bytes), sig.subarray(RELEASE_KEY_ID_BYTES))))
+  if (
+    !(await ed25519Verify(
+      key.public,
+      releaseSignedBytes(bytes),
+      sig.subarray(RELEASE_KEY_ID_BYTES),
+    ))
+  )
     return fail(
       "signature",
       `the signature by key ${keyId} does not verify: the index was changed, or it was signed for something else than an ${RELEASE_CONTEXT} index`,
     );
   let body: unknown;
+  let text: string;
   try {
-    body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    body = JSON.parse(text);
   } catch {
     return fail("format", "the release index is signed, but it is not JSON");
   }
+  const twice = duplicateKey(text);
+  if (twice !== null)
+    return fail(
+      "format",
+      `the release index is signed, but it names "${twice}" twice in one object (readers could disagree on which counts)`,
+    );
   const r = ReleaseIndex.safeParse(body);
   if (!r.success) {
     const i = r.error.issues[0]!;
@@ -264,5 +324,47 @@ export async function verifyRelease(
       `the release index is signed, but it is not an ${RELEASE_CONTEXT} index: ${i.path.join(".") || "the index"}: ${i.message}`,
     );
   }
+  if (!key.channels.includes(r.data.channel))
+    return fail(
+      "channel",
+      `the release index is for the ${r.data.channel} channel, which key ${keyId} may not sign for (only ${key.channels.join(" and ") || "none"})`,
+    );
   return { ok: true, index: r.data, keyId };
+}
+
+/**
+ * The first key named twice in one object of valid JSON text, or null. `JSON.parse` keeps the
+ * last, other readers may keep the first; a signed index means one thing to every reader.
+ */
+export function duplicateKey(json: string): string | null {
+  // Per open container: the keys seen (an object) or null (an array).
+  const stack: (Set<string> | null)[] = [];
+  let expectKey = false;
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i];
+    if (c === "{") {
+      stack.push(new Set());
+      expectKey = true;
+    } else if (c === "[") {
+      stack.push(null);
+      expectKey = false;
+    } else if (c === "}" || c === "]") {
+      stack.pop();
+      expectKey = false;
+    } else if (c === ",") {
+      expectKey = stack.at(-1) instanceof Set;
+    } else if (c === '"') {
+      let j = i + 1;
+      while (json[j] !== '"') j += json[j] === "\\" ? 2 : 1;
+      if (expectKey) {
+        const key = JSON.parse(json.slice(i, j + 1)) as string;
+        const keys = stack.at(-1)!;
+        if (keys.has(key)) return key;
+        keys.add(key);
+        expectKey = false;
+      }
+      i = j;
+    }
+  }
+  return null;
 }

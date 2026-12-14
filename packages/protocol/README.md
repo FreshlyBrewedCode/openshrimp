@@ -1018,11 +1018,22 @@ or GitHub's flags, says which is newer.
   release signature apart from a firmware manifest's (`openshrimp/fw-v1`) and a device's sign-in.
 - **Verified before it is read** (`verifyRelease(bytes, sig, keys)`): the size (at most 64 KB),
   the signature's length, the key id among the keys given, the signature over the bytes as
-  downloaded, and only then UTF-8, JSON and the schema. There is no canonical JSON: the signer
-  signs the file as it is. A small-order key never verifies; a test key (`TEST_KEY_IDS`: the
-  vectors' keys, the firmware's TEST key) never verifies unless the caller asks for test keys.
-  Each refusal is a sentence (`message`) with a code (`error`): `too-large`,
-  `signature-length`, `test-key`, `unknown-key`, `signature`, `format`.
+  downloaded, and only then UTF-8, JSON (a key named twice in one object is refused: readers
+  could disagree on which counts) and the schema. There is no canonical JSON: the signer signs
+  the file as it is. A small-order key never verifies; a test key (`TEST_KEY_IDS`: the vectors'
+  keys, the firmware's TEST key) never verifies unless the caller asks for test keys. Each
+  refusal is a sentence (`message`) with a code (`error`): `too-large`, `signature-length`,
+  `test-key`, `unknown-key`, `signature`, `format`, `channel`.
+- **A key signs for its channels** (`ReleaseKey`: `{public, channels}`): a pre-release key for
+  `prerelease` only, a release key for both. An index whose channel its key may not sign for is
+  refused (`channel`), so a pre-release key can never make a stable release. And the version
+  matches the channel: `stable` has no `-pre.N`, `prerelease` has one.
+- **No expiry; replays.** An index carries no expiry, so an old one, replayed (by a mirror, a
+  cache, someone between the hub and GitHub), still verifies. It cannot make a hub go back: the
+  order decides, and a lower order is never an update. But it can hold updates back, by showing
+  an old release as the newest. **A hub's check compares what it finds with the newest index it
+  has seen** (kept with its update state), not only with its own order, and says so when a
+  source offers less than that.
 - **The index** (`ReleaseIndex`, Zod; fields a reader does not know are dropped, a change of
   meaning is a new format):
 
@@ -1039,8 +1050,10 @@ or GitHub's flags, says which is newer.
 | `runtime`     | `{bun, targets: {<target>: {url, size, sha256}}}`: Bun's version and its official download per target (`linux-x64`; https, at most 256 MB)                                                     |
 | `firmware`    | `{<board>: {file, size, sha256, manifest, firstShipped, order}}`: the image (at most 16 MB), its signed `fw-v1` manifest's file, and the release it first shipped in with that release's order |
 
-File names are plain names (no path): a hub writes them into a folder of its own. Every
-download is checked against its size and SHA-256 while it streams.
+File names are plain names (no path): a hub writes them into a folder of its own. Each names a
+file of its own (the hub's tarball, every image and manifest: no two alike), and none is
+`release.json` or `release.json.sig` (`RELEASE_RESERVED_FILES`). Every download is checked
+against its size and SHA-256 while it streams.
 
 ## The owner role
 
@@ -1139,7 +1152,10 @@ and `src/manifest.test.ts` reads them (the byte layout: the crate's
 **test keys** (their seeds are the ASCII text `openshrimp/hub-v1 TEST VECTOR 01` and `… 02`,
 public on purpose, so never a release key), a signed index, and the cases that must be refused
 (a changed byte, a wrong context, no context, another key, a wrong key id, a cut signature, a
-small-order key, signed bytes that are not an index). After a deliberate change of the format:
+small-order key, a malleated signature (S + L), a pre-release key signing a stable release,
+signed bytes that are not an index: another format, a path, a version that does not match the
+channel, a key named twice, two entries naming one file, a reserved name). In the vectors key
+01 is a pre-release key and key 02 a release key. After a deliberate change of the format:
 `OPENSHRIMP_WRITE_VECTORS=1 bun test packages/protocol/src/release.test.ts`.
 
 ## TypeScript API
@@ -1162,6 +1178,7 @@ and the lifeline (`src/lifeline.ts`): `HelloHead`, `OLDEST_FULL_VERSION`, `fully
 reason bytes are not one), `decodeManifest`, `manifestSignedBytes`, the byte lengths, the board,
 layout and chip names; signing and checking it are the hub's (`packages/hub/src/update/manifest.ts`).
 The release index (`src/release.ts`): `ReleaseIndex` and its parts, `verifyRelease` (async,
-WebCrypto), `releaseSignedBytes`, `encodeReleaseSignature`, `releaseKeyId`, `TEST_KEY_IDS`, the
+WebCrypto), `ReleaseKey`, `releaseSignedBytes`, `encodeReleaseSignature`, `releaseKeyId`, `duplicateKey`,
+`TEST_KEY_IDS`, `RELEASE_RESERVED_FILES`, the
 context, the caps and the byte lengths; signing is the release tooling's
 (`scripts/release/sign.ts`).

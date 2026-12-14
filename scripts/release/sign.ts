@@ -8,10 +8,13 @@
  *   bun scripts/release/sign.ts release <release.json> [--out <file>]       (default <file>.sig)
  *   bun scripts/release/sign.ts firmware <image.bin> --version <v> --order <n>
  *                                 [--min-order <n>] [--floor <n>] [--out <file>]
- *   bun scripts/release/sign.ts manifest <manifest> [--out <file>]          (signs its fields again)
+ *   bun scripts/release/sign.ts manifest <manifest> --out <file>            (signs its fields again)
  *
  * **The seed** (64 hex characters) comes from the environment variable OPENSHRIMP_SIGNING_SEED,
- * or from stdin with `--seed-stdin`; never from an argument (a process list shows those). It is
+ * or from stdin with `--seed-stdin`; never from an argument (a process list shows those). The
+ * variable is deleted from the tool's environment once read, so no child process inherits it
+ * (the tool starts none); like any environment variable it stays in the process's initial
+ * environment (`/proc/<pid>/environ`, readable by the same user) while the tool runs. The seed is
  * never printed and never written anywhere: the tool says the key id only (`key`: and the public
  * half). It refuses a test key (one whose seed is published, `TEST_KEY_IDS`), and checks what it
  * signed before it says so.
@@ -38,7 +41,7 @@ import { isTestKey, keyOf, parseSeed, SEED_ENV, type Key } from "./seed.ts";
 
 type Out = (line: string) => void;
 
-const USAGE = `usage: bun scripts/release/sign.ts key | release <release.json> [--out <file>] | firmware <image.bin> --version <v> --order <n> [--min-order <n>] [--floor <n>] [--out <file>] | manifest <manifest> [--out <file>]
+const USAGE = `usage: bun scripts/release/sign.ts key | release <release.json> [--out <file>] | firmware <image.bin> --version <v> --order <n> [--min-order <n>] [--floor <n>] [--out <file>] | manifest <manifest> --out <file>
   the seed (64 hex characters): the environment variable ${SEED_ENV}, or stdin with --seed-stdin`;
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-pre\.[1-9]\d*)?$/;
@@ -104,7 +107,7 @@ export async function main(argv: string[], io: SignIo): Promise<number> {
     return 2;
   }
 
-  // The seed: one way only, and it leaves the environment once read.
+  // The seed: one way only; deleted from the environment once read (no child inherits it).
   const fromEnv = io.env[SEED_ENV];
   delete io.env[SEED_ENV];
   if (values["seed-stdin"] && fromEnv) {
@@ -148,7 +151,10 @@ export async function main(argv: string[], io: SignIo): Promise<number> {
     }
     const sig = signRelease(bytes, key);
     // What a hub will do with it: verify, then read. A file that does not read is not signed.
-    const check = await verifyRelease(bytes, sig, [key.public]);
+    // Which channel a key may sign for is the hub's to know; here, that the index is one.
+    const check = await verifyRelease(bytes, sig, [
+      { public: key.public, channels: ["stable", "prerelease"] },
+    ]);
     if (!check.ok) {
       io.err(`${file}: not signed: ${check.message}`);
       return 1;
@@ -162,13 +168,18 @@ export async function main(argv: string[], io: SignIo): Promise<number> {
   }
 
   if (command === "manifest") {
+    // Never over its input by default: the signed manifest it came with stays as it was.
+    if (!values.out) {
+      io.err("manifest: say where the new manifest goes (--out <file>)");
+      return 2;
+    }
     const r = readManifest(new Uint8Array(readFileSync(file!)));
     if (!r.ok) {
       io.err(`${file}: not a firmware manifest (${r.error})`);
       return 1;
     }
     const { keyId: _id, signature: _sig, ...fields } = r.manifest;
-    return writeManifest(signManifest(fields, key.seed), key, values.out ?? file!, io);
+    return writeManifest(signManifest(fields, key.seed), key, values.out, io);
   }
 
   // firmware: a new manifest for an image.

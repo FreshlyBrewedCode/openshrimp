@@ -96,7 +96,12 @@ them, and refuses a changed byte, a wrong context, a key it does not know, a wro
 oversized file, each in words.
 
 **The keys.** Releases are signed by a release key (stable) or a pre-release key; their public
-halves will be compiled into the hub (and, for stable, the firmware). **None exists yet**, and
+halves will be compiled into the hub (and, for stable, the firmware). Each key is trusted for
+its channels only (`ReleaseKey {public, channels}`): a pre-release key signs `prerelease`
+indexes and nothing else, and `verifyRelease` refuses a stable index it signed. **For the hub's
+check (a later task):** the index has no expiry, so a replayed old one still verifies; it cannot
+downgrade a hub (the order decides) but can hold updates back, so the check compares with the
+newest index the hub has seen. **None exists yet**, and
 every key list stays empty until the owner makes one. A key is never made, and no GitHub
 environment or secret is created, without the owner's yes.
 
@@ -117,7 +122,8 @@ nix develop -c bun scripts/release/keygen.ts ~/somewhere-safe/prerelease.seed
 ```
 
 It writes 32 random bytes as 64 hex characters into the file named, with mode 0600. It never
-writes over an existing file, refuses a path inside the repository, and prints the public half
+writes over an existing file, refuses a path inside any git work tree (this repository or
+another; `*.seed` is in `.gitignore` as well), and prints the public half
 and the key id only. The seed's content is what goes into the GitHub secret; the public half is
 what a PR commits.
 
@@ -129,11 +135,12 @@ bun scripts/release/sign.ts key            # key id … / public …: which key 
 bun scripts/release/sign.ts release release.json                    # → release.json.sig
 bun scripts/release/sign.ts firmware shrimp-firmware-c6-amoled-2.16.bin \
   --version 0.4.0-pre.3 --order 3 [--min-order n] [--floor n]       # → <image>.manifest
-bun scripts/release/sign.ts manifest <file> [--out <file>]          # its fields, signed again
+bun scripts/release/sign.ts manifest <file> --out <file>            # its fields, signed again
 ```
 
-- **The seed** comes from the environment variable `OPENSHRIMP_SIGNING_SEED` (removed from the
-  tool's environment once read) or stdin (`--seed-stdin`), never from an argument, which a
+- **The seed** comes from the environment variable `OPENSHRIMP_SIGNING_SEED` (deleted from the
+  tool's environment once read, so no child process would inherit it; like any environment
+  variable it stays in the process's initial environment, `/proc/<pid>/environ`, while it runs) or stdin (`--seed-stdin`), never from an argument, which a
   process list would show. It is never printed and never written: the tools say the key id
   (`key`: and the public half). `sign.test.ts` runs every command, refusals included, and
   checks that the seed is in none of the output, in hex, upper case, base64 or part, nor in any

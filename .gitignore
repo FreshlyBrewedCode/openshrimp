@@ -6,6 +6,8 @@ result
 .DS_Store
 *.log
 LOCAL.md
+# Signing key seeds (scripts/release/keygen.ts refuses to write one into a repository anyway)
+*.seed
 .local/
 
 # Astro build metadata

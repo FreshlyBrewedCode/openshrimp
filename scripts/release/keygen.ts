@@ -5,24 +5,29 @@
  *   bun scripts/release/keygen.ts <seed file>
  *
  * The seed (32 random bytes, 64 hex characters) goes only into the file named, made with mode
- * 0600; an existing file is never overwritten, and a file inside this repository is refused. It
+ * 0600; an existing file is never overwritten, and a file inside a git work tree (this
+ * repository or any other) is refused. It
  * prints the public half and the key id, never the seed. The owner runs it, keeps the file (or
  * puts its content into the GitHub secret), and commits only the public half.
  */
 
 import { writeFileSync } from "node:fs";
-import { keyOf, insideRepo } from "./seed.ts";
+import { insideWorkTree, keyOf } from "./seed.ts";
 
 type Out = (line: string) => void;
 
 export function main(argv: string[], out: Out, err: Out): number {
   if (argv.length !== 1 || argv[0]!.startsWith("-")) {
-    err("usage: bun scripts/release/keygen.ts <seed file>   (a new file, outside the repository)");
+    err(
+      "usage: bun scripts/release/keygen.ts <seed file>   (a new file, outside any git repository)",
+    );
     return 2;
   }
   const file = argv[0]!;
-  if (insideRepo(file)) {
-    err(`${file} is inside the repository: a seed is kept outside it, never committed`);
+  if (insideWorkTree(file)) {
+    err(
+      `${file} is inside a git repository: a seed is kept outside every repository, never committed`,
+    );
     return 1;
   }
   const seed = crypto.getRandomValues(new Uint8Array(32));

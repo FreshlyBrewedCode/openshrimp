@@ -442,9 +442,10 @@ artifact `release-<version>` (14 days) and says "Dry run: not published" in its 
 | `assemble` | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `assemble.ts sign --dry-run` and `verify`; the artifact `release-<version>`.                                                                                                            |
 | `publish`  | **Gated, never run yet.** Signs the artifact again with the pre-release key, checks it with the key the hub trusts, publishes a GitHub pre-release; the tag is made when it is published.                                                                                   |
 
-**What a merge costs:** a merge that changes nothing that ships ends after `plan` (under a
-minute). One that ships runs a cold firmware build and a hub pack in parallel, then `assemble`;
-the firmware build is the long part (measured on #234's runs, below).
+**What a merge costs** (measured on #234's runs, 2026-12-14): a merge that changes nothing that
+ships ends after `plan` (about 1.5 minutes). One that ships runs a cold firmware build (6 to 7
+minutes) and the hub (1.5) in parallel, then `assemble` (1.5): about 9 to 10 minutes from push to
+artifact, and about 11 minutes of runner time.
 
 **`scripts/release/assemble.ts`** holds every decision; the workflow only moves files
 (`assemble.test.ts` covers it with fixtures):

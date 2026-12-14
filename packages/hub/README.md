@@ -95,3 +95,14 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   QuickJS, speech, the brain's adapter, the bundles, the plugin; a release's Bun and its
   TEST key, trusted by a checkout only), starting none of them, see
   [docs/agents/releases.md](../../docs/agents/releases.md#the-hubs-release-tarball).
+- `update/`: releases. Finding and checking them (`releases.ts`, `checks.ts`, `fetch-verify.ts`,
+  `verified.ts`, `openshrimp update …` in `cli-updates.ts`), see
+  [The hub's update check](../../docs/agents/releases.md#the-hubs-update-check); installing one
+  (`install.ts` the steps, `install-root.ts` the layout, trial and pruning, `zip.ts` Bun's zip,
+  `health.ts` the health mark, `openshrimp hub install` in `cli-hub.ts`), see
+  [Installing a release](../../docs/agents/releases.md#installing-a-release).
+- `launcher/launcher.sh`: the release install's launcher (POSIX sh): runs `current`, goes back
+  to `previous` when a new release is not healthy; `fake-hub.ts` and `fake-root.ts` for its
+  tests, see [The launcher](../../docs/agents/releases.md#the-launcher).
+- `format.ts`: stored data stays readable by the version before (a newer format is left as it
+  is), see [docs/agents/hub.md](../../docs/agents/hub.md#the-data-dir).

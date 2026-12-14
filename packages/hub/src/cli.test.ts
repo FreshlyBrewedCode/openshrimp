@@ -229,10 +229,11 @@ test("serve and the rest take no release key from the command line; update is in
       const r = run(...args, flag, "x", "--config-dir", dir);
       expect(r.code).toBe(2);
       expect(r.err).toContain(
-        "--from and --key belong to openshrimp update (check --dev, verify-dir): a hub trusts only the release keys built into it",
+        "--from and --key belong to openshrimp update (check --dev, verify-dir) and hub install --dev: a hub trusts only the release keys built into it",
       );
     }
   const help = run("--help").out;
   expect(help).toContain("update check");
   expect(help).toContain("update verify-dir <dir>");
+  expect(help).toContain("hub install [--channel stable|prerelease] [--service]");
 });

@@ -242,7 +242,7 @@ export interface ServeOptions {
   updates?: {
     stateDir: string;
     version: HubVersion;
-  } & Partial<Pick<ReleaseChecksOptions, "keys" | "testKeys" | "source" | "fetch">>;
+  } & Partial<Pick<ReleaseChecksOptions, "keys" | "testKeys" | "source" | "fetch" | "installRoot">>;
 }
 
 export interface Serving {
@@ -502,6 +502,7 @@ export function serve(opts: ServeOptions): Serving {
         ...(opts.updates.testKeys ? { testKeys: true } : {}),
         ...(opts.updates.source ? { source: opts.updates.source } : {}),
         ...(opts.updates.fetch ? { fetch: opts.updates.fetch } : {}),
+        ...(opts.updates.installRoot ? { installRoot: opts.updates.installRoot } : {}),
       });
       releaseChecks.start();
     } catch (e) {
@@ -1116,6 +1117,9 @@ export function serve(opts: ServeOptions): Serving {
         "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
       );
   }
+  // Bound (the loopback port and, with --lan, the LAN one): only now does this hub say that it
+  // keeps the update state (a hub whose port was taken never claims it).
+  releaseChecks?.claimPid();
   log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
   const stopWatching =
     opts.devices?.watch?.(() => {

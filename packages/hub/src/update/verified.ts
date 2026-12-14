@@ -45,8 +45,12 @@ export interface VerifiedAsset {
   readonly [assetBrand]: true;
 }
 
-/** What this module made: the run-time half of the brands. */
-const made = new WeakSet<object>();
+/**
+ * What this module made: the run-time half of the brands, one set per kind, so an index never
+ * passes for an asset (or the reverse).
+ */
+const madeIndexes = new WeakSet<object>();
+const madeAssets = new WeakSet<object>();
 
 function deepFreeze<T>(v: T): T {
   if (v && typeof v === "object" && !Object.isFrozen(v)) {
@@ -72,23 +76,28 @@ export async function verifyIndex(
   });
   if (!v.ok) return { ok: false, message: v.message };
   const index = deepFreeze(v.index) as VerifiedIndex;
-  made.add(index);
+  madeIndexes.add(index);
   return { ok: true, index, keyId: v.keyId };
 }
 
 export const isVerifiedIndex = (v: unknown): v is VerifiedIndex =>
-  !!v && typeof v === "object" && made.has(v);
+  !!v && typeof v === "object" && madeIndexes.has(v);
 
 /** Throws unless `a` was made here from a verified index (`downloadVerified` calls it). */
 export function assertVerifiedAsset(a: unknown): asserts a is VerifiedAsset {
-  if (!a || typeof a !== "object" || !made.has(a))
+  if (!a || typeof a !== "object" || !madeAssets.has(a))
     throw new TypeError("not a VerifiedAsset: sizes and hashes come from a verified index only");
 }
 
+function needIndex(index: unknown): asserts index is VerifiedIndex {
+  if (!isVerifiedIndex(index))
+    throw new TypeError("not a VerifiedIndex: verify it with verifyIndex");
+}
+
 function asset(index: VerifiedIndex, a: Omit<VerifiedAsset, typeof assetBrand>): VerifiedAsset {
-  if (!made.has(index)) throw new TypeError("not a VerifiedIndex: verify it with verifyIndex");
+  needIndex(index);
   const v = Object.freeze({ ...a }) as VerifiedAsset;
-  made.add(v);
+  madeAssets.add(v);
   return v;
 }
 
@@ -104,6 +113,7 @@ export const hubAsset = (index: VerifiedIndex, repo: string = RELEASE_REPOSITORY
 
 /** Bun for a target (`linux-x64`), from Bun's own release as the index names it (task J). */
 export function runtimeAsset(index: VerifiedIndex, target: string): VerifiedAsset | null {
+  needIndex(index);
   const t = index.runtime.targets[target];
   if (!t) return null;
   return asset(index, {
@@ -121,6 +131,7 @@ export function firmwareAsset(
   board: string,
   repo: string = RELEASE_REPOSITORY,
 ): VerifiedAsset | null {
+  needIndex(index);
   const f = index.firmware[board];
   if (!f) return null;
   return asset(index, {

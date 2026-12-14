@@ -24,6 +24,7 @@ import {
   STATE_DIR,
   STATE_FILE,
   UPDATES_FILE,
+  writeJson,
 } from "./settings.ts";
 
 // The release check as the hub runs it: the daily check in the data dir's scheduler (a manual
@@ -242,7 +243,7 @@ describe("what a check says", () => {
     publish(r, "0.4.0-pre.3", 3);
     r.clock.advance(CHECK_NOW_MS);
     expect((await pre(RELEASE).check("test3")).text).toBe(
-      "Update available: 0.4.0-pre.3. This hub cannot install it by itself yet.",
+      "Update available: 0.4.0-pre.3. This hub does not install it by itself yet: `openshrimp hub install` does.",
     );
   });
 
@@ -514,5 +515,20 @@ describe("settings and state across restarts and versions", () => {
     });
     const { checks } = open(r, { scheduler: false });
     expect(checks.state().settings.channel).toBe("prerelease");
+  });
+});
+
+describe("writeJson", () => {
+  test("a rename that fails leaves no temp file behind", () => {
+    const d = temp("writejson");
+    // A non-empty folder where the file goes: the rename fails.
+    const file = join(d, "hub.pid");
+    mkdirSync(join(file, "in-the-way"), { recursive: true });
+    expect(() => writeJson(file, { pid: 1 })).toThrow();
+    expect(readdirSync(d)).toEqual(["hub.pid"]);
+    // And one that works leaves only the file.
+    const ok = join(d, "ok.json");
+    writeJson(ok, { pid: 1 });
+    expect(readdirSync(d).sort()).toEqual(["hub.pid", "ok.json"]);
   });
 });

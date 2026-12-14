@@ -156,6 +156,22 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 - **Upgrade, downgrade, upgrade:** a hub before #84 ignores `agents/`. An agent removed (`DELETE`
   or the six hours) while such an older hub ran comes back from its old document on the next
   upgrade, until six hours after its last report.
+- **Older readers** (a release hub goes back to the release before when a new one is not
+  healthy, [releases.md](releases.md#going-back), and then runs on the data the new one wrote):
+  **stored data stays readable by the version before.** A change of a stored format ships its
+  reader one release before its writer (release n learns to read format 2, release n+1 writes
+  it); no migration rewrites a file in a way the release before cannot read. Cheap guards back
+  it: a document with a format number (`"v"`) newer than the hub reads is left as it is,
+  skipped with one line in the log (`format.ts`: "… is in format 2 (written by openshrimp …);
+  this hub reads format 1: left as it is"), never set aside as corrupt; a new write of that
+  same item in the older format replaces it, which the newer hub reads. **What code guards
+  today:** the agents' documents (`format.ts`), and `launch.json` (`"v"`; the hub reads a newer
+  one as none and says so). The update files keep a newer hub's fields when they write
+  ([Updates](#updates-openshrimp-update)). **For everything else it is a process rule today**,
+  not a check: tokens, pairings, the secret store, the scheduler's files, the apps' manifests,
+  stores and runtime records, and the settings. A release that changes how one of them is
+  stored must leave it readable by the release before; the release checklist has the line
+  ([releases.md](releases.md#before-a-release-stored-data)).
 - **Other live widgets are not persisted.** Widgets shown over MCP (`show`, `ask`) stay in
   memory: a restart starts without them. Keeping one-off widgets would bring back stale cards
   whose author is gone. An MCP `ask` is answered through its held-open request, which a restart
@@ -479,8 +495,9 @@ than this hub …`.
 ## Updates (`openshrimp update`)
 
 The hub **finds and checks releases** of OpenShrimp on GitHub (epic #227; how, in
-[releases.md](releases.md#the-hubs-update-check)). It installs nothing yet: it says what it
-found. **No release key is built in yet**, so today every check says "No release key is built
+[releases.md](releases.md#the-hubs-update-check)). It does not install by itself yet: it says
+what it found, and [`openshrimp hub install`](#installing-the-hub-from-a-release-openshrimp-hub-install)
+installs. **No release key is built in yet**, so today every check says "No release key is built
 into this hub yet, so it trusts no release" and **calls nothing**.
 
 ```sh
@@ -500,8 +517,15 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   the key, or from another machine); the hub that keeps the state checks and changes it. Without
   one, `status` and `channel` or `settings` without a change only read (a broken file is left as
   it is), a change writes the settings file only, and `check` writes the state. **One writer:**
-  a running hub keeps `<state dir>/updates/hub.pid`; when that process lives but does not answer
-  on the port asked (another `--port`), `check` and the changes refuse and say so. The phone app
+  a running hub keeps `<state dir>/updates/hub.pid` (written once its port is bound, so a hub
+  that could not bind never claims it; removed at stop only while it still names that hub);
+  when that hub lives but does not answer on the port asked (another `--port`), or not in time
+  (a check: two minutes, longer than the hub's own requests to GitHub; the rest: 15 s), `check`
+  and the changes refuse and say so, naming the file to delete if no hub runs. The file holds
+  the process id and its start time: an id the system has given to another process since (after
+  a crash or a reboot; another user's included) is not taken for the hub. Where the start time
+  cannot be read (no `/proc`), a live process under that id makes the CLI refuse, and say which
+  file to delete. The phone app
   does the same through the owner role (topic `updates`, pushed when it changes, the daily
   check included; requests `updates-check` and `updates-settings`; the screens come with #214).
   A phone set to not trusted may not switch to pre-release or turn automatic updates on.
@@ -509,11 +533,19 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   checkout)" for a checkout, a Nix build or an install the hub cannot place, when the release is
   newer than the release tag it is based on (ADR 0015, open point 8: update it the way you
   installed it); "A release exists: … whether it is older cannot be told" for one with no release
-  tag behind it; "… This hub cannot install it by itself yet" for a release install; "Up to
+  tag behind it; "… This hub does not install it by itself yet: `openshrimp hub install` does"
+  for a release install; "Up to
   date: …"; "No release on the stable channel yet."; or, for a check that failed, "The update
   check failed: could not reach GitHub: …; the next check is the daily one at 04:37." in one
   line, and nothing more until the next day. Within a minute of the last check, "Check now"
   answers from it and does not call GitHub, whatever the channel.
+- **A release install's last update** ([Installing the hub](#installing-the-hub-from-a-release-openshrimp-hub-install)):
+  `status` adds "Last hub update: <time>: Updated to 0.4.0-pre.3 from 0.4.0-pre.2; it proved
+  itself healthy." or "… Went back from 0.4.0-pre.3 to 0.4.0-pre.2: it stopped twice before it
+  was healthy.", from the launcher's `launch.json`, and "On trial: …" while a new release has
+  yet to prove itself. The hub logs it at start, `serve`'s banner has it (`last`), and the
+  phone gets it in the `updates` topic (`hubUpdate`: outcome `on-trial`, `updated`,
+  `went-back` or `failed`, the versions, the time, the sentence).
 - **The daily check** runs once a day at its time; a check missed while the hub was down is
   caught up once at start. If its schedule cannot be written (a read-only `schedules/`, a full
   disk) the hub says so in one line and runs without it; nothing in the update check stops or
@@ -539,7 +571,8 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
                                      its sentence, the channel), the newest index verified per
                                      channel (version, order, commit: never goes down), GitHub's
                                      ETag per address and the releases it stood for
-<state dir>/updates/hub.pid          the running hub's process id (removed at stop): one writer
+<state dir>/updates/hub.pid          the running hub's process id and start time (removed at
+                                     stop): one writer
 <data dir>/schedules/hub.updates.json  the daily check's entry in the scheduler
 ```
 
@@ -550,6 +583,111 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
 - **The state dir** (`~/.local/state/openshrimp`, `$XDG_STATE_HOME`, `OPENSHRIMP_STATE_DIR`)
   belongs to this machine: the update state is not a setting and does not travel with the
   config dir. Tests and trial runs set all three dirs to temp dirs.
+
+## Installing the hub from a release (`openshrimp hub install`)
+
+A **release install** runs the hub from a signed release, under a small launcher that goes back
+to the release before when a new one is not healthy (how, in
+[releases.md](releases.md#installing-a-release)). `openshrimp hub install` makes the first one,
+from a checkout or from any hub, by the same checked path a release hub will use for its own
+updates:
+
+```sh
+nix develop -c bun run hub hub install                    # the newest release on your channel; prints the unit
+nix develop -c bun run hub hub install --service          # also writes the unit (starts nothing)
+nix develop -c bun run hub hub install --channel prerelease -- --port 7970 --allow-host desk.example
+nix develop -c bun run hub hub install --dev --from <dir|url> --key <public key hex>   # a release of your own
+```
+
+- **Where:** the install root, `~/.local/share/openshrimp-hub` (`$XDG_DATA_HOME/openshrimp-hub`,
+  or `OPENSHRIMP_HOME`). It holds code and runtimes only. **The config, data and state dirs stay
+  where they are**: the release hub uses the same ones, so pairings, tokens, the secret store and
+  the data move with no copy. Agents: always a temp `OPENSHRIMP_HOME`, and all three dirs temp.
+- **Which release:** the newest on the channel (`--channel`, else the channel in the update
+  settings, which it only reads), checked with the keys built into the hub that runs the
+  command (none yet: "No release key is built into this hub yet …", nothing changed).
+  `--dev --from … --key …` installs from a folder (a CI artifact) or an address with a key of
+  your own; it defaults to the pre-release channel.
+- **It changes nothing outside the install root.** The hub that runs goes on running, untouched.
+  Without `--service` the command prints the systemd user unit; **`--service` writes it**
+  (`~/.config/systemd/user/openshrimp-hub.service`), and even then **never enables, starts,
+  stops or restarts anything**. It **never replaces an existing unit file:** a different one
+  gets `openshrimp-hub.service.new` beside it and the commands to switch (a backup with the date
+  and time in its name, so an earlier one is never overwritten; move;
+  `systemctl --user daemon-reload`; restart); the same one is "unchanged". **Before it installs
+  anything it asks systemd where the unit is**, read-only (`systemctl --user show -p
+FragmentPath,DropInPaths`): a unit systemd loads from elsewhere (`/etc/systemd/user`, one a
+  configuration manager writes) is never shadowed by a second one in `~/.config`; with
+  `--service` that is refused in words, without it the proposal is printed for the owner to put
+  into that unit. **The proposal is checked** with `systemd-analyze --user verify` on a temp copy
+  (never loaded) before the steps to switch are printed; one it does not accept is not written.
+- **Your unit stays yours:** the new unit is the one there with every line kept, in its place,
+  but these: every `ExecStart=` (the new one runs `<install root>/launcher serve` with the
+  flags after `--`, else the old `serve` flags), a `KillMode=` other than `mixed`, a `Type=` the
+  launcher cannot be (`notify`, `forking`, …: it becomes `simple`), and a `WorkingDirectory=`
+  outside the install root (it becomes the install root: the launcher starts the hub in its
+  release's folder anyway, so a checkout's `.env` and `bunfig.toml` never reach it, and a
+  checkout that is deleted later would stop systemd before the launcher). So the environment in
+  every quoting form, `EnvironmentFile=`, credentials (`LoadCredential*=`, `SetCredential*=`: the
+  secret store's key, ADR 0013), `Restart*=` and `PATH` (the hub finds `systemd-creds`, `claude`
+  and the connections' programs with it) carry over. **A relative dir is refused** (an
+  `OPENSHRIMP_*_DIR`, `--config-dir` or `--data-dir` in the unit, or after `--`): it meant the
+  folder the old unit started in (its `WorkingDirectory=`, which the message names), never the
+  release's, and the command does not guess; write the full path. `%h/…` and other specifiers
+  are full paths.
+- **The old `serve` flags** are carried only when `serve` is a word of the old `ExecStart=`
+  itself, split as systemd splits it (quoting and `$NAME` as they were). One that runs a shell
+  command line (`/bin/sh -c "… bun run hub serve --port 7970"`) or a script (`bun run
+hub:serve`) is refused before anything is installed: give the flags after `--` (`--` alone for
+  none). So is one with flags before `serve` (`bun cli.ts --config-dir /c serve …`): they would
+  be lost with the old command line, and the hub would come up on the default dirs. An old line
+  with the `:` prefix (no `$NAME` expansion) has its `$` doubled in the new one, which has no
+  prefix: it still reads as written. Flags given after `--` are written as words, `%` and `$`
+  doubled (systemd would read them as specifiers and variables). Added when missing: `Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=78`,
+  `KillMode=mixed`, `TimeoutStopSec=30`, the dirs given to `hub install` (flags or
+  `OPENSHRIMP_*_DIR`) unless the unit sets them, `Environment=OPENSHRIMP_BUN=…` when the install
+  used one (the launcher needs it under systemd too), and `Environment=OPENSHRIMP_HOME=…` after
+  the owner's environment. The command prints **what changed and why**, line by line (`- old`,
+  `+ new (why)`), and how many lines stayed as they were.
+- **Drop-ins** (`openshrimp-hub.service.d/*.conf`, and any systemd names elsewhere) are named:
+  they still apply on top of the unit. One that sets `ExecStart=` (it would replace the
+  launcher's), a `KillMode=` other than `mixed`, a `Type=` the launcher is not, or a
+  `WorkingDirectory=` outside the install root is warned about.
+- **The unit** when there is none (no version in it, so the next release finds it unchanged):
+
+```ini
+[Service]
+Type=simple
+Environment=OPENSHRIMP_HOME=/home/<you>/.local/share/openshrimp-hub
+ExecStart=/home/<you>/.local/share/openshrimp-hub/launcher serve --port 7970
+Restart=on-failure
+RestartSec=5
+# 78: the launcher has nothing it can run; starting it again would not help.
+RestartPreventExitStatus=78
+# systemd signals the launcher; the launcher passes the signal to the hub.
+KillMode=mixed
+TimeoutStopSec=30
+```
+
+- **Commands of a release install** go through its launcher, with the current release and its
+  runtime: `~/.local/share/openshrimp-hub/launcher update status`,
+  `… launcher connect claude-code` (which registers the plugin at `<install root>/current`, so
+  it follows each update), and so on.
+- **Installing the next release** is one release at a time. It is refused, in words, while a
+  release is on trial, and while `current` has not proved itself yet (installed, but not run
+  under the launcher for 2 minutes). Once the release that runs has proved itself, an install
+  puts the next one beside it: `current` moves to it at once, on trial, and the hub that runs
+  keeps running until the service restarts; then the new release has 5 minutes to prove itself
+  healthy, or the launcher goes back. Restart before you install again. A release that is
+  current already is "already the current release"; one that went back is never installed
+  over.
+- **Exit codes:** 0 installed (or nothing to do); 2 a usage error; 1 refused or failed, in one
+  sentence naming the step (the download, Bun, the unpack, the dependencies, the self-check), with `current` as
+  it was.
+- **The runtime** is Bun's official binary for the machine, fetched once per Bun version and
+  checked against the release index. `OPENSHRIMP_BUN=<path>` names another Bun of the same
+  version (a machine where the official binary does not run: NixOS without nix-ld); another
+  version is refused, by the install and by the launcher.
 
 ## Phones: enrolment and the owner role (ADR 0014)
 
@@ -726,6 +864,11 @@ the assistant the MCP server. Everything about it, including what is reported an
 [claude-code.md](claude-code.md). The tools show up as `mcp__openshrimp__show` and friends. By
 hand, for any other MCP client, create a token with `--role assistant` and add the server with
 `--header "Authorization: Bearer <token>"`.
+
+From a release install, run it through the launcher (`<install root>/launcher connect
+claude-code`): the plugin is registered at `<install root>/current`, the path as the launcher
+gives it, so it follows each update and survives pruning (a path into `releases/<version>/`
+would not).
 
 ## The brain (the assistant over ACP)
 

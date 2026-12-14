@@ -73,6 +73,8 @@ export const CLI_OPTIONS = {
   at: { type: "string" },
   automatic: { type: "string" },
   channel: { type: "string" },
+  // hub install (#236): write the systemd user unit (never enabled or started).
+  service: { type: "boolean", default: false },
   version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;

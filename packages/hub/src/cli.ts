@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { fileRecords } from "./update/updates.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   allowedHosts,
   configDir,
@@ -41,6 +41,10 @@ import {
   UPDATE_USAGE,
   updateCommand as releaseCommand,
 } from "./update/cli-updates.ts";
+import { HUB_HELP, HUB_USAGE, hubCommand, userUnitDir } from "./update/cli-hub.ts";
+import { fromCaller } from "./update/caller.ts";
+import { watchHealth } from "./update/health.ts";
+import { CURRENT, installRoot, launchedFrom, readTrial } from "./update/install-root.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
@@ -81,7 +85,7 @@ ${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
                                  Answer an app's open ask for a connection's tool that asks first
                                  Changes reach a running hub within a second; without one they
                                  are applied when it starts
-${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${FIRMWARE_HELP}${UPDATE_HELP}${CONNECTION_HELP}
+${TALK_HELP}${VOICE_HELP}${SECRET_HELP}${FIRMWARE_HELP}${UPDATE_HELP}${HUB_HELP}${CONNECTION_HELP}
 Options:
   --port <n>          Port on 127.0.0.1 (default ${DEFAULT_PORT}, env OPENSHRIMP_PORT; 0 = any free port)
   --allow-host <name> Also answer to this host name (repeatable, env OPENSHRIMP_ALLOW_HOSTS): for a
@@ -192,9 +196,13 @@ async function main(argv: string[]): Promise<number> {
   }
   // A release key never comes from the command line into anything but `update` (verify-dir and
   // the in-memory development check; update/release-keys.ts): serve and the rest refuse it.
-  if ((values.from !== undefined || values.key !== undefined) && command !== "update") {
+  if (
+    (values.from !== undefined || values.key !== undefined) &&
+    command !== "update" &&
+    !(command === "hub" && action === "install" && values.dev)
+  ) {
     console.error(
-      "--from and --key belong to openshrimp update (check --dev, verify-dir): a hub trusts only the release keys built into it",
+      "--from and --key belong to openshrimp update (check --dev, verify-dir) and hub install --dev: a hub trusts only the release keys built into it",
     );
     return 2;
   }
@@ -408,7 +416,15 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     // From a checkout the plugin comes straight from it; otherwise from the public repository.
-    const root = join(import.meta.dir, "../../..");
+    // A release install under its launcher: from `<install root>/current`, the path as the
+    // launcher gave it (Bun resolves the link for import.meta.dir, which would name the
+    // versioned folder, and pruning that release later would leave the plugin pointing at
+    // nothing).
+    const launched = launchedFrom();
+    const root =
+      launched && hubVersion().kind === "release"
+        ? join(launched, CURRENT)
+        : join(import.meta.dir, "../../..");
     return connect({
       role: chosen,
       configDir: dir,
@@ -511,6 +527,38 @@ async function main(argv: string[]): Promise<number> {
     });
     if (code !== null) return code;
     console.error(UPDATE_USAGE);
+    return 2;
+  }
+
+  if (command === "hub") {
+    const dd = argv.indexOf("--");
+    const serveFlags = dd >= 0 ? argv.slice(dd + 1) : null;
+    const own = positionals.slice(2, positionals.length - (serveFlags?.length ?? 0));
+    const home = { HOME: process.env.HOME };
+    const dirs = [
+      ["OPENSHRIMP_CONFIG_DIR", configDir(values["config-dir"]), configDir(undefined, home)],
+      ["OPENSHRIMP_DATA_DIR", dataDir(values["data-dir"]), dataDir(undefined, home)],
+      ["OPENSHRIMP_STATE_DIR", stateDir(), stateDir(home)],
+    ] as const;
+    const code = await hubCommand(action, own, {
+      root: installRoot(),
+      configDir: configDir(values["config-dir"]),
+      // Full paths: the unit's hub starts in its release's folder, not here.
+      dirs: dirs.map(([name, path, def]) => ({ name, path: resolve(path), custom: path !== def })),
+      unitDir: userUnitDir(),
+      version: hubVersion(),
+      flags: {
+        ...(values.channel !== undefined ? { channel: values.channel } : {}),
+        service: values.service,
+        dev: values.dev,
+        ...(values.from !== undefined ? { from: values.from } : {}),
+        ...(values.key !== undefined ? { key: values.key } : {}),
+      },
+      serveFlags,
+      ...(process.env.OPENSHRIMP_BUN ? { bun: process.env.OPENSHRIMP_BUN } : {}),
+    });
+    if (code !== null) return code;
+    console.error(HUB_USAGE);
     return 2;
   }
 
@@ -629,6 +677,9 @@ async function main(argv: string[]): Promise<number> {
     } catch (e) {
       secretsSaid = `UNAVAILABLE: ${(e as Error).message}`;
     }
+    // A release install under its launcher (#236): it writes its health mark once healthy.
+    const launched = launchedFrom();
+    const releaseRoot = launched && hubVersion().kind === "release" ? launched : null;
     const serving = serve({
       port,
       tokens,
@@ -651,11 +702,19 @@ async function main(argv: string[]): Promise<number> {
       secrets,
       ...(publicUrl ? { publicUrl } : {}),
       appPlainHttp: values["app-plain-http"],
-      updates: { stateDir: stateDir(), version: hubVersion() },
+      updates: {
+        stateDir: stateDir(),
+        version: hubVersion(),
+        ...(releaseRoot ? { installRoot: releaseRoot } : {}),
+      },
     });
+    let stopHealth = () => {};
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
-      const stop = () => void serving.stop().then(() => resolve(0));
+      const stop = () => {
+        stopHealth();
+        void serving.stop().then(() => resolve(0));
+      };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
     });
@@ -696,10 +755,27 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  secrets ${secretsSaid}`);
     console.log(`  connect ${serving.connections.summary()}`);
     if (serving.updates) console.log(`  updates ${serving.updates.startLine()}`);
+    if (releaseRoot) {
+      const trial = readTrial(releaseRoot);
+      console.log(
+        `  release ${join(releaseRoot, CURRENT)}${trial?.version === hubVersion().version ? `  (on trial: healthy within 5 minutes, or the launcher goes back${trial.from ? ` to ${trial.from}` : ""})` : ""}`,
+      );
+      const hu = serving.updates?.hubUpdate();
+      if (hu && hu.outcome !== "on-trial") console.log(`  last    ${hu.text}`);
+    }
     console.log(
       `  voice   ${serving.voice.state() === "not-set-up" ? "not set up (openshrimp voice setup)" : "set up: speech to text loads when a device listens"}`,
     );
     await serving.ready;
+    if (releaseRoot)
+      stopHealth = watchHealth({
+        root: releaseRoot,
+        version: hubVersion().version,
+        url: serving.url,
+        dataOpened: serving.data !== null,
+        brainsMade: serving.brains !== undefined,
+        log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+      });
     console.log(
       `  apps    ${
         serving.apps
@@ -808,7 +884,7 @@ function askRole(): Role | null {
   return null;
 }
 
-main(Bun.argv.slice(2)).then(
+main(fromCaller(Bun.argv.slice(2))).then(
   (code) => process.exit(code),
   (e) => {
     console.error(`openshrimp: ${redactSecrets((e as Error).message)}`);

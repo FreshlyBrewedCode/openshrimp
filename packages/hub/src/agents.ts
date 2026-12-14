@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { newerFormat, newerWords } from "./format.ts";
 import {
   ENTITY_ID,
   HEADLINE_MAX,
@@ -513,8 +514,10 @@ const Str = z.string().max(400);
  * An agent's document in the data dir. Version 1; `place` came with #85's review (a document
  * without one is put back by `heard`, before the others).
  */
+/** The format of an agent's document this hub reads and writes. */
+const STORED_FORMAT = 1;
 const Stored = z.object({
-  v: z.literal(1),
+  v: z.literal(STORED_FORMAT),
   state: z.enum(AGENT_STATES),
   project: z.string().min(1).max(200),
   headline: Str.optional(),
@@ -554,7 +557,7 @@ function showable(a: AgentView): WidgetSpec | string {
 /** The document of an agent, its keys always in this order (so equal agents give equal text). */
 function docOf(a: Known): z.input<typeof Stored> {
   return {
-    v: 1,
+    v: STORED_FORMAT,
     state: a.state,
     project: a.project,
     ...(a.headline !== undefined ? { headline: a.headline } : {}),
@@ -1190,6 +1193,12 @@ export class Agents {
       return null;
     }
     if (doc === undefined) return null;
+    // A newer hub's document (this one went back to the release before): never set aside.
+    const newer = newerFormat(doc, STORED_FORMAT);
+    if (newer !== null) {
+      this.log(`agents: ${newerWords(name, doc, newer, STORED_FORMAT)}, skipped`);
+      return null;
+    }
     const parsed = Stored.safeParse(doc);
     if (!AgentId.safeParse(id).success || !parsed.success)
       return aside("is not an agent the hub saved");

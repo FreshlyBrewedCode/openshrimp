@@ -81,6 +81,10 @@
             # wasm-opt, for the WebAssembly build of shrimp-link (`bun run link:build`).
             pkgs.binaryen
             pkgs.cargo-watch
+            # The hub's launcher is POSIX sh (packages/hub/launcher/launcher.sh): the gate lints it,
+            # and its tests run it under dash as well as sh.
+            pkgs.shellcheck
+            pkgs.dash
           ];
 
           # Voice (epic #102): sherpa-onnx's prebuilt Node addon links libstdc++, which NixOS has

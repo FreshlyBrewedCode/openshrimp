@@ -688,3 +688,151 @@ scratch systemd user units:
 - A machine **without nix-ld** cannot run the official binary: `OPENSHRIMP_BUN` names a Bun 1.4.2
   from Nix (the launcher and the install check its version), and the speech addon would need
   its libraries the same way.
+
+## The release workflow
+
+`.github/workflows/release.yml` (#234) runs on every push to `main`, by hand (`gh workflow run
+release.yml --ref <branch>`), and on pull requests that touch it, `firmware.yml` or
+`scripts/release/`. **Today it is a dry run: it publishes nothing.** Each run that builds leaves
+the artifact `release-<version>` (14 days) and says "Dry run: not published" in its summary.
+
+| Job        | Does                                                                                                                                                                                                                                                                             |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan`     | A full clone with tags. The newest release tag (`assemble.ts tags`); with one, its `release.json` and `.sig` from GitHub, checked with the keys the hub compiles in, give the previous order (`assemble.ts order`; none yet: `none`). Then `version.ts`: the version, or `skip`. |
+| `firmware` | `firmware.yml` with `release: true` ([Firmware builds](#firmware-builds)): cold, no cache, no TEST release key; the artifact `firmware-c6-amoled-2.16`.                                                                                                                          |
+| `hub`      | The lab and the phone app built, the hub packed with the real version and order (`pack-hub.ts`), the install test; the artifact `hub-<version>` (3 days).                                                                                                                        |
+| `assemble` | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `sign --dry-run`, `assemble.ts verify` and, last, `openshrimp update verify-dir`; `publishable` tried; the artifact `release-<version>`.                                                     |
+| `publish`  | **Gated, never run yet.** Checks the artifact is this run's and that it comes next, signs it again with the pre-release key, checks it with the hub's keys (`verify --trusted`, then `verify-dir`), publishes a GitHub pre-release; the tag is made when it is published.        |
+
+**What a merge costs** (measured on #234's runs, 2026-12-14): a merge that changes nothing that
+ships ends after `plan` (about 1.5 minutes). One that ships runs a cold firmware build (6 to 8
+minutes) and the hub (1.5) in parallel, then `assemble` (1.5): about 9 to 11 minutes from push
+to artifact, and about 11 minutes of runner time.
+
+**Concurrency:** pushes to `main` share one group, `release`, never cancelled. GitHub keeps one
+waiting run per group and cancels the older waiting one when a newer one comes; for pushes that
+loses nothing (the newer run releases everything since the last tag). Every other run (a pull
+request, a run by hand, on `main` too) has a group of its own, so a dry run never waits for a
+release nor gets a waiting push run cancelled; `firmware.yml`'s release builds are grouped per
+run for the same reason.
+
+**`scripts/release/assemble.ts`** holds every decision; the workflow only moves files
+(`assemble.test.ts` covers it with fixtures). It takes a release's names (`release.json`,
+`release.json.sig`, `releaseTag`, `hubTarballFile`, `firmwareFiles`) from
+`packages/protocol/src/release.ts`, as the hub does ([A release on GitHub](#a-release-on-github)).
+
+- `prepare` joins the hub's index part (`openshrimp-hub-<version>.json`) with the sizes of Bun's
+  zips (each checked against the SHA-256 `flake.nix` pins), `minHubOrder` (0: any hub may
+  update to it) and the firmware, and writes the release's folder **unsigned**: draft manifests
+  (zeros for the key id and signature), no `release.json.sig`. It refuses a hub packed from
+  another commit than the run's, an image that is not its `.sha256`'s or is named for another
+  board, and a previous release that does not verify, is not the release its tag names, or is
+  not older.
+- **Firmware that did not change keeps its manifest.** The image's SHA-256 is compared with the
+  previous release **of the same channel** (the newest pre-release, downloaded with its index and
+  manifests, its index checked with the hub's keys): the same image keeps that manifest's fields
+  (the release it first shipped in, and its order), and `release.json` names them
+  (`firstShipped`, `order`); it is signed again, which with the same key gives the same bytes
+  (Ed25519 is deterministic). A changed image, no previous release, or a previous release on the
+  other channel gives a new manifest with this release's version and order. With no release yet
+  only the second path runs in CI; the first is covered by the tests.
+- `sign <dir>` signs every manifest's fields and then the index with one key (the seed from
+  `OPENSHRIMP_SIGNING_SEED` or `--seed-stdin`, as `sign.ts`: read once, deleted from the
+  environment, never printed or written). It refuses a manifest that disagrees with the index or
+  its image. Signing a signed folder signs it again: that is how `publish` turns the dry run's
+  folder into the release. `--dry-run` writes `DRY-RUN.txt` into it; without it, the note is
+  removed.
+- `verify <dir>` checks the folder as a hub would (the signature first, `verifyRelease`, test keys
+  never; every file's size and SHA-256; each manifest signed by the index's key, for its image
+  and board, with the index's `firstShipped` and `order`) and adds what the hub's
+  `openshrimp update verify-dir` does not: **no file the index does not name** (a dry run's
+  folder, with `DRY-RUN.txt`, passes only with `--dry-run`) and the tarball's `RELEASE.json`
+  against the index. The workflow runs both, `verify-dir` last. `--key <hex>` is a pre-release
+  key's public half; `--trusted` takes the keys the hub compiles in (`release-keys.ts`), **both
+  lists, each for its own channel**: `STABLE_RELEASE_KEYS` for stable indexes, `PRERELEASE_KEYS`
+  for pre-releases (both empty today).
+- `publishable <dir>`: **in order, or not at all.** A run's artifact lives 14 days, and a run can
+  be re-run: run A fails at `publish`, run B publishes a newer release, someone re-runs A. So
+  before it signs, `publish` lists **every** release tag of the remote (`git ls-remote`, merged
+  into this commit or not), reads the newest release's signed index (verified with the hub's
+  keys), and refuses unless this release's tag is new, its version is above the newest's, its
+  order is exactly the newest's plus one (1 when there is none), and this run's commit is
+  **main's tip now**. `assemble` tries the same check on every run, without main's tip.
+- `files <dir>` lists what a release attaches; `tags` and `order` are `plan`'s.
+
+**The dry run's key** is made inside `assemble` with `keygen.ts`, in the runner's temp dir
+(outside the checkout), given to `sign` once on stdin, then deleted; it is never uploaded and is
+gone with the runner. Its key id and public half are in the job's log and summary, so the
+artifact can be checked by hand (`openshrimp update verify-dir <dir> --key <public>`, or
+`assemble.ts verify <dir> --key <public> --dry-run`). No hub trusts it, and `DRY-RUN.txt` in the
+artifact says so: a dry run's artifact cannot be taken for a release. The protocol's test-vector
+keys are never used (the tools refuse them). `publish` checks with the same public half (a job
+output of `assemble`) that the artifact it downloaded is the folder `assemble` verified in this
+run, and that the tag is `v<version>`, before anything is signed.
+
+A release's files and how a hub finds them: [A release on GitHub](#a-release-on-github). A dry
+run's artifact holds the same files plus `DRY-RUN.txt`, which is never attached to a release.
+
+**How a fork's pull request is kept away from a secret and from publishing:** the workflow runs
+on `pull_request`, never `pull_request_target`, so a fork's run gets a read-only token and no
+secret (and a first-time contributor's run waits for approval). `publish` runs only for a push
+to `main` of this repository; a pull request that edits the workflow to drop the gate still runs
+as a pull request, with that token. The key is to live only in the `prerelease` environment,
+whose deployment branches are `main` only, so not even a branch of this repository reaches it.
+
+### The gate
+
+`publish` carries `if: github.repository == '…' && github.event_name == 'push' && github.ref ==
+'refs/heads/main' && vars.OPENSHRIMP_PUBLISH == 'prerelease' && …`. A job whose `if` is false is
+skipped before it gets a runner, so its `environment: prerelease` is never used, and the
+environment is never created (checked: #234's runs left the repository's environments as they
+were). The seed is in the environment of one step (`sign`); after it only this repository's
+scripts and the runner's `gh` run, no action. `contents: write` is `publish`'s only.
+
+**What the gate is not: a lock.** It is a repository setting, and today agents act with the
+owner's GitHub account, which administers the repository; `main` has no ruleset, and CODEOWNERS
+enforces nothing without one. So **anyone acting with that account** can set the variable,
+create the environment or loosen its branch policy, or merge a change that runs inside
+`publish` (a script it calls, the workflow itself). The one thing they cannot supply is the
+seed: it is in no file, and GitHub never shows a secret again once it is saved. And **whatever
+reaches `main` runs with the pre-release key** once publishing is on: a hub on the pre-release
+channel runs what `main` ships, checked only to come from this repository's CI. That is why no
+shrimp trusts the pre-release key (a hub checks a pre-release and signs its firmware again with
+its own key), and why only an owner who chose the pre-release channel gets one (ADR 0015, open
+point 5).
+
+### Switching publishing on (the owner, in this order)
+
+Not decided yet, and recommended before the first key is made (ADR 0015, open point 6): **agents
+get a GitHub token of their own without the Administration, Secrets, Variables, Environments and
+Workflows permissions**, and the rulesets below exist; until then the steps that follow guard
+against mistakes, not against anyone acting with the owner's account. None of these is made by
+the repository or by an agent.
+
+1. **Recommended first (open point 6, not decided):** the agents' own token, as above; the
+   ruleset on `main` (no force push, no deletion, the `check` job required, a pull request
+   required) and the tag ruleset for `v*` (no update, no deletion; creation by the release
+   workflow).
+2. **The key:** `bun scripts/release/keygen.ts <a file outside any repository>`; keep the file
+   offline. It prints the key id and the public half.
+3. **The public half in the hub:** a PR adds it to `PRERELEASE_KEYS`
+   (`packages/hub/src/update/release-keys.ts`) and here; merge it. Until then `publish` refuses
+   (`verify --trusted` and `verify-dir` find no key), and `plan` cannot read a release's order.
+4. **The environment:** Settings → Environments → `prerelease` (if it exists already, check its
+   settings: something made it): deployment branches **`main` only**, no reviewers; the secret
+   `PRERELEASE_SIGNING_KEY` with the seed file's content. No repository-level secret.
+5. **The variable:** Settings → Variables → `OPENSHRIMP_PUBLISH` = `prerelease`. The next merge
+   that ships publishes `v0.4.0-pre.1`. Unset it to stop publishing; the dry run goes on.
+
+**Rotating the key** without stalling releases: make the new key (step 2); a PR adds its public
+half to `PRERELEASE_KEYS` **beside the old one** and is merged; put the new seed into the
+environment's secret. The next release is signed by the new key, and `plan` and `publish` still
+read the release before it (signed by the old key) because the old key is still in the list.
+Only once a release signed by the new key exists does a PR take the old key out (hubs then trust
+only the new one). A key taken out before that would leave `plan` unable to read the newest
+release, and the releases would stop.
+
+**Stable releases** (later): `--trusted` already reads `STABLE_RELEASE_KEYS` as well, each key
+for its own channel, so a stable release before a pre-release (or after) reads when `plan` and
+`publish` look for the newest release; the stable keys, the `release` environment with its
+approval and the `promote` dispatch are the follow-up's.

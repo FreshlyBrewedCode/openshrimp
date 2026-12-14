@@ -73,6 +73,11 @@ export const Scene = z
     peek: ScenePeek.optional(),
     /** Widgets that are live but have no room on screen (more than six). */
     overflow: z.number().int().positive().optional(),
+    /**
+     * Widgets on the shelf (ADR 0017): put away while alive, off screen until they want you or
+     * are brought back. Absent at 0. The device draws the hint for it (and for `overflow`).
+     */
+    shelf: z.number().int().positive().optional(),
     /** Focus with two or more widgets: the position dots. Absent everywhere else. */
     dots: SceneDots.optional(),
   })

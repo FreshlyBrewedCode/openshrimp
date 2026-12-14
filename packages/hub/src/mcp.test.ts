@@ -18,8 +18,9 @@ import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.t
 function setup() {
   const clock = new ManualClock();
   const hub = new Hub({ dev: true, clock });
-  new FakeDevice(hub).send(hello());
-  return { clock, hub, agents: new Agents(hub, clock) };
+  const device = new FakeDevice(hub);
+  device.send(hello());
+  return { clock, hub, device, agents: new Agents(hub, clock) };
 }
 
 const alice: Actor = { owner: "token:alice", compose: true };
@@ -70,10 +71,10 @@ describe("owners", () => {
     expect(hub.get(id)?.owner).toBe("token:alice");
     agents.report("s1", { label: "x", state: "working" });
     expect(hub.get("agent-s1")?.owner).toBe("agents");
-    // An assistant changes or dismisses any widget, also one it did not make.
+    // An assistant changes or puts away any widget, also one it did not make.
     expect((await call(hub, "update", { id, state: { x: 1 } }, bob)).isError).toBeUndefined();
-    expect(textOf(await call(hub, "dismiss", { id: "agent-s1" }, bob))).toBe(
-      'Dismissed "agent-s1".',
+    expect(textOf(await call(hub, "put_away", { ids: ["agent-s1"] }, bob))).toBe(
+      'Hidden (alive, on the shelf; they run on): "agent-s1".',
     );
   });
 
@@ -97,11 +98,135 @@ describe("owners", () => {
     expect(hub.has("agent-x")).toBe(true);
   });
 
-  test("dismissing a widget that is gone is not an error", async () => {
+  test("putting away a widget that is gone is not an error", async () => {
     const { hub } = setup();
-    const r = await call(hub, "dismiss", { id: "w-gone" }, alice);
+    const r = await call(hub, "put_away", { ids: ["w-gone"] }, alice);
     expect(r.isError).toBeUndefined();
-    expect(textOf(r)).toContain("already dismissed");
+    expect(textOf(r)).toContain("already gone");
+  });
+
+  test("a token without compose may put away only its own", () => {
+    const { hub } = setup();
+    const id = hub.show(cpuSpec(), { owner: "token:alice" });
+    if (!id.ok) throw new Error(id.error);
+    const r = hub.putAway([id.id], watched);
+    expect(r.refused[0]?.error).toContain("belongs to token:alice");
+    expect(hub.where(id.id)).toBe("screen");
+    expect(hub.bringBack(id.id, watched).ok).toBe(false);
+  });
+});
+
+describe("the shelf: put_away and bring_back (ADR 0017)", () => {
+  const status = (st: string, extra: Record<string, unknown> = {}) => ({
+    schemaVersion: SCHEMA_VERSION,
+    root: "widget",
+    elements: {
+      widget: {
+        type: "Widget",
+        props: { status: st, ...extra },
+        children: ["value"],
+      },
+      value: { type: "Value", props: { text: "12:40" } },
+    },
+  });
+  const shown = (hub: Hub, spec: unknown, id: string) => {
+    const r = hub.show(spec, { id, owner: "token:alice" });
+    if (!r.ok) throw new Error(r.error);
+  };
+
+  test("one call: the finished are dismissed, the living hidden, a question spared", async () => {
+    const { hub, device } = setup();
+    shown(hub, status("notice"), "done");
+    shown(hub, status("working", { kind: "timer" }), "timer");
+    shown(hub, status("needs-you"), "ask");
+    const r = await call(hub, "put_away", { all: true }, bob);
+    expect(textOf(r).split("\n")).toEqual([
+      'Dismissed (finished, gone): "done".',
+      'Hidden (alive, on the shelf; they run on): "timer".',
+      'Spared (open questions wait for an answer): "ask".',
+    ]);
+    expect(hub.ids()).toEqual(["timer", "ask"]);
+    expect(hub.where("timer")).toBe("shelf");
+    // The device's scene says what is on the shelf; the hidden widget stays defined.
+    const scene = device.of("scene").at(-1)!.scene;
+    expect(scene.shelf).toBe(1);
+    expect(scene.panes.map((p) => p.widget)).toEqual(["ask"]);
+    expect(device.of("forget").map((m) => m.id)).toEqual(["done"]);
+    const listed = JSON.parse(textOf(await call(hub, "list", {}, bob)));
+    expect(listed.scene.shelf).toEqual(["timer"]);
+    expect(listed.widgets.map((w: { where: string }) => w.where)).toEqual(["shelf", "screen"]);
+  });
+
+  test("all narrowed by only and kind", async () => {
+    const { hub } = setup();
+    shown(hub, status("notice"), "done");
+    shown(hub, status("working", { kind: "agent" }), "agent");
+    shown(hub, status("working", { kind: "timer" }), "timer");
+    expect(textOf(await call(hub, "put_away", { all: true, kind: "agent" }, bob))).toBe(
+      'Hidden (alive, on the shelf; they run on): "agent".',
+    );
+    expect(textOf(await call(hub, "put_away", { all: true, only: "finished" }, bob))).toBe(
+      'Dismissed (finished, gone): "done".',
+    );
+    expect(textOf(await call(hub, "put_away", { all: true, only: "finished" }, bob))).toBe(
+      "Nothing to put away.",
+    );
+    expect(hub.where("timer")).toBe("screen");
+  });
+
+  test("the selection is ids or all, never both or neither", async () => {
+    const { hub } = setup();
+    for (const args of [{}, { ids: ["a"], all: true }, { ids: ["a"], only: "alive" }])
+      expect((await call(hub, "put_away", args, bob)).isError).toBe(true);
+  });
+
+  test("bring_back: full screen; a widget gone is an error", async () => {
+    const { hub } = setup();
+    shown(hub, status("calm"), "a");
+    shown(hub, status("working"), "timer");
+    await call(hub, "put_away", { ids: ["timer"] }, bob);
+    expect(textOf(await call(hub, "bring_back", { id: "timer" }, bob))).toBe(
+      'Brought "timer" back, full screen.',
+    );
+    expect(hub.where("timer")).toBe("screen");
+    expect(hub.fullScreen()).toBe("timer");
+    expect((await call(hub, "bring_back", { id: "gone" }, bob)).isError).toBe(true);
+  });
+
+  test("dismiss, the old name, puts one widget away", async () => {
+    const { hub } = setup();
+    shown(hub, status("working"), "timer");
+    expect(textOf(await call(hub, "dismiss", { id: "timer" }, bob))).toContain("on the shelf");
+    expect(hub.where("timer")).toBe("shelf");
+  });
+
+  test("the device's dismiss: a notice goes and its owner hears; a living widget is hidden silently", () => {
+    const { hub, device } = setup();
+    const heard: string[] = [];
+    hub.onWidgetEvent((e) => heard.push(`${e.kind}:${e.id}`));
+    shown(hub, status("notice"), "done");
+    shown(hub, status("working"), "timer");
+    shown(hub, status("needs-you"), "ask");
+    device.send({ t: "event", kind: "dismiss", widget: "timer" });
+    device.send({ t: "event", kind: "dismiss", widget: "done" });
+    expect(hub.where("timer")).toBe("shelf");
+    expect(hub.has("done")).toBe(false);
+    expect(heard).toEqual(["dismiss:done", "gone:done"]);
+    device.take();
+    device.send({ t: "event", kind: "dismiss", widget: "ask" });
+    expect(device.of("error")[0]?.message).toContain("never put away");
+    expect(hub.where("ask")).toBe("screen");
+  });
+
+  test("a hidden widget comes back by itself when it finishes", () => {
+    const { hub } = setup();
+    shown(hub, status("calm"), "a");
+    shown(hub, status("working"), "agent");
+    hub.putAway(["agent"]);
+    expect(hub.update("agent", { widget: status("working") }).ok).toBe(true);
+    expect(hub.where("agent")).toBe("shelf");
+    expect(hub.update("agent", { widget: status("notice") }).ok).toBe(true);
+    expect(hub.where("agent")).toBe("screen");
   });
 });
 
@@ -119,10 +244,12 @@ describe("list", () => {
         { widget: "agent-s1", size: "half", surface: "grey" },
       ],
       waiting: [],
+      shelf: [],
     });
     expect(listed.widgets[0]).toEqual({
       id: cpu,
       owner: "token:alice",
+      where: "screen",
       status: "calm",
       elements: [
         { key: "value", type: "Value", text: 42 },

@@ -15,7 +15,11 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
 ```
 
 - `reduce(state, input, now)`: inputs are the scenario step kinds (`add`, `update`, `status`,
-  `dismiss`, `button`, `input`) plus `tick`. `add` and `update` carry the widget's status and
+  `dismiss`, `put-away`, `bring-back`, `button`, `input`) plus `tick`. `put-away` (ADR 0017)
+  dismisses a finished widget, hides one that is alive (the shelf: `hidden`, off screen, its
+  place freed; back by itself when its rank rises above the one it had) and spares a question
+  (`putAwayAs`); `bring-back` puts it on screen, full screen; `shelved(state)` lists the shelf.
+  `add` and `update` carry the widget's status and
   surface override after the change; that is all the OS takes from a widget, plus `news` on an
   `update` (the widget was replaced with a different one: a notice's five minutes restart).
   A Choice `input` records the answer (`answered`); a dismissal within `ANSWERED_MS` of it
@@ -35,7 +39,8 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
 
 A **scene** lists the panes in stack order, each with its widget id, size class (`full` …
 `strip`, which drives collapse), exact length in design units and surface; one may be `open`
-(accordion). A `peek` rises over a focused pane. `overflow` counts widgets with no room. A
+(accordion). A `peek` rises over a focused pane. `overflow` counts widgets with no room, `shelf`
+those put away while alive. A
 renderer animates from one scene to the next by matching panes by widget id.
 
 The rules, the button mapping and why they are the way they are: [docs/architecture.md, Scene

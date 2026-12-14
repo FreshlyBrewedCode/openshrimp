@@ -5,9 +5,11 @@ import {
   focusTarget,
   limits,
   NOTICE_CALM_MS,
+  onScreen,
   ORDER_CALM_MS,
   PEEK_MS,
   PRIORITY,
+  putAwayAs,
   rank,
   visible,
   wantsAttention,
@@ -27,6 +29,12 @@ import {
  * Both may say `quiet`: a notice that is settled from the start (an answered ask: what was chosen,
  * nothing new to look at). It is drawn and ranked calm at once, never peeks or opens, and a long
  * top still marks it seen; without `quiet` a notice is news as before.
+ *
+ * `put-away` (ADR 0017: the device's `dismiss`, the assistant's `put_away`) dismisses a finished
+ * widget, hides one that is alive (to the shelf: off screen, its place freed) and spares an open
+ * question (`putAwayAs`). A hidden widget comes back by itself when its rank rises above the one
+ * it had when it went, or with news while it wants attention. `bring-back` puts a hidden widget
+ * (or one waiting for room) on screen, full screen, making room if six are there.
  *
  * `arrange` (the hub, for an owner that orders its widgets by attention; #86, ADR 0011) puts the
  * named widgets in that order, in the places they hold now; every other widget keeps its place.
@@ -52,6 +60,8 @@ export type OsInput =
     }
   | { type: "status"; widget: string; status: Status }
   | { type: "dismiss"; widget: string }
+  | { type: "put-away"; widget: string }
+  | { type: "bring-back"; widget: string }
   | { type: "button"; button: "top" | "middle" | "bottom"; press?: "short" | "long" }
   | { type: "tap"; widget: string }
   | {
@@ -102,6 +112,16 @@ export function reduce(state: OsState, input: OsInput, now: number): OsState {
     }
     case "dismiss":
       dismiss(s, input.widget);
+      break;
+    case "put-away": {
+      const w = find(s, input.widget);
+      const as = w ? putAwayAs(w) : "spare";
+      if (as === "dismiss") dismiss(s, input.widget);
+      else if (as === "hide") hide(s, w!);
+      break;
+    }
+    case "bring-back":
+      bringBack(s, input.widget);
       break;
     case "button":
     case "tap": {
@@ -229,6 +249,18 @@ function setStatus(s: Work, w: WidgetEntry, status: Status, news = false, settle
   w.since = s.now;
   w.quiet = quiet;
   const after = rank(w);
+  // On the shelf: back when it wants you more than when it went, or with news that wants you.
+  if (w.hidden !== undefined && (after > w.hidden || (news && wantsAttention(w)))) {
+    delete w.hidden;
+    place(s, w);
+    if (!w.parked && wantsAttention(w)) onAttention(s, w, target);
+    else {
+      normalize(s);
+      reconsider(s);
+    }
+    return;
+  }
+  if (w.hidden !== undefined) return;
   if (w.parked && after > before) place(s, w);
   if (after > before && wantsAttention(w)) onAttention(s, w, target);
   if (after < before) {
@@ -255,6 +287,51 @@ function remove(s: Work, id: string) {
   const w = find(s, id);
   if (!w) return;
   s.widgets = s.widgets.filter((x) => x !== w);
+  vacate(s, id);
+}
+
+/**
+ * Hide a widget that is alive (ADR 0017): it goes to the shelf with the rank it has now, and its
+ * place is given back as a dismissal gives it back. Already hidden: nothing changes.
+ */
+function hide(s: Work, w: WidgetEntry) {
+  if (w.hidden !== undefined) return;
+  w.hidden = rank(w);
+  w.parked = false;
+  vacate(s, w.id);
+}
+
+/**
+ * Bring a widget back from the shelf (or from waiting for room) on purpose: on screen, full
+ * screen (middle then gives the stack with it in it, round 9's point 4). With six on screen the
+ * lowest-ranked one that nobody looks at waits instead. A widget already on screen is focused.
+ */
+function bringBack(s: Work, id: string) {
+  const w = find(s, id);
+  if (!w || w.leaving !== undefined) return;
+  if (s.peek && s.peek.widget !== id) settlePeek(s);
+  if (!onScreen(w)) {
+    delete w.hidden;
+    w.parked = false;
+    const others = visible(s).filter((x) => x !== w);
+    if (others.length >= limits(s).maxPanes) {
+      const victim = others
+        .filter((x) => x.id !== s.focus?.widget && x.id !== s.open?.widget)
+        .sort((a, b) => rank(a) - rank(b) || a.seq - b.seq)[0];
+      if (victim) victim.parked = true;
+      else w.parked = true;
+    }
+  }
+  if (w.parked) return;
+  s.peek = s.peek?.widget === id ? null : s.peek;
+  s.focus = { widget: id, by: "user" };
+  s.restoreFocus = null;
+  s.touched = s.now;
+  normalize(s);
+}
+
+/** A widget left the screen (dismissed or hidden): what named it lets go, its place is freed. */
+function vacate(s: Work, id: string) {
   if (s.peek?.widget === id) {
     s.peek = null;
     if (s.focus?.by === "peek") s.focus = null;
@@ -271,7 +348,7 @@ function remove(s: Work, id: string) {
   // Dismissing gives the screen back: the focus a peek interrupted returns once nothing on
   // screen wants attention any more.
   if (s.restoreFocus && !s.focus && !visible(s).some(wantsAttention)) {
-    if (find(s, s.restoreFocus) && !find(s, s.restoreFocus)!.parked)
+    if (find(s, s.restoreFocus) && onScreen(find(s, s.restoreFocus)!))
       s.focus = { widget: s.restoreFocus, by: "user" };
     s.restoreFocus = null;
   }
@@ -284,7 +361,7 @@ function remove(s: Work, id: string) {
  * widget it peeks; in a stack it may open (`attendOpen`).
  */
 function onAttention(s: Work, w: WidgetEntry, target: string | null) {
-  if (w.parked) return;
+  if (!onScreen(w)) return;
   if (target && target !== w.id) {
     if (!s.focus) s.focus = { widget: target, by: "peek" };
     const current = find(s, s.peek?.widget);
@@ -309,7 +386,7 @@ function askNeedsRoom(n: number): boolean {
  */
 function attendOpen(s: Work, id: string) {
   const w = find(s, id);
-  if (!w || w.parked || focusTarget(s)) return;
+  if (!w || !onScreen(w) || focusTarget(s)) return;
   const n = visible(s).length;
   const needed =
     n > limits(s).maxEqualPanes || (rank(w) === PRIORITY["needs-you"] && askNeedsRoom(n));
@@ -470,7 +547,7 @@ function button(s: Work, b: "top" | "middle" | "bottom", press: "short" | "long"
  */
 function tap(s: Work, id: string) {
   const w = find(s, id);
-  if (!w || w.parked) return;
+  if (!w || !onScreen(w)) return;
   if (s.peek) {
     if (s.peek.widget === id) button(s, "middle", "short");
     else settlePeek(s);
@@ -518,13 +595,13 @@ function seen(s: Work, id: string) {
 /** Drop stale references and keep the layout's invariants. Idempotent. */
 function normalize(s: Work) {
   const ids = new Set(s.widgets.map((w) => w.id));
-  const shown = (id: string) => ids.has(id) && !find(s, id)!.parked;
+  const shown = (id: string) => ids.has(id) && onScreen(find(s, id)!);
   // A hinted focus may name a widget that has not arrived yet; any other stale focus goes.
   if (s.focus && !shown(s.focus.widget) && !(s.focus.by === "hint" && !ids.has(s.focus.widget)))
     s.focus = null;
   if (s.peek) {
     const w = find(s, s.peek.widget);
-    if (!w || w.parked || !wantsAttention(w)) {
+    if (!w || !onScreen(w) || !wantsAttention(w)) {
       s.peek = null;
       if (s.focus?.by === "peek") s.focus = null;
     }

@@ -10,8 +10,8 @@
 >
 > **Decided on 2026-12-12: see [What the user decided](#what-the-user-decided).** The boards
 > are **not yet reworked** for the user's changes; where the decisions and the boards differ,
-> the decisions win. Nothing is implemented: the design README, the catalog, the scene policy and
-> the code are untouched. The questions the user answered are at the
+> the decisions win. The shelf is being built in epic #249 (ADR 0017); the rest of the round is
+> not implemented yet. The questions the user answered are at the
 > [end](#for-the-user-to-judge).
 
 ## What the user decided
@@ -70,6 +70,8 @@ Open for the designer, in the rework:
 - **The edge swipe against a flick to the side:** a swipe from the left edge opens the shelf and
   a flick to the side hides or folds a pane; the two must be told apart reliably.
 - **The hint for what you hid:** what it is and where it sits, so the screen stays calm.
+  _Decided in #250 (epic #249): a short handle on the left edge, half-way down, in the pane's
+  quiet ink, never a number; see the design README, "The shelf and its hint"._
 - **The ladder's second step:** how long, and what the screen shows between the first step and
   the shelf.
 - **Leaving the shelf and the roster strip:** the ways in changed, so the ways out and the tap on

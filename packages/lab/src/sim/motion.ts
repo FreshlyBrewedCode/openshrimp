@@ -91,6 +91,9 @@ export function follow(
   reducedMotion = false,
 ): Motion {
   let { transition, content, dots } = m;
+  // What was on screen just before: a widget that was not (on the shelf, waiting for room) has
+  // nothing to change from, so new content arrives with its pane instead of cross-fading.
+  const shown = new Set(frameAt(m.transition, time).panes.map((p) => p.widget));
   const key = JSON.stringify(scene);
   if (key !== transition.key) {
     dots = followDots(dots, scene, time);
@@ -108,7 +111,7 @@ export function follow(
     const e = content[id];
     if (e?.spec === spec) continue;
     content = content === m.content ? { ...content } : content;
-    if (!e) content[id] = { spec, since: -Infinity };
+    if (!e || !shown.has(id)) content[id] = { spec, since: -Infinity };
     else if (JSON.stringify(e.spec) === JSON.stringify(spec)) content[id] = { ...e, spec };
     else content[id] = { spec, previous: e.spec, since: time };
   }

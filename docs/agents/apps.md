@@ -208,8 +208,10 @@ keeps its 10 s floor. Device events and action calls are not counted.
   part of the widget id and of `on` keys); a camelCase name is refused with the name to write
   (`breakAsk` → `break-ask`) rather than renamed, so the code's `show("…")` and `on` keys never
   silently disagree with the template.
-- The widgets belong to `app:<id>`. The assistant (compose grant) can still `update` and
-  `dismiss` them and sees them in `list`; a widget dismissed by anyone is forgotten by the app.
+- The widgets belong to `app:<id>`. The assistant (compose grant) can still `update` them and
+  put them away (`put_away`) and sees them in `list`; a widget dismissed by anyone is forgotten
+  by the app. One put away while alive (ADR 0017) is hidden on the shelf: the app hears nothing,
+  its widget stays live and comes back when it wants the user (an `ask` from the app, a notice).
 - An app shows at most **8** widgets at once.
 - **After a hub restart** the runtime puts back the widgets the app was showing, with the state
   it last gave them (a toggle's new state included). No code runs for that: the screen comes back

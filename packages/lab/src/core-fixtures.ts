@@ -27,6 +27,7 @@ import { layoutWidget } from "./render/layout.ts";
 import { estimateMeasure } from "./render/measure.ts";
 import { drawsItems, movingContent } from "./sim/content.ts";
 import { cornersOf, ease, frameOf, interpolate, transitionMs, type Frame } from "./sim/frame.ts";
+import { shelfHint } from "./sim/shelf.ts";
 import type { ContentLayer } from "./sim/motion.ts";
 
 /**
@@ -297,7 +298,7 @@ function fixture(scenario: Scenario): unknown {
         draws: drawsOf(l.draws),
       };
     });
-    return { at, now, scene, defines, frame: framePanes(frame), panes };
+    return { at, now, scene, defines, frame: framePanes(frame), hint: shelfHint(frame), panes };
   });
   const transitions = played.slice(1).map((cur, i) => {
     const a = frameOf(played[i]!.scene);

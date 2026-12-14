@@ -20,12 +20,13 @@ With `openshrimp serve --agents-view grid` (env `OPENSHRIMP_AGENTS_VIEW=grid`) t
 
 - **assistant** (the shrimp assistant): the token gets the compose grant and Claude Code gets the
   MCP server in every session: instructions that make it the shrimp assistant, the screen tools
-  `show`, `update`, `ask`, `dismiss`, `list`, `guide` (`show` carries a brief of the design
-  language; `guide` returns the whole catalog when a model is about to compose), and the apps:
-  Reminders' actions (`reminders_add`, …), `app_list` / `app_call` and the tools to build and keep
-  apps. All of it comes to about 2,500 tokens per session ([hub.md](hub.md#what-a-session-carries)
-  has the table; [apps.md](apps.md#the-mcp-tools) the apps part, about 1,300). "Remind me at 7 to
-  take out the trash" is one `reminders_add`. Sessions still report their status.
+  `show`, `update`, `ask`, `put_away`, `bring_back`, `list`, `guide` (`show` carries a brief of the
+  design language; `guide` returns the whole catalog when a model is about to compose), and the
+  apps: Reminders' actions (`reminders_add`, …), `app_list` / `app_call` and the tools to build and
+  keep apps. All of it comes to about 2,500 tokens per session
+  ([hub.md](hub.md#what-a-session-carries) has the table; [apps.md](apps.md#the-mcp-tools) the apps
+  part, about 1,300). "Remind me at 7 to take out the trash" is one `reminders_add`. Sessions still
+  report their status.
 - **watched**: the hooks only. The token has no grants and no MCP server is added (one left from an
   earlier assistant setup is removed), so nothing lands in Claude's context and no session can
   compose the screen. The usual choice for coding sessions.

@@ -30,9 +30,10 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   answers). Stopping a job stays the owning app's own act, never part of putting away.
 - **Finished or alive, for now.** A widget is finished when its status is `notice`, quiet or not
   (an outcome, a notice, a settled answer). `calm` and `working` are alive. `needs-you` is a
-  question. Round 9's rule 6 names the real field, a widget's time to leave. Once that exists
-  (the life epic: the Timer app, ageing), it replaces this rule in one place: `putAwayAs` in
-  `packages/os`.
+  question. A widget the hub knows to be over from the start is finished whatever its status (an
+  app's preview, shown by `app_test`). Round 9's rule 6 names the real field, a widget's time to
+  leave. Once that exists (the life epic: the Timer app, ageing), it replaces this rule in one
+  place: `putAwayAs` in `packages/os`.
 - **The state lives in the hub's scene policy** (`packages/os`, principle 2: the OS owns where
   things are). A widget's entry gets `hidden` (the rank it had when it went), a place beside
   `parked` (live, but waiting for room). A hidden widget is never on screen, frees its place for a

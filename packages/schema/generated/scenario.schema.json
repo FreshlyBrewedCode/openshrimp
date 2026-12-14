@@ -241,6 +241,66 @@
               },
               "type": {
                 "type": "string",
+                "const": "put-away"
+              },
+              "widget": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              }
+            },
+            "required": [
+              "at",
+              "type",
+              "widget"
+            ],
+            "additionalProperties": false,
+            "description": "put away (ADR 0017): dismissed if finished, hidden (the shelf) if alive"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "milliseconds after the scenario's start"
+              },
+              "note": {
+                "description": "what happens, for people watching",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "bring-back"
+              },
+              "widget": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              }
+            },
+            "required": [
+              "at",
+              "type",
+              "widget"
+            ],
+            "additionalProperties": false,
+            "description": "back from the shelf, full screen"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "milliseconds after the scenario's start"
+              },
+              "note": {
+                "description": "what happens, for people watching",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
                 "const": "button"
               },
               "button": {

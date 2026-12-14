@@ -29,6 +29,11 @@ export interface WidgetEntry {
   since: number;
   /** Live but off screen: more widgets than panes (see `place`). */
   parked: boolean;
+  /**
+   * On the shelf (ADR 0017): put away while alive, off screen until it wants you more than when
+   * it went (its rank then, kept here) or until it is brought back. Never also `parked`.
+   */
+  hidden?: number;
   /** A notice that has been on screen long enough to go calm (`NOTICE_CALM_MS`). */
   quiet: boolean;
   /**
@@ -120,8 +125,30 @@ export function limits(s: OsState) {
   return profile(s.profile).stack;
 }
 
+/** On screen: neither waiting for room (`parked`) nor on the shelf (`hidden`). */
+export function onScreen(w: WidgetEntry): boolean {
+  return !w.parked && w.hidden === undefined;
+}
+
 export function visible(s: OsState): WidgetEntry[] {
-  return s.widgets.filter((w) => !w.parked);
+  return s.widgets.filter(onScreen);
+}
+
+/** The widgets on the shelf (ADR 0017), in stack order. */
+export function shelved(s: OsState): WidgetEntry[] {
+  return s.widgets.filter((w) => w.hidden !== undefined);
+}
+
+/**
+ * What putting a widget away does (ADR 0017): a finished one is dismissed (gone for good), one
+ * that is alive is hidden (to the shelf, its job runs on), an open question is spared. Finished
+ * is a notice, quiet or not, until widgets have a time to leave (design round 9, point 1, rule 6):
+ * that field replaces this rule here.
+ */
+export type PutAway = "dismiss" | "hide" | "spare";
+export function putAwayAs(w: Pick<WidgetEntry, "status">): PutAway {
+  if (w.status === "needs-you") return "spare";
+  return w.status === "notice" ? "dismiss" : "hide";
 }
 
 export function find(s: OsState, id: string | undefined | null): WidgetEntry | undefined {
@@ -130,7 +157,7 @@ export function find(s: OsState, id: string | undefined | null): WidgetEntry | u
 
 function isVisible(s: OsState, id: string | undefined | null): boolean {
   const w = find(s, id);
-  return !!w && !w.parked;
+  return !!w && onScreen(w);
 }
 
 /**

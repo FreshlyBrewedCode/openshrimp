@@ -1,0 +1,162 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindTimer 60,101 44x44 #F4EFE8/#2A2826
+    text 122,104 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,161 lh126 w297+6/16 120@700 #F4EFE8 "12:40"
+    fill 60,307 240x12 r6 #1A1816
+    fill 60,307 152x12 r6 #F4EFE8
+    text 60,339 lh40 w144+9/16 32@500 #8A8580 "of 20 min"
+  unclip
+unclip
+== scene 1 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindTimer 60,44 44x44 #F4EFE8/#2A2826
+    text 122,47 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,94 lh100 w237+14/16 96@700 #F4EFE8 "12:40"
+    fill 60,206 240x12 r6 #1A1816
+    fill 60,206 152x12 r6 #F4EFE8
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    glyph kindAgent 60,264 44x44 #F4EFE8/#2A2826
+    text 122,267 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+2/16,268 lh36 w92+14/16 28@500 #8A8580 "1m 50s"
+    text 60,318 lh58 w252+13/16 56@700 #F4EFE8 "Fixing the"
+    text 60,376 lh58 w340+1/16 56@700 #F4EFE8 "login redirect"
+  unclip
+unclip
+== scene 2 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #2A2826
+    glyph kindTimer 60,59 44x44 #F4EFE8/#2A2826
+    text 122,62 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 281+4/16,52 lh58 w138+12/16 56@700 #F4EFE8 "12:40"
+    fill 60,122 360x8 r4 #1A1816
+    fill 60,122 228x8 r4 #F4EFE8
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #2A2826
+    glyph kindAgent 60,193 44x44 #F4EFE8/#2A2826
+    text 122,196 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+2/16,197 lh36 w92+14/16 28@500 #8A8580 "1m 50s"
+    text 60,243 lh46 w341+4/16 44@700 #F4EFE8 "Fixing the login…"
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #2A2826
+    glyph kindAgent 60,342 44x44 #F4EFE8/#2A2826
+    text 122,345 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 370+8/16,346 lh36 w49+8/16 28@500 #8A8580 "20s"
+    text 60,392 lh46 w344+4/16 44@700 #F4EFE8 "Moving the hea…"
+  unclip
+unclip
+== scene 3 at 4000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,46 44x44 #F4EFE8/#2A2826
+    text 122,49 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 327+9/16,50 lh36 w92+7/16 28@500 #8A8580 "1m 54s"
+    text 60,100 lh58 w252+13/16 56@700 #F4EFE8 "Fixing the"
+    text 60,158 lh58 w340+1/16 56@700 #F4EFE8 "login redirect"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    glyph kindAgent 60,276 44x44 #F4EFE8/#2A2826
+    text 122,279 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+9/16,280 lh36 w48+7/16 28@500 #8A8580 "24s"
+    text 60,330 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,376 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 4 at 8000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #F4EFE8
+    glyph kindAgent 60,46 44x44 #000000/#F4EFE8
+    glyph badgeCheck 85,69 30x30 #F4EFE8/#000000/#F4EFE8
+    text 122,49 lh38 w44+5/16 30@600 #000000 "api"
+    text 363+9/16,50 lh36 w56+7/16 28@500 #5A5652 "now"
+    text 60,100 lh58 w355+8/16 56@700 #000000 "Login redirect"
+    text 60,158 lh58 w128+12/16 56@700 #000000 "fixed"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    glyph kindAgent 60,276 44x44 #F4EFE8/#2A2826
+    text 122,279 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+7/16,280 lh36 w48+9/16 28@500 #8A8580 "28s"
+    text 60,330 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,376 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 5 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,67 44x44 #F4EFE8/#2A2826
+    text 122,70 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+9/16,71 lh36 w48+7/16 28@500 #8A8580 "32s"
+    text 60,131 lh76 w242+8/16 72@700 #F4EFE8 "Moving"
+    text 60,207 lh76 w358+3/16 72@700 #F4EFE8 "the header"
+    text 60,283 lh76 w346+11/16 72@700 #F4EFE8 "to the grid"
+    text 60,373 lh40 w77+8/16 32@500 #8A8580 "Read"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 6 at 16000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 7 at 20000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,67 44x44 #F4EFE8/#2A2826
+    text 122,70 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 369+10/16,71 lh36 w50+6/16 28@500 #8A8580 "40s"
+    text 60,131 lh76 w242+8/16 72@700 #F4EFE8 "Moving"
+    text 60,207 lh76 w358+3/16 72@700 #F4EFE8 "the header"
+    text 60,283 lh76 w346+11/16 72@700 #F4EFE8 "to the grid"
+    text 60,373 lh40 w77+8/16 32@500 #8A8580 "Read"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 8 at 30000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,67 44x44 #F4EFE8/#2A2826
+    text 122,70 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 370+7/16,71 lh36 w49+9/16 28@500 #8A8580 "50s"
+    text 60,131 lh76 w242+8/16 72@700 #F4EFE8 "Moving"
+    text 60,207 lh76 w358+3/16 72@700 #F4EFE8 "the header"
+    text 60,283 lh76 w346+11/16 72@700 #F4EFE8 "to the grid"
+    text 60,373 lh40 w77+8/16 32@500 #8A8580 "Read"
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #FF6A3D
+    glyph kindTimer 60,421 44x44 #000000/#FF6A3D
+    text 122,424 lh38 w81+7/16 30@600 #000000 "Pasta"
+    text 237+3/16,427 lh32 w182+13/16 30@700 #000000 "Pasta: time…"
+  unclip
+unclip

@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 2,
+  "id": "shelf",
+  "title": "The shelf: put away, the hint, back by itself and on purpose",
+  "description": "ADR 0017 (design round 9, the shelf): a timer, two agents. The timer is put away while it runs (alive: to the shelf, the hint shows); api finishes and is put away (finished: dismissed); web is put away and brought back full screen; the timer rings on the shelf and comes back by itself.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "pasta": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "timer"
+          },
+          "children": ["value", "label", "bar", "detail"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-04T18:12:40Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
+        "bar": {
+          "type": "Bar",
+          "props": {
+            "value": {
+              "$progress": "2026-12-04T17:52:40Z",
+              "to": "2026-12-04T18:12:40Z",
+              "remaining": true
+            }
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "of 20 min"
+          }
+        }
+      }
+    },
+    "api": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:58:10Z"
+            }
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Fixing the login redirect"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "cargo test"
+          }
+        }
+      }
+    },
+    "api-done": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent",
+            "mark": "check",
+            "since": "now"
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Login redirect fixed"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": ["12 files", "tests pass"]
+          }
+        }
+      }
+    },
+    "web": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent",
+            "since": {
+              "$elapsed": "2026-12-04T17:59:40Z"
+            }
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Moving the header to the grid"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "web"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "Read"
+          }
+        }
+      }
+    },
+    "pasta-rings": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "needs-you",
+            "kind": "timer"
+          },
+          "children": ["question", "label", "choice"]
+        },
+        "question": {
+          "type": "Headline",
+          "props": {
+            "text": "Pasta: time is up"
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              {
+                "label": "Again",
+                "value": "again"
+              },
+              {
+                "label": "Done",
+                "value": "done"
+              }
+            ],
+            "primary": 1
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "pasta"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "api"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "web"
+    },
+    {
+      "at": 4000,
+      "type": "put-away",
+      "widget": "pasta",
+      "note": "the timer runs on, on the shelf: the hint shows"
+    },
+    {
+      "at": 8000,
+      "type": "update",
+      "widget": "api",
+      "spec": "api-done",
+      "note": "api finishes"
+    },
+    {
+      "at": 12000,
+      "type": "put-away",
+      "widget": "api",
+      "note": "finished: dismissed for good"
+    },
+    {
+      "at": 16000,
+      "type": "put-away",
+      "widget": "web",
+      "note": "the last one on screen: the empty screen, the hint"
+    },
+    {
+      "at": 20000,
+      "type": "bring-back",
+      "widget": "web",
+      "note": "web is back, full screen"
+    },
+    {
+      "at": 30000,
+      "type": "update",
+      "widget": "pasta",
+      "spec": "pasta-rings",
+      "note": "the timer rings on the shelf: it comes back by itself"
+    }
+  ]
+}

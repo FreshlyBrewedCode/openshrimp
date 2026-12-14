@@ -163,7 +163,18 @@ pub struct Frame {
     pub direction: Option<Direction>,
     /// Panes in stack order; a peek last.
     pub panes: Vec<FramePane>,
+    /// Widgets waiting for room (the scene's `overflow`).
     pub overflow: u32,
+    /// Widgets on the shelf (the scene's `shelf`, ADR 0017).
+    pub shelf: u32,
+}
+
+impl Frame {
+    /// Whether anything is below the screen (on the shelf or waiting for room): the shelf's hint
+    /// shows ([`crate::display::push_shelf_hint`]).
+    pub fn below(&self) -> bool {
+        self.overflow > 0 || self.shelf > 0
+    }
 }
 
 const W: f32 = profile::CANVAS_WIDTH;
@@ -254,6 +265,7 @@ pub fn frame_of(scene: &Scene) -> Frame {
         direction,
         panes,
         overflow: scene.overflow.unwrap_or(0),
+        shelf: scene.shelf.unwrap_or(0),
     }
 }
 
@@ -388,6 +400,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
     let sk = ease(surface_t);
     let direction = b.direction.or(a.direction);
     let overflow = if t < 0.5 { a.overflow } else { b.overflow };
+    let shelf = if t < 0.5 { a.shelf } else { b.shelf };
 
     if let (Some(da), Some(db)) = (a.direction, b.direction) {
         if da != db {
@@ -405,6 +418,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
                 direction,
                 panes,
                 overflow,
+                shelf,
             };
         }
     }
@@ -511,6 +525,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         direction,
         panes,
         overflow,
+        shelf,
     }
 }
 
@@ -615,6 +630,7 @@ mod tests {
             panes,
             peek: None,
             overflow: None,
+            shelf: None,
             dots: None,
         }
     }

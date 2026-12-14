@@ -85,6 +85,23 @@ fn scenes_and_layouts_match_the_lab() {
             let at = format!("{id} scene {i}");
             let frame = frame_of(&scene_of(&sc["scene"]));
             compare_frame(&frame, &sc["frame"], &at, &mut errors);
+            // The shelf's hint (ADR 0017): where and in which colour, or none.
+            let hint = shrimp_core::display::shelf_hint(&frame);
+            let want = &sc["hint"];
+            let hint_ok = match (hint, want.is_null()) {
+                (None, true) => true,
+                (Some(((x, y, w, h), c)), false) => {
+                    [x, y, w, h]
+                        .iter()
+                        .zip(["x", "y", "w", "h"])
+                        .all(|(v, k)| close(*v as f64, &want[k]))
+                        && color(&want["color"]) == Some(c.0)
+                }
+                _ => false,
+            };
+            if !hint_ok {
+                errors.push(format!("{at}: the shelf's hint {hint:?}, the lab has {want}"));
+            }
             let widgets = widgets_of(sc);
             let now = sc["now"].as_i64().unwrap();
             for want in sc["panes"].as_array().unwrap() {

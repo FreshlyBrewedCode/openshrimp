@@ -5,10 +5,17 @@ import {
   ListToolsRequestSchema,
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
-import { catalog, jsonSchemas, SCHEMA_VERSION, widgetBrief, widgetGuide } from "@openshrimp/schema";
+import {
+  catalog,
+  jsonSchemas,
+  KINDS,
+  SCHEMA_VERSION,
+  widgetBrief,
+  widgetGuide,
+} from "@openshrimp/schema";
 import { z } from "zod";
 import { compile } from "./compile.ts";
-import type { Actor, Hub, Snapshot } from "./hub.ts";
+import type { Actor, Hub, PutAwayResult, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
 import { CONNECTION_TOOLS } from "./connections/proxy.ts";
@@ -22,7 +29,7 @@ export const MCP_SERVER_NAME = "openshrimp";
  * shrimp assistant (ADR 0006). The widget format rides on `show`'s description in brief and on
  * `guide`'s answer in full, the app format on `guide`'s answer.
  */
-export const MCP_INSTRUCTIONS = `You are the shrimp assistant: OpenShrimp is a small square screen on the user's desk, read from arm's length, and you look after it. Compose it sparingly: show a widget only for something worth a glance (a timer, a result, progress), one widget per thing, few words; update it as it changes, ask for a quick two-way decision, dismiss it when it no longer matters. Anything long belongs in your answer. Before you change or dismiss a widget you did not show, read the screen with list.`;
+export const MCP_INSTRUCTIONS = `You are the shrimp assistant: OpenShrimp is a small square screen on the user's desk, read from arm's length, and you look after it. Compose it sparingly: show a widget only for something worth a glance (a timer, a result, progress), one widget per thing, few words; update it as it changes, ask for a quick two-way decision, put it away when it no longer matters. Anything long belongs in your answer. Before you change or put away a widget you did not show, read the screen with list; put away only what you showed, unless the user asks.`;
 
 /** The instructions for a compose token: with the apps part when the hub runs apps. */
 export function instructions(apps: boolean): string {
@@ -41,9 +48,20 @@ export function brainInstructions(apps: boolean): string {
 export const WATCHED_INSTRUCTIONS = `OpenShrimp is a small square screen on the user's desk. This connection is a watched agent: its status reaches the screen through the OpenShrimp hooks, and it has no tools here. Composing the screen needs a token with the compose grant (openshrimp token create --role assistant, or openshrimp connect claude-code --role assistant).`;
 
 /** The screen tools. Every tool needs the compose grant (these and the app tools, mcp-apps.ts). */
-export const COMPOSE_TOOLS = ["show", "update", "ask", "dismiss", "list", "guide"] as const;
-/** Names no app action may take: the screen tools and the connections' (connections/proxy.ts). */
-const RESERVED = [...COMPOSE_TOOLS, ...CONNECTION_TOOLS] as const;
+export const COMPOSE_TOOLS = [
+  "show",
+  "update",
+  "ask",
+  "put_away",
+  "bring_back",
+  "list",
+  "guide",
+] as const;
+/**
+ * Names no app action may take: the screen tools, `dismiss` (the old name of `put_away`, still
+ * answered for clients holding an older tool list) and the connections' (connections/proxy.ts).
+ */
+const RESERVED = [...COMPOSE_TOOLS, "dismiss", ...CONNECTION_TOOLS] as const;
 
 /**
  * The manuals `guide` returns, by topic. They cost nothing until a model asks; the tool list
@@ -109,6 +127,19 @@ const AskArgs = z.strictObject({
     .describe(`Default ${ASK_DEFAULT_SECONDS}.`),
 });
 const DismissArgs = z.object({ id: WidgetIdArg });
+const PutAwayArgs = z
+  .strictObject({
+    ids: z.array(z.string()).min(1).max(32).optional(),
+    all: z.literal(true).optional(),
+    only: z.enum(["finished", "alive"]).optional(),
+    kind: z.enum(KINDS).optional(),
+  })
+  .refine((a) => (a.ids !== undefined) !== (a.all === true), "give ids, or all: true")
+  .refine(
+    (a) => a.all === true || (a.only === undefined && a.kind === undefined),
+    "only and kind narrow all: true",
+  );
+const BringBackArgs = z.strictObject({ id: z.string() });
 const GuideArgs = z.strictObject({ topic: z.enum(["widget", "app"]) });
 const ListArgs = z.strictObject({
   id: z.string().min(1).max(64).optional().describe("One widget's whole spec and state instead."),
@@ -250,14 +281,20 @@ function composeTools(apps: boolean, opts: ToolListOptions) {
       inputSchema: { ...argsSchema(AskArgs), type: "object" as const },
     },
     {
-      name: "dismiss",
-      description: "Remove a widget from the screen when it no longer matters.",
-      inputSchema: { ...argsSchema(DismissArgs), type: "object" as const },
+      name: "put_away",
+      description:
+        "Clear widgets off the screen, whatever the user calls it (clear, hide, get rid of). A finished one (notice) is dismissed; a living one is hidden on the shelf, runs on, comes back when it wants the user; a question stays. Never stops a job. ids, or all: true narrowed by only and kind.",
+      inputSchema: { ...argsSchema(PutAwayArgs), type: "object" as const },
+    },
+    {
+      name: "bring_back",
+      description: "Bring a widget back from the shelf, full screen.",
+      inputSchema: { ...argsSchema(BringBackArgs), type: "object" as const },
     },
     {
       name: "list",
       description:
-        "Read the screen: every live widget (id, owner, status, its elements as shown) and the scene (layout, panes with size and surface; `waiting`: live widgets not on screen). Owners: token:<name> (an MCP client; yours is your own), agents, app:<id>, hub.",
+        "Read the screen: every live widget (id, owner, status, where: screen, shelf or waiting (no room), its elements as shown) and the scene (layout, panes with size and surface). Owners: token:<name> (an MCP client; yours is your own), agents, app:<id>, hub.",
       inputSchema: { ...argsSchema(ListArgs), type: "object" as const },
     },
     {
@@ -281,7 +318,6 @@ type ListedElement = { key: string; type: string } & Record<string, unknown>;
  */
 export function listing(snap: Snapshot) {
   const { scene } = snap;
-  const shown = new Set([...scene.panes.map((p) => p.widget), scene.peek?.widget]);
   return {
     scene: {
       layout: scene.layout,
@@ -301,13 +337,15 @@ export function listing(snap: Snapshot) {
             },
           }
         : {}),
-      waiting: snap.widgets.filter((w) => !shown.has(w.id)).map((w) => w.id),
+      waiting: snap.widgets.filter((w) => w.where === "waiting").map((w) => w.id),
+      shelf: snap.widgets.filter((w) => w.where === "shelf").map((w) => w.id),
     },
     widgets: snap.widgets.map((w) => {
       const c = compile(w.spec, w.state);
       return {
         id: w.id,
         owner: w.owner,
+        where: w.where,
         status: c.status,
         ...(w.quiet ? { quiet: true } : {}),
         ...(c.surface ? { surface: c.surface } : {}),
@@ -321,6 +359,24 @@ export function listing(snap: Snapshot) {
       };
     }),
   };
+}
+
+/** `put_away`'s answer: what happened to each widget, in a line per group. */
+function putAwayAnswer(r: PutAwayResult): CallToolResult {
+  const q = (ids: string[]) => ids.map((id) => `"${id}"`).join(", ");
+  const lines = [
+    r.dismissed.length ? `Dismissed (finished, gone): ${q(r.dismissed)}.` : "",
+    r.hidden.length ? `Hidden (alive, on the shelf; they run on): ${q(r.hidden)}.` : "",
+    r.spared.length ? `Spared (open questions wait for an answer): ${q(r.spared)}.` : "",
+    // Already gone is not an error for the caller: the screen is as it wanted.
+    r.missing.length ? `Not live (already gone?): ${q(r.missing)}.` : "",
+    ...r.refused.map((x) => x.error),
+  ].filter(Boolean);
+  const done = r.dismissed.length + r.hidden.length + r.spared.length + r.missing.length;
+  return text(
+    lines.length ? lines.join("\n") : "Nothing to put away.",
+    !done && r.refused.length > 0,
+  );
 }
 
 const text = (t: string, isError = false): CallToolResult => ({
@@ -447,12 +503,42 @@ export async function callTool(
       break;
     }
     case "dismiss": {
+      // The old name of put_away (a client holding an older tool list): one widget, put away.
       const a = DismissArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
-      const r = hub.dismiss(a.data.id, by);
-      if (r.ok) return text(`Dismissed "${a.data.id}".`);
-      // Already gone is not an error for the caller: the screen is as it wanted.
-      return hub.has(a.data.id) ? text(r.error, true) : text(r.error);
+      return putAwayAnswer(hub.putAway([a.data.id], by));
+    }
+    case "put_away": {
+      const a = PutAwayArgs.safeParse(args);
+      if (!a.success) return badArgs(a.error);
+      const { ids, only, kind } = a.data;
+      const chosen =
+        ids ??
+        hub
+          .snapshot()
+          .widgets.filter((w) => {
+            const root = w.spec.elements[w.spec.root]?.props as
+              | { status?: string; kind?: string }
+              | undefined;
+            if (kind && root?.kind !== kind) return false;
+            const finished = root?.status === "notice";
+            if (only === "finished" && !finished) return false;
+            if (only === "alive" && (finished || root?.status === "needs-you")) return false;
+            return true;
+          })
+          .map((w) => w.id);
+      return putAwayAnswer(hub.putAway(chosen, by));
+    }
+    case "bring_back": {
+      const a = BringBackArgs.safeParse(args);
+      if (!a.success) return badArgs(a.error);
+      const r = hub.bringBack(a.data.id, by);
+      if (!r.ok) return text(r.error, true);
+      return text(
+        r.was === "screen"
+          ? `"${a.data.id}" was on screen; it is full screen now.`
+          : `Brought "${a.data.id}" back, full screen.`,
+      );
     }
     case "guide":
     case "app_guide": {

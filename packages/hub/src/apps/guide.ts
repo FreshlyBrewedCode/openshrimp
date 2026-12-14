@@ -176,7 +176,7 @@ keep going and that no app does yet, and keep it only when the user wants it kep
    as "<path>: <what to change>" (code errors with line and column). Fix and define again.
 2. app_test { app, function, params, show? }: run one function on a scratch copy; see what it
    returned, logged (console.log), would show and schedule, and the store after. show: true puts
-   its widgets on the real screen as a preview (dismiss them after).
+   its widgets on the real screen as a preview (put them away after: put_away).
 3. Tell the user what it will do and may do; when they want it, app_keep { id }. Its answer says
    what the app may do: tell the user. Call its actions with app_call right away; in a new
    session they are tools of their own.
@@ -199,7 +199,7 @@ keep going and that no app does yet, and keep it only when the user wants it kep
 - loads: [{ run, every, into: "/path" }]: runs at start and every N; the result goes into the store.
 - on: { "<template>.choose|toggle|dismiss": function }: answers on the device. choose passes
   { key, template, answer } (the option's value); toggle { key, template, value }; dismiss
-  (notices only) { key, template }.
+  { key, template } (notices only: a living widget sent away goes to the shelf, unheard).
 - mcpSamples: { "<connection>/<tool>": { data?, text? } }: what tools.mcp.call returns in a
   test run when the tool is not called for real (below).
 - grants are derived from the code; leave them out.

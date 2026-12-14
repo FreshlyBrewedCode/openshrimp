@@ -106,6 +106,12 @@ How it is built (`src/sim/`):
   `targetAt`) and the rule set on the scene (`sceneAction`), on `metrics.Touch`. Tests
   (`touch.test.ts`) play the shared gesture traces (`packages/schema/touch-gestures.json`) that
   the core's tests play too.
+- `shelf.ts`: the shelf's hint (ADR 0017) as the device draws it
+  (`shrimp_core::display::shelf_hint`): a handle on the left edge while the frame's `shelf` or
+  `overflow` is set, in the quiet ink of the pane under it; `FrameView` draws it last. The
+  scenario `shelf` plays putting away and bringing back. A widget that was not on screen (on the
+  shelf, waiting for room) arrives with its new content instead of cross-fading from its old one
+  (`follow` in `motion.ts`), as the core morphs only panes at both ends of a move.
 - `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same
   numbers): `followDots` keeps their clock in the view's memory (`Motion.dots`: a move or
   arriving in focus starts the 2 s), `dotsAt` says what to draw at a time (all of them, the

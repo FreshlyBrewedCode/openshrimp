@@ -16,7 +16,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `t`         | Direction    | Says                                                                                                                                                                                                                                                                  |
 | ----------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`     | device → hub | `v`, `device` id, `profile`, `catalog` version, `elements` it draws (optional), `touch`, `audio`, `buttons`, `firmware`; to sign in, `key` and `sig`; to a hub that announced the lifeline, `image` and `order` ([Versions](#versions-and-the-lifeline))              |
-| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss`; optional `n`                                                                                                |
+| `event`     | device → hub | tagged by `kind`: `button` (top/middle/bottom, short/long), `choose` (with `rev?`, [Who owns the exchange](#who-owns-the-exchange)), `toggle`, `dismiss` (put away, ADR 0017); optional `n`                                                                           |
 | `event`     | device → hub | the talk flow: `say` (`text` ≤ 500: a sentence for the shrimp), `talk` (`answer`: `yes` / `no` to an approval, with its id, or `dismiss`; to a `paced` reply also `shown` and `hold`; `unshown` with `why`, then `shown` naming the `approval` once it shows; `rev?`) |
 | `event`     | device → hub | voice: `listen-start` (the overlay listens; `format`, `rate` when audio follows), `listen-end` (send what was said; `text?` ≤ 500: the typed stand-in); see [Voice](#voice)                                                                                           |
 | (binary)    | device → hub | an audio chunk: kind `0x01`, a sequence number, the audio (see [Voice](#voice))                                                                                                                                                                                       |
@@ -1131,10 +1131,14 @@ The client side, without a page: `@openshrimp/owner-client` (Apache-2.0).
 `Scene` (also exported from `@openshrimp/os`, which makes them) lists the panes in stack order,
 each with widget id, size class (`full` … `strip`), exact length in design units and surface; one
 may be `open` (accordion); an optional `peek` rises over a focused pane; `overflow` counts
-widgets with no room; in focus with two or more widgets, `dots` (`{at, statuses}`) says what the
-one pane hides: the widgets left and right page through, by status, and which one is in view
-(the position dots, #81; [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md),
-amendment 2). A device that does not know `dots` ignores it. It lives here so the wire format stays Apache-2.0 while the policy is FSL.
+widgets with no room; `shelf` counts widgets put away while alive (off screen until they want
+you or are brought back, [ADR 0017](../../docs/adr/0017-the-shelf-put-away-and-bring-back.md);
+absent at 0; the device draws a small hint while `shelf` or `overflow` is set, and one that does
+not know the field ignores it); in focus with two or more widgets, `dots` (`{at, statuses}`) says
+what the one pane hides: the widgets left and right page through, by status, and which one is in
+view (the position dots, #81; [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md),
+amendment 2). A device that does not know `dots` ignores it. It lives here so the wire format stays
+Apache-2.0 while the policy is FSL.
 
 ## Files other languages read
 

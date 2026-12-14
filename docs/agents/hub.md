@@ -37,10 +37,10 @@ it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine
 MCP and the HTTP API need a bearer token; each client gets its own. A token carries **grants**
 ([ADR 0006](../adr/0006-assistant-and-agent-roles.md)); two **roles** name the usual sets:
 
-| Role        | Grants    | May                                                                                                                                                            |
-| ----------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assistant` | `compose` | compose the screen: the MCP tools `show`, `update`, `ask`, `dismiss`, `list`, the app tools and app actions ([apps.md](apps.md#the-mcp-tools)); the agents API |
-| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                                                                                       |
+| Role        | Grants    | May                                                                                                                                                                           |
+| ----------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assistant` | `compose` | compose the screen: the MCP tools `show`, `update`, `ask`, `put_away`, `bring_back`, `list`, the app tools and app actions ([apps.md](apps.md#the-mcp-tools)); the agents API |
+| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                                                                                                      |
 
 ```sh
 nix develop -c bun run hub token create --name my-assistant --role assistant   # printed once, with the claude mcp add line
@@ -795,10 +795,10 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
 - Which tools run without asking is one table, `brain/policy.ts` (the connections' tools have a
   setting each, [Connections](#connections-openshrimp-connection)):
 
-  |                     | Runs without asking                                                                                                                                                                                                                           | Asks (the approval: No / Yes)                                                                                                          |
-  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `dismiss`, `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
-  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                               | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
+  |                     | Runs without asking                                                                                                                                                                                                                                                                    | Asks (the approval: No / Yes)                                                                                                          |
+  | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `put_away`, `bring_back`, `dismiss` (the old name), `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
+  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                                                                        | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
 
   The fixed names go to Claude Code as allowed tools (of the harness's only `WebSearch`, when
   the session has it); the apps' actions change with the apps, and `WebFetch` depends on the
@@ -1473,14 +1473,28 @@ screen tools: `app_list`, `app_call`, `app_define`, `app_test`, `app_keep`,
 (`reminders_add`, …) up to a budget. Those are in [apps.md](apps.md#the-mcp-tools), with their
 sizes. The screen tools:
 
-| Tool      | Arguments                                                                                                                                       | Returns                                                                            |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `show`    | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
-| `update`  | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
-| `ask`     | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
-| `dismiss` | `id`                                                                                                                                            | ok, or "not on the screen"                                                         |
-| `list`    | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
-| `guide`   | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
+| Tool         | Arguments                                                                                                                                       | Returns                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `show`       | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
+| `update`     | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
+| `ask`        | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
+| `put_away`   | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, hid and spared, a line each                                     |
+| `bring_back` | `id`                                                                                                                                            | the widget back from the shelf (or from waiting for room), full screen             |
+| `list`       | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
+| `guide`      | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
+
+**Putting away** ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md), design round
+9): one tool, whatever the user called it ("clear the screen", "hide this", "get rid of it").
+The hub decides per widget through the OS (`putAwayAs` in `packages/os`): a finished one (a
+notice, quiet or not; an app's preview) is **dismissed** for good; one that is alive (calm,
+working) is **hidden**: it goes to the shelf, its job runs on, its owner hears nothing, and it
+comes back by itself when it wants the user more than when it went (it finishes, fails or asks);
+an open question is **spared**. Putting away never stops a job. `bring_back` puts it on screen
+again, full screen. `dismiss`, the tool's old name, is still answered for a client holding an
+older tool list (as `put_away` of that one id). The device's own `dismiss` event (a hold of
+left, a flick to the side) goes the same way: a dismissal is logged and its owner hears
+`dismiss`; a hide is logged as "put on the shelf"; a question answers `invalid`. What is hidden
+lives in the OS state (one scene for every device today) and not across a hub restart.
 
 `show`'s description carries a **brief** generated from the catalog (`widgetBrief()` in
 `packages/schema/src/prompt.ts`): the format by a small example, the rules that matter most (flat,
@@ -1507,7 +1521,7 @@ tokens: `@anthropic-ai/tokenizer`, the legacy Claude tokenizer, relative rather 
 | What                                                                    |  Bytes | Tokens |
 | ----------------------------------------------------------------------- | -----: | -----: |
 | `show` (the brief)                                                      |  1,679 |    513 |
-| `update`, `ask`, `dismiss`, `list`, `guide`                             |  2,833 |    694 |
+| `update`, `ask`, `dismiss`, `list`, `guide` (before #250)               |  2,833 |    694 |
 | the app tools and Reminders' actions ([apps.md](apps.md#the-mcp-tools)) |  4,427 |  1,095 |
 | instructions                                                            |    823 |    195 |
 | **an assistant session**                                                |  9,762 |  2,497 |
@@ -1522,7 +1536,9 @@ brief is unchanged). #96's review added the pomodoro's `stop` action and #95's t
 
 Before #54 `show` alone was 24,754 bytes (7,367 tokens): its input schema spelled out the whole
 catalog and its description was the design prompt, and an assistant session came to about 9,550
-tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows past 9,500 bytes.
+tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows past 9,800 bytes
+(9,500 until #250: `put_away` with its selection and `bring_back` took `dismiss`'s place, about
+690 bytes more; `update` to `guide` measure 3,435 bytes now, tokens not measured again).
 
 For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
 `OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by
@@ -1540,10 +1556,10 @@ Every widget records who made it, as a plain string (hub state, never sent to de
 | `brain`        | the hub's own brain, through its in-memory token (see the brain)   |
 | `hub`          | the hub itself                                                     |
 
-`update` and `dismiss` (and a `show` over a live id, as the agents API does) work for the owner
-and for any token with the compose grant; anyone else gets an error naming the owner. Today every
-MCP caller has compose, so the rule bites for owners without it: the agents API cannot touch a
-widget it did not make, and later watched agents' notes and apps.
+`update`, `put_away` and `bring_back` (and a `show` over a live id, as the agents API does) work for
+the owner and for any token with the compose grant; anyone else gets an error naming the owner.
+Today every MCP caller has compose, so the rule bites for owners without it: the agents API cannot
+touch a widget it did not make, and later watched agents' notes and apps.
 
 ### `list`
 
@@ -1559,12 +1575,14 @@ What a model needs to find its widgets again and see the screen, small enough fo
       { "widget": "w-1a2b3c4d", "size": "half", "surface": "black" },
       { "widget": "agent-s1", "size": "half", "surface": "grey" }
     ],
-    "waiting": []
+    "waiting": [],
+    "shelf": []
   },
   "widgets": [
     {
       "id": "w-1a2b3c4d",
       "owner": "token:claude-code",
+      "where": "screen",
       "status": "calm",
       "elements": [
         { "key": "value", "type": "Value", "text": 42 },
@@ -1576,13 +1594,15 @@ What a model needs to find its widgets again and see the screen, small enough fo
 ```
 
 - `scene`: the layout, the panes with their size class (`full`, `half`, `third`, `quarter`,
-  `strip`) and surface (`open: true` on an accordion's open pane), a `peek` if one rises, and
-  `waiting`: live widgets not on screen now (no room, or behind a focus). Pixel lengths and the
-  overflow count are left out (`waiting` says it).
-- `widgets`: in stack order, with `owner`, `status` (`quiet: true` for a notice the OS has let go
-  calm, `surface` if the widget asks for one) and the elements as compiled for a device with
-  every element: `$state` resolved, keep-order; time values (`$elapsed`, …) stay directives.
-  What fits a pane is decided on the device (collapse), so this is the most a pane can show.
+  `strip`) and surface (`open: true` on an accordion's open pane), a `peek` if one rises,
+  `waiting`: live widgets with no room on screen, and `shelf`: those put away while alive (ADR
+  0017). Pixel lengths and the counts are left out (the lists say them). A widget behind a focus
+  is on screen (a press pages to it): it is in neither list.
+- `widgets`: in stack order, with `owner`, `where` (`screen`, `shelf` or `waiting`), `status`
+  (`quiet: true` for a notice the OS has let go calm, `surface` if the widget asks for one) and the
+  elements as compiled for a device with every element: `$state` resolved, keep-order; time values
+  (`$elapsed`, …) stay directives. What fits a pane is decided on the device (collapse), so this is
+  the most a pane can show.
 - `list` with an `id`: `{id, owner, widget}`, the widget's whole spec with its state, ready to
   change and pass to `update`.
 

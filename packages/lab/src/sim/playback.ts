@@ -134,10 +134,13 @@ export function put(pb: Playback, id: string, spec: WidgetSpec, quiet = false): 
   return { ...pb, widgets, state };
 }
 
-/** Remove a widget by hand. */
+/**
+ * Send a widget away by hand, as the device's `dismiss` does through the hub (ADR 0017): put
+ * away, so a finished one is dismissed and one that is alive goes to the shelf.
+ */
 export function remove(pb: Playback, id: string): Playback {
   if (!pb.widgets[id]) return pb;
-  const state = reduce(pb.state, { type: "dismiss", widget: id }, pb.t);
+  const state = reduce(pb.state, { type: "put-away", widget: id }, pb.t);
   return { ...pb, widgets: held(pb.widgets, pb.widgets, state), state };
 }
 

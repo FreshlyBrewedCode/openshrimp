@@ -11,7 +11,8 @@ name: promote
 # Nothing is built: the images are the pre-release's bytes, the hub's tarball holds the same
 # files stamped for the stable version (`pack-hub.ts restamp`), and each firmware manifest is
 # made for the stable channel (`assemble.ts promote`). This job holds no secret and publishes
-# nothing; stable.yml's `publish` job signs what it uploads with the stable key.
+# nothing; stable.yml's `sign` job makes the same folder again and signs it with the stable key
+# only if it is, byte for byte, the one uploaded here.
 
 on:
   workflow_call:
@@ -21,7 +22,7 @@ on:
         type: string
         default: ""
       allow-older:
-        description: "Allow a pre-release older than the newest one"
+        description: "Allow the pre-release just before the newest, no older one"
         type: boolean
         default: false
       dry-run-artifact:
@@ -85,11 +86,12 @@ jobs:
       - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
 
-      # Every release tag of the remote, not only those in this clone.
+      # Every release tag of the remote, not only those in this clone; assemble.ts keeps exact
+      # `refs/tags/v…` names only (a pattern given to ls-remote matches a ref's end).
       - name: The release tags of the remote
         id: tags
         run: |
-          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/remote-tags"
+          git ls-remote --tags --refs origin > "$RUNNER_TEMP/remote-tags"
           nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" \
             | grep -E '^[a-z-]+=' | tee -a "$GITHUB_OUTPUT"
 
@@ -153,7 +155,7 @@ jobs:
             | grep -E '^[a-z0-9.-]+=' | tee "$RUNNER_TEMP/promoted" >> "$GITHUB_OUTPUT"
 
       # Signed with a throwaway key made here, as the pre-release's dry run (release.yml): no hub
-      # trusts it, and `publish` checks with its public half that the artifact it signs is this
+      # trusts it, and `sign` checks with its public half that the artifact it was given is this
       # folder. Then checked twice, the hub's own `verify-dir` last.
       - name: "Sign with a throwaway key, verify as a hub would"
         id: sign
@@ -176,7 +178,7 @@ jobs:
             if [ -n "$DRY_RUN_ARTIFACT" ]; then echo "### Dry run: a stable release from this run's pre-release"; else echo "### Ready to publish: $VERSION"; fi
             echo
             echo "**$VERSION** (order $ORDER, stable) from **$FROM**, commit \`$COMMIT\`: the same images, the hub's tarball with the same files stamped for $VERSION. Nothing was built."
-            echo "Signed for this check with a throwaway key (key id \`$keyid\`, public \`$public\`); \`publish\` signs it again with the stable key."
+            echo "Signed for this check with a throwaway key (key id \`$keyid\`, public \`$public\`); \`sign\` makes it again, compares and signs it with the stable key."
             echo
             echo "| File | Bytes | SHA-256 |"
             echo "| --- | ---: | --- |"

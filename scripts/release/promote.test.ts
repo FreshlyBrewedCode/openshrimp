@@ -33,6 +33,10 @@ import {
   promotion,
   Refused,
   releaseFiles,
+  remoteTagNames,
+  sameRelease,
+  signaturesOf,
+  applySignatures,
   SIG_FILE,
   signDir,
   verifyDir,
@@ -191,7 +195,11 @@ describe("which pre-release may become stable, and as which", () => {
   test("a chosen older pre-release only on purpose; it still comes after every release", () => {
     const older = { from: index("0.4.0-pre.2", 2), fromTag: "v0.4.0-pre.2" };
     expect(at(older)).toBe(
-      "v0.4.0-pre.3 is newer than v0.4.0-pre.2: promote the newest pre-release, or allow an older one on purpose (hubs on the pre-release channel would go back to its code)",
+      "v0.4.0-pre.3 is newer than v0.4.0-pre.2: promote the newest pre-release, or allow the one just before it on purpose (hubs on the pre-release channel would go back to its code)",
+    );
+    // Only the one just before the newest: data is promised readable one release back, no more.
+    expect(at({ from: index("0.4.0-pre.1", 1), fromTag: "v0.4.0-pre.1", allowOlder: true })).toBe(
+      "only the pre-release just before the newest (v0.4.0-pre.2) may be made stable on purpose, not v0.4.0-pre.1: hubs on the pre-release channel would go back further than the one release whose data the newest promises to keep readable",
     );
     expect(at({ ...older, allowOlder: true })).toEqual({
       ok: true,
@@ -202,13 +210,20 @@ describe("which pre-release may become stable, and as which", () => {
     // A raised base: 0.4.0 would sort below 0.5.0-pre.4, and its order above it.
     expect(
       at({
-        ...older,
+        from: index("0.4.0-pre.3", 3),
+        fromTag: "v0.4.0-pre.3",
         allowOlder: true,
         remoteTags: [...base.remoteTags, "v0.5.0-pre.4"],
         newest: index("0.5.0-pre.4", 4),
       }),
     ).toBe(
       "0.4.0 would not be the newest release: 0.5.0-pre.4 is above it (a stable release comes after every release before it)",
+    );
+  });
+
+  test("a newest release whose order jumped too far is not built on", () => {
+    expect(at({ newest: index("0.4.0-pre.3", 3 + 10_001) })).toBe(
+      "the newest release, 0.4.0-pre.3: its order 10004 is more than 10000 above the newest order known (3): releases count up one by one, so this is not taken",
     );
   });
 
@@ -805,5 +820,79 @@ describe("the CLI: promote reads the tag and main from git", async () => {
     expect((await run(["verify", out, "--key", hex(stableThrowaway), "--dry-run"])).code).toBe(1);
     const m = readManifest(read(join(out, manifestFile(BOARD))));
     expect(m.ok && m.manifest.version).toBe("0.4.0");
+  });
+});
+
+describe("tag names from the remote: exact names only", () => {
+  test("a tag inside another ref's name is not a release tag", () => {
+    const listed = [
+      `${"a".repeat(40)}\trefs/tags/v0.4.0-pre.3`,
+      `${"b".repeat(40)}\trefs/tags/x/refs/tags/v9.9.9`,
+      `${"c".repeat(40)}\trefs/tags/v0.4.0`,
+      `${"d".repeat(40)}\trefs/tags/v0.4.0^{}`,
+      `${"e".repeat(40)}\trefs/heads/v1.0.0`,
+      "v0.3.0",
+      "x/v0.9.0",
+      "",
+    ].join("\n");
+    expect(remoteTagNames(listed)).toEqual(["v0.4.0-pre.3", "v0.4.0", "v0.3.0"]);
+  });
+});
+
+describe("the signing job and the publishing job: only signatures pass between them", async () => {
+  const from = await preRelease("0.4.0-pre.3", 3);
+  const opts = {
+    fromTag: "v0.4.0-pre.3",
+    fromKeys: trusted,
+    dryRun: false,
+    tagCommit: COMMIT,
+    onMain: true,
+    remoteTags: ["v0.4.0-pre.3"],
+    newest: indexOf(from),
+    previous: null,
+    allowOlder: false,
+  };
+  // The reviewed artifact (signed by a throwaway key) and the folder made again in the job.
+  const reviewed = dir("reviewed");
+  await promote({ ...opts, from, out: reviewed });
+  await signDir(reviewed, randomKey(), { dryRun: true, channel: "stable", lists });
+  const fresh = dir("fresh");
+  await promote({ ...opts, from, out: fresh });
+
+  test("made again, the promotion gives the same release; a changed byte is found", () => {
+    expect(sameRelease(reviewed, fresh)).toEqual([]);
+    const changed = dir("changed");
+    cpSync(fresh, changed, { recursive: true });
+    const tb = join(changed, "openshrimp-hub-0.4.0.tar.gz");
+    const bytes = read(tb);
+    bytes[bytes.length - 1] = bytes.at(-1)! ^ 1;
+    writeFileSync(tb, bytes);
+    expect(sameRelease(reviewed, changed)).toEqual(["openshrimp-hub-0.4.0.tar.gz differs"]);
+    writeFileSync(join(changed, "extra.txt"), "x");
+    expect(sameRelease(reviewed, changed)).toContain(
+      `extra.txt in ${changed} is not a file of the release`,
+    );
+  });
+
+  test("signed in one folder, put onto the other, verified with the hub's keys", async () => {
+    await signDir(fresh, primary, { dryRun: false, channel: "stable", lists });
+    const sigs = signaturesOf(fresh);
+    expect(sigs).not.toContain(Buffer.from(primary.seed).toString("hex"));
+    applySignatures(reviewed, sigs);
+    expect(readdirSync(reviewed)).not.toContain("DRY-RUN.txt");
+    const v = await verifyDir(reviewed, trustedKeys("stable", lists), { dryRun: false });
+    expect(v.ok && v.keyId).toBe(primary.id);
+  });
+
+  test("signatures for other files, or a manifest with other fields, are refused", async () => {
+    const other = await preRelease("0.4.0-pre.3", 3, { image: IMAGE_B });
+    const elsewhere = dir("elsewhere");
+    await promote({ ...opts, from: other, newest: indexOf(other), out: elsewhere });
+    await signDir(elsewhere, primary, { dryRun: false, channel: "stable", lists });
+    expect(() => applySignatures(reviewed, signaturesOf(elsewhere))).toThrow(
+      "the signed manifest is not this folder's (its fields differ)",
+    );
+    const bad = Buffer.from(JSON.stringify({ "release.json.sig": "AA==" })).toString("base64");
+    expect(() => applySignatures(reviewed, bad)).toThrow("the signatures name release.json.sig");
   });
 });

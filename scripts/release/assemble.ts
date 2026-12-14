@@ -76,8 +76,10 @@ import {
   RELEASE_INDEX_FILE,
   type ReleaseChannel,
   RELEASE_INDEX_MAX,
+  RELEASE_SIG_BYTES,
   RELEASE_SIG_FILE,
   releaseTag,
+  orderTooFar,
   verifyRelease,
   type ReleaseKey,
 } from "../../packages/protocol/src/index.ts";
@@ -323,6 +325,8 @@ export async function prepare(o: PrepareOptions): Promise<Prepared> {
       throw new Refused(
         `the previous release ${p.index.version} has order ${p.index.order}, not below this one's ${part.order}`,
       );
+    const far = orderTooFar(part.order, p.index.order);
+    if (far) throw new Refused(`this release: ${far}`);
     previous = { dir: o.previous, ...p };
   }
 
@@ -659,6 +663,10 @@ export function notPublishable(i: PublishableInput): string | null {
     return `${index.version} is not newer than ${i.newest.version}, published already`;
   if (index.order !== i.newest.order + 1)
     return `the order ${index.order} is not one past ${i.newest.version}'s ${i.newest.order}`;
+  // Exactly one past the newest, so never more than RELEASE_ORDER_STEP_MAX: said once more here,
+  // as every reader of an order says it.
+  const far = orderTooFar(index.order, i.newest.order);
+  if (far) return far;
   return null;
 }
 
@@ -716,10 +724,21 @@ export function promotion(i: PromotionInput): Promotion {
   const t = previousTags(i.remoteTags);
   if (t.stable !== null && compareVersions(parseTag(t.stable)!, parseTag(tag)!) > 0)
     return no(`${version} is not above the last stable release, ${t.stable}`);
-  if (t.prerelease !== null && t.prerelease !== i.fromTag && !i.allowOlder)
-    return no(
-      `${t.prerelease} is newer than ${i.fromTag}: promote the newest pre-release, or allow an older one on purpose (hubs on the pre-release channel would go back to its code)`,
-    );
+  if (t.prerelease !== null && t.prerelease !== i.fromTag) {
+    if (!i.allowOlder)
+      return no(
+        `${t.prerelease} is newer than ${i.fromTag}: promote the newest pre-release, or allow the one just before it on purpose (hubs on the pre-release channel would go back to its code)`,
+      );
+    // Data stays readable by the release just before (ADR 0016), not by any older one.
+    const pres = i.remoteTags
+      .filter((x) => parseTag(x)?.pre != null)
+      .sort((a, b) => compareVersions(parseTag(a)!, parseTag(b)!));
+    const before = pres.at(-2) ?? null;
+    if (before !== i.fromTag)
+      return no(
+        `only the pre-release just before the newest (${before ?? "none"}) may be made stable on purpose, not ${i.fromTag}: hubs on the pre-release channel would go back further than the one release whose data the newest promises to keep readable`,
+      );
+  }
   if (t.newest === null || i.newest === null) return no("the newest release was not read");
   if (releaseTag(i.newest.version) !== t.newest)
     return no(`the newest release tag is ${t.newest}, but the index read says ${i.newest.version}`);
@@ -730,6 +749,8 @@ export function promotion(i: PromotionInput): Promotion {
   if (i.newest.order + 1 > 0xffffffff) return no("the order would pass the u32");
   if (from.order > i.newest.order)
     return no(`${from.version}'s order ${from.order} is above the newest release's`);
+  const far = orderTooFar(i.newest.order, from.order);
+  if (far) return no(`the newest release, ${i.newest.version}: ${far}`);
   return { ok: true, version, tag, order: i.newest.order + 1 };
 }
 
@@ -861,6 +882,101 @@ export async function promote(o: PromoteOptions): Promise<Promoted> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// same, signatures, apply-signatures: the signing job and the publishing job apart (docs/agents/
+// releases.md, "The gate"). The job that holds a key signs and hands on only the signatures (a
+// job output: no file, no action after the seed); the job that publishes holds no key, puts the
+// signatures onto the same files and checks the result with the hub's keys.
+
+/** A manifest's fields as bytes, its key id and signature left out (zeros). */
+function manifestFields(bytes: Uint8Array, what: string): Uint8Array {
+  const m = readManifest(bytes);
+  if (!m.ok) throw new Refused(`${what}: not a firmware manifest (${m.error})`);
+  return encodeManifest({ ...m.manifest, keyId: new Uint8Array(8), signature: new Uint8Array(64) });
+}
+
+/**
+ * Why two release folders are not the same release, or an empty list: the index byte for byte,
+ * every file it names byte for byte, each manifest by its fields (who signed it aside), and no
+ * other file but a signature and a dry run's note.
+ */
+export function sameRelease(a: string, b: string): string[] {
+  const problems: string[] = [];
+  const ia = join(a, INDEX_FILE);
+  const ib = join(b, INDEX_FILE);
+  if (!existsSync(ia) || !existsSync(ib)) return [`both folders need a ${INDEX_FILE}`];
+  if (Buffer.compare(read(ia), read(ib)) !== 0) return [`${INDEX_FILE} differs`];
+  const { index } = readIndexLoose(a);
+  const named = new Set(releaseFiles(index));
+  for (const d of [a, b])
+    for (const f of readdirSync(d))
+      if (!named.has(f) && f !== DRY_RUN_FILE)
+        problems.push(`${f} in ${d} is not a file of the release`);
+  const manifests = new Set(Object.values(index.firmware).map((f) => f.manifest));
+  for (const f of named) {
+    if (f === INDEX_FILE || f === SIG_FILE) continue;
+    const [pa, pb] = [join(a, f), join(b, f)];
+    if (!existsSync(pa) || !existsSync(pb)) {
+      problems.push(`${f} is missing in one of them`);
+      continue;
+    }
+    const same = manifests.has(f)
+      ? Buffer.compare(manifestFields(read(pa), f), manifestFields(read(pb), f)) === 0
+      : Buffer.compare(read(pa), read(pb)) === 0;
+    if (!same) problems.push(`${f} differs`);
+  }
+  return problems;
+}
+
+/** A signed folder's signatures (the index's and each manifest), as one base64 text. */
+export function signaturesOf(dir: string): string {
+  const { index } = readIndexLoose(dir);
+  const files = [SIG_FILE, ...Object.values(index.firmware).map((f) => f.manifest)];
+  const out: Record<string, string> = {};
+  for (const f of files) {
+    if (!existsSync(join(dir, f))) throw new Refused(`no ${f} in ${dir}: is it signed?`);
+    out[f] = Buffer.from(read(join(dir, f))).toString("base64");
+  }
+  return Buffer.from(JSON.stringify(out)).toString("base64");
+}
+
+/**
+ * Puts signatures made elsewhere onto a folder: exactly the index's signature and each
+ * manifest, every manifest with the same fields as the one it replaces (only who signed it may
+ * differ); the dry run's note goes. Whether they are good is `verify --trusted`'s to say next.
+ */
+export function applySignatures(dir: string, text: string): string[] {
+  const { index } = readIndexLoose(dir);
+  let given: Record<string, unknown>;
+  try {
+    given = JSON.parse(Buffer.from(text, "base64").toString("utf8")) as Record<string, unknown>;
+  } catch {
+    throw new Refused("the signatures do not read");
+  }
+  const want = [SIG_FILE, ...Object.values(index.firmware).map((f) => f.manifest)].sort();
+  if (JSON.stringify(Object.keys(given).sort()) !== JSON.stringify(want))
+    throw new Refused(
+      `the signatures name ${Object.keys(given).join(", ")}, not ${want.join(", ")}`,
+    );
+  const said: string[] = [];
+  for (const f of want) {
+    const v = given[f];
+    if (typeof v !== "string") throw new Refused(`the signature for ${f} is not base64`);
+    const bytes = new Uint8Array(Buffer.from(v, "base64"));
+    if (f === SIG_FILE) {
+      if (bytes.length !== RELEASE_SIG_BYTES)
+        throw new Refused(`${f} is not ${RELEASE_SIG_BYTES} bytes`);
+    } else if (
+      Buffer.compare(manifestFields(bytes, f), manifestFields(read(join(dir, f)), f)) !== 0
+    )
+      throw new Refused(`${f}: the signed manifest is not this folder's (its fields differ)`);
+    writeFileSync(join(dir, f), bytes);
+    said.push(`Put the signature on ${f}.`);
+  }
+  rmSync(join(dir, DRY_RUN_FILE), { force: true });
+  return said;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The CLI
 
 export interface Io {
@@ -884,15 +1000,36 @@ const USAGE = `usage: bun scripts/release/assemble.ts
   prepare --hub <dir> --firmware <dir> --runtime <dir> --commit <sha> --out <dir> [--previous <dir> --previous-tag <tag> (--key <hex> … | --trusted)] [--min-hub-order <n>]
   publishable <dir> --remote-tags <file> [--newest <dir>] (--key <hex> … | --trusted) --commit <sha> [--main-tip <sha>]
   promote <pre-release dir> --tag <tag> --out <dir> --remote-tags <file> [--newest <dir>] [--previous <dir> --previous-tag <tag>] [--main <ref>] [--allow-older] [--dry-run --key <hex>]
+  same <dir> <dir>
+  signatures <dir>
+  apply-signatures <dir> --signatures <base64>
   sign <dir> --for stable|prerelease [--dry-run] [--seed-stdin]     (the seed: ${SEED_ENV}, or stdin)
   verify <dir> (--key <hex> … --stable-key <hex> … | --trusted) [--dry-run]
   files <dir>`;
 
-const tagLines = (text: string) =>
-  text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+/**
+ * The release tags in a list: one tag a line, or `git ls-remote` lines (`<sha>\trefs/tags/<tag>`),
+ * by **exact** name only. `git ls-remote origin 'refs/tags/v*'` matches by the end of a ref's
+ * name, so `refs/tags/x/refs/tags/v9.9.9` would pass a pattern and, cut after `refs/tags/`,
+ * read as `v9.9.9`; here a ref is a release tag only when it is `refs/tags/v…` with no further
+ * slash, and a bare line only when it is `v…` with none at all.
+ */
+export function remoteTagNames(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const fields = line.trim().split(/\s+/).filter(Boolean);
+    if (fields.length === 0) continue;
+    const name =
+      fields.length === 2
+        ? /^refs\/tags\/(v[0-9A-Za-z.+-]+)$/.exec(fields[1]!)?.[1]
+        : fields.length === 1
+          ? /^v[0-9A-Za-z.+-]+$/.exec(fields[0]!)?.[0]
+          : undefined;
+    if (name) out.push(name);
+  }
+  return out;
+}
+const tagLines = remoteTagNames;
 
 function git(args: string[]): { code: number; out: string } {
   const p = Bun.spawnSync(["git", "-C", REPO_ROOT, ...args], { stdout: "pipe", stderr: "pipe" });
@@ -940,6 +1077,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "allow-older": { type: "boolean", default: false },
         key: { type: "string", multiple: true },
         "stable-key": { type: "string", multiple: true },
+        signatures: { type: "string" },
         trusted: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
         "seed-stdin": { type: "boolean", default: false },
@@ -952,7 +1090,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
   const { values: v, positionals } = parsed;
   const [command, dir, ...extra] = positionals;
   const wrong = () => (io.err(USAGE), 2);
-  if (extra.length) return wrong();
+  // `same` takes two folders; every other command one.
+  if (extra.length > (command === "same" ? 1 : 0)) return wrong();
 
   const trusted = () => (io.trusted ?? hubTrustedKeys)();
   const keys = async (): Promise<ReleaseKey[] | string> => {
@@ -1164,6 +1303,29 @@ export async function main(argv: string[], io: Io): Promise<number> {
           `${dir} verifies as a hub checks it: ${r.index.version} (order ${r.index.order}, ${r.index.channel}), signed by key ${r.keyId}; every file is the one the index names.`,
         );
         io.out(`key-id=${r.keyId}`);
+        return 0;
+      }
+      case "same": {
+        const other = positionals[2];
+        if (!dir || !other) return wrong();
+        const problems = sameRelease(dir, other);
+        if (problems.length) {
+          io.err(
+            `refused: ${dir} and ${other} are not the same release:\n  ${problems.join("\n  ")}`,
+          );
+          return 1;
+        }
+        io.err(`${dir} and ${other} are the same release, byte for byte (who signed aside).`);
+        return 0;
+      }
+      case "signatures": {
+        if (!dir) return wrong();
+        io.out(`signatures=${signaturesOf(dir)}`);
+        return 0;
+      }
+      case "apply-signatures": {
+        if (!dir || !v.signatures) return wrong();
+        for (const line of applySignatures(dir, v.signatures)) io.err(line);
         return 0;
       }
       case "files": {

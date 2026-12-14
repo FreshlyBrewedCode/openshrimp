@@ -145,6 +145,24 @@ export const ReleaseIndex = z
 export type ReleaseIndex = z.infer<typeof ReleaseIndex>;
 export type ReleaseFirmware = z.infer<typeof ReleaseFirmware>;
 
+/**
+ * The most a release's order may be above the newest order its reader knows (its own, the newest
+ * it has seen, or for the release tools the previous release's). Honest releases count up by one,
+ * across both channels; a hub and a shrimp remember the newest order and never take a lower one,
+ * so an index with an order near the u32's end, signed by a leaked key, would otherwise lock out
+ * every honest release after it. 10 000 is more than any gap that can happen honestly (a release
+ * a day is 27 years of releases, and a hub that missed some only sees a bigger step) and still
+ * leaves a leaked key over 400 000 steps short of the end.
+ */
+export const RELEASE_ORDER_STEP_MAX = 10_000;
+
+/** Why `order` is too far above `known`, the newest order the reader knows (0: none), or null. */
+export function orderTooFar(order: number, known: number): string | null {
+  return order > known + RELEASE_ORDER_STEP_MAX
+    ? `its order ${order} is more than ${RELEASE_ORDER_STEP_MAX} above the newest order known (${known}): releases count up one by one, so this is not taken`
+    : null;
+}
+
 /** The firmware manifest a release names is the 256-byte `fw-v1` manifest. */
 export const RELEASE_MANIFEST_BYTES = MANIFEST_BYTES;
 

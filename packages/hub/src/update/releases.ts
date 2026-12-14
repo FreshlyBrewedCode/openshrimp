@@ -14,6 +14,7 @@ import {
   RELEASE_INDEX_MAX,
   RELEASE_REPOSITORY,
   RELEASE_SIG_BYTES,
+  orderTooFar,
   RELEASE_SIG_FILE,
   releaseFileUrl,
   releasesUrl,
@@ -302,6 +303,9 @@ export interface FindOptions {
   keys: readonly ReleaseKey[];
   /** The newest index seen per channel. */
   seen: Partial<Record<ReleaseChannel, Seen>>;
+  /** The order of the release this hub runs (0: none, a checkout). With `seen`, the newest order
+   * it knows: an index more than `RELEASE_ORDER_STEP_MAX` above that is refused. */
+  knownOrder?: number;
   /** Tests only: accept the protocol's test keys when they are in `keys`. */
   testKeys?: boolean;
   /** Called with the new listing cache (GitHub's ETag) when there is one. */
@@ -380,6 +384,9 @@ export async function findRelease(o: FindOptions): Promise<Found> {
     return refuse(`its index is for ${index.version}, but the release is tagged ${c.tag}`);
   if (o.channel === "stable" && index.channel !== "stable")
     return refuse("it is a pre-release, and this hub is on the stable channel");
+  const known = Math.max(o.knownOrder ?? 0, ...Object.values(o.seen).map((s) => s?.order ?? 0));
+  const far = orderTooFar(index.order, known);
+  if (far) return refuse(far);
   const seen = o.seen[index.channel];
   if (seen && index.order < seen.order)
     return {

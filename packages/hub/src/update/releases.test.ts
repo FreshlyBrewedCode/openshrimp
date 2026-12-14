@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   RELEASE_INDEX_FILE,
   RELEASE_INDEX_MAX,
+  RELEASE_ORDER_STEP_MAX,
   RELEASE_SIG_FILE,
   latestReleaseUrl,
   releaseFileUrl,
@@ -455,5 +456,50 @@ describe("verify-dir: a release's files, as a hub checks them", () => {
       seen: {},
     });
     expect(onStable.text).toContain("it is a pre-release, and this hub is on the stable channel");
+  });
+});
+
+describe("an order far above the newest known is refused (a leaked key's lock-out)", () => {
+  const at = (
+    g: FakeGitHub,
+    knownOrder: number,
+    seen: Partial<Record<ReleaseChannel, Seen>> = {},
+  ) =>
+    findRelease({
+      source: githubSource({ version: "0.0.0-dev", cache: null, policy: { fetch: g.fetch } }),
+      channel: "stable",
+      keys: trustedKeys("stable", lists),
+      seen,
+      knownOrder,
+    });
+
+  test("one step past the cap above the hub's own order: refused, before it is remembered", async () => {
+    const g = gh();
+    publish(g, "0.9.0", 12 + RELEASE_ORDER_STEP_MAX + 1, stableKey);
+    const r = await at(g, 12);
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain(
+      `is more than ${RELEASE_ORDER_STEP_MAX} above the newest order known (12)`,
+    );
+    // At the cap exactly: taken.
+    const ok = gh();
+    publish(ok, "0.9.0", 12 + RELEASE_ORDER_STEP_MAX, stableKey);
+    expect((await at(ok, 12)).kind).toBe("found");
+  });
+
+  test("the newest order seen on any channel counts too; a hub that knows none starts from 0", async () => {
+    const g = gh();
+    publish(g, "0.9.0", 30_000, stableKey);
+    expect((await at(g, 0)).kind).toBe("refused");
+    expect(
+      (
+        await at(g, 0, {
+          prerelease: { version: "0.8.0-pre.9", order: 25_000, commit: "c".repeat(40), at: 0 },
+        })
+      ).kind,
+    ).toBe("found");
+    const max = gh();
+    publish(max, "0.9.0", 0xffffffff, stableKey);
+    expect((await at(max, 40)).kind).toBe("refused");
   });
 });

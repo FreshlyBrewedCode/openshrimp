@@ -15,20 +15,25 @@ name: release
 #             (the same files, re-stamped and with stable manifests), signed by a second
 #             throwaway key and checked as a hub on the stable channel checks it; the artifact
 #             stable-<version>. Proves the whole chain on every run, before any key exists.
-#   publish   after both dry runs, signs again with the pre-release key and publishes. GATED: it runs only on a push
-#             to main in this repository with the repository variable OPENSHRIMP_PUBLISH set to
+#   sign      after both dry runs, signs it again with the pre-release key (environment
+#             `prerelease`, a read-only token) and hands on only the signatures;
+#   publish   puts them onto the same files, checks them with the hub's keys and publishes
+#             (`contents: write`, no key). GATED (both): they run only on a push to main in
+#             this repository with the repository variable OPENSHRIMP_PUBLISH set to
 #             `prerelease`, which is not set. The gate is a setting, not a lock: anyone acting
 #             with an account that administers this repository (today the owner's, which agents
 #             use too) can set the variable, make or loosen the environment, or merge a change
-#             that runs inside `publish`. What they cannot supply is the seed. Whatever reaches
+#             that runs inside `sign`. What they cannot supply is the seed. Whatever reaches
 #             main runs with the pre-release key, which is why no shrimp trusts it (releases.md,
 #             "The gate"; ADR 0015, open points 5 and 6).
 #
 # On pull requests that touch this workflow, firmware.yml or scripts/release/, and by hand, it is
-# a dry run by definition: `publish` never runs for them (the gate needs a push to main).
+# a dry run by definition: `sign` and `publish` never run for them (the gate needs a push to
+# main).
 #
 # Guardrails (releases.md, "Guardrails"): actions pinned by SHA; no token permission by default,
-# `contents: read` per job, `contents: write` for `publish` only; credentials never persisted;
+# `contents: read` per job, `contents: write` for `publish` only (which holds no key);
+# credentials never persisted;
 # no job restores or saves a cache (what a release is made of comes from the commit, the
 # lockfiles, cache.nixos.org and npm, never from a cache another run could have written);
 # nothing from a pull request (titles, branch names) reaches a `run:` line but through `env`.
@@ -175,7 +180,7 @@ jobs:
       contents: read
     timeout-minutes: 20
     outputs:
-      # The throwaway key's public half: `publish` checks that the artifact it downloads is the
+      # The throwaway key's public half: `sign` checks that the artifact it downloads is the
       # folder this job verified, before it signs anything.
       dry-run-public: ${{ steps.sign.outputs.public }}
     env:
@@ -268,14 +273,15 @@ jobs:
             sed 's/^firmware-\(.*\)=\(.*\)$/Firmware for \1: \2 manifest./' "$RUNNER_TEMP/prepared" | grep '^Firmware'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # What `publish` checks before it signs, tried here on every run (main's tip is not
+      # What `sign` and `publish` check, tried here on every run (main's tip is not
       # compared: a pull request's commit is not main's). Every release tag of the remote, not
       # only those in this clone; the newest release's index read and verified.
       - name: "Dry run: would this come next? (every tag of the remote)"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/remote-tags"
+          # Every ref of the remote; assemble.ts keeps exact `refs/tags/v…` names only.
+          git ls-remote --tags --refs origin > "$RUNNER_TEMP/remote-tags"
           newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
           if [ -n "$newest" ]; then
             gh release download "$newest" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
@@ -293,7 +299,7 @@ jobs:
 
   # A stable release from this run's pre-release, as stable.yml makes one from a published
   # pre-release (the same reusable workflow), signed by a second throwaway key and checked as a
-  # hub on the stable channel checks it. Never published; `publish` waits for it, so a
+  # hub on the stable channel checks it. Never published; `sign` waits for it, so a
   # pre-release is only published when the stable flow could take it.
   stable-dry-run:
     needs: [plan, assemble]
@@ -305,15 +311,21 @@ jobs:
     permissions:
       contents: read
 
-  # NOT EXERCISED YET: written to be reviewed, gated so that it cannot run. Its `if` needs a push
-  # to main in this repository AND the repository variable OPENSHRIMP_PUBLISH set to
+  # NOT EXERCISED YET: written to be reviewed, gated so that it cannot run. `sign` and `publish`
+  # need a push to main in this repository AND the repository variable OPENSHRIMP_PUBLISH set to
   # `prerelease`, which is not set. A job whose `if` is false is skipped before it is given to a
   # runner, so its `environment` is never looked at and never created (a job that names a missing
   # environment and runs creates it, unprotected). The gate is a setting, not a lock: whoever
   # administers the repository (today the owner's account, which agents use too) can open it,
-  # make or loosen the environment, or merge a change to this job; only the seed is out of their
-  # reach. Switching it on: releases.md, "Switching publishing on".
-  publish:
+  # make or loosen the environment, or merge a change to these jobs; only the seed is out of
+  # their reach. Switching it on: releases.md, "Key setup with the owner".
+  #
+  # Two jobs, so that the key and the write token are never in one job (releases.md, "The gate"):
+  # `sign` holds the key (environment `prerelease`, a read-only token) and hands on only the
+  # signatures, as a job output; `publish` holds no key, puts them onto the same files, checks
+  # the result with the hub's keys and publishes (`contents: write`, the group every publish
+  # shares). scripts/release/workflow-guard.ts pins both.
+  sign:
     needs: [plan, assemble, stable-dry-run]
     if: >-
       github.repository == 'FreshlyBrewedCode/openshrimp' &&
@@ -323,14 +335,11 @@ jobs:
       needs.plan.outputs.skip == 'false'
     runs-on: ubuntu-latest
     environment: prerelease
-    # Every publish job (pre-release and stable, stable.yml) in one group: the order and the tag
-    # a release takes are checked just before it is published, and two at once could both pass.
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
     timeout-minutes: 20
+    outputs:
+      signatures: ${{ steps.signatures.outputs.signatures }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
@@ -339,7 +348,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -348,23 +356,17 @@ jobs:
           path: ${{ runner.temp }}/release
 
       # The artifact is the folder `assemble` verified in this run: signed by this run's
-      # throwaway key, every file as its index names it.
-      - name: The artifact is this run's
+      # throwaway key, every file as its index names it. And it would come next.
+      - name: The artifact is this run's, and it comes next
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag $TAG is not v$VERSION"; exit 1; }
           [ "$(jq -r .version "$RUNNER_TEMP/release/release.json")" = "$VERSION" ]
           [ -n "$DRY_RUN_PUBLIC" ]
           nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --key "$DRY_RUN_PUBLIC" --dry-run
-
-      # In order, or not at all: a run re-run days later must not publish older code after newer
-      # code, nor an order that is taken. Every release tag of the remote (not only those merged
-      # into this commit), the newest release's signed index, this run's commit as main's tip.
-      - name: Only main's tip, and the release that comes next
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/remote-tags"
-          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          git ls-remote --tags --refs origin > "$RUNNER_TEMP/remote-tags"
+          tip=$(git ls-remote origin | awk '$2 == "refs/heads/main" { print $1 }')
           newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
           if [ -n "$newest" ]; then
             gh release download "$newest" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
@@ -374,21 +376,79 @@ jobs:
             --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$GITHUB_SHA" --main-tip "$tip" --trusted "$@"
 
       # From here to the end of the job no action (`uses:`) runs: only this repository's scripts
-      # (and the npm packages its lockfile pins, installed above, before the seed existed) and
-      # the runner's own gh. The seed is in this one step's environment, read by assemble.ts (as
-      # sign.ts: deleted from its environment once read, never printed, never written).
-      # `--for prerelease`: a key the hub lists as a stable key is refused.
+      # (and the npm packages its lockfile pins, installed above, before the seed existed). The
+      # seed is in this one step's environment, read by assemble.ts (as sign.ts: deleted from its
+      # environment once read, never printed, never written). `--for prerelease`: a key the hub
+      # lists as a stable key is refused.
       - name: Sign with the pre-release key
         env:
           OPENSHRIMP_SIGNING_SEED: ${{ secrets.PRERELEASE_SIGNING_KEY }}
         run: nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release" --for prerelease
 
-      # With the keys compiled into the hub (both lists, each for its channel); the hub's own
-      # check last.
-      - name: Verify with the keys the hub trusts
+      - name: Verify with the keys the hub trusts, hand on the signatures
+        id: signatures
         run: |
           nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --trusted
           nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release"
+          nix develop -c bun scripts/release/assemble.ts signatures "$RUNNER_TEMP/release" | grep '^signatures=' >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [plan, sign]
+    if: >-
+      github.repository == 'FreshlyBrewedCode/openshrimp' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.OPENSHRIMP_PUBLISH == 'prerelease' &&
+      needs.plan.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    # Every publish job (pre-release and stable, stable.yml) in one group: the order and the tag
+    # a release takes are checked just before it is published, and two at once could both pass.
+    # No publish job waits for an approval (that is the signing job's), so none holds the group
+    # while it waits.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SIGNATURES: ${{ needs.sign.outputs.signatures }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/release
+
+      # The signatures `sign` made, on the same files; only a key the hub trusts makes them check.
+      - name: The signed release, checked with the keys the hub trusts
+        run: |
+          nix develop -c bun scripts/release/assemble.ts apply-signatures "$RUNNER_TEMP/release" --signatures "$SIGNATURES"
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --trusted
+          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release"
+
+      # In order, or not at all, checked inside the group: a run re-run days later must not
+      # publish older code after newer code, nor an order that is taken. Every release tag of the
+      # remote (exact names), the newest release's signed index, this run's commit as main's tip.
+      - name: Only main's tip, and the release that comes next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git ls-remote --tags --refs origin > "$RUNNER_TEMP/remote-tags"
+          tip=$(git ls-remote origin | awk '$2 == "refs/heads/main" { print $1 }')
+          newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
+          if [ -n "$newest" ]; then
+            gh release download "$newest" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
+            set -- --newest "$RUNNER_TEMP/newest"
+          fi
+          nix develop -c bun scripts/release/assemble.ts publishable "$RUNNER_TEMP/release" \
+            --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$GITHUB_SHA" --main-tip "$tip" --trusted "$@"
 
       # A draft first, with every file; publishing it makes the tag, so a release that fails
       # half-way leaves no tag and the next merge releases its changes.

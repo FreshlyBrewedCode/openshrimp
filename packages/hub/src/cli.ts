@@ -33,7 +33,7 @@ import { VOICE_HELP, voiceCommand } from "./cli-voice.ts";
 import { parseCli } from "./cli-options.ts";
 import { FIRMWARE_HELP, FIRMWARE_USAGE, firmwareCommand } from "./update/cli-firmware.ts";
 import { FIRMWARE_KEY_LOCK } from "./update/firmware-key.ts";
-import { loopbackCaller, updateCommand } from "./update/cli-update.ts";
+import { cancelCommand, loopbackCaller, updateCommand } from "./update/cli-update.ts";
 import { trustFirmwareCommand } from "./update/cli-trust.ts";
 import {
   runningHub,
@@ -329,6 +329,20 @@ async function main(argv: string[]): Promise<number> {
     });
   }
 
+  if (command === "device" && action === "update" && values.cancel) {
+    if (!arg || positionals.length !== 3) {
+      console.error("usage: openshrimp device update --cancel <name>");
+      return 1;
+    }
+    if (port === 0) throw new Error("device update needs the hub's real port (not 0)");
+    const call = loopbackCaller(port, dataDir(values["data-dir"]));
+    if (typeof call === "string") {
+      console.error(call);
+      return 1;
+    }
+    return cancelCommand({ name: arg, call });
+  }
+
   if (command === "device" && action === "update" && arg && positionals.length === 4) {
     if (port === 0) throw new Error("device update needs the hub's real port (not 0)");
     const call = loopbackCaller(port, dataDir(values["data-dir"]));
@@ -348,6 +362,7 @@ async function main(argv: string[]): Promise<number> {
         file: positionals[3]!,
         ...(values.manifest !== undefined ? { manifest: values.manifest } : {}),
         allowDowngrade: values["allow-downgrade"],
+        ask: values.ask,
         noWait: values["no-wait"],
         version: values.release ?? buildVersion(hubVersion()),
         openStore: () => openStoreFor(values),

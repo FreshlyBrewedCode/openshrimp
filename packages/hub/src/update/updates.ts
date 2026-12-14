@@ -150,7 +150,11 @@ export type HubReason = "no-answer" | "gone" | "stalled" | "restarts" | "unconfi
 export type DeviceReason = UpdateReason | (string & {});
 
 export type UpdateEvent =
-  | { kind: "offered"; version: string; size: number; again: boolean }
+  /** `ask`: offered with `origin` `auto`, the shrimp asks "Update?" on its screen first. */
+  | { kind: "offered"; version: string; size: number; again: boolean; ask?: boolean }
+  /** The person said Update on the shrimp below its power rule: it waits for the cable (a `pull`
+   * of no chunks, `credit` 0). */
+  | { kind: "approved" }
   /** The device restarted mid-transfer: the image goes over again from byte 0. */
   | { kind: "from-start"; attempt: number }
   | { kind: "progress"; sent: number; size: number; percent: number }
@@ -171,6 +175,21 @@ export type NumberedUpdateEvent = UpdateEvent & { n: number };
 
 /** No `update-state` for an offer within this long: the firmware does not know updates. */
 export const ANSWER_MS = 20_000;
+/**
+ * An offer the shrimp asks about on its screen ("Update?", design round 10; `--ask`): its answer
+ * may take this long (the question waits for a calm, quiet shrimp). Only for a shrimp whose
+ * `hello` says its image (firmware that knows updates; any of it answers an `auto` offer, at
+ * least with `refused` `approval`) and for the lab's simulator (firmware `lab…`, which asks too
+ * and answers Update with `slot`); older firmware gets {@link ANSWER_MS}.
+ */
+export const ASK_MS = 24 * 60 * 60_000;
+
+/** Why an offer the shrimp asked about ended unanswered after {@link ASK_MS} (`no-answer`). */
+export const ASK_ENDED = {
+  unanswered: `nobody answered "Update?" on it within a day`,
+  unplugged:
+    "the person said Update on it, but it was not plugged in within a day (its battery was at 50 % or below)",
+} as const;
 /** No pull for this long while connected and sending: the device stalled. */
 export const STALL_MS = 60_000;
 /** A device away during a transfer this long: the update fails (it may be off). */
@@ -226,7 +245,8 @@ const REASONS: Record<UpdateReason | HubReason, string> = {
   downgrade: "the image is older than what it runs, and only your own command may downgrade",
   sideways:
     "the image is another build of the same order, and only your own command may install it",
-  approval: "the image needs a Yes on the shrimp's panel (not built yet)",
+  approval:
+    "it asked on its screen and the answer was Later (it asks again the next day at the earliest), or its firmware cannot ask yet",
   write: "writing its flash failed",
   hash: "the image arrived damaged (its SHA-256 did not match the manifest)",
   image: "ESP-IDF's own check of the image failed",
@@ -275,6 +295,11 @@ class Session {
    * `verifying` and never said how it ended. */
   proofWhy: HubReason = "gone";
   cancelTimer: () => void = () => {};
+  /** Asked on its screen: the answer is due by then (the first offer + {@link ASK_MS}; a
+   * reconnect does not move it). */
+  readonly askUntil: number;
+  /** The person said Update below the power rule: the shrimp waits for the cable. */
+  approved = false;
 
   constructor(
     readonly id: number,
@@ -286,9 +311,12 @@ class Session {
     readonly manifestBytes: Uint8Array,
     peer: UpdatePeer,
     now: number,
+    /** Offered with `origin` `auto`: the shrimp asks "Update?" on its screen first. */
+    readonly ask = false,
   ) {
     this.peer = peer;
     this.startedAt = now;
+    this.askUntil = now + ASK_MS;
   }
 
   get over(): boolean {
@@ -315,8 +343,15 @@ class Session {
 
   offer(): UpdateOffer {
     // The CLI is the owner's own command for this image (ADR 0015, 2), and so is the owner's
-    // Yes on the shrimp to going back to the hub's firmware (`update-request`).
-    return { t: "update", id: this.id, manifest: toBase64url(this.manifestBytes), origin: "owner" };
+    // Yes on the shrimp to going back to the hub's firmware (`update-request`). With `ask` it is
+    // the hub's own offer (`auto`): the shrimp's policy asks on its screen, and its Update is
+    // the Yes (its first `pull`), its Later `refused` `approval` (round 10; no new message).
+    return {
+      t: "update",
+      id: this.id,
+      manifest: toBase64url(this.manifestBytes),
+      origin: this.ask ? "auto" : "owner",
+    };
   }
 }
 
@@ -462,6 +497,12 @@ export class Updates {
     return this.byId.get(id);
   }
 
+  /** The update under way for the shrimp named `name` (connected or away), if any. */
+  running(name: string): Session | undefined {
+    for (const s of this.byKey.values()) if (s.name === name && !s.over) return s;
+    return undefined;
+  }
+
   /**
    * Start an update of the device named `name` (the CLI). The manifest must have been checked
    * against the image and the keys before (update-api.ts).
@@ -472,6 +513,8 @@ export class Updates {
     manifestBytes: Uint8Array,
     o: {
       allowDowngrade?: boolean;
+      /** Offer with `origin` `auto`: the shrimp asks "Update?" on its screen first (`--ask`). */
+      ask?: boolean;
       /** This hub's firmware key id (hex): an image it signed goes only to a shrimp that said
        * Yes to that key (the shrimp checks again, and is the authority). */
       hubKeyId?: string | null;
@@ -508,7 +551,7 @@ export class Updates {
       return {
         ok: false,
         status: 409,
-        error: `${name} is being updated already (${running.phase})`,
+        error: `${name} is being updated already (${running.phase}${running.ask && running.phase === "offered" ? ', asking "Update?" on its screen' : ""})${running.phase === "offered" || running.phase === "sending" ? `; openshrimp device update --cancel ${name} withdraws it` : ""}`,
       };
     // What runs: as its `hello` said, else as this hub last saw it proven.
     const now: Installed | null =
@@ -529,7 +572,17 @@ export class Updates {
         error: `this image (${m.version}, order ${m.order}) is older than what ${name} runs (${now?.version ?? "?"}, order ${nowOrder}); --allow-downgrade if you mean it (never below the shrimp's floor)`,
       };
     const id = this.nextId++ >>> 0 || 1;
-    const s = new Session(id, peer.key, name, image, m, manifestBytes, peer, this.clock.now());
+    const s = new Session(
+      id,
+      peer.key,
+      name,
+      image,
+      m,
+      manifestBytes,
+      peer,
+      this.clock.now(),
+      o.ask ?? false,
+    );
     this.byKey.set(peer.key, s);
     this.byId.set(id, s);
     this.log(
@@ -544,12 +597,28 @@ export class Updates {
     const s = this.byId.get(id);
     if (!s || s.over) return false;
     if (s.phase === "restarting") return false; // too late: the slot is chosen
-    // Away: the cancel goes out when the device is back (its receiver also gives way to the
-    // next offer, and gives up by itself after 10 minutes of quiet).
-    if (s.peer) s.peer.send({ t: "update-cancel", id });
-    else this.undelivered.set(s.key, id);
+    this.withdraw(s);
     this.end(s, "cancelled", { kind: "cancelled" });
     return true;
+  }
+
+  /**
+   * The device is told the update is off (`update-cancel`): its receiver or its question goes.
+   * Away: the cancel goes out when it is back (its receiver also gives way to the next offer,
+   * and gives up by itself after 10 minutes of quiet; a question the hub does not offer again
+   * goes 30 s after the link is back, `ask::AGAIN_MS`, which also covers a hub restart).
+   */
+  private withdraw(s: Session) {
+    if (s.peer) s.peer.send({ t: "update-cancel", id: s.id });
+    else this.undelivered.set(s.key, s.id);
+  }
+
+  /** The hub gives the update up while the device may still hold it (offered, sending): it is
+   * withdrawn, then it fails with `reason`. */
+  private giveUp(s: Session, reason: HubReason, message = reasonText(reason)) {
+    if (s.over) return;
+    if (s.phase === "offered" || s.phase === "sending") this.withdraw(s);
+    this.end(s, "failed", { kind: "failed", reason, message });
   }
 
   // ---------- the hub core's side ----------
@@ -610,9 +679,12 @@ export class Updates {
     if (!s || s.over || s.peer !== peer) return;
     s.peer = null;
     if (s.phase === "restarting") return;
-    s.cancelTimer();
     s.report({ kind: "away", at: s.have });
-    s.cancelTimer = this.clock.later(AWAY_MS, () => this.fail(s, "gone"));
+    // Asked on its screen and not started: the day's deadline holds while it is away (the
+    // question waits on the shrimp, hidden); the cancel then waits for its return.
+    if (s.ask && s.phase === "offered" && this.asks(peer)) return;
+    s.cancelTimer();
+    s.cancelTimer = this.clock.later(AWAY_MS, () => this.giveUp(s, "gone"));
   }
 
   /** An `update-state` from a connected device. */
@@ -621,9 +693,29 @@ export class Updates {
     if (!peer) return;
     const s = this.byKey.get(peer.key);
     if (m.state === "proven" || m.state === "rolled-back") return this.report(peer, s, m);
+    if (m.state === "pull" && m.id !== undefined && (!s || s.over || m.id !== s.id)) {
+      // A pull for no update of this hub (it ended, or the hub restarted since it offered):
+      // `update-cancel` ends the device's receiver or its question, rather than leave it
+      // waiting for chunks that never come.
+      this.log(
+        `device ${peer.name} asks for update #${m.id}, which this hub does not run: cancelled`,
+      );
+      peer.send({ t: "update-cancel", id: m.id });
+      return;
+    }
     if (!s || s.over || m.id !== s.id || s.peer !== peer) return;
     switch (m.state) {
       case "pull":
+        if (s.phase === "offered" && (m.credit ?? 1) === 0 && (m.offset ?? 0) === 0) {
+          // A pull of no chunks: the person said Update below the power rule, and the shrimp
+          // waits for the cable. Nothing to send; the day's deadline runs on.
+          if (!s.approved) {
+            s.approved = true;
+            s.report({ kind: "approved" });
+            this.log(`update #${s.id}: ${s.name}: the person said Update; it waits for the cable`);
+          }
+          return;
+        }
         s.cancelTimer();
         return this.pull(s, m.offset ?? 0, m.credit ?? 1);
       case "verifying":
@@ -719,11 +811,28 @@ export class Updates {
       version: s.manifest.version,
       size: s.image.size,
       again: s.events.some((e) => e.kind === "offered"),
+      ...(s.ask ? { ask: true } : {}),
     });
     s.peer?.send(s.offer());
+    s.cancelTimer();
+    // Asked on its screen: the answer waits for the person (firmware that knows updates only),
+    // until a day after the first offer, however often the shrimp comes back.
+    if (s.ask && s.peer && this.asks(s.peer)) {
+      s.cancelTimer = this.clock.later(Math.max(0, s.askUntil - this.clock.now()), () => {
+        if (s.phase === "offered")
+          this.giveUp(s, "no-answer", s.approved ? ASK_ENDED.unplugged : ASK_ENDED.unanswered);
+      });
+      return;
+    }
+    // No answer at all: firmware older than updates (nothing to withdraw there).
     s.cancelTimer = this.clock.later(ANSWER_MS, () => {
       if (s.phase === "offered") this.fail(s, "no-answer");
     });
+  }
+
+  /** Firmware that asks "Update?" (its `hello` says its image), or the lab's simulator. */
+  private asks(peer: UpdatePeer): boolean {
+    return peer.image !== undefined || peer.firmware.startsWith("lab");
   }
 
   private pull(s: Session, offset: number, credit: number) {
@@ -735,10 +844,7 @@ export class Updates {
       // (the device restarted: another attempt); from further on, it continues.
       if (offset === 0 && s.have > 0) {
         s.attempt++;
-        if (s.attempt > MAX_ATTEMPTS) {
-          s.peer.send({ t: "update-cancel", id: s.id });
-          return this.fail(s, "restarts");
-        }
+        if (s.attempt > MAX_ATTEMPTS) return this.giveUp(s, "restarts");
         s.lastPercent = -PROGRESS_STEP;
         s.report({ kind: "from-start", attempt: s.attempt });
       } else if (offset > 0) s.report({ kind: "resumed", offset });
@@ -764,10 +870,7 @@ export class Updates {
       s.report({ kind: "progress", sent: offset, size, percent });
     }
     s.cancelTimer = this.clock.later(STALL_MS, () => {
-      if (s.phase === "sending" && s.peer) {
-        s.peer.send({ t: "update-cancel", id: s.id });
-        this.fail(s, "stalled");
-      }
+      if (s.phase === "sending" && s.peer) this.giveUp(s, "stalled");
     });
   }
 

@@ -1,6 +1,7 @@
 //! `splash <out-dir> [name]`: the device's own moments of design round 7 (#147) as the device
 //! draws them, against `R7Splash`, `R7Pair`, `R7Empty` and `R7Build`: the title card in its nine
-//! states, safe mode (#105) and an update over the air (ADR 0015), the way into the scene, the pairing screens (P2 with a real QR code of the pairing
+//! states, safe mode (#105), the update moments of design round 10 (#265: "Update?", "Plug me in", the
+//! shrimp that fills, "Checking", "Restarting"), the way into the scene, the pairing screens (P2 with a real QR code of the pairing
 //! address, larger, checking, a wrong code, paused, the celebration, the hand-over, "Can't verify
 //! the hub"), the empty state, and the control centre's "This shrimp", "Forget studio?" and the
 //! tiles with the device's name. One PNG per screen (`<name>.png`) and `board.png` (four
@@ -13,7 +14,7 @@ use shrimp_core::frame::{frame_of, interpolate, transition_ms, Frame, FrameLayou
 use shrimp_core::overlay::{self, Overlay};
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::{Area, Options};
-use shrimp_core::splash::{self, Card, Handover, Pair, Qr};
+use shrimp_core::splash::{self, Card, Choice, Handover, Pair, Qr, Under};
 use shrimp_core::update::lifeline::{self, HubImage, Lifeline};
 use shrimp_core::update::Running;
 use shrimp_core::widget::Widget;
@@ -24,6 +25,26 @@ use shrimp_render::{render, rgb, write_png, Cut};
 const HUB: &str = "studio";
 const ADDRESS: &str =
     "openshrimp:pair?v=1&k=11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo&s=AAECAwQFBgcICQoLDA0ODw";
+
+/// "Update?" for 0.3.0 (round 10's sample).
+fn ask(fill: Option<(Choice, u8)>, chosen: Option<Choice>, covers: &str) -> Card {
+    Card::Question(splash::Ask {
+        version: "0.3.0".into(),
+        covers: covers.into(),
+        fill,
+        chosen,
+    })
+}
+
+/// Round 10's sample update: 0.2.0 → 0.3.0.
+fn progress(percent: u8, under: Under) -> splash::Progress {
+    splash::Progress {
+        percent,
+        from: "0.2.0".into(),
+        to: "0.3.0".into(),
+        under,
+    }
+}
 
 fn api() -> Widget {
     let d = r#"{"t":"define","id":"api","rev":0,"status":"calm","kind":"agent","since":{"$elapsed":"2026-12-04T17:57:46Z"},"elements":[
@@ -218,24 +239,96 @@ fn main() {
         ("9-low-battery", card(Card::LowBattery)),
         ("10-safe-mode", card(Card::Safe { asked: false })),
         ("10-safe-mode-asked", card(Card::Safe { asked: true })),
+        // Design round 10 (#265): the question, "Plug me in", the shrimp that fills, "Checking",
+        // "Restarting".
+        ("u1-question", card(ask(None, None, "this shrimp"))),
         (
-            "11-updating",
-            card(Card::Updating {
-                percent: 42,
-                from_to: "0.2.4 to 0.3.0".into(),
+            "u1-question-plugged",
+            card(ask(None, None, "starts once plugged in")),
+        ),
+        (
+            "u1-question-hold-update",
+            card(ask(Some((Choice::Update, 40)), None, "this shrimp")),
+        ),
+        (
+            "u1-question-hold-later",
+            card(ask(Some((Choice::Later, 70)), None, "this shrimp")),
+        ),
+        (
+            "u1-question-got-update",
+            card(ask(None, Some(Choice::Update), "this shrimp")),
+        ),
+        (
+            "u1-question-got-later",
+            card(ask(None, Some(Choice::Later), "this shrimp")),
+        ),
+        (
+            "u1-question-pre-release",
+            card(Card::Question(splash::Ask {
+                version: "0.4.0-pre.12".into(),
+                covers: "this shrimp".into(),
+                fill: None,
+                chosen: None,
+            })),
+        ),
+        (
+            "u2-plug-me-in",
+            card(Card::PlugIn {
+                to: "0.3.0".into(),
+                percent: Some(34),
             }),
         ),
         (
-            "11-updating-cable-image",
-            card(Card::Updating {
+            "u3-progress-0",
+            card(Card::Updating(progress(0, Under::Plugged))),
+        ),
+        (
+            "u3-progress-42",
+            card(Card::Updating(progress(42, Under::Plugged))),
+        ),
+        (
+            "u3-progress-87",
+            card(Card::Updating(progress(87, Under::Plugged))),
+        ),
+        (
+            "u3-progress-battery",
+            card(Card::Updating(progress(42, Under::Battery))),
+        ),
+        (
+            "u3-progress-paused",
+            card(Card::Updating(progress(42, Under::Paused))),
+        ),
+        (
+            "u3-progress-waiting",
+            card(Card::Updating(progress(42, Under::Waiting(HUB.into())))),
+        ),
+        (
+            "u3-progress-cable-image",
+            card(Card::Updating(splash::Progress {
                 percent: 3,
-                from_to: "5c25cc2 to 0.3.0".into(),
-            }),
+                from: "5c25cc2".into(),
+                to: "0.3.0".into(),
+                under: Under::Plugged,
+            })),
         ),
         (
-            "12-restarting",
+            "u3-progress-pre-release",
+            card(Card::Updating(splash::Progress {
+                percent: 56,
+                from: "0.4.0-pre.12".into(),
+                to: "0.4.0-pre.13".into(),
+                under: Under::Plugged,
+            })),
+        ),
+        (
+            "u4-checking",
+            card(Card::Checking(progress(100, Under::Plugged))),
+        ),
+        (
+            "u5-restarting",
             card(Card::Restarting {
-                from_to: "0.2.4 to 0.3.0".into(),
+                from: "0.2.0".into(),
+                to: "0.3.0".into(),
             }),
         ),
         ("arrival-half", arriving(&card(Card::Connected), 0.5)),

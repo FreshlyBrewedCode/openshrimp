@@ -63,6 +63,15 @@ const HOLD_MARK_GLYPH: f64 = 14.0;
 /// state's shrimp at 36 (the heavy cut).
 const SPLASH_SIZES: &[(&str, u32)] = &[
     ("shrimp", 176),
+    // Design round 10's gauge: the shrimp's eight parts, each a glyph of its own (P2).
+    ("shrimpGauge1", 176),
+    ("shrimpGauge2", 176),
+    ("shrimpGauge3", 176),
+    ("shrimpGauge4", 176),
+    ("shrimpGauge5", 176),
+    ("shrimpGauge6", 176),
+    ("shrimpGauge7", 176),
+    ("shrimpGauge8", 176),
     ("shrimpEyeOpen", 176),
     ("shrimpEyeAsleep", 176),
     ("battery", 176),

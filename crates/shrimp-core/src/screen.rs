@@ -6,7 +6,8 @@
 //! an overlay approval (something waits on it, with a time limit), the trust question (the
 //! control centre's "Trust firmware key … from <hub>?", which waits for its answer however long),
 //! "Your hub is older …" and "Downgrade to <version>?" (the lifeline's screens), the rest
-//! of the overlay (listening, thinking, a reply, an error), the hub's scene. One higher up takes the screen; the
+//! of the overlay (listening, thinking, a reply, an error), the question "Update?" (design round
+//! 10: anything else gets past it, and it returns when the shrimp is idle), the hub's scene. One higher up takes the screen; the
 //! ones under it wait: the overlay is covered ([`Cover`]: it takes no input, starts no listen,
 //! ends its listen and pauses its clock), a question of the device's own closes unanswered and
 //! comes back (`control::Control::give_way`). A question of the device's own opens only while
@@ -38,19 +39,25 @@ pub enum Layer {
     Older,
     /// The rest of the overlay: listening, thinking, a reply, an error.
     Talk,
+    /// The question "Update?" and its "Plug me in" (design round 10, moment 1;
+    /// [`crate::update::ask`]): it opens only when nothing above wants the screen and nothing
+    /// was pressed for a minute, gives way to everything above (closed unanswered, it returns
+    /// when the shrimp is calm again) and stands over the hub's scene.
+    Question,
     /// The hub's scene (its widgets).
     Widgets,
 }
 
 impl Layer {
     /// The order: the first that wants the screen takes it.
-    pub const ORDER: [Layer; 7] = [
+    pub const ORDER: [Layer; 8] = [
         Layer::Safe,
         Layer::Updating,
         Layer::Approval,
         Layer::Trust,
         Layer::Older,
         Layer::Talk,
+        Layer::Question,
         Layer::Widgets,
     ];
 
@@ -63,6 +70,7 @@ impl Layer {
             Layer::Trust => "trust",
             Layer::Older => "older",
             Layer::Talk => "talk",
+            Layer::Question => "question",
             Layer::Widgets => "widgets",
         }
     }
@@ -98,7 +106,8 @@ pub fn takes(control_open: bool, overlay_open: bool) -> Takes {
     }
 }
 
-/// A card that stands above an approval ([`Layer::Safe`], [`Layer::Updating`]): an approval that
+/// A card that stands above an approval ([`Layer::Safe`], [`Layer::Updating`]: the progress,
+/// "Checking", "Restarting"): an approval that
 /// comes while it shows cannot be shown until it goes, and the hub is told so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Above {
@@ -168,7 +177,7 @@ pub struct Panel<'a> {
 pub fn cover(p: &Panel) -> Cover {
     match p.card {
         Some(Card::Safe { .. }) => return Cover::Above(Above::Safe),
-        Some(Card::Updating { .. } | Card::Restarting { .. }) => {
+        Some(Card::Updating(_) | Card::Checking(_) | Card::Restarting { .. }) => {
             return Cover::Above(Above::Update)
         }
         _ => {}
@@ -185,6 +194,15 @@ mod tests {
     use super::*;
     use alloc::string::String;
 
+    fn progress(percent: u8) -> crate::splash::Progress {
+        crate::splash::Progress {
+            percent,
+            from: String::from("0.2.4"),
+            to: String::from("0.3.0"),
+            under: crate::splash::Under::Plugged,
+        }
+    }
+
     fn lit() -> Panel<'static> {
         Panel {
             lit: true,
@@ -196,7 +214,7 @@ mod tests {
     fn the_order_is_written_once() {
         assert_eq!(
             Layer::ORDER.map(Layer::name),
-            ["safe", "updating", "approval", "trust", "older", "talk", "widgets"]
+            ["safe", "updating", "approval", "trust", "older", "talk", "question", "widgets"]
         );
         // Each neighbour outranks the next, whatever else wants the screen too.
         for w in Layer::ORDER.windows(2) {
@@ -266,12 +284,21 @@ mod tests {
             Card::LowBattery,
             Card::Safe { asked: false },
             Card::Safe { asked: true },
-            Card::Updating {
-                percent: 42,
-                from_to: String::from("0.2.4 to 0.3.0"),
+            Card::Question(crate::splash::Ask {
+                version: String::from("0.3.0"),
+                covers: String::from("this shrimp"),
+                fill: None,
+                chosen: None,
+            }),
+            Card::PlugIn {
+                to: String::from("0.3.0"),
+                percent: Some(34),
             },
+            Card::Updating(progress(42)),
+            Card::Checking(progress(100)),
             Card::Restarting {
-                from_to: String::from("0.2.4 to 0.3.0"),
+                from: String::from("0.2.4"),
+                to: String::from("0.3.0"),
             },
         ];
         for c in &cards {
@@ -281,7 +308,9 @@ mod tests {
             };
             let want = match c {
                 Card::Safe { .. } => Cover::Above(Above::Safe),
-                Card::Updating { .. } | Card::Restarting { .. } => Cover::Above(Above::Update),
+                Card::Updating(_) | Card::Checking(_) | Card::Restarting { .. } => {
+                    Cover::Above(Above::Update)
+                }
                 _ => Cover::Hidden,
             };
             assert_eq!(cover(&p), want, "{c:?}");

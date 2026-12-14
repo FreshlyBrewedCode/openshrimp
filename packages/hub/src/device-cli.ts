@@ -15,10 +15,15 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
   device update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>]
-               [--no-wait]      Update a paired shrimp's firmware over the air: the image from
+               [--ask] [--no-wait]
+                                 Update a paired shrimp's firmware over the air: the image from
                                  espflash save-image, signed with this hub's firmware key (or its
                                  signed manifest); it must prove itself after the restart, or the
-                                 shrimp goes back to the firmware it had
+                                 shrimp goes back to the firmware it had. --ask: the shrimp asks
+                                 "Update?" on its screen first (Update or Later); it waits up
+                                 to a day for the answer
+  device update --cancel <name>  Withdraw the update under way for a shrimp (offered, asking
+                                 "Update?", or sending; not once it restarts into the image)
   device trust-firmware <name>   Ask a paired, connected shrimp to trust this hub's firmware key
                                  (it asks at pairing by itself): for a shrimp paired before the
                                  key existed, or after the hub's key changed. Only a Yes on the
@@ -31,7 +36,7 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
   device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--no-wait] | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--ask] [--no-wait] | update --cancel <name> | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(

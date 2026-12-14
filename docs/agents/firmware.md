@@ -1382,10 +1382,16 @@ pending and it proves itself like an update.
    chunk's buffer grew by doubling to 8 KB, eight waited in the channel (64 KB), and on a heap
    fragmented by an hour's uptime or two listens the allocation failed and the firmware aborted
    twice; only the hub's retry finished those updates.
-3. The screen wakes and shows "Updating 42 %" with from → to ("0.2.4 to 0.3.0", short hashes
-   where there is no release to name), a plain card (the design round restyles it, epic #174's
-   task 6). Safe mode keeps its own card.
-4. Every byte is in: the try is kept in NVS (a write that fails ends the update `failed`,
+3. The screen wakes and shows design round 10's progress (#265): the shrimp filling in eight
+   parts, the percentage, "0.2.4 → 0.3.0" (short hashes where there is no release to name),
+   "Keep me plugged in" or "Leave me on", "Waiting for <hub>" while the link is down. A press or
+   a tap says "Buttons pause for now" for 2 s and does nothing else (not even the tiles, nor a
+   hold of left or the edge swipe: `update_ask::left_hold` gives the hold no mark, and an
+   `Act::Long` or `Act::Shelf` of a hold begun just before only says the same); the
+   screen dims but never goes off (`Idle::stay_on`). Safe mode keeps its own card.
+4. Every byte is in: "Checking" is drawn first (`Out::Verifying` only marks the check due;
+   `Ota::verify` runs it on the main loop's next round, a second or two of flash reads); then
+   the try is kept in NVS (a write that fails ends the update `failed`,
    `write`: one the next boot could not report on does not happen); the SHA-256 the core computed
    while writing must be the manifest's; then `esp_ota_end` (ESP-IDF's check: segments, checksum, its appended hash)
    and `esp_ota_set_boot_partition`. Then `done`, "Restarting", a clean close of the link (the
@@ -1406,6 +1412,45 @@ pending and it proves itself like an update.
    image the firmware gave up is `rolled-back` even if the bootloader started it again). The
    report is not acknowledged by the hub: one sent just before the link dropped is not sent
    again (the hub sees the firmware in `hello`; an acknowledgement is a protocol change).
+
+**"Update?"** (design round 10's moment 1, #265; the rules are `shrimp_core::update::ask`, ADR
+0015 "Built: Update? and the progress"). An offer the policy asks about (`origin` `auto` from its
+own hub: `openshrimp device update --ask`) is held, not refused, while no transfer runs; nothing
+goes to the hub and nothing of the transfer is reserved meanwhile (`NUM|ota|asks|id=…`). The main
+loop opens it as the layer `Question` (under the overlay, over the widgets) when it is calm: the
+link live, the hub's scene on screen, no tiles, overlay, listen, capture, preview, hand-over or
+power-off, no ask in the hub's scene (`seen.wanting`), the shelf closed (`shelf::shown`), no
+button down, no finger on the glass, and nothing pressed, touched or let go of for a minute
+(`input_ms`, set on every edge and touch; `update_ask::Around`). Its first showing wakes a dark screen
+(`News::Attention`); later showings wait for a lit one. Its guard counts from the frame drawn on a
+lit panel (`Ota::question_seen`, after the fade up of a dark one); a dark panel makes it unseen
+again. A hold of left or right (`Side::Update`, the pill filling from `press::View::fill`) or a
+tap on a pill (`Choice::at`, the top band) answers; a short press does nothing on it. Later sends
+`refused` `approval` at once (`NUM|ota|question|answer=later|…`) and holds for that image until
+the next local day (the clock and the hub's zone), else 24 h. Update waits 1 s on its check,
+then, once the power rule holds (the battery read once a second while anything of an update is
+about) and the shrimp is idle, reserves the transfer's buffers and starts it as the owner's Yes
+(`origin` `approved`, every check again): the first `pull`. It never starts under the tiles, a
+preview or the power-off (`update_ask::Moment`: it waits until they close). Below the power rule
+"Plug me in" shows for 5 s after the Yes and at every wake (any press or tap dismisses it,
+`NUM|ota|question|plug_dismissed`), and the hub hears the Yes once as a `pull` of no chunks
+(`NUM|ota|question|waits_for_power`). Anything that takes the screen closes it unanswered
+(`NUM|ota|question|steps_back|why=…`); a dropped link hides it until the hub offers the same id
+again, and a hub that does not within 30 s of the `welcome` has forgotten it
+(`NUM|ota|question|ends`); `update-cancel` drops it. The Yes is kept for the transfer: the hub's
+retry of the same offer (same id and image) is held approved and starts as an Update given does
+(`NUM|ota|question|again_approved`). Only a `welcome` over `NK` from the pinned hub starts the 30 s
+wait (`Question::welcomed`); the `pull` of no chunks is sent again until it went out once. An `auto` offer
+while a transfer waits after a dropped link takes its place as a question (`NUM|ota|gives_way`).
+
+**The update's screens cost nothing per frame:** `Ota::refresh` compares a small key (what the
+screen says) and builds the `splash::Card` only when it changes (`Showing::Updating(n)` carries a
+number, not the card; the moment is cloned only when that number moves). Held: the question
+(an `Offer` of about 360 bytes with the manifest, the version), the card (under 100 bytes of
+strings), the from/to strings; nothing else. The 8 gauge glyphs are baked at 176 px (about 124 KB
+of flash, `SPLASH_SIZES`), drawn from flash. The transfer's buffers (about 41 KB) are reserved
+before a transfer starts, as before, never while it only asks: `Ota::offer` takes the reservation
+as a closure and calls it only for an offer that goes to a transfer now.
 
 **What is kept in NVS** (namespace `shrimp`, all blobs, `shrimp_core::update::device`):
 `fw_manifest` (the running image's manifest: its order, its release), `ota_try` and `ota_try_id`

@@ -11,9 +11,12 @@ import { shortHash, type Updates } from "./updates.ts";
  * with its local key (`<data dir>/brain/say.key`) on `127.0.0.1` only; the server checks both
  * before it calls this.
  *
- *   POST   /api/device-update?device=<name>[&allowDowngrade=1]   the image's bytes, its signed
- *          manifest in the header `X-Firmware-Manifest` (base64url)
+ *   POST   /api/device-update?device=<name>[&allowDowngrade=1][&ask=1]   the image's bytes,
+ *          its signed manifest in the header `X-Firmware-Manifest` (base64url); `ask`: offered
+ *          with `origin` `auto`, the shrimp asks "Update?" on its screen first
  *                                       → {id, version, order, size, sha256, from, signer, keyId}
+ *   GET    /api/device-update?device=<name>                      the update under way for it
+ *                                                                → {id, phase} (404: none)
  *   GET    /api/device-update/<id>/events?after=n&wait=ms        what happened since n (long poll)
  *                                                                → {events, phase, over}
  *   DELETE /api/device-update/<id>                               cancel (before the restart)
@@ -62,6 +65,7 @@ export async function handleUpdate(
     const peer = updates.peerByName(name);
     const r = updates.start(name, checked.image, manifest, {
       allowDowngrade: url.searchParams.get("allowDowngrade") === "1",
+      ask: url.searchParams.get("ask") === "1",
       hubKeyId: hub?.key.id ?? null,
     });
     if (!r.ok) return json({ error: r.error }, r.status);
@@ -76,6 +80,13 @@ export async function handleUpdate(
       signer: m.signer,
       keyId: Buffer.from(m.manifest.keyId).toString("hex"),
     });
+  }
+  if (path === UPDATE_PATH && req.method === "GET") {
+    const name = url.searchParams.get("device") ?? "";
+    if (!name) return json({ error: "which shrimp? (?device=<name>)" }, 400);
+    const s = updates.running(name);
+    if (!s) return json({ error: `no update under way for ${name}` }, 404);
+    return json({ id: s.id, phase: s.phase });
   }
   if (path === TRUST_PATH && req.method === "POST") {
     const name = url.searchParams.get("device") ?? "";

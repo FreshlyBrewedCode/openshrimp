@@ -57,6 +57,8 @@ export const CLI_OPTIONS = {
   status: { type: "boolean", default: false },
   // Firmware updates (ADR 0015): device update, firmware key / sign / verify.
   "allow-downgrade": { type: "boolean", default: false },
+  ask: { type: "boolean", default: false },
+  cancel: { type: "boolean", default: false },
   manifest: { type: "string" },
   create: { type: "boolean", default: false },
   out: { type: "string" },

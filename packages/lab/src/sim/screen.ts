@@ -10,6 +10,7 @@ export const LAYERS = [
   "trust",
   "older",
   "talk",
+  "question",
   "widgets",
 ] as const;
 export type Layer = (typeof LAYERS)[number];
@@ -35,7 +36,10 @@ export type CardName =
   | "too_old"
   | "low_battery"
   | "safe"
+  | "question"
+  | "plug_in"
   | "updating"
+  | "checking"
   | "restarting";
 
 /** What the panel shows this round besides the overlay (`shrimp_core::screen::Panel`). */
@@ -51,6 +55,6 @@ export interface Panel {
 /** Whether the overlay can be seen with `p` on the panel (`shrimp_core::screen::cover`). */
 export function screenCover(p: Panel): Cover {
   if (p.card === "safe") return "safe";
-  if (p.card === "updating" || p.card === "restarting") return "update";
+  if (p.card === "updating" || p.card === "checking" || p.card === "restarting") return "update";
   return p.card || p.pairing || p.control || p.hold || p.preview || !p.lit ? "hidden" : "seen";
 }

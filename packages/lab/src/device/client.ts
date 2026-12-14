@@ -11,6 +11,9 @@ import {
   toBase64url,
   type FirmwareTrust,
   type Hello,
+  type UpdateCancel,
+  type UpdateOffer,
+  type UpdateState,
 } from "@openshrimp/protocol";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
 import {
@@ -48,6 +51,7 @@ import {
   type TrustVia,
 } from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
+import * as ask from "./update.ts";
 
 /**
  * The simulator as a device: a small client of `@openshrimp/protocol`. It sends `hello`, keeps
@@ -437,6 +441,12 @@ export class DeviceClient {
         }
         return;
       }
+      // An update (ADR 0015): the hub's own offer asks "Update?" (update.ts), on the encrypted
+      // link to the pinned hub only; any other is ignored, as before.
+      if (r.ok && (r.message.t === "update" || r.message.t === "update-cancel")) {
+        if (this.socket === socket && pin) this.onUpdate(r.message);
+        return;
+      }
       // The hub's firmware key (ADR 0015): heard only on the NK link to the pinned hub.
       if (r.ok && r.message.t === "firmware-key") {
         if (this.socket === socket) this.offerFirmwareKey(pin ? "pinned" : "other", r.message.key);
@@ -445,6 +455,9 @@ export class DeviceClient {
       this.handle(m.text, socket, true);
       // Answers about the firmware key go out on this link, to the pinned hub only.
       if (pin && r.ok && r.message.t === "welcome") this.flushTrust();
+      // A question hidden by the dropped link: its hub offers it again now, or has forgotten it.
+      if (pin && r.ok && r.message.t === "welcome")
+        this.setAsk(ask.linkBack(this.state.updateAsk, performance.now()));
     };
     void opened;
   }
@@ -684,6 +697,54 @@ export class DeviceClient {
     return true;
   }
 
+  // ---------- "Update?" (design round 10; update.ts) ----------
+
+  private onUpdate(m: UpdateOffer | UpdateCancel) {
+    const s = this.state.updateAsk;
+    if (m.t === "update-cancel") return this.setAsk(ask.cancel(s, m.id).next);
+    const r = ask.offered(s, m, performance.now());
+    this.setAsk(r.next);
+    // Said at once: Later holds. The same offer the person said Update to is held approved: the
+    // tick answers it `slot` (no firmware here). Any other the simulator does not answer.
+    if (r.out.kind === "answer") this.sendUpdateState(r.out.reply);
+  }
+
+  private setAsk(next: ask.UpdateAsk) {
+    if (next !== this.state.updateAsk) this.set({ ...this.state, updateAsk: next });
+  }
+
+  private sendUpdateState(m: UpdateState) {
+    if (this.mayOutgo("update-state") === "send") this.transmit?.(encode(m));
+  }
+
+  /** The question opens now (the page's tick decided it is its turn). */
+  updateOpen(now: number) {
+    // The simulator's screen is always lit: seen as it opens (the guard counts from here).
+    this.setAsk(ask.seen(ask.open(this.state.updateAsk).next, now));
+  }
+
+  /** Something else took the screen: it closes unanswered. */
+  updateClose(now: number) {
+    this.setAsk(ask.close(this.state.updateAsk, now));
+  }
+
+  /** A hold or a tap that began at `began` answers it; false when it did nothing. */
+  answerUpdate(choice: ask.Choice, began: number, by: "hold" | "tap"): boolean {
+    const r = ask.answer(this.state.updateAsk, choice, began, by, performance.now());
+    if (!r) return false;
+    this.setAsk(r.next);
+    // Later goes out at once (`refused` `approval`), as on the board.
+    if (r.reply) this.sendUpdateState(r.reply);
+    return true;
+  }
+
+  /** Every tick: after its check Later's card goes; a due Update says `slot` (no firmware). */
+  updateTick(now: number) {
+    const r = ask.simulatorTick(this.state.updateAsk, now);
+    this.setAsk(r.next);
+    if (r.reply) this.sendUpdateState(r.reply);
+  }
+
   /** What the core's rule (`outgoing::gate`) says of `m` on this simulator's link now. */
   private mayOutgo(m: Outgoing) {
     const lifeline = this.lifelineSocket !== null && this.lifelineSocket === this.socket;
@@ -767,6 +828,8 @@ export class DeviceClient {
     this.ending = null;
     let next = closed(end?.unrefuse ? { ...this.state, link: "connecting" } : this.state);
     if (end?.pairing !== undefined) next = { ...next, pairing: end.pairing };
+    // "Update?" waits, hidden, for its offer again.
+    next = { ...next, updateAsk: ask.linkLost(next.updateAsk, performance.now()) };
     // Pairing's own waits are not a lost hub: the screen says what is going on.
     if (end?.quiet && next.link === "unreachable") next = { ...next, link: "connecting" };
     this.set(next);

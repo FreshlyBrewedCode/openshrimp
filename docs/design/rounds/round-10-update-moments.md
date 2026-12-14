@@ -8,9 +8,10 @@
 > recommendation.
 >
 > **Decided on 2026-12-12 and 2026-12-13: see [What the user decided](#what-the-user-decided)**,
-> which wins over the recommendations further down where they differ. The update moments are
-> not built yet: the design README, the catalog and the tokens are untouched, and the build is
-> planned for the next iteration (task 7 of epic #174). Three boards are redrawn for the
+> which wins over the recommendations further down where they differ. **Moments 1 and 2 are
+> built** ("Update?", "Plug me in", the shrimp that fills, "Checking", "Restarting": #265, see
+> [What the build settled](#what-the-build-settled-265)); the rest is split into #266 to #271
+> under task 7 of epic #174. The design README, the catalog and the tokens are untouched. Three boards are redrawn for the
 > decisions; where a board still differs, the decisions win (listed under
 > [Boards not yet redrawn](#boards-not-yet-redrawn)). The rendered boards win over this text on
 > how things look; the decisions win over the boards.
@@ -71,8 +72,42 @@ differ, the build stands until the next iteration's work changes it on purpose.
   `docs/agents/firmware.md`, "Versions and the lifeline".
 - **Which full screen wins** is one order, `Layer::ORDER` in `crates/shrimp-core/src/screen.rs`:
   safe mode > an update under way > an overlay approval > the trust question > "Your hub is
-  older" / "Downgrade to …?" > the rest of the overlay > the widgets. A question that is
+  older" / "Downgrade to …?" > the rest of the overlay > "Update?" > the widgets. A question that is
   outranked closes unanswered and returns (ADR 0015, section 6). The boards do not draw it.
+
+### What the build settled (#265)
+
+Decided in the build, in the round's spirit (recorded in
+[ADR 0015](../../adr/0015-firmware-updates-over-the-air.md), "Built: Update? and the progress"):
+
+- **No new message:** "Update?" answers the hub's own offer (`origin` `auto`; for now
+  `openshrimp device update --ask`); Update is the first `pull`, Later `refused` `approval`.
+- **"Idle before the question shows"** (`R10Build`, part 4) is a minute with nothing pressed or
+  touched, while the link is up, the hub's scene shows, nothing of the device's own is over it
+  and the hub's scene asks nothing. Something that takes the screen closes it unanswered; it
+  waits another quiet minute.
+- **The pills:** 28 high with their top at 6, as wide as their word plus 24 (56 to 86), centred
+  under the left and the right button; Later outlined, Update filled. A hold fills the held pill
+  from its button's side with a straight edge, its word inverting where the fill has passed;
+  the other pill dims to the orange's track colour. Got it: the chosen pill fills, wears the
+  check before its word and grows 21 towards the middle, its outer edge staying, for 1 s.
+- **The second line** says what the Yes covers: "this shrimp", or "starts once plugged in"
+  below the power rule. "OpenShrimp <version>" falls back to the version alone where it does
+  not fit (a pre-release fits whole, up to 16 characters).
+- **"Plug me in"** after an Update below the power rule: the battery with its level, "to update
+  to <version>", "<n> % · it starts above 50 %", for 5 s after the Yes and at every wake. Any
+  press or tap dismisses it at once and does nothing else (the review of #273: a card that
+  swallows every press for 5 s at each wake is in the way); the Yes stays given, and on the
+  cable the update starts by itself, though never under the tiles or another screen the person
+  has open.
+- **The gauge:** eight parts (the head with the antennae, six segments, the tail fan), lit from
+  the head, one per 12.5 %; the rest in the orange at half; the eye black. "from → to" is 17 /
+  600 where it fits, else 14 / 500, else "→ to" alone; the arrow is a shape, not a character.
+- **The progress card's second line:** "Keep me plugged in" on USB, "Leave me on" on the
+  battery (dim), "Buttons pause for now" for 2 s after a press or a tap, "Waiting for <hub>"
+  while the link is down (white).
+- **"Checking"** (every part lit) shows from the last byte until the check is done, drawn
+  before the check runs; then "Restarting" with "from → to" and "Back in a moment".
 
 ### Boards not yet redrawn
 

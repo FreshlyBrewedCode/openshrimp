@@ -1,0 +1,539 @@
+{
+  "_": "The question \"Update?\" (crates/shrimp-core/src/update/ask.rs, Question), case by case: each step's call, what it returned and the stage after it; offers are `offer` id, manifest seed (`manifests`), origin, now. Checked by the core and the lab (packages/lab/src/device/update.test.ts).",
+  "againMs": 30000,
+  "cases": [
+    {
+      "name": "it waits for calm and a quiet minute; stepping back counts as activity",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 59999, true, 0],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 60000, false, 0],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 60000, true, 0],
+          "is": true,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 65000, true, 5001],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["open"],
+          "is": false,
+          "stage": "shown"
+        },
+        {
+          "do": ["close", 70000],
+          "is": null,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 129999, true, 0],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 130000, true, 0],
+          "is": true,
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": false,
+          "stage": "shown"
+        },
+        {
+          "do": ["onScreen", 130000],
+          "is": true,
+          "stage": "shown"
+        }
+      ]
+    },
+    {
+      "name": "the guard counts from when it was seen, not from when it opened",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["accepts", 10000],
+          "is": false,
+          "stage": "shown"
+        },
+        {
+          "do": ["answer", "update", 10000, "hold", 10000],
+          "is": null,
+          "stage": "shown"
+        },
+        {
+          "do": ["seen", 1000],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["seen", 5000],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["accepts", 1499],
+          "is": false,
+          "stage": "seen"
+        },
+        {
+          "do": ["accepts", 1500],
+          "is": true,
+          "stage": "seen"
+        },
+        {
+          "do": ["answer", "update", 1499, "hold", 2000],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["answer", "update", 1500, "tap", 2000],
+          "is": "update",
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["chosen", 2999],
+          "is": "update",
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["onScreen", 2999],
+          "is": true,
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["due"],
+          "is": null,
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["tick", 2999],
+          "is": false,
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["tick", 3000],
+          "is": true,
+          "stage": "approved"
+        },
+        {
+          "do": ["onScreen", 3000],
+          "is": false,
+          "stage": "approved"
+        },
+        {
+          "do": ["due"],
+          "is": 7,
+          "stage": "approved"
+        },
+        {
+          "do": ["started"],
+          "is": null,
+          "stage": "none"
+        },
+        {
+          "do": ["due"],
+          "is": null,
+          "stage": "none"
+        }
+      ]
+    },
+    {
+      "name": "Later goes out at once, wears its check, and holds for the image",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["seen", 0],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["answer", "later", 500, "tap", 600],
+          "is": "later",
+          "stage": "chosen-later"
+        },
+        {
+          "do": ["answer", "update", 500, "tap", 700],
+          "is": null,
+          "stage": "chosen-later"
+        },
+        {
+          "do": ["chosen", 1599],
+          "is": "later",
+          "stage": "chosen-later"
+        },
+        {
+          "do": ["tick", 1600],
+          "is": true,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 9, 1, "auto", 5000],
+          "is": "answer",
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 10, 2, "auto", 5000],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["offer", 11, 1, "auto", 86400599],
+          "is": "answer",
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 12, 1, "auto", 86400600],
+          "is": "asking",
+          "stage": "waiting"
+        }
+      ]
+    },
+    {
+      "name": "the same offer is the same id and the same manifest",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 1000],
+          "is": "again",
+          "stage": "shown"
+        },
+        {
+          "do": ["offer", 7, 2, "auto", 2000],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["offer", 8, 2, "auto", 3000],
+          "is": "asking",
+          "stage": "waiting"
+        }
+      ]
+    },
+    {
+      "name": "an offer of another origin replaces the question",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["offer", 8, 1, "owner", 1000],
+          "is": "not-mine",
+          "stage": "none"
+        },
+        {
+          "do": ["onScreen", 1000],
+          "is": false,
+          "stage": "none"
+        }
+      ]
+    },
+    {
+      "name": "a dropped link hides it; offered again it goes on, not offered within 30 s it goes",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["seen", 0],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["linkLost", 1000],
+          "is": null,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 100000, true, 0],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["linkBack", 2000],
+          "is": null,
+          "stage": "waiting"
+        },
+        {
+          "do": ["linkBack", 20000],
+          "is": null,
+          "stage": "waiting"
+        },
+        {
+          "do": ["tick", 31999],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 3000],
+          "is": "again",
+          "stage": "waiting"
+        },
+        {
+          "do": ["tick", 100000],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["mayOpen", 61000, true, 0],
+          "is": true,
+          "stage": "waiting"
+        },
+        {
+          "do": ["linkLost", 200000],
+          "is": null,
+          "stage": "waiting"
+        },
+        {
+          "do": ["linkBack", 201000],
+          "is": null,
+          "stage": "waiting"
+        },
+        {
+          "do": ["tick", 230999],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["tick", 231000],
+          "is": true,
+          "stage": "none"
+        }
+      ]
+    },
+    {
+      "name": "an Update given waits for its hub; its Yes is kept for the same id and image",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["seen", 0],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["answer", "update", 500, "hold", 500],
+          "is": "update",
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["tick", 1500],
+          "is": true,
+          "stage": "approved"
+        },
+        {
+          "do": ["linkLost", 2000],
+          "is": null,
+          "stage": "approved"
+        },
+        {
+          "do": ["due"],
+          "is": null,
+          "stage": "approved"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 3000],
+          "is": "again",
+          "stage": "approved"
+        },
+        {
+          "do": ["due"],
+          "is": 7,
+          "stage": "approved"
+        },
+        {
+          "do": ["started"],
+          "is": null,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 4000],
+          "is": "approved",
+          "stage": "approved"
+        },
+        {
+          "do": ["due"],
+          "is": 7,
+          "stage": "approved"
+        },
+        {
+          "do": ["onScreen", 4000],
+          "is": false,
+          "stage": "approved"
+        },
+        {
+          "do": ["started"],
+          "is": null,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 2, "auto", 4500],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["cancel", 7],
+          "is": true,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 4600],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["offer", 8, 1, "auto", 5000],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["cancel", 8],
+          "is": true,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 6000],
+          "is": "asking",
+          "stage": "waiting"
+        }
+      ]
+    },
+    {
+      "name": "a cancel drops the question, and a Yes kept for the same offer",
+      "steps": [
+        {
+          "do": ["offer", 7, 1, "auto", 0],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["cancel", 8],
+          "is": false,
+          "stage": "waiting"
+        },
+        {
+          "do": ["cancel", 7],
+          "is": true,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 1000],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["open"],
+          "is": true,
+          "stage": "shown"
+        },
+        {
+          "do": ["seen", 1000],
+          "is": null,
+          "stage": "seen"
+        },
+        {
+          "do": ["answer", "update", 2000, "hold", 2000],
+          "is": "update",
+          "stage": "chosen-update"
+        },
+        {
+          "do": ["tick", 3000],
+          "is": true,
+          "stage": "approved"
+        },
+        {
+          "do": ["started"],
+          "is": null,
+          "stage": "none"
+        },
+        {
+          "do": ["cancel", 7],
+          "is": false,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 4000],
+          "is": "asking",
+          "stage": "waiting"
+        }
+      ]
+    }
+  ],
+  "gotItMs": 1000,
+  "guardMs": 500,
+  "laterMs": 86400000,
+  "manifests": {
+    "1": "b3BlbnNocmltcC9mdy12MXNocmltcC1maXJtd2FyZQAAAAAAAAAAAAAAAAAAAAAAMC4zLjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfAAAAAAAAAAAAAAADAA0AYzYtYW1vbGVkLTIuMTYAAG90YS03bS12MQAAAAAAAAAAEAAAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "2": "b3BlbnNocmltcC9mdy12MXNocmltcC1maXJtd2FyZQAAAAAAAAAAAAAAAAAAAAAAMC4zLjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfAAAAAAAAAAAAAAADAA0AYzYtYW1vbGVkLTIuMTYAAG90YS03bS12MQAAAAAAAAAAEAAAAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "quietMs": 60000
+}

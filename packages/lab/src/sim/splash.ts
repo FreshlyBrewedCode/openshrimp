@@ -336,3 +336,94 @@ export function stepSplash(
 /** The hand-over is under way at `now`. */
 export const handing = (m: SplashMemory, now: number) =>
   m.handoverAt !== null && now < handover(m.handoverAt).ends;
+
+// ---------- an update's cards (design round 10, `R10Build` part 1) ----------
+
+/** The pills of "Update?" (`device/update.ts`). */
+export type Choice = "later" | "update";
+
+/** What "Update?" says and how its pills stand (`shrimp_core::splash::Ask`). */
+export interface UpdateAskCard {
+  version: string;
+  /** What the Yes covers: "this shrimp", "starts once plugged in". */
+  covers: string;
+  /** A hold under way: the pill it picks and how far it has filled (0…100). */
+  fill: [Choice, number] | null;
+  /** Answered: the chosen pill wears its check. */
+  chosen: Choice | null;
+}
+
+/** The progress card's second line (`shrimp_core::splash::Under`). */
+export type Under =
+  | { kind: "plugged" }
+  | { kind: "battery" }
+  | { kind: "paused" }
+  | { kind: "waiting"; hub: string };
+
+export interface Progress {
+  percent: number;
+  from: string;
+  to: string;
+  under: Under;
+}
+
+/** An update's own cards (`shrimp_core::splash::Card`'s update variants). */
+export type UpdateCard =
+  | { kind: "question"; ask: UpdateAskCard }
+  | { kind: "plug-in"; to: string; percent: number | null }
+  | { kind: "updating"; progress: Progress }
+  | { kind: "checking"; progress: Progress }
+  | { kind: "restarting"; from: string; to: string };
+
+/** "Buttons pause for now" stays this long after a press or a tap on the progress card. */
+export const PAUSED_MS = 2_000;
+export const PILL_TOP = 6;
+export const PILL_H = 28;
+export const PILL_BORDER = 2;
+const PILL_MIN = 56;
+const PILL_MAX = 86;
+const PILL_GROWS = 21;
+export const CHECK = 17;
+export const CHECK_GAP = 4;
+export const ARROW = { w: 18, h: 11, stroke: 2.4, gap: 7 } as const;
+export const LATER = "Later";
+export const UPDATE = "Update";
+
+/** How many of the shrimp's eight parts are lit at `percent`: one per 12.5 %. */
+export const litParts = (percent: number): number =>
+  Math.floor((Math.min(100, Math.max(0, percent)) * 8) / 100);
+
+/** The pill's box under button `i` (0: left, 1: right) for its word `word` wide: [x, width]. */
+export function pillBox(i: 0 | 1, word: number, grown: boolean): [number, number] {
+  const base = Math.min(PILL_MAX, Math.max(PILL_MIN, word + 24));
+  const w = base + (grown ? PILL_GROWS : 0);
+  const centre = i === 0 ? 60 : 180;
+  // The outer edge stays where the pill's own box has it; it grows towards the middle.
+  return [i === 0 ? centre - base / 2 : centre + base / 2 - w, w];
+}
+
+const fit = (s: string, instead: string, w: number) => (s && w <= LINE_WIDTH ? s : instead);
+
+/** "OpenShrimp <version>" where it fits the line, else the version alone (17 / 600). */
+export const questionLine = (version: string, width: (s: string) => number): string =>
+  fit(`OpenShrimp ${version}`, version, width(`OpenShrimp ${version}`));
+
+/** The progress card's second line and whether it is white (else dim); `width` at 14 / 500. */
+export function underLine(u: Under, width: (s: string) => number): [string, boolean] {
+  switch (u.kind) {
+    case "plugged":
+      return ["Keep me plugged in", false];
+    case "battery":
+      return ["Leave me on", false];
+    case "paused":
+      return ["Buttons pause for now", true];
+    case "waiting": {
+      const s = `Waiting for ${u.hub}`;
+      return [fit(s, "Waiting for the hub", width(s)), true];
+    }
+  }
+}
+
+/** The card's name in the core's vectors (`CardName`, snake case). */
+export const updateCardName = (c: UpdateCard) =>
+  c.kind === "plug-in" ? ("plug_in" as const) : c.kind;

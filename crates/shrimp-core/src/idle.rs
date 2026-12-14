@@ -257,6 +257,8 @@ pub struct Idle {
     fade: (u8, u8, Ms),
     /// A preview shows: full brightness, no dimming ([`Idle::keep_lit`]).
     held: bool,
+    /// An update under way: it dims on its timer and never goes off ([`Idle::stay_on`]).
+    stay_on: bool,
 }
 
 impl Idle {
@@ -268,6 +270,7 @@ impl Idle {
             slept: false,
             fade: (settings.bright, settings.bright, now),
             held: false,
+            stay_on: false,
         }
     }
 
@@ -370,6 +373,13 @@ impl Idle {
         };
     }
 
+    /// An update under way (design round 10: "the screen stays on for the whole update, dimmed
+    /// on its timer"): while `on`, the screen dims as always and never goes off. The caller
+    /// wakes a dark screen when the update starts.
+    pub fn stay_on(&mut self, on: bool) {
+        self.stay_on = on;
+    }
+
     /// Whether a preview holds the screen.
     pub fn held(&self) -> bool {
         self.held
@@ -392,7 +402,7 @@ impl Idle {
         }
         let quiet = now - self.since;
         let s = &self.settings;
-        let want = if s.off_after > 0 && quiet >= s.off_after {
+        let want = if s.off_after > 0 && quiet >= s.off_after && !self.stay_on {
             Power::Off
         } else if s.dim_after > 0 && quiet >= s.dim_after {
             Power::Dimmed
@@ -457,6 +467,7 @@ impl Idle {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             },
+            Power::Dimmed if self.stay_on => None,
             Power::Dimmed => at(s.off_after),
             Power::Off => None,
         }
@@ -473,6 +484,21 @@ mod tests {
     use super::*;
     use crate::protocol::HubMessage;
     use alloc::format;
+
+    #[test]
+    fn while_an_update_runs_the_screen_dims_and_never_goes_off() {
+        let mut i = idle();
+        i.stay_on(true);
+        let s = i.settings;
+        assert_eq!(i.update(s.dim_after), Some(Power::Dimmed));
+        assert_eq!(i.update(s.off_after + 3_600_000), None);
+        assert_eq!(i.power(), Power::Dimmed);
+        assert!(i.lit(s.off_after + 3_600_000));
+        assert_eq!(i.next_at(s.off_after, 100), None);
+        // Over: it goes off on its timer again.
+        i.stay_on(false);
+        assert_eq!(i.update(s.off_after + 3_600_001), Some(Power::Off));
+    }
 
     #[test]
     fn sleep_turns_the_screen_off_at_once_and_a_press_wakes_it() {

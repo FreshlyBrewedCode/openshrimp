@@ -185,7 +185,9 @@ reasons! {
     Downgrade = "downgrade",
     /// The same order, another image: only by the owner's command.
     Sideways = "sideways",
-    /// It needs a Yes on the panel (the question is not built yet).
+    /// It needs a Yes on the panel and has none: the owner said "Later" on the question
+    /// ([`ask`]; it asks again the next day at the earliest), or a firmware from before the
+    /// question was built.
     Approval = "approval",
     /// Writing the flash failed.
     Write = "write",
@@ -463,8 +465,37 @@ pub struct Accepted {
 /// (0: no second slot).
 ///
 /// ADR 0015's order: the signature, the board, the chip, the layout, the floor, the size, a
-/// running image that is proven; then the policy.
+/// running image that is proven; then the policy. An offer the policy would ask about is
+/// refused `approval` here: the question on the panel ([`ask`], design round 10) takes it
+/// through [`assess`] instead.
 pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reason> {
+    match checks(offer, ctx, slot, true)? {
+        (a, Decision::Install) => Ok(a),
+        (_, Decision::Ask) => Err(Reason::Approval),
+        (_, Decision::Refuse(r)) => Err(r),
+    }
+}
+
+/// What the policy makes of an offer before the moment counts: every check of
+/// [`check_offer`] except the ones a Yes and a wait can change (idle, the power rule, the
+/// memory), then the policy. `Ok` with [`Decision::Ask`]: the question on the panel may ask
+/// about it ([`ask::Question`]); with [`Decision::Install`]: it goes the way of
+/// [`on_offer`]. The device checks everything again when the transfer starts.
+pub fn assess(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<(Accepted, Decision), Reason> {
+    match checks(offer, ctx, slot, false)? {
+        (_, Decision::Refuse(r)) => Err(r),
+        ok => Ok(ok),
+    }
+}
+
+/// The checks in ADR 0015's order; `moment`: also whether the moment allows a transfer (idle,
+/// the power rule, the memory).
+fn checks(
+    offer: &Offer,
+    ctx: &Ctx,
+    slot: u32,
+    moment: bool,
+) -> Result<(Accepted, Decision), Reason> {
     let m = Manifest::parse(&offer.manifest).map_err(|_| Reason::Manifest)?;
     // Who signed it first: nothing else in a manifest nobody trusted is worth reading.
     let signer = ctx.keys.signer(&m);
@@ -495,7 +526,7 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
     if !ctx.proven {
         return Err(Reason::Pending);
     }
-    if !ctx.idle {
+    if moment && !ctx.idle {
         return Err(Reason::Busy);
     }
     if m.sha256 == ctx.running.sha256 {
@@ -504,14 +535,10 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
     if ctx.running.order < m.min_order {
         return Err(Reason::Replaces);
     }
-    if !ctx.usb
-        && ctx
-            .battery_percent
-            .is_some_and(|p| p <= BATTERY_ABOVE_PERCENT)
-    {
+    if moment && !power_holds(ctx.usb, ctx.battery_percent) {
         return Err(Reason::Battery);
     }
-    if !ctx.room {
+    if moment && !ctx.room {
         return Err(Reason::Memory);
     }
     let direction = match m.order.cmp(&ctx.running.order) {
@@ -519,20 +546,21 @@ pub fn check_offer(offer: &Offer, ctx: &Ctx, slot: u32) -> Result<Accepted, Reas
         Ordering::Equal => Direction::Sideways,
         Ordering::Less => Direction::Older,
     };
-    match decide(signer, offer.origin, ctx.hub, direction) {
-        Decision::Install => Ok(Accepted {
-            manifest: offer.manifest.clone(),
-            order: m.order,
-            floor: floor_of(signer, &m),
-            size: m.size,
-            sha256: m.sha256,
-            signer,
-        }),
-        // The question on the panel is a later task (ADR 0015, 6; epic #174's tasks 6 and 7):
-        // until it exists, an offer that needs it is refused `approval`.
-        Decision::Ask => Err(Reason::Approval),
-        Decision::Refuse(r) => Err(r),
-    }
+    let accepted = Accepted {
+        manifest: offer.manifest.clone(),
+        order: m.order,
+        floor: floor_of(signer, &m),
+        size: m.size,
+        sha256: m.sha256,
+        signer,
+    };
+    Ok((accepted, decide(signer, offer.origin, ctx.hub, direction)))
+}
+
+/// The power rule (ADR 0015, section 6; open point 11): on USB power, or the battery above
+/// [`BATTERY_ABOVE_PERCENT`]. A gauge that does not read counts as holding it.
+pub fn power_holds(usb: bool, battery_percent: Option<u8>) -> bool {
+    usb || battery_percent.is_none_or(|p| p > BATTERY_ABOVE_PERCENT)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1022,6 +1050,8 @@ pub fn report_at_boot(
 /// the words); over the link's store, so with the `link` feature (the firmware's).
 #[cfg(feature = "link")]
 pub mod device;
+
+pub mod ask;
 pub mod lifeline;
 pub mod outgoing;
 pub mod trust;

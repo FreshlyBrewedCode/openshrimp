@@ -1,4 +1,5 @@
-import type { ReleaseChannel, ReleaseKey } from "@openshrimp/protocol";
+import { createHash } from "node:crypto";
+import { TEST_KEY_IDS, type ReleaseChannel, type ReleaseKey } from "@openshrimp/protocol";
 
 /**
  * The keys this hub trusts for releases (epic #227; docs/agents/releases.md): their public halves,
@@ -10,14 +11,70 @@ import type { ReleaseChannel, ReleaseKey } from "@openshrimp/protocol";
  * in memory, apart from the hub's settings and state (cli-updates.ts).
  *
  * - **Stable release keys** sign stable releases (and, the same key, the firmware they carry:
- *   `RELEASE_KEYS` in manifest.ts takes them from here). A hub accepts an index signed by one
- *   only when the index is for the stable channel.
+ *   `RELEASE_KEYS` in manifest.ts takes them from here; the firmware compiles the same list into
+ *   `ota.rs`, and a test keeps the two the same). There are two: **the primary**, whose seed is
+ *   the secret `STABLE_SIGNING_KEY` of the protected GitHub environment `release` and signs every
+ *   stable release, and **the spare**, whose seed is kept offline by the owner and signs nothing
+ *   until the primary is rotated out (docs/agents/releases.md, "Rotating a stable key"). A hub
+ *   trusts both, so a release signed by the spare is taken the day the primary is lost. A hub
+ *   accepts an index signed by either only when the index is for the stable channel.
  * - **Pre-release keys** sign the pre-release made on every merge to main, without an approval.
  *   Only a hub on the pre-release channel trusts one, and only for pre-release indexes; shrimps
  *   never trust it (the hub signs a pre-release's firmware again with its own key: task K).
+ *
+ * A key is written as its public half in 64 lowercase hex characters; an empty string means the
+ * key is not made yet and is left out. `checkKeyLists` (run below, when this module loads, and in
+ * the gate) refuses a key that is not 32 bytes of hex, a test key, a key named twice, and a key
+ * in both lists: **a pre-release key is never a stable key**, so it can never sign for the
+ * stable channel.
  */
-export const STABLE_RELEASE_KEYS: readonly Uint8Array[] = [];
-export const PRERELEASE_KEYS: readonly Uint8Array[] = [];
+/** The stable primary key (signs; its seed is in the `release` environment). Empty: not made. */
+export const STABLE_PRIMARY_KEY: string = "";
+/** The stable spare key (offline; signs only after a rotation). Empty: not made. */
+export const STABLE_SPARE_KEY: string = "";
+/** The pre-release keys (more than one only while a key is rotated). */
+export const PRERELEASE_KEYS_HEX: readonly string[] = [];
+
+const fromHex = (hex: readonly string[]): Uint8Array[] =>
+  hex.filter((h) => h !== "").map((h) => new Uint8Array(Buffer.from(h, "hex")));
+
+/** Why these key lists may not be compiled into a hub, or an empty list. */
+export function checkKeyLists(stable: readonly string[], prerelease: readonly string[]): string[] {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const [list, keys] of [
+    ["stable", stable],
+    ["pre-release", prerelease],
+  ] as const)
+    for (const k of keys) {
+      if (k === "") continue;
+      if (!/^[0-9a-f]{64}$/.test(k)) {
+        problems.push(`a ${list} key is not 64 lowercase hex characters: "${k}"`);
+        continue;
+      }
+      const id = createHash("sha256").update(Buffer.from(k, "hex")).digest("hex").slice(0, 16);
+      if (TEST_KEY_IDS.includes(id))
+        problems.push(`the ${list} key ${id} is a test key: never trusted for a release`);
+      if (seen.has(k))
+        problems.push(
+          stable.includes(k) && prerelease.includes(k)
+            ? `key ${id} is in both lists: a pre-release key never signs for the stable channel`
+            : `key ${id} is named twice`,
+        );
+      seen.add(k);
+    }
+  return problems;
+}
+
+const problems = checkKeyLists([STABLE_PRIMARY_KEY, STABLE_SPARE_KEY], PRERELEASE_KEYS_HEX);
+if (problems.length) throw new Error(`release-keys.ts: ${problems.join("; ")}`);
+
+/** The stable keys a hub trusts: the primary and the spare, those that are made. */
+export const STABLE_RELEASE_KEYS: readonly Uint8Array[] = fromHex([
+  STABLE_PRIMARY_KEY,
+  STABLE_SPARE_KEY,
+]);
+export const PRERELEASE_KEYS: readonly Uint8Array[] = fromHex(PRERELEASE_KEYS_HEX);
 
 /** The two lists, as the checks take them (tests give their own). */
 export interface ReleaseKeyLists {

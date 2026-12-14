@@ -204,6 +204,28 @@ describe("keygen.ts", () => {
     );
   });
 
+  test("--kind says where each half goes; the key is the same kind of key", () => {
+    for (const kind of ["prerelease", "stable-primary", "stable-spare"]) {
+      const file = join(dir, `kind-${kind}.seed`);
+      const r = run(KEYGEN, ["--kind", kind, file]);
+      expect(r.code).toBe(0);
+      const made = keyOf(parseSeed(readFileSync(file, "utf8")) as Uint8Array);
+      expect(r.out).toContain(
+        `key id ${made.id}\npublic ${Buffer.from(made.public).toString("hex")}\n`,
+      );
+      expect(r.out).toContain(
+        {
+          prerelease: "PRERELEASE_SIGNING_KEY",
+          "stable-primary": "STABLE_SIGNING_KEY",
+          "stable-spare": "goes into NO secret",
+        }[kind]!,
+      );
+    }
+    expect(run(KEYGEN, ["--kind", "nightly", join(dir, "n.seed")]).code).toBe(2);
+    expect(run(KEYGEN, ["--kind"]).code).toBe(2);
+    expect(existsSync(join(dir, "n.seed"))).toBe(false);
+  });
+
   test("never over an existing file", () => {
     const file = join(dir, "taken.seed");
     writeFileSync(file, "keep me\n");

@@ -74,9 +74,12 @@ import {
   readManifest,
   ReleaseIndex,
   RELEASE_INDEX_FILE,
+  type ReleaseChannel,
   RELEASE_INDEX_MAX,
+  RELEASE_SIG_BYTES,
   RELEASE_SIG_FILE,
   releaseTag,
+  orderTooFar,
   verifyRelease,
   type ReleaseKey,
 } from "../../packages/protocol/src/index.ts";
@@ -94,10 +97,16 @@ import {
   trustedKeys,
   type ReleaseKeyLists,
 } from "../../packages/hub/src/update/release-keys.ts";
-import { compareVersions, newestReleaseTag, parseTag, parseVersion } from "./version.ts";
+import {
+  compareVersions,
+  formatVersion,
+  newestReleaseTag,
+  parseTag,
+  parseVersion,
+} from "./version.ts";
 import { isTestKey, keyOf, parseSeed, REPO_ROOT, SEED_ENV, type Key } from "./seed.ts";
 import { signRelease } from "./sign.ts";
-import type { IndexPart } from "./pack-hub.ts";
+import { restamp, type IndexPart } from "./pack-hub.ts";
 
 // A release's layout is the protocol's (packages/protocol/src/release.ts), shared with the hub.
 export const INDEX_FILE = RELEASE_INDEX_FILE;
@@ -122,6 +131,12 @@ export function prereleaseKey(text: string): ReleaseKey | string {
   return { public: new Uint8Array(Buffer.from(text, "hex")), channels: ["prerelease"] };
 }
 
+/** A stable key's public half (64 hex characters): it signs `stable` only (a dry run's). */
+export function stableKey(text: string): ReleaseKey | string {
+  const k = prereleaseKey(text);
+  return typeof k === "string" ? k : { public: k.public, channels: ["stable"] };
+}
+
 /**
  * The keys a hub compiles in (`release-keys.ts`), as a hub on the pre-release channel checks a
  * release with them: the stable keys for stable indexes, the pre-release keys for pre-release
@@ -134,15 +149,21 @@ export const hubTrustedKeys = (lists: ReleaseKeyLists = BUILT_IN_RELEASE_KEYS): 
 // ---------------------------------------------------------------------------------------------
 // tags, order: the previous release
 
-/** The newest release tag, and the newest pre-release tag (by version), or null. */
+/** The newest release tag, the newest pre-release tag and the newest stable tag (by version). */
 export function previousTags(tags: readonly string[]): {
   newest: string | null;
   prerelease: string | null;
+  stable: string | null;
 } {
-  const pre = tags
-    .filter((t) => parseTag(t)?.pre != null)
-    .sort((a, b) => compareVersions(parseTag(a)!, parseTag(b)!));
-  return { newest: newestReleaseTag([...tags]), prerelease: pre.at(-1) ?? null };
+  const sorted = (pre: boolean) =>
+    tags
+      .filter((t) => parseTag(t) !== null && (parseTag(t)!.pre !== null) === pre)
+      .sort((a, b) => compareVersions(parseTag(a)!, parseTag(b)!));
+  return {
+    newest: newestReleaseTag([...tags]),
+    prerelease: sorted(true).at(-1) ?? null,
+    stable: sorted(false).at(-1) ?? null,
+  };
 }
 
 /** A previous release's index, checked: its signature by a key given, and that it is `tag`'s. */
@@ -304,6 +325,8 @@ export async function prepare(o: PrepareOptions): Promise<Prepared> {
       throw new Refused(
         `the previous release ${p.index.version} has order ${p.index.order}, not below this one's ${part.order}`,
       );
+    const far = orderTooFar(part.order, p.index.order);
+    if (far) throw new Refused(`this release: ${far}`);
     previous = { dir: o.previous, ...p };
   }
 
@@ -398,10 +421,44 @@ function readIndexLoose(dir: string): { bytes: Uint8Array; index: ReleaseIndex }
   return { bytes, index: r.data };
 }
 
+export interface SignOptions {
+  dryRun: boolean;
+  /** The channel the folder must be for: the workflow says which key it holds (`--for`). */
+  channel?: ReleaseChannel;
+  /** The hub's key lists: a key listed for the other channel never signs (default: built in). */
+  lists?: ReleaseKeyLists;
+}
+
+/**
+ * Why `key` may not sign a release of `channel`, or null. A key the hub lists for the other
+ * channel never signs: a pre-release key never makes a stable release (its seed lives in the
+ * `prerelease` environment, which every merge to main reaches), and a stable key never makes a
+ * pre-release (its use stays the protected flow's). A hub would refuse either anyway
+ * (`trustedKeys` ties each key to its channel); this says so before anything is published.
+ */
+export function wrongChannelKey(
+  key: Key,
+  channel: ReleaseChannel,
+  lists: ReleaseKeyLists = BUILT_IN_RELEASE_KEYS,
+): string | null {
+  const listed = (l: readonly Uint8Array[]) => l.some((k) => idOf(k) === key.id);
+  if (channel === "stable" && listed(lists.prerelease))
+    return `key ${key.id} is a pre-release key: it never signs for the stable channel`;
+  if (channel === "prerelease" && listed(lists.stable))
+    return `key ${key.id} is a stable key: it signs stable releases only`;
+  return null;
+}
+
 /** Signs a prepared (or signed before) folder: every manifest, then the index. */
-export async function signDir(dir: string, key: Key, o: { dryRun: boolean }): Promise<string[]> {
+export async function signDir(dir: string, key: Key, o: SignOptions): Promise<string[]> {
   if (isTestKey(key)) throw new Refused(`key ${key.id} is a test key: it never signs a release`);
   const { bytes, index } = readIndexLoose(dir);
+  if (o.channel !== undefined && index.channel !== o.channel)
+    throw new Refused(
+      `${INDEX_FILE} is a ${index.channel} release, and this key is for ${o.channel} releases`,
+    );
+  const wrongKey = wrongChannelKey(key, index.channel, o.lists);
+  if (wrongKey) throw new Refused(wrongKey);
   const said: string[] = [];
   for (const [board, f] of Object.entries(index.firmware)) {
     const file = join(dir, f.manifest);
@@ -606,7 +663,317 @@ export function notPublishable(i: PublishableInput): string | null {
     return `${index.version} is not newer than ${i.newest.version}, published already`;
   if (index.order !== i.newest.order + 1)
     return `the order ${index.order} is not one past ${i.newest.version}'s ${i.newest.order}`;
+  // Exactly one past the newest, so never more than RELEASE_ORDER_STEP_MAX: said once more here,
+  // as every reader of an order says it.
+  const far = orderTooFar(index.order, i.newest.order);
+  if (far) return far;
   return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// promote: a stable release from a chosen pre-release (docs/agents/releases.md, "A stable
+// release"). Nothing is built: the files a pre-release carried, checked against its signed
+// index, become the stable release's.
+
+export interface PromotionInput {
+  /** The pre-release's index, verified with a pre-release key. */
+  from: ReleaseIndex;
+  /** The tag it was found by. */
+  fromTag: string;
+  /** The commit that tag points at in the clone; null in a dry run (the tag does not exist). */
+  tagCommit: string | null;
+  /** Whether the pre-release's commit is on main. */
+  onMain: boolean;
+  /** Every release tag on the remote (a dry run adds the pre-release's own). */
+  remoteTags: readonly string[];
+  /** The newest release's index (by its tag's version), read and verified; null when none. */
+  newest: ReleaseIndex | null;
+  /** Promote it even though a newer pre-release exists. */
+  allowOlder: boolean;
+}
+
+export type Promotion =
+  | { ok: true; version: string; tag: string; order: number }
+  | { ok: false; why: string };
+
+/**
+ * Whether this pre-release may become a stable release now, and as which: the version without
+ * its `-pre.N`, tagged `v<version>`, with the order one past the newest release's (the stable
+ * release is the newest of all, so the order keeps counting up on both channels). Refused: a
+ * release that is not a published pre-release of this repository's main, a stable version that
+ * exists already (a run again after publishing) or is not above every release (the last stable
+ * one among them), and, unless asked, a pre-release older than the newest one.
+ */
+export function promotion(i: PromotionInput): Promotion {
+  const no = (why: string): Promotion => ({ ok: false, why });
+  const { from } = i;
+  if (from.channel !== "prerelease") return no(`${from.version} is not a pre-release`);
+  if (releaseTag(from.version) !== i.fromTag)
+    return no(`the release found as ${i.fromTag} says it is ${from.version}`);
+  if (!i.remoteTags.includes(i.fromTag)) return no(`${i.fromTag} is not a published release`);
+  if (i.tagCommit !== null && i.tagCommit !== from.commit)
+    return no(
+      `${i.fromTag} points at ${i.tagCommit}, but its index says it was built from ${from.commit}`,
+    );
+  if (!i.onMain) return no(`${from.commit}, which ${i.fromTag} was built from, is not on main`);
+  const pre = parseVersion(from.version)!;
+  const version = formatVersion({ ...pre, pre: null });
+  const tag = releaseTag(version);
+  if (i.remoteTags.includes(tag))
+    return no(`${tag} exists already: a stable release is made once (was it published before?)`);
+  const t = previousTags(i.remoteTags);
+  if (t.stable !== null && compareVersions(parseTag(t.stable)!, parseTag(tag)!) > 0)
+    return no(`${version} is not above the last stable release, ${t.stable}`);
+  if (t.prerelease !== null && t.prerelease !== i.fromTag) {
+    if (!i.allowOlder)
+      return no(
+        `${t.prerelease} is newer than ${i.fromTag}: promote the newest pre-release, or allow the one just before it on purpose (hubs on the pre-release channel would go back to its code)`,
+      );
+    // Data stays readable by the release just before (ADR 0016), not by any older one.
+    const pres = i.remoteTags
+      .filter((x) => parseTag(x)?.pre != null)
+      .sort((a, b) => compareVersions(parseTag(a)!, parseTag(b)!));
+    const before = pres.at(-2) ?? null;
+    if (before !== i.fromTag)
+      return no(
+        `only the pre-release just before the newest (${before ?? "none"}) may be made stable on purpose, not ${i.fromTag}: hubs on the pre-release channel would go back further than the one release whose data the newest promises to keep readable`,
+      );
+  }
+  if (t.newest === null || i.newest === null) return no("the newest release was not read");
+  if (releaseTag(i.newest.version) !== t.newest)
+    return no(`the newest release tag is ${t.newest}, but the index read says ${i.newest.version}`);
+  if (compareVersions(parseVersion(version)!, parseVersion(i.newest.version)!) <= 0)
+    return no(
+      `${version} would not be the newest release: ${i.newest.version} is above it (a stable release comes after every release before it)`,
+    );
+  if (i.newest.order + 1 > 0xffffffff) return no("the order would pass the u32");
+  if (from.order > i.newest.order)
+    return no(`${from.version}'s order ${from.order} is above the newest release's`);
+  const far = orderTooFar(i.newest.order, from.order);
+  if (far) return no(`the newest release, ${i.newest.version}: ${far}`);
+  return { ok: true, version, tag, order: i.newest.order + 1 };
+}
+
+export interface PromoteOptions {
+  /** The pre-release's files (its index, signature, tarball, images and manifests). */
+  from: string;
+  fromTag: string;
+  /** The keys the pre-release is checked with: the hub's, or the dry run's throwaway key. */
+  fromKeys: readonly ReleaseKey[];
+  /** A dry run: the pre-release is this run's artifact (with its DRY-RUN.txt), never published. */
+  dryRun: boolean;
+  tagCommit: string | null;
+  onMain: boolean;
+  remoteTags: readonly string[];
+  newest: ReleaseIndex | null;
+  /** The previous stable release (its index, signature and manifests), read and verified. */
+  previous: { dir: string; index: ReleaseIndex; key: ReleaseKey } | null;
+  allowOlder: boolean;
+  out: string;
+}
+
+export interface Promoted {
+  index: ReleaseIndex;
+  from: ReleaseIndex;
+  firmware: Record<string, { reused: boolean; why: string }>;
+}
+
+/**
+ * Writes the stable release's folder, unsigned, from a pre-release's verified files: the same
+ * images; the hub's tarball with the same files but its stamp (`restamp`); a manifest per board
+ * for the stable channel (the previous stable release's when the image is the same, else new,
+ * with this release's version and order, the pre-release manifest's lowest order and floor).
+ * `sign`, `verify` and `files` then take it as they take a pre-release's folder.
+ */
+export async function promote(o: PromoteOptions): Promise<Promoted> {
+  const v = await verifyDir(o.from, o.fromKeys, { dryRun: o.dryRun });
+  if (!v.ok) throw new Refused(`the pre-release ${o.fromTag}:\n  ${v.problems.join("\n  ")}`);
+  const from = v.index;
+  let remoteTags = o.remoteTags;
+  let newest = o.newest;
+  if (o.dryRun) {
+    // This run's pre-release stands in for a published one: the newest, unless one is newer.
+    remoteTags = [...remoteTags, o.fromTag];
+    if (!newest || compareVersions(parseVersion(from.version)!, parseVersion(newest.version)!) > 0)
+      newest = from;
+  }
+  const p = promotion({
+    from,
+    fromTag: o.fromTag,
+    tagCommit: o.tagCommit,
+    onMain: o.onMain,
+    remoteTags,
+    newest,
+    allowOlder: o.allowOlder,
+  });
+  if (!p.ok) throw new Refused(`${o.fromTag} is not made stable: ${p.why}`);
+  if (o.previous) {
+    if (o.previous.index.channel !== "stable")
+      throw new Refused(`the previous stable release ${o.previous.index.version} is not stable`);
+    if (o.previous.index.order >= p.order)
+      throw new Refused(`the previous stable release's order is not below ${p.order}`);
+  }
+  if (existsSync(o.out) && readdirSync(o.out).length > 0)
+    throw new Refused(`${o.out} is not empty`);
+  mkdirSync(o.out, { recursive: true });
+
+  const hub = await restamp(read(join(o.from, from.hub.file)), {
+    version: p.version,
+    order: p.order,
+  }).catch((e: Error) => {
+    throw new Refused(`${from.hub.file}: ${e.message}`);
+  });
+  writeFileSync(join(o.out, hub.file), hub.tarball);
+
+  const firmware: ReleaseIndex["firmware"] = {};
+  const how: Promoted["firmware"] = {};
+  for (const [board, f] of Object.entries(from.firmware)) {
+    const bytes = read(join(o.from, f.file));
+    const image = checkImage(bytes);
+    if (!image.ok) throw new Refused(`${f.file}: ${image.error}`);
+    const pm = readManifest(read(join(o.from, f.manifest)));
+    if (!pm.ok) throw new Refused(`${f.manifest}: ${pm.error}`);
+    const old = await reusable(board, image.image, "stable", o.previous);
+    let fields = old.fields;
+    if (!fields) {
+      const made = manifestFor(image.image, {
+        version: p.version,
+        order: p.order,
+        minOrder: pm.manifest.minOrder,
+        floor: pm.manifest.floor,
+      });
+      if (!made.ok) throw new Refused(`${f.file}: ${made.error}`);
+      fields = made.fields;
+    }
+    const draft = encodeManifest({
+      ...fields,
+      keyId: new Uint8Array(8),
+      signature: new Uint8Array(64),
+    });
+    writeFileSync(join(o.out, f.file), bytes);
+    writeFileSync(join(o.out, f.manifest), draft);
+    firmware[board] = { ...f, firstShipped: fields.version, order: fields.order };
+    how[board] = {
+      reused: old.fields !== null,
+      why: old.fields
+        ? old.why
+        : `the image ${from.version} carried (the same bytes), a new stable manifest (${old.why})`,
+    };
+  }
+
+  const index = {
+    ...from,
+    version: p.version,
+    order: p.order,
+    channel: "stable" as const,
+    hub: { file: hub.file, size: hub.tarball.length, sha256: sha256(hub.tarball) },
+    firmware,
+  };
+  const r = ReleaseIndex.safeParse(index);
+  if (!r.success) {
+    const i = r.error.issues[0]!;
+    throw new Refused(`the index would not read: ${i.path.join(".")}: ${i.message}`);
+  }
+  const bytes = new TextEncoder().encode(`${JSON.stringify(index, null, 2)}\n`);
+  if (bytes.length > RELEASE_INDEX_MAX)
+    throw new Refused(`the index would be ${bytes.length} bytes, over ${RELEASE_INDEX_MAX}`);
+  writeFileSync(join(o.out, INDEX_FILE), bytes);
+  return { index: r.data, from, firmware: how };
+}
+
+// ---------------------------------------------------------------------------------------------
+// same, signatures, apply-signatures: the signing job and the publishing job apart (docs/agents/
+// releases.md, "The gate"). The job that holds a key signs and hands on only the signatures (a
+// job output: no file, no action after the seed); the job that publishes holds no key, puts the
+// signatures onto the same files and checks the result with the hub's keys.
+
+/** A manifest's fields as bytes, its key id and signature left out (zeros). */
+function manifestFields(bytes: Uint8Array, what: string): Uint8Array {
+  const m = readManifest(bytes);
+  if (!m.ok) throw new Refused(`${what}: not a firmware manifest (${m.error})`);
+  return encodeManifest({ ...m.manifest, keyId: new Uint8Array(8), signature: new Uint8Array(64) });
+}
+
+/**
+ * Why two release folders are not the same release, or an empty list: the index byte for byte,
+ * every file it names byte for byte, each manifest by its fields (who signed it aside), and no
+ * other file but a signature and a dry run's note.
+ */
+export function sameRelease(a: string, b: string): string[] {
+  const problems: string[] = [];
+  const ia = join(a, INDEX_FILE);
+  const ib = join(b, INDEX_FILE);
+  if (!existsSync(ia) || !existsSync(ib)) return [`both folders need a ${INDEX_FILE}`];
+  if (Buffer.compare(read(ia), read(ib)) !== 0) return [`${INDEX_FILE} differs`];
+  const { index } = readIndexLoose(a);
+  const named = new Set(releaseFiles(index));
+  for (const d of [a, b])
+    for (const f of readdirSync(d))
+      if (!named.has(f) && f !== DRY_RUN_FILE)
+        problems.push(`${f} in ${d} is not a file of the release`);
+  const manifests = new Set(Object.values(index.firmware).map((f) => f.manifest));
+  for (const f of named) {
+    if (f === INDEX_FILE || f === SIG_FILE) continue;
+    const [pa, pb] = [join(a, f), join(b, f)];
+    if (!existsSync(pa) || !existsSync(pb)) {
+      problems.push(`${f} is missing in one of them`);
+      continue;
+    }
+    const same = manifests.has(f)
+      ? Buffer.compare(manifestFields(read(pa), f), manifestFields(read(pb), f)) === 0
+      : Buffer.compare(read(pa), read(pb)) === 0;
+    if (!same) problems.push(`${f} differs`);
+  }
+  return problems;
+}
+
+/** A signed folder's signatures (the index's and each manifest), as one base64 text. */
+export function signaturesOf(dir: string): string {
+  const { index } = readIndexLoose(dir);
+  const files = [SIG_FILE, ...Object.values(index.firmware).map((f) => f.manifest)];
+  const out: Record<string, string> = {};
+  for (const f of files) {
+    if (!existsSync(join(dir, f))) throw new Refused(`no ${f} in ${dir}: is it signed?`);
+    out[f] = Buffer.from(read(join(dir, f))).toString("base64");
+  }
+  return Buffer.from(JSON.stringify(out)).toString("base64");
+}
+
+/**
+ * Puts signatures made elsewhere onto a folder: exactly the index's signature and each
+ * manifest, every manifest with the same fields as the one it replaces (only who signed it may
+ * differ); the dry run's note goes. Whether they are good is `verify --trusted`'s to say next.
+ */
+export function applySignatures(dir: string, text: string): string[] {
+  const { index } = readIndexLoose(dir);
+  let given: Record<string, unknown>;
+  try {
+    given = JSON.parse(Buffer.from(text, "base64").toString("utf8")) as Record<string, unknown>;
+  } catch {
+    throw new Refused("the signatures do not read");
+  }
+  const want = [SIG_FILE, ...Object.values(index.firmware).map((f) => f.manifest)].sort();
+  if (JSON.stringify(Object.keys(given).sort()) !== JSON.stringify(want))
+    throw new Refused(
+      `the signatures name ${Object.keys(given).join(", ")}, not ${want.join(", ")}`,
+    );
+  const said: string[] = [];
+  for (const f of want) {
+    const v = given[f];
+    if (typeof v !== "string") throw new Refused(`the signature for ${f} is not base64`);
+    const bytes = new Uint8Array(Buffer.from(v, "base64"));
+    if (f === SIG_FILE) {
+      if (bytes.length !== RELEASE_SIG_BYTES)
+        throw new Refused(`${f} is not ${RELEASE_SIG_BYTES} bytes`);
+    } else if (
+      Buffer.compare(manifestFields(bytes, f), manifestFields(read(join(dir, f)), f)) !== 0
+    )
+      throw new Refused(`${f}: the signed manifest is not this folder's (its fields differ)`);
+    writeFileSync(join(dir, f), bytes);
+    said.push(`Put the signature on ${f}.`);
+  }
+  rmSync(join(dir, DRY_RUN_FILE), { force: true });
+  return said;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -621,6 +988,10 @@ export interface Io {
   tags?: () => string[];
   /** The hub's trusted pre-release keys (`--trusted`). */
   trusted?: () => ReleaseKey[];
+  /** The hub's key lists, for `sign`'s check of a key's channel (built in by default). */
+  lists?: ReleaseKeyLists;
+  /** git in the clone (`promote`: the tag's commit, whether a commit is on main). */
+  git?: (args: string[]) => { code: number; out: string };
 }
 
 const USAGE = `usage: bun scripts/release/assemble.ts
@@ -628,15 +999,42 @@ const USAGE = `usage: bun scripts/release/assemble.ts
   order <dir> --tag <tag> (--key <hex> … | --trusted)
   prepare --hub <dir> --firmware <dir> --runtime <dir> --commit <sha> --out <dir> [--previous <dir> --previous-tag <tag> (--key <hex> … | --trusted)] [--min-hub-order <n>]
   publishable <dir> --remote-tags <file> [--newest <dir>] (--key <hex> … | --trusted) --commit <sha> [--main-tip <sha>]
-  sign <dir> [--dry-run] [--seed-stdin]     (the seed: ${SEED_ENV}, or stdin)
-  verify <dir> (--key <hex> … | --trusted) [--dry-run]
+  promote <pre-release dir> --tag <tag> --out <dir> --remote-tags <file> [--newest <dir>] [--previous <dir> --previous-tag <tag>] [--main <ref>] [--allow-older] [--dry-run --key <hex>]
+  same <dir> <dir>
+  signatures <dir>
+  apply-signatures <dir> --signatures <base64>
+  sign <dir> --for stable|prerelease [--dry-run] [--seed-stdin]     (the seed: ${SEED_ENV}, or stdin)
+  verify <dir> (--key <hex> … --stable-key <hex> … | --trusted) [--dry-run]
   files <dir>`;
 
-const tagLines = (text: string) =>
-  text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+/**
+ * The release tags in a list: one tag a line, or `git ls-remote` lines (`<sha>\trefs/tags/<tag>`),
+ * by **exact** name only. `git ls-remote origin 'refs/tags/v*'` matches by the end of a ref's
+ * name, so `refs/tags/x/refs/tags/v9.9.9` would pass a pattern and, cut after `refs/tags/`,
+ * read as `v9.9.9`; here a ref is a release tag only when it is `refs/tags/v…` with no further
+ * slash, and a bare line only when it is `v…` with none at all.
+ */
+export function remoteTagNames(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const fields = line.trim().split(/\s+/).filter(Boolean);
+    if (fields.length === 0) continue;
+    const name =
+      fields.length === 2
+        ? /^refs\/tags\/(v[0-9A-Za-z.+-]+)$/.exec(fields[1]!)?.[1]
+        : fields.length === 1
+          ? /^v[0-9A-Za-z.+-]+$/.exec(fields[0]!)?.[0]
+          : undefined;
+    if (name) out.push(name);
+  }
+  return out;
+}
+const tagLines = remoteTagNames;
+
+function git(args: string[]): { code: number; out: string } {
+  const p = Bun.spawnSync(["git", "-C", REPO_ROOT, ...args], { stdout: "pipe", stderr: "pipe" });
+  return { code: p.exitCode ?? 1, out: p.stdout.toString() };
+}
 
 function gitTags(): string[] {
   const p = Bun.spawnSync(
@@ -674,7 +1072,12 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "main-tip": { type: "string" },
         "min-hub-order": { type: "string" },
         tag: { type: "string" },
+        main: { type: "string" },
+        for: { type: "string" },
+        "allow-older": { type: "boolean", default: false },
         key: { type: "string", multiple: true },
+        "stable-key": { type: "string", multiple: true },
+        signatures: { type: "string" },
         trusted: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
         "seed-stdin": { type: "boolean", default: false },
@@ -687,17 +1090,24 @@ export async function main(argv: string[], io: Io): Promise<number> {
   const { values: v, positionals } = parsed;
   const [command, dir, ...extra] = positionals;
   const wrong = () => (io.err(USAGE), 2);
-  if (extra.length) return wrong();
+  // `same` takes two folders; every other command one.
+  if (extra.length > (command === "same" ? 1 : 0)) return wrong();
 
+  const trusted = () => (io.trusted ?? hubTrustedKeys)();
   const keys = async (): Promise<ReleaseKey[] | string> => {
-    if (v.trusted && v.key) return "give the keys one way: --key or --trusted";
-    if (v.trusted) return (io.trusted ?? hubTrustedKeys)();
+    if (v.trusted && (v.key || v["stable-key"]))
+      return "give the keys one way: --key and --stable-key, or --trusted";
+    if (v.trusted) return trusted();
     const out: ReleaseKey[] = [];
-    for (const k of v.key ?? []) {
-      const key = prereleaseKey(k);
-      if (typeof key === "string") return key;
-      out.push(key);
-    }
+    for (const [given, make] of [
+      [v.key, prereleaseKey],
+      [v["stable-key"], stableKey],
+    ] as const)
+      for (const k of given ?? []) {
+        const key = make(k);
+        if (typeof key === "string") return key;
+        out.push(key);
+      }
     return out;
   };
 
@@ -711,6 +1121,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         );
         io.out(`newest=${t.newest ?? ""}`);
         io.out(`prerelease=${t.prerelease ?? ""}`);
+        io.out(`stable=${t.stable ?? ""}`);
         io.err(
           t.newest
             ? `The newest release is ${t.newest}; the newest pre-release ${t.prerelease ?? "none"}.`
@@ -787,8 +1198,76 @@ export async function main(argv: string[], io: Io): Promise<number> {
         );
         return 0;
       }
+      case "promote": {
+        if (!dir || !v.tag || !v.out || !v["remote-tags"]) return wrong();
+        if (v.previous && !v["previous-tag"]) return wrong();
+        if (v.trusted || v["stable-key"]) return wrong();
+        // A published pre-release is checked with the keys the hub compiles in; only a dry run
+        // (this run's artifact, signed by its throwaway key) names its key.
+        if (v.key && !v["dry-run"]) {
+          io.err("--key is for a dry run: a published pre-release is checked with the hub's keys");
+          return 2;
+        }
+        if (v["dry-run"] && !v.key) return wrong();
+        let fromKeys: ReleaseKey[];
+        if (v.key) {
+          const k = await keys();
+          if (typeof k === "string") return (io.err(k), 2);
+          fromKeys = k;
+        } else fromKeys = trusted();
+        const g = io.git ?? git;
+        const remoteTags = tagLines(readFileSync(v["remote-tags"], "utf8"));
+        const newestTag = newestReleaseTag(remoteTags);
+        const newest =
+          v.newest && newestTag ? (await readPrevious(v.newest, trusted(), newestTag)).index : null;
+        if (newestTag && !newest && !v["dry-run"])
+          return (io.err(`refused: the newest release, ${newestTag}, was not given (--newest)`), 1);
+        const previous = v.previous
+          ? { dir: v.previous, ...(await readPrevious(v.previous, trusted(), v["previous-tag"])) }
+          : null;
+        // What the clone says: the tag's commit (none in a dry run), and whether it is on main.
+        const at = g(["rev-parse", "--verify", "-q", `refs/tags/${v.tag}^{commit}`]);
+        const tagCommit = at.code === 0 ? at.out.trim() : null;
+        if (tagCommit === null && !v["dry-run"])
+          return (io.err(`refused: there is no tag ${v.tag} in this clone`), 1);
+        const { index: loose } = readIndexLoose(dir);
+        const main = v.main ?? (v["dry-run"] ? "HEAD" : "origin/main");
+        const onMain = g(["merge-base", "--is-ancestor", loose.commit, main]).code === 0;
+        const p = await promote({
+          from: dir,
+          fromTag: v.tag,
+          fromKeys,
+          dryRun: v["dry-run"],
+          tagCommit,
+          onMain,
+          remoteTags,
+          newest,
+          previous,
+          allowOlder: v["allow-older"],
+          out: v.out,
+        });
+        io.err(
+          `Made ${p.index.version} (order ${p.index.order}, stable) from ${p.from.version} (order ${p.from.order}, ${p.from.commit.slice(0, 12)}) in ${v.out}, unsigned. The hub's tarball holds the same files, stamped for ${p.index.version}.`,
+        );
+        for (const [board, f] of Object.entries(p.firmware)) {
+          io.err(`  ${board}: ${f.why}`);
+          io.out(`firmware-${board}=${f.reused ? "reused" : "new"}`);
+        }
+        io.out(`version=${p.index.version}`);
+        io.out(`tag=${releaseTag(p.index.version)}`);
+        io.out(`order=${p.index.order}`);
+        io.out(`from=${releaseTag(p.from.version)}`);
+        io.out(`commit=${p.index.commit}`);
+        return 0;
+      }
       case "sign": {
         if (!dir) return wrong();
+        // Which key the job holds: a pre-release key signs pre-releases, a stable key stable ones.
+        if (v.for !== "stable" && v.for !== "prerelease") {
+          io.err(`say which channel the key is for: --for stable or --for prerelease\n${USAGE}`);
+          delete io.env[SEED_ENV];
+          return 2;
+        }
         // The seed: as sign.ts, one way only, deleted from the environment once read.
         const fromEnv = io.env[SEED_ENV];
         delete io.env[SEED_ENV];
@@ -803,7 +1282,12 @@ export async function main(argv: string[], io: Io): Promise<number> {
         }
         const seed = parseSeed(text);
         if (typeof seed === "string") return (io.err(seed), 1);
-        for (const line of await signDir(dir, keyOf(seed), { dryRun: v["dry-run"] })) io.err(line);
+        for (const line of await signDir(dir, keyOf(seed), {
+          dryRun: v["dry-run"],
+          channel: v.for,
+          ...(io.lists ? { lists: io.lists } : {}),
+        }))
+          io.err(line);
         return 0;
       }
       case "verify": {
@@ -819,6 +1303,29 @@ export async function main(argv: string[], io: Io): Promise<number> {
           `${dir} verifies as a hub checks it: ${r.index.version} (order ${r.index.order}, ${r.index.channel}), signed by key ${r.keyId}; every file is the one the index names.`,
         );
         io.out(`key-id=${r.keyId}`);
+        return 0;
+      }
+      case "same": {
+        const other = positionals[2];
+        if (!dir || !other) return wrong();
+        const problems = sameRelease(dir, other);
+        if (problems.length) {
+          io.err(
+            `refused: ${dir} and ${other} are not the same release:\n  ${problems.join("\n  ")}`,
+          );
+          return 1;
+        }
+        io.err(`${dir} and ${other} are the same release, byte for byte (who signed aside).`);
+        return 0;
+      }
+      case "signatures": {
+        if (!dir) return wrong();
+        io.out(`signatures=${signaturesOf(dir)}`);
+        return 0;
+      }
+      case "apply-signatures": {
+        if (!dir || !v.signatures) return wrong();
+        for (const line of applySignatures(dir, v.signatures)) io.err(line);
         return 0;
       }
       case "files": {

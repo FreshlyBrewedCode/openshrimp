@@ -399,15 +399,17 @@ describe("prepare refuses what the jobs did not build", () => {
 });
 
 describe("the previous release's tags", () => {
-  test("the newest release, and the newest pre-release", () => {
-    expect(previousTags([])).toEqual({ newest: null, prerelease: null });
+  test("the newest release, the newest pre-release and the newest stable release", () => {
+    expect(previousTags([])).toEqual({ newest: null, prerelease: null, stable: null });
     expect(previousTags(["v0.4.0-pre.2", "v0.4.0-pre.10", "v1.0.0-rc.1", "spike/1"])).toEqual({
       newest: "v0.4.0-pre.10",
       prerelease: "v0.4.0-pre.10",
+      stable: null,
     });
-    expect(previousTags(["v0.4.0-pre.12", "v0.4.0"])).toEqual({
-      newest: "v0.4.0",
-      prerelease: "v0.4.0-pre.12",
+    expect(previousTags(["v0.4.0-pre.12", "v0.4.0", "v0.3.0", "v0.4.1-pre.1"])).toEqual({
+      newest: "v0.4.1-pre.1",
+      prerelease: "v0.4.1-pre.1",
+      stable: "v0.4.0",
     });
   });
 });
@@ -541,10 +543,10 @@ describe("the CLI", async () => {
   const b = built({ version: "0.4.0-pre.1", order: 1 });
 
   test("tags", async () => {
-    expect(await run(["tags"])).toMatchObject({ code: 0, out: "newest=\nprerelease=" });
+    expect(await run(["tags"])).toMatchObject({ code: 0, out: "newest=\nprerelease=\nstable=" });
     expect(await run(["tags"], { tags: ["v0.4.0-pre.3"] })).toMatchObject({
       code: 0,
-      out: "newest=v0.4.0-pre.3\nprerelease=v0.4.0-pre.3",
+      out: "newest=v0.4.0-pre.3\nprerelease=v0.4.0-pre.3\nstable=",
     });
   });
 
@@ -563,7 +565,7 @@ describe("the CLI", async () => {
       b.out,
     ]);
     expect(p).toMatchObject({ code: 0, out: `firmware-${BOARD}=new\nversion=0.4.0-pre.1` });
-    const s = await run(["sign", b.out, "--dry-run"], { seed: seedHex });
+    const s = await run(["sign", b.out, "--for", "prerelease", "--dry-run"], { seed: seedHex });
     expect(s.code).toBe(0);
     expect(s.env[SEED_ENV]).toBeUndefined();
     expect(s.err).toContain(`with key ${key.id}`);
@@ -653,19 +655,37 @@ describe("the CLI", async () => {
     });
     expect(await run(["tags", "--list", taken])).toMatchObject({
       code: 0,
-      out: "newest=v0.4.0-pre.1\nprerelease=v0.4.0-pre.1",
+      out: "newest=v0.4.0-pre.1\nprerelease=v0.4.0-pre.1\nstable=",
     });
   });
 
   test("the seed from stdin; one way only; a wrong seed", async () => {
-    expect((await run(["sign", b.out, "--dry-run", "--seed-stdin"], { stdin: seedHex })).code).toBe(
-      0,
-    );
     expect(
-      (await run(["sign", b.out, "--seed-stdin"], { stdin: seedHex, seed: seedHex })).code,
+      (
+        await run(["sign", b.out, "--for", "prerelease", "--dry-run", "--seed-stdin"], {
+          stdin: seedHex,
+        })
+      ).code,
+    ).toBe(0);
+    expect(
+      (
+        await run(["sign", b.out, "--for", "prerelease", "--seed-stdin"], {
+          stdin: seedHex,
+          seed: seedHex,
+        })
+      ).code,
     ).toBe(2);
     expect((await run(["sign", b.out])).code).toBe(2);
-    expect(await run(["sign", b.out], { seed: "nope" })).toMatchObject({
+    // The channel the key is for is said, and must be the folder's.
+    expect((await run(["sign", b.out, "--dry-run"], { seed: seedHex })).code).toBe(2);
+    expect((await run(["sign", b.out, "--for", "nightly"], { seed: seedHex })).code).toBe(2);
+    expect(
+      await run(["sign", b.out, "--for", "stable", "--dry-run"], { seed: seedHex }),
+    ).toMatchObject({
+      code: 1,
+      err: "refused: release.json is a prerelease release, and this key is for stable releases",
+    });
+    expect(await run(["sign", b.out, "--for", "prerelease"], { seed: "nope" })).toMatchObject({
       code: 1,
       err: "a seed is 64 hex characters (32 bytes)",
     });

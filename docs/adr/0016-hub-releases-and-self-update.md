@@ -261,6 +261,8 @@ written.
 ## To be built
 
 - **The keys and publishing** ([#238](https://github.com/FreshlyBrewedCode/openshrimp/issues/238)),
-  **stable releases** ([#277](https://github.com/FreshlyBrewedCode/openshrimp/issues/277)), and
-  the desk hub on a release install ([#239](https://github.com/FreshlyBrewedCode/openshrimp/issues/239)).
+  and the desk hub on a release install ([#239](https://github.com/FreshlyBrewedCode/openshrimp/issues/239)).
+  Stable releases are built ([#277](https://github.com/FreshlyBrewedCode/openshrimp/issues/277)):
+  a stable release's hub tarball is its pre-release's, the same files with the stamp written
+  again (ADR 0015's amendment, "Stable releases").
 - **A snapshot at the switch** ([#274](https://github.com/FreshlyBrewedCode/openshrimp/issues/274)).

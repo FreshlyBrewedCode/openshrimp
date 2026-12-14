@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   RELEASE_INDEX_FILE,
   RELEASE_INDEX_MAX,
+  RELEASE_ORDER_STEP_MAX,
   RELEASE_SIG_FILE,
   latestReleaseUrl,
   releaseFileUrl,
@@ -455,5 +456,82 @@ describe("verify-dir: a release's files, as a hub checks them", () => {
       seen: {},
     });
     expect(onStable.text).toContain("it is a pre-release, and this hub is on the stable channel");
+  });
+});
+
+describe("an order far above the newest known is refused (a leaked key's lock-out)", () => {
+  const at = (
+    g: FakeGitHub,
+    knownOrder: number,
+    seen: Partial<Record<ReleaseChannel, Seen>> = {},
+  ) =>
+    findRelease({
+      source: githubSource({ version: "0.0.0-dev", cache: null, policy: { fetch: g.fetch } }),
+      channel: "stable",
+      keys: trustedKeys("stable", lists),
+      seen,
+      knownOrder,
+    });
+
+  test("one step past the cap above the hub's own order: refused, before it is remembered", async () => {
+    const g = gh();
+    publish(g, "0.9.0", 12 + RELEASE_ORDER_STEP_MAX + 1, stableKey);
+    const r = await at(g, 12);
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain(
+      `is more than ${RELEASE_ORDER_STEP_MAX} above the newest order known (12)`,
+    );
+    // At the cap exactly: taken.
+    const ok = gh();
+    publish(ok, "0.9.0", 12 + RELEASE_ORDER_STEP_MAX, stableKey);
+    expect((await at(ok, 12)).kind).toBe("found");
+  });
+
+  test("the cap counts from the hub's own order only: releases cannot step it up check by check", async () => {
+    // Each release found is remembered in `seen` before anything is installed. Were the cap
+    // counted from there, a leaked key could publish 12 + 10 000, then 12 + 20 000, … and walk
+    // a hub that installs none of them to the counter's end in some 43 checks.
+    const seen: Partial<Record<ReleaseChannel, Seen>> = {};
+    const first = gh();
+    publish(first, "0.9.0", 12 + RELEASE_ORDER_STEP_MAX, stableKey);
+    expect((await at(first, 12, seen)).kind).toBe("found");
+    seen.stable = {
+      version: "0.9.0",
+      order: 12 + RELEASE_ORDER_STEP_MAX,
+      commit: "c".repeat(40),
+      at: 0,
+    };
+    const second = gh();
+    publish(second, "0.9.1", 12 + 2 * RELEASE_ORDER_STEP_MAX, stableKey);
+    const r = await at(second, 12, seen);
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain("above the newest order known (12)");
+    // Seen on the other channel: no more weight.
+    expect(
+      (
+        await at(second, 12, {
+          prerelease: {
+            version: "0.9.1-pre.1",
+            order: 2 * RELEASE_ORDER_STEP_MAX,
+            commit: "c".repeat(40),
+            at: 0,
+          },
+        })
+      ).kind,
+    ).toBe("refused");
+    // Once installed (the hub's own order rises), the next step is taken.
+    expect((await at(second, 12 + RELEASE_ORDER_STEP_MAX, seen)).kind).toBe("found");
+  });
+
+  test("a hub that runs no release (a checkout, an unknown install) counts from 0", async () => {
+    const g = gh();
+    publish(g, "0.9.0", RELEASE_ORDER_STEP_MAX + 1, stableKey);
+    expect((await at(g, 0)).kind).toBe("refused");
+    const ok = gh();
+    publish(ok, "0.9.0", RELEASE_ORDER_STEP_MAX, stableKey);
+    expect((await at(ok, 0)).kind).toBe("found");
+    const max = gh();
+    publish(max, "0.9.0", 0xffffffff, stableKey);
+    expect((await at(max, 40)).kind).toBe("refused");
   });
 });

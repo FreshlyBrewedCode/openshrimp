@@ -409,6 +409,7 @@ export class ReleaseChecks {
       channel,
       keys: trustedKeys(channel, this.keys),
       seen: st.seen,
+      knownOrder: this.o.version.order,
       ...(this.o.testKeys ? { testKeys: true } : {}),
       onListing: (l) => {
         if (l.cache)

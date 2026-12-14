@@ -388,20 +388,24 @@ prerelease`, or the phone app). Such a hub verifies a pre-release's index and fi
   owner present** (`scripts/release/keygen.ts`: a seed file outside any git tree, mode 0600; it
   prints only the key id and the public half). The seeds go into GitHub as **environment
   secrets**: `prerelease` (deployment branches `main` only, no approver) holds the pre-release
-  key; `release` (protected: `main` only and the owner's approval for each run) holds the stable
-  primary key. **The owner keeps offline backups** of the seeds; the stable spare key stays
+  key as `PRERELEASE_SIGNING_KEY`; `release` (protected: `main` only and the owner's approval for
+  each run) holds the stable primary key as `STABLE_SIGNING_KEY`. **The owner keeps offline backups** of the seeds; the stable spare key stays
   offline, for revocation (section 2). The public halves are committed by a PR into the hub
   (`packages/hub/src/update/release-keys.ts`) and, for stable, the firmware. Until then both
   lists are empty and a hub trusts no release.
 - **Said plainly:** agents work with the owner's GitHub account, which administers the
   repository. So the protection of the `release` environment is **a guard against accidents,
   not against a compromised development machine**: whoever acts with that account can change
-  the environment, the variable that switches publishing on, or the workflow. What they cannot
-  take from GitHub is a seed: it is in no file, and GitHub never shows a secret again.
+  the environment, the variable that switches publishing on, or the workflow, and can approve
+  the `release` deployment (its required reviewer is that account). What they cannot take from
+  GitHub is a seed: it is in no file, and GitHub never shows a secret again.
+- **Required before any key exists** (releases.md, "Key setup with the owner", step 1):
+  immutable releases, and rulesets on the release tags (`v*`: no update, no deletion) and on
+  `main` (a pull request and the checks required, no force push, no deletion). Without them
+  anyone with write access can swap a published release's assets or move its tag; the
+  signatures protect each release, the rulesets the history the order is counted from.
 - **What would close it later:** a GitHub identity (or a token) for agents without the rights to
-  change environments, secrets, variables or workflows, so the owner's approval is a person's;
-  and rulesets on `main` (a pull request and the checks required, no force push) and on the
-  release tags (no update, no deletion).
+  change environments, secrets, variables or workflows, so the owner's approval is a person's.
 
 ### The hub's own update (open point 7)
 
@@ -453,7 +457,48 @@ install`, Update in the phone app; `openshrimp hub install` installs the hub alo
   the whole chain: a stable release is made from a chosen pre-release (the same files, signed
   again by the stable key for the stable channel) behind the protected `release` environment,
   with a primary and a spare stable key. The hub's stable channel already reads GitHub's latest
-  release. **To be built.**
+  release. **Built (#277), switched off until the keys are made with the owner:**
+  - `stable.yml`, started by hand on `main`: `promote` (a reusable `promote.yml`, no secret)
+    downloads the chosen pre-release (or the newest), checks it with the hub's pre-release keys
+    and makes the stable folder; `sign`, in the environment `release` and behind its own
+    variable, **trusts nothing `promote` handed on**: it downloads the pre-release again, makes
+    the folder again with main's scripts and keys and refuses unless it is the reviewed artifact
+    byte for byte, then signs it with the stable primary key and hands on only the signatures;
+    `publish` (no key, the only job with `contents: write`) puts them on and publishes it as
+    GitHub's latest release. The same split holds for pre-releases: the key and the write token
+    are never in one job, and the approval is never waited for inside the group every publish
+    shares (GitHub does not document whether a waiting job holds its group).
+  - **The bytes that were tested ship:** the firmware images are the pre-release's; the hub's
+    tarball holds the same files, only its stamp (`RELEASE.json`: version, order, channel)
+    written again; the firmware manifests are made at promotion and **signed there by the stable
+    key** (a shrimp trusts only the release keys, never the pre-release key, and a manifest
+    carries one signature). Not a second, stable build signed at build time: what hubs on the
+    pre-release channel ran is the pre-release's bytes, and the stable key stays out of every
+    job that builds.
+  - **Refused:** a pre-release that is not a published one of `main`, whose files are not its
+    index's, or that is older than the newest (asked for on purpose, the one just before the
+    newest and no older one); a stable version that exists (a run again after publishing) or is
+    not above every release. The stable release's order is the newest release's plus one.
+  - **The order cap:** the hub and the release tools refuse an index whose order is more than
+    10 000 (`RELEASE_ORDER_STEP_MAX`) above the order they count from: the hub, **its own
+    installed order only** (orders it has only seen would let releases step the cap up check by
+    check; a hub that runs no release counts from 0); the tools, the release before. **Said plainly, what a
+    leaked release key can still do** until the release that revokes it arrives: sign releases
+    and firmware that hubs and shrimps take; on a hub push the order by at most 10 000 per
+    release installed; **on a shrimp, which has no cap yet**
+    ([#281](https://github.com/FreshlyBrewedCode/openshrimp/issues/281)), sign a manifest whose
+    order and floor sit near the counter's end, after which that shrimp takes no update over the
+    air until it is flashed by cable. The tools read history only with the keys a hub trusts;
+    retired keys for reading it are [#282](https://github.com/FreshlyBrewedCode/openshrimp/issues/282).
+  - **Keys tied to channels, in the tools too:** a key is never in both of the hub's lists, and
+    `sign --for` refuses a key listed for the other channel, so the pre-release key, which every
+    merge to `main` reaches, never signs a stable release. The hub trusts the stable primary and
+    spare alike; rotating to the spare is a secret replaced and, once a release signed by it is
+    out, one PR ([releases.md](../agents/releases.md#rotating-a-stable-key)).
+  - **Proven without a key:** every pull request on the release workflows makes a pre-release
+    with a throwaway key, makes it stable with a second one and checks it as a hub on the stable
+    channel would; tests take the chain to the hub's own check and downloads. The steps left for
+    the owner: [releases.md, "Key setup with the owner"](../agents/releases.md#key-setup-with-the-owner).
 - **Going public:** once the workflow is reviewed, every merge to `main` that ships publishes a
   public pre-release, `0.4.0-pre.N`; the stable `0.4.0` comes later. Publishing, the key and the
   environment are [#238](https://github.com/FreshlyBrewedCode/openshrimp/issues/238).

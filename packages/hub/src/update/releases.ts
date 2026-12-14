@@ -14,6 +14,7 @@ import {
   RELEASE_INDEX_MAX,
   RELEASE_REPOSITORY,
   RELEASE_SIG_BYTES,
+  orderTooFar,
   RELEASE_SIG_FILE,
   releaseFileUrl,
   releasesUrl,
@@ -302,6 +303,14 @@ export interface FindOptions {
   keys: readonly ReleaseKey[];
   /** The newest index seen per channel. */
   seen: Partial<Record<ReleaseChannel, Seen>>;
+  /**
+   * The order of the release this hub runs (0: none, a checkout or an install it cannot place).
+   * The cap counts from it alone: an index more than `RELEASE_ORDER_STEP_MAX` above it is
+   * refused. Not from `seen`: a release is remembered there when it is found, before anything
+   * is installed, so counting from `seen` would let releases step the cap up check by check
+   * (some 43 steps of 10 000 to the counter's end). `seen` keeps its own job, "older".
+   */
+  knownOrder?: number;
   /** Tests only: accept the protocol's test keys when they are in `keys`. */
   testKeys?: boolean;
   /** Called with the new listing cache (GitHub's ETag) when there is one. */
@@ -380,6 +389,8 @@ export async function findRelease(o: FindOptions): Promise<Found> {
     return refuse(`its index is for ${index.version}, but the release is tagged ${c.tag}`);
   if (o.channel === "stable" && index.channel !== "stable")
     return refuse("it is a pre-release, and this hub is on the stable channel");
+  const far = orderTooFar(index.order, o.knownOrder ?? 0);
+  if (far) return refuse(far);
   const seen = o.seen[index.channel];
   if (seen && index.order < seen.order)
     return {

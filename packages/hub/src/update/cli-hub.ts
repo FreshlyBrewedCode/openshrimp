@@ -709,6 +709,7 @@ export async function hubCommand(
     channel,
     keys,
     seen: {},
+    knownOrder: o.version.order,
     ...(o.testKeys ? { testKeys: true } : {}),
   });
   if (found.kind !== "found") {

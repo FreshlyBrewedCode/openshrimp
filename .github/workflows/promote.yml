@@ -1,0 +1,199 @@
+name: promote
+
+# A stable release made from a pre-release, as a folder signed only by a throwaway key
+# (docs/agents/releases.md, "A stable release"; ADR 0015's amendment, "Stable releases"). Called
+#
+#   - by stable.yml, with a published pre-release (its tag, or the newest): its files are
+#     downloaded from GitHub and checked with the pre-release keys the hub compiles in;
+#   - by release.yml's dry run, with this run's own pre-release artifact and its throwaway key,
+#     so every pull request on the release workflows proves the chain before any key exists.
+#
+# Nothing is built: the images are the pre-release's bytes, the hub's tarball holds the same
+# files stamped for the stable version (`pack-hub.ts restamp`), and each firmware manifest is
+# made for the stable channel (`assemble.ts promote`). This job holds no secret and publishes
+# nothing; stable.yml's `sign` job makes the same folder again and signs it with the stable key
+# only if it is, byte for byte, the one uploaded here.
+
+on:
+  workflow_call:
+    inputs:
+      prerelease:
+        description: "The pre-release to make stable (v0.4.0-pre.3); empty: the newest"
+        type: string
+        default: ""
+      allow-older:
+        description: "Allow the pre-release just before the newest, no older one"
+        type: boolean
+        default: false
+      dry-run-artifact:
+        description: "A dry run: this run's pre-release artifact (release-<version>)"
+        type: string
+        default: ""
+      dry-run-tag:
+        description: "A dry run: the tag the pre-release would have"
+        type: string
+        default: ""
+      dry-run-key:
+        description: "A dry run: the public half of the throwaway key that signed the artifact"
+        type: string
+        default: ""
+    outputs:
+      version:
+        value: ${{ jobs.promote.outputs.version }}
+      tag:
+        value: ${{ jobs.promote.outputs.tag }}
+      order:
+        value: ${{ jobs.promote.outputs.order }}
+      from:
+        value: ${{ jobs.promote.outputs.from }}
+      commit:
+        value: ${{ jobs.promote.outputs.commit }}
+      dry-run-public:
+        value: ${{ jobs.promote.outputs.dry-run-public }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.promote.outputs.version }}
+      tag: ${{ steps.promote.outputs.tag }}
+      order: ${{ steps.promote.outputs.order }}
+      from: ${{ steps.promote.outputs.from }}
+      commit: ${{ steps.promote.outputs.commit }}
+      dry-run-public: ${{ steps.sign.outputs.public }}
+    # Inputs reach `run:` lines only through the environment.
+    env:
+      CHOSEN: ${{ inputs.prerelease }}
+      ALLOW_OLDER: ${{ inputs.allow-older }}
+      DRY_RUN_ARTIFACT: ${{ inputs.dry-run-artifact }}
+      DRY_RUN_TAG: ${{ inputs.dry-run-tag }}
+      DRY_RUN_KEY: ${{ inputs.dry-run-key }}
+    steps:
+      # The full history and the tags: the pre-release's tag and whether its commit is on main.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
+
+      # Every release tag of the remote, not only those in this clone; assemble.ts keeps exact
+      # `refs/tags/v…` names only (a pattern given to ls-remote matches a ref's end).
+      - name: The release tags of the remote
+        id: tags
+        run: |
+          git ls-remote --tags --refs origin > "$RUNNER_TEMP/remote-tags"
+          nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" \
+            | grep -E '^[a-z-]+=' | tee -a "$GITHUB_OUTPUT"
+
+      - name: "Dry run: this run's pre-release"
+        if: inputs.dry-run-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.dry-run-artifact }}
+          path: ${{ runner.temp }}/from
+
+      # A published pre-release, never a draft: its files as GitHub serves them. What decides is
+      # its signed index, checked in the next steps.
+      - name: The pre-release
+        id: from
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWEST_PRERELEASE: ${{ steps.tags.outputs.prerelease }}
+        run: |
+          if [ -n "$DRY_RUN_ARTIFACT" ]; then echo "tag=$DRY_RUN_TAG" >> "$GITHUB_OUTPUT"; exit 0; fi
+          from="${CHOSEN:-$NEWEST_PRERELEASE}"
+          [ -n "$from" ] || { echo "::error::there is no pre-release to make stable"; exit 1; }
+          case "$from" in v[0-9]*-pre.[0-9]*) ;; *) echo "::error::$from is not a pre-release tag"; exit 1;; esac
+          state=$(gh release view "$from" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"')
+          [ "$state" = "false true" ] || { echo "::error::$from is not a published pre-release ($state)"; exit 1; }
+          gh release download "$from" --repo "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/from"
+          echo "tag=$from" >> "$GITHUB_OUTPUT"
+
+      # The newest release (the order counts on from it) and the last stable release (an image it
+      # carried keeps its manifest), each by its signed index, checked with the hub's keys.
+      - name: The newest release and the last stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWEST: ${{ steps.tags.outputs.newest }}
+          STABLE: ${{ steps.tags.outputs.stable }}
+        run: |
+          if [ -n "$NEWEST" ]; then
+            gh release download "$NEWEST" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
+          fi
+          if [ -n "$STABLE" ]; then
+            gh release download "$STABLE" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -p '*.manifest' -D "$RUNNER_TEMP/previous"
+          fi
+
+      - name: Make it stable (unsigned)
+        id: promote
+        env:
+          FROM: ${{ steps.from.outputs.tag }}
+          NEWEST: ${{ steps.tags.outputs.newest }}
+          STABLE: ${{ steps.tags.outputs.stable }}
+        run: |
+          args=()
+          if [ -n "$NEWEST" ]; then args+=(--newest "$RUNNER_TEMP/newest"); fi
+          if [ -n "$STABLE" ]; then args+=(--previous "$RUNNER_TEMP/previous" --previous-tag "$STABLE"); fi
+          if [ "$ALLOW_OLDER" = true ]; then args+=(--allow-older); fi
+          if [ -n "$DRY_RUN_ARTIFACT" ]; then
+            args+=(--dry-run --key "$DRY_RUN_KEY" --main HEAD)
+          else
+            args+=(--main origin/main)
+          fi
+          nix develop -c bun scripts/release/assemble.ts promote "$RUNNER_TEMP/from" --tag "$FROM" \
+            --out "$RUNNER_TEMP/stable" --remote-tags "$RUNNER_TEMP/remote-tags" "${args[@]}" \
+            | grep -E '^[a-z0-9.-]+=' | tee "$RUNNER_TEMP/promoted" >> "$GITHUB_OUTPUT"
+
+      # Signed with a throwaway key made here, as the pre-release's dry run (release.yml): no hub
+      # trusts it, and `sign` checks with its public half that the artifact it was given is this
+      # folder. Then checked twice, the hub's own `verify-dir` last.
+      - name: "Sign with a throwaway key, verify as a hub would"
+        id: sign
+        env:
+          VERSION: ${{ steps.promote.outputs.version }}
+          FROM: ${{ steps.promote.outputs.from }}
+          ORDER: ${{ steps.promote.outputs.order }}
+          COMMIT: ${{ steps.promote.outputs.commit }}
+        run: |
+          keys=$(mktemp -d "$RUNNER_TEMP/throwaway-key.XXXXXX")
+          nix develop -c bun scripts/release/keygen.ts "$keys/stable-dry-run.seed" > "$keys/made.txt"
+          public=$(sed -n 's/^public //p' "$keys/made.txt")
+          keyid=$(sed -n 's/^key id //p' "$keys/made.txt")
+          nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/stable" --for stable --dry-run --seed-stdin < "$keys/stable-dry-run.seed"
+          rm -rf "$keys"
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/stable" --stable-key "$public" --dry-run
+          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/stable" --key "$public"
+          echo "public=$public" >> "$GITHUB_OUTPUT"
+          {
+            if [ -n "$DRY_RUN_ARTIFACT" ]; then echo "### Dry run: a stable release from this run's pre-release"; else echo "### Ready to publish: $VERSION"; fi
+            echo
+            echo "**$VERSION** (order $ORDER, stable) from **$FROM**, commit \`$COMMIT\`: the same images, the hub's tarball with the same files stamped for $VERSION. Nothing was built."
+            echo "Signed for this check with a throwaway key (key id \`$keyid\`, public \`$public\`); \`sign\` makes it again, compares and signs it with the stable key."
+            echo
+            echo "| File | Bytes | SHA-256 |"
+            echo "| --- | ---: | --- |"
+            for f in "$RUNNER_TEMP"/stable/*; do
+              echo "| \`$(basename "$f")\` | $(stat -c %s "$f") | \`$(sha256sum "$f" | cut -c1-16)…\` |"
+            done
+            echo
+            sed 's/^firmware-\(.*\)=\(.*\)$/Firmware for \1: \2 manifest./' "$RUNNER_TEMP/promoted" | grep '^Firmware' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: stable-${{ steps.promote.outputs.version }}
+          path: ${{ runner.temp }}/stable/
+          if-no-files-found: error
+          # A day: long enough for this run's jobs (and the owner's approval of a stable
+          # release), not a store of releases signed by a throwaway key (releases.md).
+          retention-days: 1

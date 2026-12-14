@@ -21,7 +21,7 @@
     "format:check": "oxfmt --check . && cargo fmt --all --check",
     "lint": "oxlint --no-error-on-unmatched-pattern . && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy -p shrimp-core --target wasm32-unknown-unknown --features raster -- -D warnings && cargo clippy -p shrimp-link -p shrimp-link-wasm --target wasm32-unknown-unknown -- -D warnings",
     "typecheck": "bunx tsc --noEmit -p . && bun scripts/typecheck.ts && bun run website:check",
-    "test": "bun test --pass-with-no-tests packages && cargo test --workspace",
+    "test": "bun test --pass-with-no-tests packages scripts && cargo test --workspace",
     "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
     "lab": "bun run --cwd packages/lab dev",
     "lab:build": "bun run --cwd packages/lab build",

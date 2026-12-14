@@ -46,7 +46,7 @@ import { SECRET_HELP, SECRET_USAGE, secretCommand } from "./secrets/cli.ts";
 import { CONNECTION_HELP, CONNECTION_USAGE, connectionCommand } from "./connections/cli.ts";
 import { serve } from "./server.ts";
 import { ROLE_GRANTS, roleOf, TokenStore, type Role } from "./tokens.ts";
-import pkg from "../package.json" with { type: "json" };
+import { buildVersion, hubVersion, versionLine } from "./version.ts";
 
 const HELP = `Usage: openshrimp <command> [options]
 
@@ -140,6 +140,7 @@ Options:
                       (default on; running connect again keeps the choice)
   --no-mcp            connect: skip the MCP server (status hooks only)
   --no-plugin         connect: skip the plugin (MCP server only)
+  --version           The hub's version and how it was installed (release, checkout, nix, unknown)
   -h, --help          This help
 `;
 
@@ -162,6 +163,10 @@ const onOff = (flag: string, v: string | undefined): boolean | undefined => {
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseCli(argv);
   const [command, action, arg] = positionals;
+  if (values.version && !command) {
+    console.log(versionLine(hubVersion()));
+    return 0;
+  }
   if (values.help || !command) {
     console.log(HELP);
     return command || values.help ? 0 : 1;
@@ -317,7 +322,7 @@ async function main(argv: string[]): Promise<number> {
         ...(values.manifest !== undefined ? { manifest: values.manifest } : {}),
         allowDowngrade: values["allow-downgrade"],
         noWait: values["no-wait"],
-        version: values.release ?? `${pkg.version}-dev`,
+        version: values.release ?? buildVersion(hubVersion()),
         openStore: () => openStoreFor(values),
         keyLock: join(stateDir(), FIRMWARE_KEY_LOCK),
         call,
@@ -432,7 +437,7 @@ async function main(argv: string[]): Promise<number> {
       create: values.create,
       ...(values.out !== undefined ? { out: values.out } : {}),
       ...(values.release !== undefined ? { release: values.release } : {}),
-      defaultVersion: `${pkg.version}-dev`,
+      defaultVersion: buildVersion(hubVersion()),
       ...(values.order !== undefined ? { order: values.order } : {}),
       ...(values.floor !== undefined ? { floor: values.floor } : {}),
       ...(values["min-order"] !== undefined ? { minOrder: values["min-order"] } : {}),
@@ -482,7 +487,7 @@ async function main(argv: string[]): Promise<number> {
       noBrowser: values["no-browser"],
       port: port === 0 ? DEFAULT_PORT : port,
       rest,
-      version: pkg.version,
+      version: hubVersion().version,
       out: (l) => console.log(l),
       err: (l) => console.error(l),
     });
@@ -562,7 +567,7 @@ async function main(argv: string[]): Promise<number> {
     const serving = serve({
       port,
       tokens,
-      version: pkg.version,
+      version: hubVersion().version,
       allowHosts,
       labDir,
       appDir,
@@ -588,7 +593,7 @@ async function main(argv: string[]): Promise<number> {
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
     });
-    console.log(`openshrimp hub ${pkg.version} on ${serving.url}`);
+    console.log(`openshrimp hub ${hubVersion().version} on ${serving.url}`);
     console.log(
       serving.labServed
         ? `  lab     ${serving.url}/  (the simulator, in Hub mode)`

@@ -362,8 +362,9 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   device on the clear-text version 2 link.
 - **A downgrade** (a lower order number than what the hub installed there last; the hub keeps that
   in `<data dir>/firmware.json`) needs `--allow-downgrade`; the shrimp never goes below its floor.
-  `--release <version>` names the release a build belongs to (default: the hub's version with
-  `-dev`); `firmware sign` also takes `--order` (the order of the release the build is based on, 0
+  `--release <version>` names the release a build belongs to (default: the hub's version marked
+  as a build, `0.0.0-dev` in a checkout without release tags; see
+  [releases.md](releases.md#versions)); `firmware sign` also takes `--order` (the order of the release the build is based on, 0
   until there are releases) and `--min-order`. A build has no floor: only a release raises a
   shrimp's floor, so `--floor` is refused (and a hub-signed manifest's floor counts for nothing).
 - **When things go wrong:** a chunk the shrimp missed makes it fail `gap` (or one it had no memory

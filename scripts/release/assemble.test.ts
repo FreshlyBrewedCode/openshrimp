@@ -15,7 +15,8 @@ import { readManifest } from "../../packages/protocol/src/index.ts";
 import { buildTestImage } from "../../packages/hub/src/update/image.ts";
 import {
   DRY_RUN_FILE,
-  hubPrereleaseKeys,
+  hubTrustedKeys,
+  notPublishable,
   INDEX_FILE,
   main,
   manifestFile,
@@ -228,6 +229,23 @@ describe("prepare, sign, verify: the first release", async () => {
     });
   });
 
+  test("sign refuses a manifest that disagrees with the index", async () => {
+    const copy = join(root, "disagrees");
+    cpSync(b.out, copy, { recursive: true });
+    const index = indexOf(copy);
+    index.firmware[BOARD].firstShipped = "0.3.0-pre.1";
+    writeFileSync(join(copy, INDEX_FILE), JSON.stringify(index));
+    await expect(signDir(copy, key, { dryRun: true })).rejects.toThrow(
+      `${manifestFile(BOARD)} and release.json disagree on the release or the board`,
+    );
+    // An image swapped for another: the manifest is not that image's.
+    cpSync(b.out, copy, { recursive: true });
+    writeFileSync(join(copy, `shrimp-firmware-${BOARD}.bin`), IMAGE_B);
+    await expect(signDir(copy, key, { dryRun: true })).rejects.toThrow(
+      "the manifest is for another image",
+    );
+  });
+
   test("a test key never signs", async () => {
     const test = keyOf(new TextEncoder().encode("openshrimp/hub-v1 TEST VECTOR 01"));
     await expect(signDir(b.out, test, { dryRun: true })).rejects.toThrow("is a test key");
@@ -285,6 +303,20 @@ describe("firmware that did not change keeps its manifest (within one channel)",
       firstShipped: "0.4.1-pre.1",
       order: 4,
     });
+  });
+
+  test("the previous release must be the one its tag names", async () => {
+    const next = built({ version: "0.4.0-pre.2", order: 2 });
+    await expect(
+      prepare({
+        ...next,
+        previous: first.out,
+        previousTag: "v0.4.0-pre.7",
+        previousKeys: [asKey(key)],
+      }),
+    ).rejects.toThrow(
+      "the release found as v0.4.0-pre.7 says it is 0.4.0-pre.1: its tag and its index disagree",
+    );
   });
 
   test("a previous release no trusted key signed is refused", async () => {
@@ -381,16 +413,104 @@ describe("the previous release's tags", () => {
 });
 
 describe("the hub's trusted keys", () => {
-  test("none while the hub has no key file, then its PRERELEASE_KEYS", async () => {
-    expect(await hubPrereleaseKeys(join(root, "no-such-file.ts"))).toEqual([]);
-    const k = randomKey();
-    const file = join(root, "release-keys.ts");
-    writeFileSync(
-      file,
-      `export const PRERELEASE_KEYS = [new Uint8Array(Buffer.from("${pub(k)}", "hex"))];\n`,
+  test("the built-in lists: none yet", () => {
+    expect(hubTrustedKeys()).toEqual([]);
+  });
+
+  test("both lists, each key for its own channel (a rotation keeps the old key beside the new)", () => {
+    const [stable, oldPre, newPre] = [randomKey(), randomKey(), randomKey()];
+    const keys = hubTrustedKeys({
+      stable: [stable.public],
+      prerelease: [oldPre.public, newPre.public],
+    });
+    expect(keys.map((k) => [pub(k), k.channels])).toEqual([
+      [pub(stable), ["stable"]],
+      [pub(oldPre), ["prerelease"]],
+      [pub(newPre), ["prerelease"]],
+    ]);
+  });
+});
+
+describe("publishable: in order, or not at all", () => {
+  const index = (version: string, order: number, commit = COMMIT) =>
+    ({
+      format: "openshrimp/hub-v1",
+      version,
+      order,
+      channel: version.includes("-pre.") ? "prerelease" : "stable",
+      commit,
+      protocol: 3,
+      minHubOrder: 0,
+      hub: { file: `openshrimp-hub-${version}.tar.gz`, size: 1, sha256: "11".repeat(32) },
+      runtime: { bun: "1.4.2", targets: {} },
+      firmware: {},
+    }) as const;
+  const at = (o: Partial<Parameters<typeof notPublishable>[0]>) =>
+    notPublishable({
+      index: index("0.4.0-pre.3", 3),
+      remoteTags: ["v0.4.0-pre.1", "v0.4.0-pre.2"],
+      newest: index("0.4.0-pre.2", 2, "cd".repeat(20)),
+      commit: COMMIT,
+      mainTip: COMMIT,
+      ...o,
+    });
+
+  test("the next release after the newest, from main's tip", () => {
+    expect(at({})).toBeNull();
+    expect(at({ mainTip: null })).toBeNull();
+  });
+
+  test("the first release: order 1, no tag yet", () => {
+    expect(at({ index: index("0.4.0-pre.1", 1), remoteTags: [], newest: null })).toBeNull();
+    expect(at({ index: index("0.4.0-pre.1", 2), remoteTags: [], newest: null })).toBe(
+      "the first release has order 1, not 2",
     );
-    const keys = await hubPrereleaseKeys(file);
-    expect(keys.map((x) => [pub(x), x.channels])).toEqual([[pub(k), ["prerelease"]]]);
+  });
+
+  test("an old run re-run after a newer release is refused (version and order)", () => {
+    // Run A (pre.3, order 3) failed at publish; run B, for a newer commit, published pre.3 with
+    // order 3 (no tag was left by A). A re-run of A finds the tag taken.
+    expect(
+      at({ remoteTags: ["v0.4.0-pre.2", "v0.4.0-pre.3"], newest: index("0.4.0-pre.3", 3) }),
+    ).toBe("v0.4.0-pre.3 exists already");
+    // A release whose version or order is not past the newest is refused, whatever its tag.
+    const newer = index("0.4.0-pre.4", 3, "ef".repeat(20));
+    expect(at({ remoteTags: ["v0.4.0-pre.4"], newest: newer })).toBe(
+      "0.4.0-pre.3 is not newer than 0.4.0-pre.4, published already",
+    );
+    expect(
+      at({
+        index: index("0.4.0-pre.5", 3),
+        remoteTags: ["v0.4.0-pre.4"],
+        newest: newer,
+      }),
+    ).toBe("the order 3 is not one past 0.4.0-pre.4's 3");
+    expect(at({ index: index("0.4.0-pre.3", 5) })).toBe(
+      "the order 5 is not one past 0.4.0-pre.2's 2",
+    );
+  });
+
+  test("main moved on, another commit, a tag that exists, an unread newest release", () => {
+    expect(at({ mainTip: "ef".repeat(20) })).toBe(
+      `main has moved on to ${"ef".repeat(20)}: only main's tip is released (the run for it releases this one's changes too)`,
+    );
+    expect(at({ commit: "ef".repeat(20), mainTip: "ef".repeat(20) })).toBe(
+      `the release is built from ${COMMIT}, not this run's commit ${"ef".repeat(20)}`,
+    );
+    expect(at({ remoteTags: ["v0.4.0-pre.2", "v0.4.0-pre.3"] })).toBe(
+      "v0.4.0-pre.3 exists already",
+    );
+    expect(at({ newest: null })).toBe("the newest release, v0.4.0-pre.2, was not read");
+    expect(at({ newest: index("0.4.0-pre.1", 1) })).toBe(
+      "the newest release tag is v0.4.0-pre.2, but the index read says 0.4.0-pre.1",
+    );
+  });
+
+  test("tags not merged into this commit count too (all of the remote's)", () => {
+    // A release tagged on a commit this one does not contain is still the newest.
+    expect(
+      at({ remoteTags: ["v0.4.0-pre.2", "v0.4.0-pre.9"], newest: index("0.4.0-pre.9", 9) }),
+    ).toBe("0.4.0-pre.3 is not newer than 0.4.0-pre.9, published already");
   });
 });
 
@@ -410,7 +530,7 @@ describe("the CLI", async () => {
       out: (l) => out.push(l),
       err: (l) => err.push(l),
       tags: () => o.tags ?? [],
-      trusted: async () => [],
+      trusted: () => [],
     };
     const code = await main(argv, io);
     said.push(...out, ...err);
@@ -477,6 +597,66 @@ describe("the CLI", async () => {
     });
   });
 
+  test("publishable: the tags of the remote, the newest release read and checked", async () => {
+    const none = join(root, "remote-tags-none");
+    writeFileSync(none, "");
+    expect(
+      await run([
+        "publishable",
+        b.out,
+        "--remote-tags",
+        none,
+        "--key",
+        pub(key),
+        "--commit",
+        COMMIT,
+        "--main-tip",
+        COMMIT,
+      ]),
+    ).toMatchObject({
+      code: 0,
+      err: "0.4.0-pre.1 (order 1) comes next: the first release, from main's tip.",
+    });
+    expect(
+      await run([
+        "publishable",
+        b.out,
+        "--remote-tags",
+        none,
+        "--key",
+        pub(key),
+        "--commit",
+        COMMIT,
+        "--main-tip",
+        "ef".repeat(20),
+      ]),
+    ).toMatchObject({ code: 1 });
+    // The release itself as the newest (a re-run after it was published): refused.
+    const taken = join(root, "remote-tags-taken");
+    writeFileSync(taken, "v0.4.0-pre.1\n");
+    expect(
+      await run([
+        "publishable",
+        b.out,
+        "--remote-tags",
+        taken,
+        "--newest",
+        b.out,
+        "--key",
+        pub(key),
+        "--commit",
+        COMMIT,
+      ]),
+    ).toMatchObject({
+      code: 1,
+      err: "refused: 0.4.0-pre.1 is not published: v0.4.0-pre.1 exists already.",
+    });
+    expect(await run(["tags", "--list", taken])).toMatchObject({
+      code: 0,
+      out: "newest=v0.4.0-pre.1\nprerelease=v0.4.0-pre.1",
+    });
+  });
+
   test("the seed from stdin; one way only; a wrong seed", async () => {
     expect((await run(["sign", b.out, "--dry-run", "--seed-stdin"], { stdin: seedHex })).code).toBe(
       0,
@@ -494,6 +674,28 @@ describe("the CLI", async () => {
   test("wrong calls", async () => {
     expect((await run([])).code).toBe(2);
     expect((await run(["prepare", "--hub", b.hub])).code).toBe(2);
+    // A previous release is always read with the tag it was found by.
+    expect(
+      (
+        await run([
+          "prepare",
+          "--hub",
+          b.hub,
+          "--firmware",
+          b.firmware,
+          "--runtime",
+          b.runtime,
+          "--commit",
+          COMMIT,
+          "--out",
+          join(root, "x"),
+          "--previous",
+          b.out,
+          "--key",
+          pub(key),
+        ])
+      ).code,
+    ).toBe(2);
     expect((await run(["verify", b.out, "--key", "xyz"])).code).toBe(2);
     expect((await run(["verify", b.out, "--key", pub(key), "--trusted"])).code).toBe(2);
   });

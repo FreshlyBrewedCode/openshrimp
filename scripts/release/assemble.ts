@@ -6,23 +6,32 @@
  * and checks it as a hub would. The workflow stays thin: every decision is here, and tested
  * (`assemble.test.ts`).
  *
- *   bun scripts/release/assemble.ts tags
+ *   bun scripts/release/assemble.ts tags [--list <file>]
  *   bun scripts/release/assemble.ts order <dir> --tag <tag> (--key <hex> … | --trusted)
  *   bun scripts/release/assemble.ts prepare --hub <dir> --firmware <dir> --runtime <dir>
- *       --commit <sha> --out <dir> [--previous <dir> (--key <hex> … | --trusted)] [--min-hub-order <n>]
+ *       --commit <sha> --out <dir> [--previous <dir> --previous-tag <tag> (--key <hex> … | --trusted)]
+ *       [--min-hub-order <n>]
+ *   bun scripts/release/assemble.ts publishable <dir> --remote-tags <file> [--newest <dir>]
+ *       (--key <hex> … | --trusted) --commit <sha> [--main-tip <sha>]
  *   bun scripts/release/assemble.ts sign <dir> [--dry-run] [--seed-stdin]
  *   bun scripts/release/assemble.ts verify <dir> (--key <hex> … | --trusted) [--dry-run]
  *   bun scripts/release/assemble.ts files <dir>
  *
- * - `tags`: the newest release tag in the clone, and the newest pre-release tag (`newest=`,
- *   `prerelease=`; empty when there is none), for `$GITHUB_OUTPUT`.
+ * - `tags`: the newest release tag in the clone (or in `--list`, a file of tags, one a line),
+ *   and the newest pre-release tag (`newest=`, `prerelease=`; empty when there is none), for
+ *   `$GITHUB_OUTPUT`.
  * - `order`: checks a previous release's `release.json` and `.sig` (downloaded from GitHub; its
  *   tag only found it, the signed index is what counts) and prints its `order=` and `version=`.
  * - `prepare`: writes the release's folder, unsigned: the tarball, the images, a draft `fw-v1`
  *   manifest per board and `release.json`. A board whose image has the SHA-256 it had in the
  *   previous release **of the same channel** keeps that release's manifest fields (the release it
  *   first shipped in and its order): its manifest is signed again, which with the same key gives
- *   the same bytes. Any other image gets a new manifest (this version, this order).
+ *   the same bytes. Any other image gets a new manifest (this version, this order). The previous
+ *   release's index must say it is the release its tag names.
+ * - `publishable`: whether this release may be published now (`notPublishable`): every release
+ *   tag of the remote (`git ls-remote`, merged into this commit or not), the newest release's
+ *   index (downloaded, verified), and this run's commit and main's tip. A run re-run days later
+ *   never publishes older code after newer code, nor an order taken already.
  * - `sign`: signs the folder's manifests and its index with one key, its seed from
  *   `OPENSHRIMP_SIGNING_SEED` or stdin (`--seed-stdin`), never an argument (as `sign.ts`). Signing
  *   a folder signed before (a dry run's, by a throwaway key) signs it again. `--dry-run` writes
@@ -35,9 +44,12 @@
  *   it names (never `DRY-RUN.txt`).
  *
  * **Keys:** `--key <hex>` is a pre-release key's public half (the dry run's throwaway key);
- * `--trusted` takes the pre-release keys the hub trusts (`PRERELEASE_KEYS` in
- * `packages/hub/src/update/release-keys.ts`, from the hub's release check; none until the owner
- * makes the key). Test keys are never accepted.
+ * `--trusted` takes the keys the hub compiles in (`packages/hub/src/update/release-keys.ts`),
+ * both lists, each key for its own channel: `STABLE_RELEASE_KEYS` for stable indexes,
+ * `PRERELEASE_KEYS` for pre-releases (both empty until the owner makes a key). Test keys are
+ * never accepted. The hub's own `openshrimp update verify-dir` runs beside `verify` in the
+ * workflow; `verify` adds what it does not check (no file the index does not name, the dry run's
+ * note, the tarball's `RELEASE.json`).
  *
  * Exit 0 when done, 1 when refused (in words, on stderr), 2 for a wrong call.
  */
@@ -57,9 +69,14 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
   encodeManifest,
+  firmwareFiles,
+  hubTarballFile,
   readManifest,
   ReleaseIndex,
+  RELEASE_INDEX_FILE,
   RELEASE_INDEX_MAX,
+  RELEASE_SIG_FILE,
+  releaseTag,
   verifyRelease,
   type ReleaseKey,
 } from "../../packages/protocol/src/index.ts";
@@ -72,16 +89,22 @@ import {
   signManifest,
   type ManifestFields,
 } from "../../packages/hub/src/update/manifest.ts";
-import { compareVersions, newestReleaseTag, parseTag } from "./version.ts";
+import {
+  BUILT_IN_RELEASE_KEYS,
+  trustedKeys,
+  type ReleaseKeyLists,
+} from "../../packages/hub/src/update/release-keys.ts";
+import { compareVersions, newestReleaseTag, parseTag, parseVersion } from "./version.ts";
 import { isTestKey, keyOf, parseSeed, REPO_ROOT, SEED_ENV, type Key } from "./seed.ts";
 import { signRelease } from "./sign.ts";
 import type { IndexPart } from "./pack-hub.ts";
 
-export const INDEX_FILE = "release.json";
-export const SIG_FILE = "release.json.sig";
+// A release's layout is the protocol's (packages/protocol/src/release.ts), shared with the hub.
+export const INDEX_FILE = RELEASE_INDEX_FILE;
+export const SIG_FILE = RELEASE_SIG_FILE;
 export const DRY_RUN_FILE = "DRY-RUN.txt";
-export const firmwareFile = (board: string) => `shrimp-firmware-${board}.bin`;
-export const manifestFile = (board: string) => `shrimp-firmware-${board}.manifest`;
+export const firmwareFile = (board: string) => firmwareFiles(board).image;
+export const manifestFile = (board: string) => firmwareFiles(board).manifest;
 const FIRMWARE = /^shrimp-firmware-([a-z0-9][a-z0-9.-]*)\.bin$/;
 const HUB_PART = /^openshrimp-hub-.+\.json$/;
 
@@ -93,23 +116,20 @@ const read = (file: string) => new Uint8Array(readFileSync(file));
 // ---------------------------------------------------------------------------------------------
 // Keys
 
-/** Where the hub keeps the pre-release keys it trusts (the hub's release check, epic #227). */
-export const HUB_KEYS_FILE = join(REPO_ROOT, "packages/hub/src/update/release-keys.ts");
-
 /** A pre-release key's public half (64 hex characters): it signs `prerelease` only. */
 export function prereleaseKey(text: string): ReleaseKey | string {
   if (!/^[0-9a-f]{64}$/.test(text)) return `a public key is 64 lowercase hex characters`;
   return { public: new Uint8Array(Buffer.from(text, "hex")), channels: ["prerelease"] };
 }
 
-/** The pre-release keys the hub trusts: none until the owner makes one and a PR commits it. */
-export async function hubPrereleaseKeys(file = HUB_KEYS_FILE): Promise<ReleaseKey[]> {
-  if (!existsSync(file)) return [];
-  const m = (await import(file)) as { PRERELEASE_KEYS?: readonly (Uint8Array | ReleaseKey)[] };
-  return (m.PRERELEASE_KEYS ?? []).map((k) =>
-    k instanceof Uint8Array ? { public: k, channels: ["prerelease"] } : k,
-  );
-}
+/**
+ * The keys a hub compiles in (`release-keys.ts`), as a hub on the pre-release channel checks a
+ * release with them: the stable keys for stable indexes, the pre-release keys for pre-release
+ * indexes. Both lists are empty until the owner makes a key. During a key rotation both the old
+ * and the new key are in the list, so the previous release (signed by the old one) still reads.
+ */
+export const hubTrustedKeys = (lists: ReleaseKeyLists = BUILT_IN_RELEASE_KEYS): ReleaseKey[] =>
+  trustedKeys("prerelease", lists);
 
 // ---------------------------------------------------------------------------------------------
 // tags, order: the previous release
@@ -139,7 +159,7 @@ export async function readPrevious(
     );
   const check = await verifyRelease(read(join(dir, INDEX_FILE)), read(join(dir, SIG_FILE)), keys);
   if (!check.ok) throw new Refused(`the previous release: ${check.message}`);
-  if (tag !== undefined && `v${check.index.version}` !== tag)
+  if (tag !== undefined && releaseTag(check.index.version) !== tag)
     throw new Refused(
       `the release found as ${tag} says it is ${check.index.version}: its tag and its index disagree`,
     );
@@ -163,6 +183,8 @@ export interface PrepareOptions {
   commit: string;
   /** The previous release of this channel (its index, signature and manifests), if any. */
   previous?: string | null;
+  /** The tag it was found by: its index must say it is that release. */
+  previousTag?: string;
   /** The keys the previous release is checked with. */
   previousKeys?: readonly ReleaseKey[];
   /** The lowest order of a hub that may update to this release (0: any). */
@@ -259,6 +281,8 @@ export async function prepare(o: PrepareOptions): Promise<Prepared> {
   const part = readPart(o.hub);
   if (part.commit !== o.commit)
     throw new Refused(`the hub was packed from ${part.commit}, not ${o.commit}`);
+  if (part.hub.file !== hubTarballFile(part.version))
+    throw new Refused(`the hub's tarball is ${part.hub.file}, not ${hubTarballFile(part.version)}`);
   const tarball = checkFile(join(o.hub, part.hub.file), part.hub, "the hub");
 
   // Bun's zips: the pins are flake.nix's (pack-hub.ts); the sizes come from the files.
@@ -275,7 +299,7 @@ export async function prepare(o: PrepareOptions): Promise<Prepared> {
 
   let previous: { dir: string; index: ReleaseIndex; key: ReleaseKey } | null = null;
   if (o.previous) {
-    const p = await readPrevious(o.previous, o.previousKeys ?? []);
+    const p = await readPrevious(o.previous, o.previousKeys ?? [], o.previousTag);
     if (p.index.order >= part.order)
       throw new Refused(
         `the previous release ${p.index.version} has order ${p.index.order}, not below this one's ${part.order}`,
@@ -540,6 +564,52 @@ async function readStamp(tarball: Uint8Array): Promise<unknown> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// publishable: a release is published in order, or not at all
+
+export interface PublishableInput {
+  /** The index of the release about to be published (the folder `assemble` made and checked). */
+  index: ReleaseIndex;
+  /** Every release tag on the remote, merged into this commit or not. */
+  remoteTags: readonly string[];
+  /** The newest release's index (by its tag's version), read and verified; null when none. */
+  newest: ReleaseIndex | null;
+  /** The commit this run builds. */
+  commit: string;
+  /** Main's tip now; null in a dry run (not checked). */
+  mainTip: string | null;
+}
+
+/**
+ * Why this release may not be published now, or null when it may. A run re-run days later (its
+ * artifact lives 14 days) must not publish older code after newer code, nor take an order that
+ * is already taken: this release must be the commit of the run and main's tip, its tag must be
+ * new, its version above the newest release's and its order exactly one past it (1 for the
+ * first).
+ */
+export function notPublishable(i: PublishableInput): string | null {
+  const { index } = i;
+  if (index.commit !== i.commit)
+    return `the release is built from ${index.commit}, not this run's commit ${i.commit}`;
+  if (i.mainTip !== null && i.mainTip !== i.commit)
+    return `main has moved on to ${i.mainTip}: only main's tip is released (the run for it releases this one's changes too)`;
+  const tag = releaseTag(index.version);
+  if (i.remoteTags.includes(tag)) return `${tag} exists already`;
+  const newestTag = newestReleaseTag([...i.remoteTags]);
+  if (newestTag === null) {
+    if (i.newest !== null) return "a newest release was given, but no release tag exists";
+    return index.order === 1 ? null : `the first release has order 1, not ${index.order}`;
+  }
+  if (i.newest === null) return `the newest release, ${newestTag}, was not read`;
+  if (releaseTag(i.newest.version) !== newestTag)
+    return `the newest release tag is ${newestTag}, but the index read says ${i.newest.version}`;
+  if (compareVersions(parseVersion(index.version)!, parseVersion(i.newest.version)!) <= 0)
+    return `${index.version} is not newer than ${i.newest.version}, published already`;
+  if (index.order !== i.newest.order + 1)
+    return `the order ${index.order} is not one past ${i.newest.version}'s ${i.newest.order}`;
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The CLI
 
 export interface Io {
@@ -550,16 +620,23 @@ export interface Io {
   /** The tags of the clone (`tags`); git by default. */
   tags?: () => string[];
   /** The hub's trusted pre-release keys (`--trusted`). */
-  trusted?: () => Promise<ReleaseKey[]>;
+  trusted?: () => ReleaseKey[];
 }
 
 const USAGE = `usage: bun scripts/release/assemble.ts
-  tags
+  tags [--list <file>]
   order <dir> --tag <tag> (--key <hex> … | --trusted)
-  prepare --hub <dir> --firmware <dir> --runtime <dir> --commit <sha> --out <dir> [--previous <dir> (--key <hex> … | --trusted)] [--min-hub-order <n>]
+  prepare --hub <dir> --firmware <dir> --runtime <dir> --commit <sha> --out <dir> [--previous <dir> --previous-tag <tag> (--key <hex> … | --trusted)] [--min-hub-order <n>]
+  publishable <dir> --remote-tags <file> [--newest <dir>] (--key <hex> … | --trusted) --commit <sha> [--main-tip <sha>]
   sign <dir> [--dry-run] [--seed-stdin]     (the seed: ${SEED_ENV}, or stdin)
   verify <dir> (--key <hex> … | --trusted) [--dry-run]
   files <dir>`;
+
+const tagLines = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
 
 function gitTags(): string[] {
   const p = Bun.spawnSync(
@@ -590,6 +667,11 @@ export async function main(argv: string[], io: Io): Promise<number> {
         commit: { type: "string" },
         out: { type: "string" },
         previous: { type: "string" },
+        "previous-tag": { type: "string" },
+        list: { type: "string" },
+        "remote-tags": { type: "string" },
+        newest: { type: "string" },
+        "main-tip": { type: "string" },
         "min-hub-order": { type: "string" },
         tag: { type: "string" },
         key: { type: "string", multiple: true },
@@ -609,7 +691,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
 
   const keys = async (): Promise<ReleaseKey[] | string> => {
     if (v.trusted && v.key) return "give the keys one way: --key or --trusted";
-    if (v.trusted) return await (io.trusted ?? hubPrereleaseKeys)();
+    if (v.trusted) return (io.trusted ?? hubTrustedKeys)();
     const out: ReleaseKey[] = [];
     for (const k of v.key ?? []) {
       const key = prereleaseKey(k);
@@ -623,7 +705,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
     switch (command) {
       case "tags": {
         if (dir) return wrong();
-        const t = previousTags((io.tags ?? gitTags)());
+        // --list: tags from a file, one per line (all of the remote's, `git ls-remote`).
+        const t = previousTags(
+          v.list ? tagLines(readFileSync(v.list, "utf8")) : (io.tags ?? gitTags)(),
+        );
         io.out(`newest=${t.newest ?? ""}`);
         io.out(`prerelease=${t.prerelease ?? ""}`);
         io.err(
@@ -650,6 +735,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         const min = v["min-hub-order"] ?? "0";
         if (!/^\d{1,10}$/.test(min) || Number(min) > 0xffffffff) return wrong();
         let previousKeys: ReleaseKey[] = [];
+        if (v.previous && !v["previous-tag"]) return wrong();
         if (v.previous) {
           const k = await keys();
           if (typeof k === "string") return (io.err(k), 2);
@@ -662,6 +748,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
           commit: v.commit,
           out: v.out,
           previous: v.previous ?? null,
+          ...(v["previous-tag"] ? { previousTag: v["previous-tag"] } : {}),
           previousKeys,
           minHubOrder: Number(min),
         });
@@ -673,6 +760,31 @@ export async function main(argv: string[], io: Io): Promise<number> {
           io.out(`firmware-${board}=${f.reused ? "reused" : "new"}`);
         }
         io.out(`version=${p.index.version}`);
+        return 0;
+      }
+      case "publishable": {
+        if (!dir || !v["remote-tags"] || !v.commit) return wrong();
+        const k = await keys();
+        if (typeof k === "string") return (io.err(k), 2);
+        const remoteTags = tagLines(readFileSync(v["remote-tags"], "utf8"));
+        const newestTag = newestReleaseTag(remoteTags);
+        const newest =
+          v.newest && newestTag ? (await readPrevious(v.newest, k, newestTag)).index : null;
+        const { index } = readIndexLoose(dir);
+        const why = notPublishable({
+          index,
+          remoteTags,
+          newest,
+          commit: v.commit,
+          mainTip: v["main-tip"] ?? null,
+        });
+        if (why) {
+          io.err(`refused: ${index.version} is not published: ${why}.`);
+          return 1;
+        }
+        io.err(
+          `${index.version} (order ${index.order}) comes next: ${newest ? `after ${newest.version} (order ${newest.order})` : "the first release"}${v["main-tip"] ? ", from main's tip" : ""}.`,
+        );
         return 0;
       }
       case "sign": {

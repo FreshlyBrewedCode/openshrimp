@@ -12,7 +12,12 @@ name: release
 #             uploaded as the artifact release-<version>. Always a dry run: nothing is published.
 #   publish   signs again with the pre-release key and publishes. GATED: it runs only on a push
 #             to main in this repository with the repository variable OPENSHRIMP_PUBLISH set to
-#             `prerelease`, which nobody has set (the owner's steps are in releases.md).
+#             `prerelease`, which is not set. The gate is a setting, not a lock: anyone acting
+#             with an account that administers this repository (today the owner's, which agents
+#             use too) can set the variable, make or loosen the environment, or merge a change
+#             that runs inside `publish`. What they cannot supply is the seed. Whatever reaches
+#             main runs with the pre-release key, which is why no shrimp trusts it (releases.md,
+#             "The gate"; ADR 0015, open points 5 and 6).
 #
 # On pull requests that touch this workflow, firmware.yml or scripts/release/, and by hand, it is
 # a dry run by definition: `publish` never runs for them (the gate needs a push to main).
@@ -33,12 +38,14 @@ on:
       - "scripts/release/**"
   workflow_dispatch:
 
-# One release at a time on main, never cancelled (a cancelled release would leave its version
-# untagged, which the next merge picks up, but a half-published one is worse). A run that waits
-# behind another and is then replaced by a newer merge's run loses nothing: the newer run
-# releases everything since the last tag. Dry runs of other refs wait only for themselves.
+# Pushes to main share one group, `release`: one at a time, never cancelled (a cancelled release
+# would leave its version untagged, which the next merge picks up, but a half-published one is
+# worse). GitHub keeps one waiting run per group and cancels an older waiting one when a newer
+# arrives; for pushes that loses nothing, the newer run releases everything since the last tag.
+# Every other run (a pull request, a run by hand, on main too) is a dry run in a group of its
+# own, so it never waits for a release nor makes a waiting push run cancelled.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'release' || format('release-dry-run-{0}', github.ref) }}
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'release' || format('release-dry-run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions: {}
@@ -160,6 +167,10 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 20
+    outputs:
+      # The throwaway key's public half: `publish` checks that the artifact it downloads is the
+      # folder this job verified, before it signs anything.
+      dry-run-public: ${{ steps.sign.outputs.public }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       PREVIOUS_TAG: ${{ needs.plan.outputs.previous-prerelease }}
@@ -209,7 +220,9 @@ jobs:
 
       - name: Prepare the release (unsigned)
         run: |
-          if [ -n "$PREVIOUS_TAG" ]; then set -- --previous "$RUNNER_TEMP/previous" --trusted; fi
+          if [ -n "$PREVIOUS_TAG" ]; then
+            set -- --previous "$RUNNER_TEMP/previous" --previous-tag "$PREVIOUS_TAG" --trusted
+          fi
           nix develop -c bun scripts/release/assemble.ts prepare \
             --hub "$RUNNER_TEMP/hub" --firmware "$RUNNER_TEMP/firmware" --runtime "$RUNNER_TEMP/runtime" \
             --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/release" "$@" | grep -E '^[a-z0-9.-]+=' > "$RUNNER_TEMP/prepared"
@@ -217,9 +230,9 @@ jobs:
 
       # The dry run's key: made here, in the runner's temp dir (outside the checkout: keygen.ts
       # refuses a git work tree), used once through stdin, deleted; never uploaded, and gone with
-      # the runner. No hub trusts it. Then the folder is checked with its public half as a hub
-      # checks a release (verifyRelease, then every file; `openshrimp update verify-dir` will
-      # replace this check once the hub has it).
+      # the runner. No hub trusts it. Then the folder is checked with its public half twice:
+      # `assemble.ts verify` (also: no file the index does not name, the tarball's RELEASE.json)
+      # and last the hub's own `openshrimp update verify-dir`, as a hub checks a release.
       - name: "Dry run: sign with a throwaway key, verify as a hub would"
         id: sign
         run: |
@@ -231,6 +244,7 @@ jobs:
           nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release" --dry-run --seed-stdin < "$keys/dry-run.seed"
           rm -rf "$keys"
           nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --key "$public" --dry-run
+          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release" --key "$public"
           echo "public=$public" >> "$GITHUB_OUTPUT"
           {
             echo "### Dry run: not published"
@@ -247,6 +261,22 @@ jobs:
             sed 's/^firmware-\(.*\)=\(.*\)$/Firmware for \1: \2 manifest./' "$RUNNER_TEMP/prepared" | grep '^Firmware'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # What `publish` checks before it signs, tried here on every run (main's tip is not
+      # compared: a pull request's commit is not main's). Every release tag of the remote, not
+      # only those in this clone; the newest release's index read and verified.
+      - name: "Dry run: would this come next? (every tag of the remote)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/remote-tags"
+          newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
+          if [ -n "$newest" ]; then
+            gh release download "$newest" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
+            set -- --newest "$RUNNER_TEMP/newest"
+          fi
+          nix develop -c bun scripts/release/assemble.ts publishable "$RUNNER_TEMP/release" \
+            --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$GITHUB_SHA" --trusted "$@"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ needs.plan.outputs.version }}
@@ -256,11 +286,12 @@ jobs:
 
   # NOT EXERCISED YET: written to be reviewed, gated so that it cannot run. Its `if` needs a push
   # to main in this repository AND the repository variable OPENSHRIMP_PUBLISH set to
-  # `prerelease`, which nobody has set. A job whose `if` is false is skipped before it is given
-  # to a runner, so its `environment` is never looked at and never created (a job that names a
-  # missing environment and runs creates it, unprotected). The owner makes the environment
-  # `prerelease` (deployment branches: main only) with the secret PRERELEASE_SIGNING_KEY before
-  # setting the variable (releases.md, "Switching publishing on").
+  # `prerelease`, which is not set. A job whose `if` is false is skipped before it is given to a
+  # runner, so its `environment` is never looked at and never created (a job that names a missing
+  # environment and runs creates it, unprotected). The gate is a setting, not a lock: whoever
+  # administers the repository (today the owner's account, which agents use too) can open it,
+  # make or loosen the environment, or merge a change to this job; only the seed is out of their
+  # reach. Switching it on: releases.md, "Switching publishing on".
   publish:
     needs: [plan, assemble]
     if: >-
@@ -277,6 +308,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
+      DRY_RUN_PUBLIC: ${{ needs.assemble.outputs.dry-run-public }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -289,14 +321,31 @@ jobs:
           name: release-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release
 
-      - name: Only a commit on main, of this run, and a tag nobody made yet
+      # The artifact is the folder `assemble` verified in this run: signed by this run's
+      # throwaway key, every file as its index names it.
+      - name: The artifact is this run's
         run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          [ "$(jq -r .commit "$RUNNER_TEMP/release/release.json")" = "$GITHUB_SHA" ]
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::the tag $TAG is not v$VERSION"; exit 1; }
           [ "$(jq -r .version "$RUNNER_TEMP/release/release.json")" = "$VERSION" ]
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
-            echo "::error::$TAG exists already"; exit 1
+          [ -n "$DRY_RUN_PUBLIC" ]
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --key "$DRY_RUN_PUBLIC" --dry-run
+
+      # In order, or not at all: a run re-run days later must not publish older code after newer
+      # code, nor an order that is taken. Every release tag of the remote (not only those merged
+      # into this commit), the newest release's signed index, this run's commit as main's tip.
+      - name: Only main's tip, and the release that comes next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/remote-tags"
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          newest=$(nix develop -c bun scripts/release/assemble.ts tags --list "$RUNNER_TEMP/remote-tags" | sed -n 's/^newest=//p')
+          if [ -n "$newest" ]; then
+            gh release download "$newest" --repo "$GITHUB_REPOSITORY" -p release.json -p release.json.sig -D "$RUNNER_TEMP/newest"
+            set -- --newest "$RUNNER_TEMP/newest"
           fi
+          nix develop -c bun scripts/release/assemble.ts publishable "$RUNNER_TEMP/release" \
+            --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$GITHUB_SHA" --main-tip "$tip" --trusted "$@"
 
       # From here to the end of the job no action (`uses:`) runs: only this repository's scripts
       # (and the npm packages its lockfile pins, installed above, before the seed existed) and
@@ -307,8 +356,12 @@ jobs:
           OPENSHRIMP_SIGNING_SEED: ${{ secrets.PRERELEASE_SIGNING_KEY }}
         run: nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release"
 
-      - name: Verify with the pre-release keys the hub trusts
-        run: nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --trusted
+      # With the keys compiled into the hub (both lists, each for its channel); the hub's own
+      # check last.
+      - name: Verify with the keys the hub trusts
+        run: |
+          nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --trusted
+          nix develop -c bun run hub update verify-dir "$RUNNER_TEMP/release"
 
       # A draft first, with every file; publishing it makes the tag, so a release that fails
       # half-way leaves no tag and the next merge releases its changes.
@@ -326,8 +379,9 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
           echo "Published **$TAG** (a pre-release)." >> "$GITHUB_STEP_SUMMARY"
 
+      # Also when the job is cancelled or times out (a time-out counts as cancelled).
       - name: A failed publish leaves no draft behind
-        if: failure()
+        if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -1748,6 +1748,10 @@ stay the same; only what goes on the screen changes (`render` in `agents.ts`):
 - **Dismissing the grid** (a notice flicked away, an assistant's `dismiss`) takes its agents off
   the screen until they report again; the finished ones stay away for another `done`. An agent
   with an open ask keeps its ask widget and its item, so the grid comes back with it.
+- **On the device:** the pointer, its steps and opening the pointed agent full screen with the
+  middle button (#222) are the device's own; the hub sees none of these presses and sends nothing
+  new (ADR 0002, amendment 3: an item is the root's vocabulary, so the device opens it without a
+  round trip). Its order hold (`orderHold`) is not refreshed by them (#219's note).
 - **Restart and switching:** the agents' documents do not depend on the view, and the screen is
   not saved: at start the stored agents come back as one grid (and their open asks) or as one
   widget each, whichever the hub was started with. Switching needs nothing but a restart with

@@ -533,15 +533,15 @@ means up** (the pane above, the previous widget, the first option), **right mean
 pane below, the next widget, the second option). The reducer calls them `top` and `bottom`; they
 are names for the directions, left = `top`, right = `bottom`.
 
-| Button           | Stack or accordion                                                                                                                                | Focus                       | While a peek rises       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------ |
-| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen | settle it into the split |
-| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen     | settle it into the split |
-| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open  | look at it (focus)       |
-| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                    | the same, on the peek    |
-| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                    | the same, on the peek    |
-| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                    | the same                 |
-| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                    | the same                 |
+| Button           | Stack or accordion                                                                                                                                | Focus                                                                                                                                  | While a peek rises       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen                                                                                                            | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen                                                                                                                | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open; on a grid of more than three items: opens the pointed item, again back to the grid ([Entities](#entities)) | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                                                                                                                               | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                                                                                                                               | the same, on the peek    |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                                                                                                                               | the same                 |
+| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                                                                                                                               | the same                 |
 
 **From an even split one button steps through everything** (the user's rule, 2026-12-11): right
 opens the first pane and every further right press the next one, until past the last the panes
@@ -760,7 +760,11 @@ ellipsis. A ticking time reserves its widest form, in both forms.
   app; the user may override it later.
 
 - **Badges** (`badgeCheck`, `badgeCross`, `badgeWarning`, `badgeInfo`, `badgeQuestion`): told
-  apart by shape: three discs (check, cross, question), a triangle, a ring.
+  apart by shape: three discs (check, cross, question), a triangle, a ring. In a byline the
+  cross is always the loud one, on the orange disc; **the question is the orange disc on every
+  surface that is not orange** (calm, working, notice: an opened ask of the grid, a quiet widget
+  that still asks), and the text-coloured disc on orange, where the surface already says it
+  (#222, the core's `layout::byline` and the lab's `layout.ts` alike).
 - **The shrimp in a byline** is the plain glyph with no states. State shrimps belong to the
   multi-entity grid (not approved yet); the assistant's own orange shrimp to the celebration and
   the toast.
@@ -1011,9 +1015,30 @@ and 3), plus the root.
 - **Buttons** (a grid alone full screen, focused or the only widget): left and right step the
   pointer along the order, on the device, without the hub; at the first and the last item, and
   while the grid shows text rows, the press goes to the hub as before and pages to the previous
-  or next widget. In a split or a stack the buttons move between panes as always. Middle is
-  unchanged for now (it focuses and goes back); opening the pointed item full screen as the
-  ordinary single-entity widget, and touch on the roster, are not built yet.
+  or next widget. In a split or a stack the buttons move between panes as always.
+- **Opening an item** (#222; round 5: "Middle opens the pointed entity full screen as the
+  ordinary single-agent widget; middle again returns to the grid"): on a grid alone full screen
+  with a pointer (more items than text rows), **middle opens the pointed item**, on the device,
+  without a round trip (ADR 0002, amendment 3). It shows as the ordinary widget built from the
+  item's fields: the root's status, kind, mark and since, its headline and its name (a done or
+  failed item takes the outcome form at full screen, an item that asks wears the question on the
+  orange disc, as in the roster). It is drawn **on the grid's calm surface**, not its status's:
+  it is the hero grown to full screen, a view inside the grid; an orange screen without buttons
+  would read as something to answer, and the ask keeps its own widget with the buttons beside
+  the grid. The content morphs from the grid to the item and back. **While open,** left and
+  right open the previous and next item (the pointer steps; at either end the press pages on as
+  before), and a new version of the grid keeps the pointer on the open item. **Middle again
+  goes back to the grid.** The item closes by itself when the grid is no longer alone full
+  screen (a peek rises, the scene splits, a press pages away), when it leaves the grid, or when
+  the grid falls to text rows. Its render (the build's, not a board):
+  [`builds/entities-opened.png`](builds/entities-opened.png) (the grid, two steps, opened, the
+  next two, back, an ask opened, the ask rising). **Cost, to be judged in daily use:** in a
+  focus among other widgets, middle on the grid no longer goes back to the stack. With the
+  buttons, back to the stack from a focused grid is stepping past an end of the roster (left
+  past the first item, right past the last), which shows the neighbouring widget full screen,
+  still in focus, and then middle there; with touch, a tap on the hero (#223). The alternative
+  for that judgement, not built: middle opens the pointed item only once the user has stepped
+  the pointer (with a button or a tap), and otherwise goes back to the stack as before.
   Accepted for now: the steps the device keeps never reach the hub, so they do not refresh the
   OS's order hold (`orderHold`, 60 s after the last press the hub saw). After a minute of
   stepping only through the roster the stack may reorder behind the focused grid, and the
@@ -1025,8 +1050,7 @@ and 3), plus the root.
   slides when the pointer steps). The device keeps of the version before only what that move
   needs (`Widget::before`: every item's state, the words of the pointed one), so a grid of 32
   costs its heap a few KB, not a second copy (`tests/memory.rs` holds the budget).
-- **Not built yet:** middle opening the pointed item, touch on the roster, a morph of re-sorted
-  icons by `id`. In focus, leaving a grid of many agents takes one press per agent to its end
+- **Not built yet:** touch on the roster (#223), a morph of re-sorted icons by `id` (#224). In focus, leaving a grid of many agents takes one press per agent to its end
   (the press past the last item pages on); holding left dismisses the whole grid.
 
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and

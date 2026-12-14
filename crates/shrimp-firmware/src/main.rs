@@ -116,9 +116,9 @@ use shrimp_core::update::outgoing::{self, Outgoing};
 use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
-use shrimp_core::hub::{Effect, Hub};
 use motion::{Before, Move, Start};
 use screens::{Ctx, Local, Moment, Why};
+use shrimp_core::hub::{Effect, Hub};
 
 /// What the firmware says it is (`hello`, pairing, the tiles): the release its kept manifest
 /// names and its image's short hash, worked out at boot (`ota::Ota::firmware`). The image itself
@@ -680,7 +680,8 @@ impl Content for Shown<'_> {
             _ if id == l.forget.1.id => Some(&l.forget.1),
             _ if id == l.trust.2.id => Some(&l.trust.2),
             _ if l.older.as_ref().is_some_and(|w| w.id == id) => l.older.as_ref(),
-            _ => self.hub.widget(id),
+            // A grid's opened item is drawn in its place (#222).
+            _ => self.hub.drawn(id),
         }
     }
     fn answer(&self, id: &str) -> Option<Answer> {
@@ -3675,9 +3676,15 @@ fn main() -> anyhow::Result<()> {
                             log::info!("NUM|capture|warm|first_press");
                         }
                     } else if matches!(showing, Showing::Hub(_)) && hub.press(b) {
-                        // A grid alone full screen: left and right step its pointer here; at
-                        // its ends the press goes to the hub (the next branch), #215.
-                        log::info!("input: {} steps the grid's pointer", b.name());
+                        // A grid alone full screen: left and right step its pointer here (with
+                        // an item open, the neighbouring item opens), middle opens or closes
+                        // the pointed item; at its ends the press goes to the hub (the next
+                        // branch), #215, #222.
+                        if b == Button::Middle {
+                            log::info!("input: middle opens/closes the grid's item");
+                        } else {
+                            log::info!("input: {} steps the grid's pointer", b.name());
+                        }
                         dirty = true;
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
@@ -3823,6 +3830,18 @@ fn main() -> anyhow::Result<()> {
             }
             if talk.open() || cc.open || !matches!(showing, Showing::Hub(_)) {
                 log::info!("input: middle dropped (the screen changed under it)");
+            } else if hub.press(Button::Middle) {
+                // A grid alone full screen: middle opens its pointed item, or goes back to the
+                // grid (#222); the hub never sees it.
+                log::info!(
+                    "input: middle {} the grid's item",
+                    if hub.opened().is_some() {
+                        "opens"
+                    } else {
+                        "closes"
+                    }
+                );
+                dirty = true;
             } else {
                 to_hub!(Button::Middle, false, now_ms);
             }

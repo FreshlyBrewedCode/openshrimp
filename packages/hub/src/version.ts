@@ -8,9 +8,9 @@ import { join } from "node:path";
  *
  * - **release**: a release install, whose root holds `RELEASE.json` (written when the release is
  *   packed): its version and order.
- * - **checkout**: a git checkout (`.git` at the root): `git describe` against the release tags,
- *   `0.4.0-pre.12+3.abc1234-dev` (3 commits after v0.4.0-pre.12, at abc1234); `0.0.0-dev` with
- *   no release tag. Order 0: a checkout is not a release.
+ * - **checkout**: a git checkout (`.git` at the root): the newest release tag behind HEAD,
+ *   `0.4.0-pre.12+3.abc1234-dev` (3 commits after v0.4.0-pre.12, at abc1234; shorter when that
+ *   would pass 31 characters); `0.0.0-dev` with no release tag. Order 0: not a release.
  * - **nix**: built into the Nix store; a `RELEASE.json` there gives its version.
  * - **unknown**: anything else, `0.0.0-dev`.
  *
@@ -34,7 +34,61 @@ export const RELEASE_FILE = "RELEASE.json";
 
 export const DEV_VERSION = "0.0.0-dev";
 
-const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-pre\.[1-9]\d*)?$/;
+/**
+ * The longest version a hub may have: the firmware manifest's version field holds 31 bytes (a
+ * build the hub signs is labelled with it), and devices get it in `welcome` (`hub`, at most 32).
+ * Every form below fits by construction (`version.test.ts` tries the worst cases).
+ */
+export const HUB_VERSION_MAX = 31;
+/** The longest release version (`999.999.999-pre.99999999`): with `+dev` it still fits. */
+export const RELEASE_VERSION_MAX = 24;
+
+/** A release's version: `x.y.z` (stable) or `x.y.z-pre.N` (a pre-release). */
+export interface Version {
+  major: number;
+  minor: number;
+  patch: number;
+  /** N of `-pre.N`; null for a stable version. */
+  pre: number | null;
+}
+
+const NUM = "(0|[1-9]\\d*)";
+const VERSION = new RegExp(`^${NUM}\\.${NUM}\\.${NUM}(?:-pre\\.([1-9]\\d*))?$`);
+
+/** Reads `x.y.z` or `x.y.z-pre.N` (no leading `v`, at most 24 characters); null otherwise. */
+export function parseVersion(s: string): Version | null {
+  const m = s.length <= RELEASE_VERSION_MAX ? VERSION.exec(s) : null;
+  if (!m) return null;
+  const n = m.slice(1, 4).map(Number) as [number, number, number];
+  return { major: n[0], minor: n[1], patch: n[2], pre: m[4] ? Number(m[4]) : null };
+}
+
+export const formatVersion = (v: Version): string =>
+  `${v.major}.${v.minor}.${v.patch}${v.pre === null ? "" : `-pre.${v.pre}`}`;
+
+/** Semver order: the core first, then a pre-release below its stable. */
+export function compareVersions(a: Version, b: Version): number {
+  return (
+    a.major - b.major ||
+    a.minor - b.minor ||
+    a.patch - b.patch ||
+    (a.pre === b.pre ? 0 : a.pre === null ? 1 : b.pre === null ? -1 : a.pre - b.pre)
+  );
+}
+
+/** A release tag (`v0.4.0`, `v0.4.0-pre.3`); null for any other (`spike/…`, `v1.0.0-rc.1`). */
+export const parseTag = (tag: string): Version | null =>
+  tag.startsWith("v") ? parseVersion(tag.slice(1)) : null;
+
+/** The newest release tag among `tags` (by version; others are ignored), or null. */
+export function newestReleaseTag(tags: readonly string[]): string | null {
+  let best: { tag: string; v: Version } | null = null;
+  for (const tag of tags) {
+    const v = parseTag(tag);
+    if (v && (!best || compareVersions(v, best.v) > 0)) best = { tag, v };
+  }
+  return best?.tag ?? null;
+}
 
 /** A release's version and order from its `RELEASE.json`, or why not. */
 function readRelease(file: string): { version: string; order: number } | string {
@@ -47,7 +101,7 @@ function readRelease(file: string): { version: string; order: number } | string 
   const b = body as { version?: unknown; order?: unknown };
   if (
     typeof b.version !== "string" ||
-    !RELEASE_VERSION.test(b.version) ||
+    !parseVersion(b.version) ||
     typeof b.order !== "number" ||
     !Number.isInteger(b.order) ||
     b.order < 1 ||
@@ -75,12 +129,26 @@ const runGit = (root: string, args: string[]): string | null => {
   }
 };
 
-/** A checkout's version: the newest release tag behind HEAD, the commits since, the commit. */
-export function checkoutVersion(describe: string | null): string {
-  // `git describe --tags --long --match 'v[0-9]*'`: v0.4.0-pre.12-3-gabc1234.
-  const m = describe && /^v(.+)-(\d+)-g([0-9a-f]+)$/.exec(describe);
-  if (!m || !RELEASE_VERSION.test(m[1]!)) return DEV_VERSION;
-  return `${m[1]}+${m[2]}.${m[3]!.slice(0, 7)}-dev`;
+/**
+ * A checkout's version, from the newest release tag behind HEAD (`0.4.0-pre.12`), the commits
+ * since and the commit: `0.4.0-pre.12+3.abc1234-dev`, shorter when that would not fit
+ * (`0.4.0-pre.12+abc1234-dev`, then `0.4.0-pre.12-dev`); `0.0.0-dev` with no release tag.
+ */
+export function checkoutVersion(
+  tag: string | null,
+  since: string | null,
+  sha: string | null,
+): string {
+  const v = tag ? parseTag(tag) : null;
+  if (!v) return DEV_VERSION;
+  const base = formatVersion(v);
+  const commit = sha && /^[0-9a-f]{7,}$/.test(sha) ? sha.slice(0, 7) : null;
+  const forms = [
+    commit && since && /^\d+$/.test(since) ? `${base}+${since}.${commit}-dev` : null,
+    commit ? `${base}+${commit}-dev` : null,
+    `${base}-dev`,
+  ];
+  return forms.find((f): f is string => f !== null && f.length <= HUB_VERSION_MAX)!;
 }
 
 /** How this hub was installed, and so its version (read once; `hubVersion()` caches it). */
@@ -103,8 +171,17 @@ export function detectVersion(s: VersionSources = {}): HubVersion {
     return r ? { ...r, kind: "nix" } : { version: DEV_VERSION, order: 0, kind: "nix" };
   }
   if (existsSync(join(root, ".git"))) {
-    const d = git(root, ["describe", "--tags", "--long", "--abbrev=7", "--match", "v[0-9]*"]);
-    return { version: checkoutVersion(d), order: 0, kind: "checkout" };
+    // The newest tag that is a release's (`v1.0.0-rc.1` is not), not git describe's nearest.
+    const tags = git(root, ["tag", "--list", "v[0-9]*", "--merged", "HEAD"]);
+    const tag = tags === null ? null : newestReleaseTag(tags.split("\n").map((t) => t.trim()));
+    const version = tag
+      ? checkoutVersion(
+          tag,
+          git(root, ["rev-list", "--count", `${tag}..HEAD`]),
+          git(root, ["rev-parse", "--short=7", "HEAD"]),
+        )
+      : DEV_VERSION;
+    return { version, order: 0, kind: "checkout" };
   }
   const r = release();
   if (r) return { ...r, kind: "release" };

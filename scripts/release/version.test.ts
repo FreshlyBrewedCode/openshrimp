@@ -133,13 +133,34 @@ describe("nextVersion", () => {
       },
     },
     {
-      why: "a tag in the way (one deleted before it) is refused",
+      why: "a gap (a tag deleted): one past the highest, never a tag twice",
       tags: ["v0.4.0-pre.2"],
       base: "0.4.0",
       previousOrder: 2,
+      next: { kind: "release", version: "0.4.0-pre.3", tag: "v0.4.0-pre.3", order: 3 },
+    },
+    {
+      why: "a pre-release tag made by hand far ahead: the next is above it",
+      tags: ["v0.4.0-pre.1", "v0.4.0-pre.2", "v0.4.0-pre.50"],
+      base: "0.4.0",
+      previousOrder: 3,
+      next: { kind: "release", version: "0.4.0-pre.51", tag: "v0.4.0-pre.51", order: 4 },
+    },
+    {
+      why: "a tag made by hand under a raised base: the next is newer than every tag",
+      tags: ["v0.4.0-pre.1", "v0.4.0-pre.9", "v0.5.0-pre.2"],
+      base: "0.5.0",
+      previousOrder: 3,
+      next: { kind: "release", version: "0.5.0-pre.10", tag: "v0.5.0-pre.10", order: 4 },
+    },
+    {
+      why: "a version too long for the manifest and the devices is refused",
+      tags: ["v999.999.999-pre.99999999"],
+      base: "999.999.999",
+      previousOrder: 3,
       next: {
         kind: "refused",
-        why: "v0.4.0-pre.2 exists already, but there are only 1 pre-releases since the last stable release (was a tag deleted?)",
+        why: "999.999.999-pre.100000000 is longer than 24 characters (the firmware manifest and the devices carry the version)",
       },
     },
     {
@@ -186,7 +207,16 @@ describe("nextVersion", () => {
 describe("versions and the base file", () => {
   test("only x.y.z and x.y.z-pre.N, no leading zeros", () => {
     expect(parseVersion("0.4.0-pre.12")).toEqual({ major: 0, minor: 4, patch: 0, pre: 12 });
-    for (const bad of ["v0.4.0", "0.4", "0.04.0", "0.4.0-pre.0", "0.4.0-rc.1", "0.4.0+x", ""])
+    for (const bad of [
+      "v0.4.0",
+      "0.4",
+      "0.04.0",
+      "0.4.0-pre.0",
+      "0.4.0-rc.1",
+      "0.4.0+x",
+      "",
+      "1000.999.999-pre.99999999",
+    ])
       expect([bad, parseVersion(bad)]).toEqual([bad, null]);
   });
 
@@ -254,6 +284,7 @@ describe("the CLI on a repository", () => {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);
   };
+  const said: string[] = [];
   const run = (...args: string[]) => {
     const out: string[] = [];
     const err: string[] = [];
@@ -323,6 +354,63 @@ describe("the CLI on a repository", () => {
       code: 1,
       err: "No release: the base version 0.3.0 is below the last stable release 0.4.0: raise scripts/release/base-version to 0.4.0 or above.",
     });
+  });
+
+  test("the newest tag a release has, not a tag that only looks like one (v1.0.0-rc.1)", () => {
+    write("packages/hub/src/cli.ts", "6\n");
+    write("scripts/release/base-version", "0.4.0\n");
+    git("commit", "-q", "-am", "Base back up (#6)");
+    git("tag", "v9.0.0-rc.1");
+    const r = readRepo(root);
+    expect(r.since).toBe("v0.4.0");
+    expect(r.shipped).toEqual(["packages/hub/src/cli.ts"]);
+  });
+
+  test("a rename counts both paths (--no-renames)", () => {
+    git("tag", "v0.4.1-pre.1");
+    git("mv", "packages/hub/src/cli.ts", "docs/moved.ts");
+    git("commit", "-q", "-m", "Move it out (#7)");
+    expect(readRepo(root).shipped).toEqual(["packages/hub/src/cli.ts"]);
+  });
+
+  test("the previous order and the tags must agree", () => {
+    expect(run("--previous-order", "none")).toMatchObject({
+      code: 1,
+      err: "No release: v0.4.1-pre.1 exists, so there was a release before: give its order (--previous-order), not none.",
+    });
+    const bare = mkdtempSync(join(tmpdir(), "openshrimp-version-notags-"));
+    try {
+      Bun.spawnSync(["git", "clone", "-q", "--no-tags", root, bare], { env });
+      const r = main(
+        ["--repo", bare, "--previous-order", "4"],
+        () => {},
+        (l) => said.push(l),
+      );
+      expect(r).toBe(1);
+      expect(said.at(-1)).toBe(
+        `No release: the previous release has order 4, but no release tag is in ${bare}: fetch the tags (in a workflow: fetch-depth: 0).`,
+      );
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
+  test("a shallow clone is refused", () => {
+    const shallow = mkdtempSync(join(tmpdir(), "openshrimp-version-shallow-"));
+    try {
+      Bun.spawnSync(["git", "clone", "-q", "--depth", "1", `file://${root}`, shallow], { env });
+      const r = main(
+        ["--repo", shallow, "--previous-order", "none"],
+        () => {},
+        (l) => said.push(l),
+      );
+      expect(r).toBe(1);
+      expect(said.at(-1)).toBe(
+        `No release: ${shallow} is a shallow clone: its tags and history are partial (in a workflow: actions/checkout with fetch-depth: 0).`,
+      );
+    } finally {
+      rmSync(shallow, { recursive: true, force: true });
+    }
   });
 
   test("a wrong call", () => {

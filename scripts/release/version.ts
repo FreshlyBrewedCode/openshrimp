@@ -4,8 +4,9 @@
  *
  * One version for the hub, its firmware and the phone app. The base version is a file in the
  * repo (`base-version`), raised by a PR. Every merge to main that changes what ships becomes a
- * pre-release `<base>-pre.<N>`; N counts the pre-release tags since the last stable tag, plus
- * one, so it never resets inside a window (not even when the base is raised in it). The order
+ * pre-release `<base>-pre.<N>`; N is one past the highest N since the last stable tag, so it
+ * never resets inside a window (not even when the base is raised in it), and a gap or a tag made
+ * by hand never puts a release below one made before. The order
  * (the number updates are decided by, never shown) is the previous release's plus one, 1 for the
  * first. Nothing is committed back: the version lives in the tag and the release's files.
  *
@@ -23,45 +24,20 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-/** A version as releases write it: `x.y.z` (stable) or `x.y.z-pre.N` (a pre-release). */
-export interface Version {
-  major: number;
-  minor: number;
-  patch: number;
-  /** N of `-pre.N`; null for a stable version. */
-  pre: number | null;
-}
+import {
+  compareVersions,
+  formatVersion,
+  newestReleaseTag,
+  parseTag,
+  parseVersion,
+  RELEASE_VERSION_MAX,
+  type Version,
+} from "../../packages/hub/src/version.ts";
 
-const NUM = "(0|[1-9]\\d*)";
-const VERSION = new RegExp(`^${NUM}\\.${NUM}\\.${NUM}(?:-pre\\.([1-9]\\d*))?$`);
-
-/** Reads `x.y.z` or `x.y.z-pre.N` (no leading `v`); null for anything else. */
-export function parseVersion(s: string): Version | null {
-  const m = VERSION.exec(s);
-  if (!m) return null;
-  const n = m.slice(1, 4).map(Number) as [number, number, number];
-  if (n.some((x) => !Number.isSafeInteger(x))) return null;
-  return { major: n[0], minor: n[1], patch: n[2], pre: m[4] ? Number(m[4]) : null };
-}
-
-export const formatVersion = (v: Version): string =>
-  `${v.major}.${v.minor}.${v.patch}${v.pre === null ? "" : `-pre.${v.pre}`}`;
-
-/** Semver order: the core first, then a pre-release below its stable. */
-export function compareVersions(a: Version, b: Version): number {
-  return (
-    a.major - b.major ||
-    a.minor - b.minor ||
-    a.patch - b.patch ||
-    (a.pre === b.pre ? 0 : a.pre === null ? 1 : b.pre === null ? -1 : a.pre - b.pre)
-  );
-}
+// One reading of versions and tags for the release and the hub (a checkout's version).
+export { compareVersions, formatVersion, newestReleaseTag, parseTag, parseVersion, type Version };
 
 const core = (v: Version): Version => ({ ...v, pre: null });
-
-/** A release tag (`v0.4.0`, `v0.4.0-pre.3`); null for any other tag (`spike/…`, `v1.0.0-rc.1`). */
-export const parseTag = (tag: string): Version | null =>
-  tag.startsWith("v") ? parseVersion(tag.slice(1)) : null;
 
 /** The base version from the base file's text: its one line that is not a comment or blank. */
 export function readBase(text: string): Version | string {
@@ -114,9 +90,9 @@ export function nextVersion(i: NextInput): Next {
       ? { ...i.base, patch: i.base.patch + 1 }
       : i.base;
   // The window: the pre-releases since the last stable tag (newer than it).
-  const window = released.filter(
-    (v) => v.pre !== null && (!stable || compareVersions(v, stable) > 0),
-  );
+  const window = released
+    .filter((v) => v.pre !== null && (!stable || compareVersions(v, stable) > 0))
+    .sort(compareVersions);
   const newest = window.map(core).sort(compareVersions).at(-1);
   if (newest && compareVersions(target, newest) < 0)
     return refuse(
@@ -128,13 +104,19 @@ export function nextVersion(i: NextInput): Next {
   if (order > MAX_ORDER) return refuse(`the order would pass ${MAX_ORDER}`);
   if (!i.shippedChanged)
     return { kind: "skip", why: "nothing that ships changed since the last release" };
-  const version = formatVersion({ ...target, pre: window.length + 1 });
-  const tag = `v${version}`;
-  if (i.tags.includes(tag))
+  // N: one past the highest N in the window, so a gap or a tag made by hand never puts the next
+  // release below one already made; it never resets inside a window.
+  const n = Math.max(0, ...window.map((v) => v.pre!)) + 1;
+  const next = { ...target, pre: n };
+  const version = formatVersion(next);
+  const last = window.at(-1);
+  if (last && compareVersions(next, last) <= 0)
+    return refuse(`${version} would not be newer than ${formatVersion(last)}, made before it`);
+  if (version.length > RELEASE_VERSION_MAX)
     return refuse(
-      `${tag} exists already, but there are only ${window.length} pre-releases since the last stable release (was a tag deleted?)`,
+      `${version} is longer than ${RELEASE_VERSION_MAX} characters (the firmware manifest and the devices carry the version)`,
     );
-  return { kind: "release", version, tag, order };
+  return { kind: "release", version, tag: `v${version}`, order };
 }
 
 /**
@@ -172,21 +154,31 @@ function git(repo: string, ...args: string[]): { ok: boolean; out: string } {
   return { ok: p.exitCode === 0, out: p.stdout.toString() };
 }
 
-/** The release tags reachable from HEAD, and whether something that ships changed since the newest. */
+/**
+ * The release tags reachable from HEAD, the newest of them (by version: a tag that is not a
+ * release's, like `v1.0.0-rc.1`, never counts), and what ships that changed since. Refuses a
+ * shallow clone: its tags and history are partial, and it would look like no release yet.
+ */
 export function readRepo(repo: string): {
   tags: string[];
   since: string | null;
   shipped: string[];
 } {
-  const tags = git(repo, "tag", "--list", "v[0-9]*", "--merged", "HEAD");
-  if (!tags.ok) throw new Error(`git cannot list the tags of ${repo}`);
-  const last = git(repo, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD");
-  const since = last.ok ? last.out.trim() : null;
+  const shallow = git(repo, "rev-parse", "--is-shallow-repository");
+  if (!shallow.ok) throw new Error(`${repo} is not a git repository`);
+  if (shallow.out.trim() === "true")
+    throw new Error(
+      `${repo} is a shallow clone: its tags and history are partial (in a workflow: actions/checkout with fetch-depth: 0)`,
+    );
+  const listed = git(repo, "tag", "--list", "v[0-9]*", "--merged", "HEAD");
+  if (!listed.ok) throw new Error(`git cannot list the tags of ${repo}`);
+  const tags = lines(listed.out);
+  const since = newestReleaseTag(tags);
   // No release yet: everything ships for the first time.
-  if (!since) return { tags: lines(tags.out), since, shipped: ["(no release yet)"] };
-  const diff = git(repo, "diff", "--name-only", since, "HEAD");
+  if (!since) return { tags, since, shipped: ["(no release yet)"] };
+  const diff = git(repo, "diff", "--no-renames", "--name-only", since, "HEAD");
   if (!diff.ok) throw new Error(`git cannot compare ${since} with HEAD`);
-  return { tags: lines(tags.out), since, shipped: lines(diff.out).filter(ships) };
+  return { tags, since, shipped: lines(diff.out).filter(ships) };
 }
 
 const lines = (s: string) =>
@@ -228,7 +220,27 @@ export function main(argv: string[], out = console.log, err = console.error): nu
     err(base);
     return 1;
   }
-  const r = readRepo(repo);
+  let r;
+  try {
+    r = readRepo(repo);
+  } catch (e) {
+    err(`No release: ${(e as Error).message}.`);
+    return 1;
+  }
+  // The previous order and the tags must tell the same story: a number with no release tag means
+  // the tags are missing here (not the first release); tags with "none", a wrong call.
+  if (prev !== "none" && !r.since) {
+    err(
+      `No release: the previous release has order ${prev}, but no release tag is in ${repo}: fetch the tags (in a workflow: fetch-depth: 0).`,
+    );
+    return 1;
+  }
+  if (prev === "none" && r.since) {
+    err(
+      `No release: ${r.since} exists, so there was a release before: give its order (--previous-order), not none.`,
+    );
+    return 1;
+  }
   const next = nextVersion({
     tags: r.tags,
     base,

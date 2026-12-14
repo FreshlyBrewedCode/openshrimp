@@ -12,19 +12,27 @@
 #   say `baked` and never become update images);
 # - it fits a 7 MB slot;
 # - with SHRIMP_RELEASE=1: no TEST release key (key id 5bb8534e5eeee865, ota.rs) in it.
-# - no path of the build machine: not the checkout, $HOME, cargo's home, the Nix store or a CI
-#   runner's directories (crates/Cargo.toml's trim-paths keeps them out; docs/agents/firmware.md,
-#   "Reproducible images").
+# - no path of the build machine: not the checkout (it fails when git cannot name it), $HOME,
+#   cargo's home, and no absolute path that starts in a home, the Nix store, a temp or build
+#   directory or a CI runner's (trim-paths in .cargo/config.toml keeps them out;
+#   docs/agents/firmware.md, "Reproducible images"). Those fixed prefixes count only where a path
+#   starts, so a trimmed `…/src/private/…` is not taken for macOS's `/private/`.
 set -euo pipefail
 out=${1:?usage: ./image.sh <out.bin>}
 elf=target/riscv32imac-esp-espidf/release/shrimp-firmware
+checkout=$(git rev-parse --show-toplevel) || { echo "image.sh: cannot tell the checkout's path (git rev-parse --show-toplevel), so cannot check that it is not in the image" >&2; exit 1; }
 espflash save-image --chip esp32c6 --flash-size 16mb --partition-table partitions.csv "$elf" "$out" >/dev/null
 python3 - "$out" "$(git rev-parse --short=7 HEAD 2>/dev/null || true)" "${SHRIMP_RELEASE:-}" \
-  "$(git rev-parse --show-toplevel 2>/dev/null || true)" "${HOME:-}" "${CARGO_HOME:-}" <<'PY'
-import datetime, hashlib, struct, sys
+  "$checkout" "${HOME:-}" "${CARGO_HOME:-}" <<'PY'
+import datetime, hashlib, re, struct, sys
 path, commit, release = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
-# The build machine's own directories, and the usual places of homes, stores and CI runners.
-PATHS = [p for p in sys.argv[4:7] if len(p) > 1] + ["/home/", "/Users/", "/root/", "/nix/store/", "/runner/", "/github/", "/tmp/"]
+# This build machine's own directories: anywhere in the image.
+OWN = [p for p in sys.argv[4:7] if len(p) > 1]
+# Where homes, stores, temp and build directories and CI runners live on any machine: where a
+# path starts (not after a path character, so `…/src/private/x.rs` does not count).
+PREFIXES = ["/home/", "/Users/", "/root/", "/nix/store/", "/runner/", "/github/", "/__w/", "/tmp/",
+            "/build/", "/var/folders/", "/private/", "/opt/", "/srv/", "/mnt/"]
+START = rb"(?<![A-Za-z0-9_.~/-])"
 # Test keys that must never reach a release: key id -> public key.
 TEST_KEYS = {"5bb8534e5eeee865": "3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408c305b10c113a1cc061"}
 b = open(path, "rb").read()
@@ -39,8 +47,10 @@ if commit and commit.encode() in b: fail.append(f"the commit {commit} is in the 
 today = datetime.date.today()
 for t in (today.strftime("%b %d %Y"), today.strftime("%b %e %Y"), today.isoformat()):
     if t.encode() in b: fail.append(f"today's date ({t}) is in the image")
-for p in PATHS:
+for p in OWN:
     if p.encode() in b: fail.append(f"a path of the build machine is in the image: {p}")
+for p in PREFIXES:
+    if re.search(START + re.escape(p.encode()), b): fail.append(f"an absolute path under {p} is in the image")
 if len(b) > 0x700000: fail.append(f"{len(b)} bytes: larger than a 7 MB slot")
 if b"shrimp-build-setup:baked" in b:
     fail.append("built with Wi-Fi or hub values (with-env.sh): such an image never leaves the machine")

@@ -31,3 +31,4 @@
 /crates/shrimp-firmware/image.sh @FreshlyBrewedCode
 # The firmware's workspace: its release profile keeps the image reproducible (trim-paths).
 /crates/Cargo.toml @FreshlyBrewedCode
+/crates/Cargo.lock @FreshlyBrewedCode

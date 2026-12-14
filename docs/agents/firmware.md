@@ -1582,10 +1582,16 @@ the hub tells firmware apart by its SHA-256 (ADR 0015 5.4), so a build that diff
 every shrimp update for nothing. What made it differ, and what fixes it:
 
 - **Absolute paths in panic locations** (the checkout, `~/.cargo/registry`, the Nix store's
-  rust-src for std): the release profile sets `trim-paths = "all"` (unstable, on the pinned
-  nightly), so they read `shrimp-core/src/…`, `/cargo/registry/…` and `/rustc/<commit>/…`.
+  rust-src for std): `.cargo/config.toml` sets the release profile's `trim-paths = "all"`
+  (unstable: `[unstable] trim-paths`, read only by the firmware's own nightly build; never in
+  `crates/Cargo.toml`, which stable cargo parses whenever it runs in another crate), so they read `shrimp-core/src/…`, `/cargo/registry/…` and `/rustc/<commit>/…`.
   ESP-IDF's C code already writes `/IDF/…` (`CONFIG_COMPILER_HIDE_PATHS_MACROS`, on by default).
-  `image.sh` refuses an image that still holds a path of the build machine.
+  `image.sh` refuses an image that still holds a path of the build machine: the checkout (it
+  fails when git cannot name it), `$HOME`, cargo's home, and any absolute path starting in a
+  home, the Nix store, a temp or build directory or a CI runner's (`/home/`, `/Users/`, `/root/`,
+  `/nix/store/`, `/runner/`, `/github/`, `/__w/`, `/tmp/`, `/build/`, `/var/folders/`,
+  `/private/`, `/opt/`, `/srv/`, `/mnt/`; counted only where a path starts, so a trimmed
+  `…/src/private/…` passes).
 - **The checkout's place in every symbol:** cargo hashes a path dependency's place into the
   crate's identity, relative to the workspace root when it is inside it and absolute otherwise.
   The mangled names then differ by checkout, and rustc and LLVM order code by them: same size,
@@ -1596,7 +1602,8 @@ every shrimp update for nothing. What made it differ, and what fixes it:
   `target/` and points esp-idf-sys at this directory (`CARGO_WORKSPACE_DIR`), where it finds the
   extra components and `sdkconfig.defaults`. **A new crate in `crates/` goes into that `exclude`
   list**: cargo run inside one that is missing takes `crates/Cargo.toml` for its workspace and
-  fails ("error inheriting … from workspace root manifest"). The gate checks the list
+  fails ("error inheriting … from workspace root manifest"). The gate checks the list, that the
+  file has no `cargo-features`, and that stable `cargo metadata` works inside each other crate
   (`scripts/check-firmware-workspace.ts`).
 - **Already absent:** no version, commit, time or date (the app description is `ota.rs`'s own,
   `build.rs` reads no git; `image.sh` checks); the bootloader's build date is not in an update.

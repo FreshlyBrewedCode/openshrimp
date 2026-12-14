@@ -10,8 +10,9 @@
 # otherwise. With the root here, shrimp-core and the crates it uses are inside it, and the image
 # no longer depends on where the checkout is.
 
-# trim-paths is unstable on the pinned nightly.
-cargo-features = ["trim-paths"]
+# Stable cargo must be able to read this file: cargo run in any crate here parses it while looking
+# for that crate's workspace. So no nightly-only key here (no `cargo-features`): the firmware's
+# trim-paths lives in shrimp-firmware/.cargo/config.toml, which only its build reads.
 
 [workspace]
 resolver = "2"
@@ -24,11 +25,7 @@ opt-level = 3
 debug = false
 codegen-units = 1
 lto = "fat"
-# No path of the build machine in the image (#231): panic locations name source files, and "all"
-# writes the workspace's crates as `shrimp-core/src/…`, the registry's as `/cargo/registry/…`
-# and std (built from the toolchain's rust-src) as `/rustc/<commit>/…`, so neither the
-# checkout's place, $HOME nor the Nix store path reaches it. image.sh refuses one that does.
-trim-paths = "all"
+# trim-paths: see shrimp-firmware/.cargo/config.toml.
 
 [profile.dev]
 opt-level = "s"

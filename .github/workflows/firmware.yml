@@ -93,16 +93,17 @@ jobs:
             keep-outputs = true
 
       # The Nix store (ESP-IDF, the riscv gcc, the pinned nightly), keyed by the flake's inputs.
-      # A release build restores but never saves a cache: what a release is built from is only
-      # ever written by an ordinary run. (GitHub scopes caches by ref: a pull request's cache is
-      # never restored on main.)
-      - name: Restore and save the Nix store
+      # Never for a release: caches are scoped by branch, not by workflow, so anything that runs
+      # on main could write an entry a release would build from. A release build restores no
+      # cache and saves none (the Nix store comes from cache.nixos.org and the flake; target/ is
+      # empty): it is cold, and the repro job shows cold and warm give the same image.
+      - name: Restore and save the Nix store (not for a release)
+        if: ${{ !inputs.release }}
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
           primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
           restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
           gc-max-store-size-linux: 6G
-          save: ${{ !inputs.release }}
 
       - name: Enter the firmware's dev shell (fetches the toolchain)
         run: nix develop -c bash -c 'rustc --version && echo "IDF_PATH=$IDF_PATH"'
@@ -115,8 +116,9 @@ jobs:
       # esp-idf-sys, the downloaded components). The key's prefix names the patched ESP-IDF
       # (ADR 0015): a build tree made with the unpatched one is never restored into it. Saved
       # even when a step below fails, so a failing run does not throw the slow part away.
-      - name: Restore cargo and the build
+      - name: Restore cargo and the build (not for a release)
         id: cache
+        if: ${{ !inputs.release }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -133,12 +135,12 @@ jobs:
       - name: Clippy (-D warnings)
         run: |
           if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; set -- --no-default-features; fi
-          nix develop -c cargo clippy --release "$@" -- -D warnings
+          nix develop -c cargo clippy --locked --release "$@" -- -D warnings
 
       - name: Build (release profile${{ inputs.release && ', a release' || '' }})
         run: |
           if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; set -- --no-default-features; fi
-          nix develop -c cargo build --release "$@"
+          nix develop -c cargo build --locked --release "$@"
           ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
           df -h /
 
@@ -180,7 +182,7 @@ jobs:
           fi
           cat "$RUNNER_TEMP/image-release.log"
           grep -q "the TEST release key 5bb8534e5eeee865 is in the image" "$RUNNER_TEMP/image-release.log"
-          if SHRIMP_RELEASE=1 nix develop -c cargo build --release > "$RUNNER_TEMP/build-release.log" 2>&1; then
+          if SHRIMP_RELEASE=1 nix develop -c cargo build --locked --release > "$RUNNER_TEMP/build-release.log" 2>&1; then
             echo "a release build with the TEST release key succeeded"; exit 1
           fi
           grep -q "a release must not trust the TEST release key" "$RUNNER_TEMP/build-release.log"
@@ -198,15 +200,18 @@ jobs:
           key: ${{ steps.key.outputs.key }}
 
   # Reproducible images (ADR 0015 5.4): the hub compares firmware by its SHA-256, so the same
-  # sources must give the same bytes. The release build of this commit, three ways:
-  # cold (no cargo cache, empty target) from a second checkout path, and warm from the cache in
-  # the usual path; with `against`, that commit too (warm). Saves no cache.
+  # sources must give the same bytes. The release build of this commit:
+  # - cold: no cargo cache, an empty target/, from a second checkout path;
+  # - warm: in the usual path with the cache main saved, then built again in the same target/
+  #   after touching sources in the firmware and in shrimp-core (an incremental rebuild);
+  # - with `against`: that commit, cold, in a checkout and target/ of its own.
+  # Saves no cache.
   repro:
     if: github.repository == 'FreshlyBrewedCode/openshrimp' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.repro))
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       AGAINST: ${{ inputs.against }}
     steps:
@@ -234,7 +239,9 @@ jobs:
           cat > "$RUNNER_TEMP/build.sh" <<'EOF'
           set -euo pipefail
           cd "$1/crates/shrimp-firmware"
-          SHRIMP_RELEASE=1 nix develop -c cargo build --release --no-default-features >&2
+          start=$(date +%s)
+          SHRIMP_RELEASE=1 nix develop -c cargo build --locked --release --no-default-features >&2
+          echo "built in $(( $(date +%s) - start )) s" >&2
           SHRIMP_RELEASE=1 nix develop -c ./image.sh "$2" >&2
           sha256sum "$2" | cut -d' ' -f1
           EOF
@@ -247,6 +254,18 @@ jobs:
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           echo "cold, $RUNNER_TEMP/elsewhere: $sha"
           rm -rf "$RUNNER_TEMP/elsewhere/crates/shrimp-firmware/target"
+
+      - name: The commit to compare with, cold, in its own checkout
+        id: against
+        if: env.AGAINST != ''
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/against" "$AGAINST"
+          sha=$(bash "$RUNNER_TEMP/build.sh" "$RUNNER_TEMP/against" "$RUNNER_TEMP/against.bin")
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "against $AGAINST, cold, $RUNNER_TEMP/against: $sha"
+          if git diff --quiet "$AGAINST" "$GITHUB_SHA" -- crates; then same=yes; else same=no; fi
+          echo "crates-unchanged=$same" >> "$GITHUB_OUTPUT"
+          rm -rf "$RUNNER_TEMP/against/crates/shrimp-firmware/target"
 
       - name: The build cache's key
         id: key
@@ -264,28 +283,24 @@ jobs:
           restore-keys: |
             firmware-build-idf-patched-${{ runner.os }}-
 
-      - name: Warm, from the usual path
+      # Built twice in the same target/: first on top of the restored cache, then again after
+      # touching a source of the firmware and of shrimp-core, so the second is an incremental
+      # rebuild whatever the cache held.
+      - name: Warm, in the usual path, built twice
         id: warm
         run: |
+          first=$(bash "$RUNNER_TEMP/build.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/warm-1.bin")
+          echo "first, on the restored cache: $first"
+          touch crates/shrimp-firmware/src/main.rs crates/shrimp-core/src/lib.rs
           sha=$(bash "$RUNNER_TEMP/build.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/warm.bin")
+          echo "first=$first" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
-          echo "warm, $GITHUB_WORKSPACE: $sha"
-
-      - name: The commit to compare with (warm)
-        id: against
-        if: env.AGAINST != ''
-        run: |
-          git checkout --detach --quiet "$AGAINST"
-          sha=$(bash "$RUNNER_TEMP/build.sh" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/against.bin")
-          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
-          echo "against $AGAINST: $sha"
-          if git diff --quiet "$AGAINST" "$GITHUB_SHA" -- crates; then same=yes; else same=no; fi
-          echo "crates-unchanged=$same" >> "$GITHUB_OUTPUT"
-          git checkout --detach --quiet "$GITHUB_SHA"
+          echo "warm, rebuilt after touching sources, $GITHUB_WORKSPACE: $sha"
 
       - name: Compare
         env:
           COLD: ${{ steps.cold.outputs.sha256 }}
+          FIRST: ${{ steps.warm.outputs.first }}
           WARM: ${{ steps.warm.outputs.sha256 }}
           OTHER: ${{ steps.against.outputs.sha256 }}
           UNCHANGED: ${{ steps.against.outputs.crates-unchanged }}
@@ -293,16 +308,17 @@ jobs:
           {
             echo "### Reproducible firmware ($GITHUB_SHA, release build)"
             echo "- cold, second checkout path: \`$COLD\`"
-            echo "- warm, usual path: \`$WARM\`"
-            if [ -n "$AGAINST" ]; then echo "- \`$AGAINST\` (crates/ unchanged: $UNCHANGED): \`$OTHER\`"; fi
+            echo "- on the restored cache, usual path: \`$FIRST\`"
+            echo "- warm (rebuilt after touching sources), usual path: \`$WARM\`"
+            if [ -n "$AGAINST" ]; then echo "- \`$AGAINST\`, cold, its own checkout (crates/ unchanged: $UNCHANGED): \`$OTHER\`"; fi
           } >> "$GITHUB_STEP_SUMMARY"
           fail=0
-          if [ "$COLD" != "$WARM" ]; then echo "::error::cold and warm builds differ"; fail=1; fi
-          if [ -n "$AGAINST" ] && [ "$UNCHANGED" = yes ] && [ "$OTHER" != "$WARM" ]; then
+          if [ "$COLD" != "$FIRST" ] || [ "$COLD" != "$WARM" ]; then echo "::error::cold and warm builds differ"; fail=1; fi
+          if [ -n "$AGAINST" ] && [ "$UNCHANGED" = yes ] && [ "$OTHER" != "$COLD" ]; then
             echo "::error::$AGAINST changes nothing in crates/ but gives another image"; fail=1
           fi
           if [ -n "$AGAINST" ] && [ "$UNCHANGED" = no ]; then
             echo "$AGAINST changes crates/: its image is shown, not compared"
           fi
-          [ "$fail" = 0 ] && echo "reproducible: $WARM"
+          [ "$fail" = 0 ] && echo "reproducible: $COLD"
           exit "$fail"

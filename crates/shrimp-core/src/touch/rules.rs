@@ -8,7 +8,7 @@
 //! | tap a roster icon, "+N"       | points at it; on the pointed one, opens it; on the opened item, back to the grid | left or right to it; middle   |
 //! | tap an option, a pill         | answers, at once (no hold)                                               | hold left or right; in the overlay a short press |
 //! | tap a tile                    | presses it; the ring goes with the finger                                | left or right to it, then middle   |
-//! | flick up / down               | the next / the previous widget or pane                                   | right / left                       |
+//! | flick up / down               | the next / the previous widget, pane or agent of a grid                  | right / left                       |
 //! | flick to the side             | dismisses what is finished (a notice, a settled answer, a quiet outcome) | hold left                          |
 //! | flick down from the top edge  | opens the tiles; a flick up closes them                                  | hold middle                        |
 //! | flick down on the overlay     | the shrimp sinks ([`crate::overlay::Overlay::touch`])                    | left                               |
@@ -36,6 +36,8 @@
 //!   pane and a tap opens it. A tap on an icon points at its item (on "+N", at the first item
 //!   without an icon); on the place the bar is under, it opens the item as middle does; on the
 //!   opened item it goes back to the grid. A tap on the hero is a tap on the pane, as before.
+//!   Like an option, the roster and the opened item take taps only on a scene at rest
+//!   (`live`): during a move they do nothing.
 //!   Pointing is the device's own, as the buttons' steps are: the hub never hears of it.
 //! - **The device's own moments** (#147, [`splash`]): a tap on the QR code's pane shows the code
 //!   alone, larger, and any tap there goes back; on "Can't verify the hub" a tap opens "This
@@ -130,14 +132,17 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
 /// A tap on pane `widget` that the grid's roster takes ([`Scene::grid`]): None for any other.
 fn roster_tap(s: &Scene, widget: &str, x: f32, y: f32) -> Option<Action> {
     let (grid, open) = s.grid.filter(|g| g.0 == widget)?;
+    // As an option: only on a scene at rest (`live`). During a move the frame's places are the
+    // old scene's while the grid is the new one's; a tap then does nothing, not a wrong item.
     if open {
-        return Some(Action::Open);
+        return Some(if s.live { Action::Open } else { Action::None });
     }
     let w = (s.widget)(widget)?;
     let (items, pointer) = w.entities()?;
     let p = s.frame.panes.iter().find(|p| p.widget == grid)?;
     match target::roster_at(p, w, s.now, s.measure, x, y) {
         Roster::Outside => None,
+        _ if !s.live => Some(Action::None),
         Roster::StepOn => Some(Action::Step(Button::Bottom)),
         // "+N" is the place of every item without an icon: the bar under it is "pointed".
         Roster::Icon(i) if i == pointer.min(roster_last(items.len())) => Some(Action::Open),

@@ -257,6 +257,28 @@ describe("touch on the roster", () => {
     });
   });
 
+  test("like an option, the roster takes taps only on a scene at rest", () => {
+    const specs = { g: grid(many(12)) };
+    const at = places(specs.g);
+    const unsettled = (local: GridLocal, x: number, y: number) =>
+      sceneAction(
+        tap(x, y),
+        frameOf(full()),
+        specs,
+        false,
+        0,
+        estimateMeasure,
+        undefined,
+        gridTouch(local, full(), specs),
+      );
+    expect(unsettled(NO_GRID, ...at[3]!)).toEqual({ kind: "none" });
+    expect(unsettled(NO_GRID, ...at[0]!)).toEqual({ kind: "none" });
+    expect(unsettled(NO_GRID, 120, 40)).toEqual({ kind: "tap", widget: "g" });
+    const open = gridPress(NO_GRID, full(), specs, "middle")!;
+    expect(unsettled(open, 120, 120)).toEqual({ kind: "none" });
+    expect(act(open, specs, tap(120, 120))).toEqual({ kind: "open" });
+  });
+
   test("the scenario simulator: a tap points on the device, a tap on it opens", () => {
     let pb = put(advance(startPlayback(SANDBOX), 0), "g", grid(many(8)));
     expect(touchGrid(pb)).toEqual({ id: "g", open: false, pointer: 0 });

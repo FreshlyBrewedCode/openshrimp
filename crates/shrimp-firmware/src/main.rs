@@ -3438,6 +3438,11 @@ fn main() -> anyhow::Result<()> {
                                 "point"
                             }
                             TouchAction::Open => {
+                                // A middle press waiting for its double-press window is this
+                                // same middle: used up, so the item toggles once, not twice.
+                                if double.join() && capture.sink() == Some(audio::Sink::Null) {
+                                    capture.stop("single press");
+                                }
                                 if !hub.press(Button::Middle) {
                                     continue;
                                 }

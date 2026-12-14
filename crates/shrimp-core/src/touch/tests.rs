@@ -477,6 +477,35 @@ fn a_tap_on_a_roster_icon_points_at_it_and_the_nearest_icon_wins() {
     assert_eq!(grid_act(&h, tap(120.0, 40.0)), Action::Tap("g".into()));
 }
 
+/// Like an option, the roster takes taps only on a scene at rest: during a move the frame's
+/// places are the old scene's and the grid the new one's.
+#[test]
+fn a_tap_on_the_roster_during_a_move_does_nothing() {
+    let mut h = grid_hub(12);
+    let at = places(&h);
+    let unsettled = |h: &crate::hub::Hub, x: f32, y: f32| {
+        rules::scene(
+            &tap(x, y),
+            &Scene {
+                frame: &focus("g", "black"),
+                widget: &|id| h.widget(id),
+                answered: &|_| false,
+                live: false,
+                now: NOW,
+                measure: &M,
+                grid: h.pointer_grid(),
+            },
+        )
+    };
+    assert_eq!(unsettled(&h, at[3].0, at[3].1), Action::None);
+    assert_eq!(unsettled(&h, at[0].0, at[0].1), Action::None, "nor opens");
+    // The hero is the pane, which navigates through a move as before.
+    assert_eq!(unsettled(&h, 120.0, 40.0), Action::Tap("g".into()));
+    assert!(h.press(Button::Middle));
+    assert_eq!(unsettled(&h, 120.0, 120.0), Action::None, "nor goes back");
+    assert_eq!(grid_act(&h, tap(120.0, 120.0)), Action::Open);
+}
+
 #[test]
 fn a_tap_on_more_points_at_the_first_item_without_an_icon_and_opens_it_when_pointed() {
     let mut h = grid_hub(24);

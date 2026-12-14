@@ -339,13 +339,19 @@ export function sceneAction(
     return live
       ? { kind: "answer", widget: id, element: hit.hit.key, value: String(hit.hit.value) }
       : { kind: "none" };
-  return rosterTap(frame, widgets, now, measure, grid, id, g.x, g.y) ?? { kind: "tap", widget: id };
+  return (
+    rosterTap(frame, widgets, live, now, measure, grid, id, g.x, g.y) ?? {
+      kind: "tap",
+      widget: id,
+    }
+  );
 }
 
 /** A tap on pane `id` that the grid's roster takes (`rules::roster_tap`): null for any other. */
 function rosterTap(
   frame: Frame,
   widgets: Record<string, WidgetSpec>,
+  live: boolean,
   now: number,
   measure: Measure,
   grid: GridTouch | null,
@@ -354,12 +360,14 @@ function rosterTap(
   y: number,
 ): Action | null {
   if (!grid || grid.id !== id) return null;
-  if (grid.open) return { kind: "open" };
+  // As an option: only on a scene at rest (during a move the places are the old frame's).
+  if (grid.open) return live ? { kind: "open" } : { kind: "none" };
   const spec = widgets[id];
   const pane = frame.panes.find((p) => p.widget === id);
   const n = entitiesOf(spec)?.items.length ?? 0;
   const i = spec && pane ? rosterAt(pane, spec, now, measure, x, y) : null;
   if (i === null) return null;
+  if (!live) return { kind: "none" };
   return i === Math.min(grid.pointer, rosterLast(n))
     ? { kind: "open" }
     : { kind: "point", index: i };

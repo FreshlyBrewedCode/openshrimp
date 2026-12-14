@@ -439,6 +439,6 @@ fn a_tap_on_the_roster_costs_one_layout_while_it_lasts() {
         after, 0,
         "pointing keeps nothing once the morph took its before"
     );
-    assert!(peak <= 24 * 1024, "{peak}");
+    assert!(peak <= 8 * 1024, "{peak}");
     assert!(point_peak <= 8 * 1024, "{point_peak}");
 }

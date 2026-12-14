@@ -621,7 +621,7 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
 | tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
 | tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
 | tap a roster icon, "+N"      | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
-| flick up / down              | the next / the previous widget or pane                                     | right / left                                     |
+| flick up / down              | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
 | flick to the side            | dismisses what is finished (a notice, a settled answer, a quiet outcome)   | hold left ("Dismiss")                            |
 | flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
 | flick down on the overlay    | the shrimp sinks                                                           | left                                             |
@@ -650,7 +650,10 @@ simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the sam
   answers from its cell of 30 × 36, from half a row gap above the icon to half one below its
   bar); a tap on "+N" points at the first item without an icon. A tap on the place the bar is
   under opens the item, as middle does, and a tap anywhere on the opened item goes back to the
-  grid. A tap on the hero is a tap on the pane, as before. Flicks step the pointer as left and
+  grid. Like an option, the roster and the opened item take a tap only on a scene at rest for
+  0.4 s; during a move (the grid growing into focus, the bar sliding) a tap there does nothing.
+  A tap that opens while a middle press waits for its double-press window is that press: one
+  toggle, not two. A tap on the hero is a tap on the pane, as before. Flicks step the pointer as left and
   right do, and page on at its ends. In a stack, a split or a column the grid is one pane, and a
   tap opens it. Pointing is the device's own, as the buttons' steps are: the hub never hears of
   it. The map of the hit areas and three taps: the build's `touch.png` (`cargo run -p

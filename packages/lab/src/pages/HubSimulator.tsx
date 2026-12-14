@@ -499,6 +499,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       }
       case "open":
         setTouchNote(`${what}: ${roster?.open ? "back to the grid" : "opens the pointed item"}`);
+        // A middle press waiting for its double-press window is this same middle (one toggle).
+        double.current.first = null;
         return void gridTakes("middle");
     }
   };

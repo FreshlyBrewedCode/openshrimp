@@ -43,6 +43,8 @@ import { entitiesLine, storeWords } from "./owner/state.ts";
 import { gridWidget } from "./agents.ts";
 import { ManualClock } from "./test-kit.ts";
 import { toolQuestion } from "./question.ts";
+import { FakeGitHub, fixtureKey, makeRelease } from "./update/fake-github.ts";
+import type { UpdatesState } from "@openshrimp/protocol";
 
 /**
  * The phone and the hub (ADR 0014, #156) end to end: a real hub (`serve`, temp dirs, port 0),
@@ -1140,5 +1142,61 @@ describe("the shrimp's line for a grid (entitiesLine)", () => {
       entitiesLine(grid([item("a", "needs-you"), item("b", "needs-you"), item("c")]))!.line,
     ).toBe("3 agents: 2 need you");
     expect(entitiesLine(ASK as never)).toBeNull();
+  });
+});
+
+describe("the owner role: updates (the hub's release check, #235)", () => {
+  test("the updates topic, Check now and the settings; the pre-release switch says what it means", async () => {
+    const key = fixtureKey();
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.3",
+      prerelease: true,
+      files: makeRelease({ version: "0.4.0-pre.3", order: 3, key }),
+    });
+    const h = await hub({
+      updates: {
+        stateDir: temp("state"),
+        version: { version: "0.0.0-dev", order: 0, kind: "checkout" },
+        keys: { stable: [], prerelease: [key.public] },
+        fetch: github.fetch,
+      },
+    });
+    const p = await phone(h);
+    const live = await topic<UpdatesState>(p.link, "updates");
+    const first = live.get()!;
+    expect(first.settings.channel).toBe("stable");
+    expect(first.settings.check).toBe(true);
+    expect(first.summary).toBe(
+      "No release key is built into this hub yet, so it cannot check for releases.",
+    );
+    expect(first.channels.find((c) => c.id === "prerelease")?.words).toContain(
+      "checked only to come from this repository's CI",
+    );
+    const r = await p.link.request("updates-settings", { channel: "prerelease" });
+    expect(r.settings.channel).toBe("prerelease");
+    expect(r.said).toContain("This hub now follows the pre-release channel");
+    expect(await p.link.request("updates-check", {})).toEqual({
+      ok: true,
+      text: "Update available: 0.4.0-pre.3, update it your way (this hub runs from a git checkout).",
+    });
+    await until(() => live.get()?.available?.version === "0.4.0-pre.3");
+    expect(github.bigRequests).toEqual([]);
+    expect(
+      h.lines.some((l) => l.includes("owner: phone") && l.includes("asked to check for updates")),
+    ).toBe(true);
+    const bad = await p.link
+      .request("updates-settings", { at: "25:00" } as never)
+      .catch((e: OwnerRequestError) => e);
+    expect((bad as OwnerRequestError).code).toBe("invalid");
+  });
+
+  test("a hub started without the release check says so, and refuses the requests", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const live = await topic<UpdatesState>(p.link, "updates");
+    expect(live.get()!.summary).toBe("This hub does not check for updates.");
+    const e = await p.link.request("updates-check", {}).catch((x: OwnerRequestError) => x);
+    expect((e as OwnerRequestError).code).toBe("unavailable");
   });
 });

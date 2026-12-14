@@ -99,10 +99,10 @@ oversized file, each in words.
 halves will be compiled into the hub (and, for stable, the firmware). Each key is trusted for
 its channels only (`ReleaseKey {public, channels}`): a pre-release key signs `prerelease`
 indexes and nothing else, and `verifyRelease` refuses a stable index it signed. **For the hub's
-check (a later task):** the index has no expiry, so a replayed old one still verifies; it cannot
-downgrade a hub (the order decides) but can hold updates back, so the check compares with the
-newest index the hub has seen. **None exists yet**, and
-every key list stays empty until the owner makes one. A key is never made, and no GitHub
+check** ([below](#the-hubs-update-check)): the index has no expiry, so a replayed old one still
+verifies; it cannot downgrade a hub (the order decides) but can hold updates back, so the check
+compares with the newest index the hub has seen. **None exists yet**, and every key list
+(`packages/hub/src/update/release-keys.ts`) stays empty until the owner makes one. A key is never made, and no GitHub
 environment or secret is created, without the owner's yes.
 
 **Test keys never sign a release.** The test vectors (`packages/protocol/release-vectors.json`)
@@ -426,3 +426,89 @@ SHA-256:
 
 It fails when any two of cold, cache and warm differ, or when `against` changes nothing in
 `crates/` and still gives another image. It runs only in this repository.
+
+## A release on GitHub
+
+What a published release looks like, so the hub and the release workflow agree. The names live
+in one place, `packages/protocol/src/release.ts` (Apache-2.0; the workflow imports them from
+there): `RELEASE_REPOSITORY`, `releaseTag`, `hubTarballFile`, `firmwareFiles`, `releasesUrl`,
+`releaseFileUrl`, `RELEASE_DOWNLOAD_HOSTS`.
+
+- **The tag** is `v<version>` (`v0.4.0-pre.3`), on the commit the release was built from. A
+  pre-release is published as a GitHub **pre-release**, a stable release as a normal one; a
+  draft is never read by a hub.
+- **Its assets**, flat, these names exactly:
+  - `release.json` and `release.json.sig` (the signed index, [above](#the-release-index-and-signing));
+  - `openshrimp-hub-<version>.tar.gz` (the hub, [above](#the-hubs-release-tarball));
+  - `shrimp-firmware-<board>.bin` and `shrimp-firmware-<board>.manifest` per board
+    (`c6-amoled-2.16` today).
+  - Bun is not an asset: the index names Bun's own download per target. The
+    `openshrimp-hub-<version>.json` part is a workflow artifact, not an asset.
+- **How a hub finds the newest:** one `GET https://api.github.com/repos/FreshlyBrewedCode/openshrimp/releases?per_page=30`
+  (no account; 60 calls an hour per address are allowed without one, and a 304 for an
+  unchanged list does not count). Among the releases that are not drafts, whose tag is a
+  release tag and that carry both `release.json` and `release.json.sig`: on the stable channel
+  the newest normal release with a stable version, on the pre-release channel the newest of
+  all, **by the tag's version**. Only that one's index is fetched. So the newest release must
+  never be published before its index and signature are uploaded (a draft first, published
+  last), and 30 is enough as long as a hub on the stable channel is never more than 29
+  pre-releases behind the last stable release (a later version can page).
+- **Downloads** go to `https://github.com/<repository>/releases/download/<tag>/<file>`, which
+  GitHub redirects to its storage (`objects.githubusercontent.com`,
+  `release-assets.githubusercontent.com`); a hub follows https redirects to those hosts only.
+
+## The hub's update check
+
+Code: `packages/hub/src/update/` (`releases.ts` finds and checks, `checks.ts` runs the daily check
+and keeps the state, `settings.ts` the files, `fetch-verify.ts` every download, `release-keys.ts`
+the keys, `cli-updates.ts` the commands). Commands, settings and files: [hub.md](hub.md#updates-openshrimp-update).
+It **finds and checks** releases; it installs nothing (installing the hub and staging the
+firmware are later tasks of the epic).
+
+- **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` and `PRERELEASE_KEYS`,
+  **both empty** until the owner makes a key. With no key for its channel a hub trusts no
+  release and **calls nothing**: there is no answer it could trust ("No release key is built
+  into this hub yet …"). Nothing else adds a key: not the config, not the environment, not a
+  flag of `serve`. Tests give their own keys to the checking code; the one command that takes a
+  key (`update check --dev --from … --key …`) runs on its own, in memory.
+- **Channels:** a hub on `stable` (the default) accepts only an index signed by a stable key and
+  for the stable channel. A hub on `prerelease` accepts those and pre-release indexes signed by
+  a pre-release key, which may sign nothing else. The pre-release channel runs what the main
+  branch ships, checked only to come from this repository's CI, with nobody approving each
+  release: the switch is the owner's, and says so.
+- **Verify before downloading:** the list, then the signature (72 bytes) and the index (at most
+  64 KB, refused by GitHub's listed size before it is fetched, and cut off while it streams);
+  `verifyRelease`; the index's version must be its tag's; only then would anything big be
+  fetched. Every download (`fetch-verify.ts`) is https to the release hosts only, follows
+  redirects by hand to those hosts, enforces a size cap while it streams, and
+  `downloadVerified` keeps a file only when its size and SHA-256 match the verified index.
+- **Never backwards, never held back by a replay:** the hub keeps the newest verified index it
+  has seen per channel (version, order, commit) in its update state. An index with a lower
+  order than that is ignored and logged ("an old index served again, or a release taken
+  back"); what was seen stays available. **"Update available" means an order above the running
+  hub's**, so a checkout (order 0) sees every release as newer, and is told "update it your way"
+  (ADR 0015, open point 8), like a Nix build or an install the hub cannot place; a release
+  install is told that it cannot install it by itself yet.
+- **The daily check** is on by default (ADR 0015, open point 12) and runs in the hub's scheduler
+  (`schedules/hub.updates.json` in the data dir) at `04:00` plus a number of minutes from the
+  hub's id (the same every day, different per hub, so hubs do not all call at once), or at the
+  time the settings give, in the hub's local time. A hub that was down at that time checks once
+  when it starts. One switch turns it off. **The outbound call:** `GET` to `api.github.com` with
+  `If-None-Match` (the last answer's ETag), then, when a release is there, two small files from
+  `github.com` (the index and its signature, through GitHub's redirect). No account, no cookie;
+  the `User-Agent` is `openshrimp-hub/<version>`. **A failed check** (no answer, a refusal, the
+  rate limit) says so in one line, in the log and the state, and waits for the next day: no
+  retry. "Check now" (CLI, phone) reaches GitHub at most once a minute.
+- **Automatic updates** (`automatic`, off): stored and shown; acting on them comes with the
+  system update.
+- **`openshrimp update verify-dir <dir> --key <public key>`** checks a folder holding a
+  release's files as a hub would (the index's signature; the tarball and every image by name,
+  size and SHA-256; each firmware manifest signed by the key, for its image, with the index's
+  first-shipped version and order) and exits 0 or 1 with a sentence per problem. The release
+  workflow's dry run runs it on what it is about to publish, with the dry run's key. A `--key`
+  given there is trusted for the channel the index names; without one, the built-in keys.
+- **Trying a release before any is published:** `openshrimp update check --dev --from <dir|url>
+--key <public key> [--channel stable|prerelease]` (pre-release by default) checks a release in
+  a folder (a workflow artifact) or at an address (plain http only on loopback) with a key of
+  your own. It reads no setting, keeps no state and reaches no running hub, and refuses
+  `--config-dir` and `--data-dir`.

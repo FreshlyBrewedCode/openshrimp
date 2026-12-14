@@ -90,6 +90,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 ```
 <data dir>/
   schedules/app.<id>.json each app's schedule entries (an old schedules.json is moved in here)
+  schedules/hub.updates.json  the daily update check's entry ([Updates](#updates-openshrimp-update))
   apps/<id>/<n>.json      app manifests, one file per version (the newest 10 kept)
   stores/<id>.json        each app's store, one JSON document (≤ 64 KiB)
   runtime/<id>.json       the apps runtime's record per app: paused, approved grants, the widgets it shows
@@ -462,6 +463,69 @@ than this hub …`.
   floor 0**: the TEST key counts as a release key, so its floor would hold for good.
 - A shrimp in the middle of a listen or a talk refuses a new offer `busy` (an update waits for
   idle); offer again once it is idle.
+
+## Updates (`openshrimp update`)
+
+The hub **finds and checks releases** of OpenShrimp on GitHub (epic #227; how, in
+[releases.md](releases.md#the-hubs-update-check)). It installs nothing yet: it says what it
+found. **No release key is built in yet**, so today every check says "No release key is built
+into this hub yet, so it trusts no release" and **calls nothing**.
+
+```sh
+nix develop -c bun run hub update status                 # version, channel, daily check, what was found
+nix develop -c bun run hub update check                  # look now (GitHub at most once a minute)
+nix develop -c bun run hub update channel                # which channel, what each means
+nix develop -c bun run hub update channel prerelease     # what the main branch ships (says what that means)
+nix develop -c bun run hub update settings --check off   # the daily check off (on: --check on)
+nix develop -c bun run hub update settings --at 03:30    # its time (--at default: 04:00 and this hub's minutes)
+nix develop -c bun run hub update settings --automatic on  # stored; not acted on yet
+nix develop -c bun run hub update verify-dir <dir> --key <public key hex>   # a release's files, as a hub checks them
+nix develop -c bun run hub update check --dev --from <dir|url> --key <public key hex>   # development
+```
+
+- **With a hub running on the data dir** the commands go to it over loopback with its local key
+  (`GET /api/updates`, `POST /api/updates/check`, `POST /api/updates/settings`; refused without
+  the key, or from another machine); the hub that keeps the state checks and changes it. Without
+  one they read and write the files themselves. The phone app does the same through the owner
+  role (topic `updates`, requests `updates-check` and `updates-settings`; the screens come with
+  #214).
+- **What it says:** "Update available: 0.4.0-pre.3, update it your way (this hub runs from a git
+  checkout)" for a checkout, a Nix build or an install the hub cannot place (ADR 0015, open point
+  8: update it the way you installed it); "… This hub cannot install it by itself yet" for a
+  release install; "Up to date: …"; "No release on the stable channel yet."; or, for a check that
+  failed, "The update check failed: could not reach GitHub: …; the next check is the daily one
+  at 04:37." in one line, and nothing more until the next day.
+- **The channel** (`stable`, the default, or `prerelease`) decides which releases and keys count.
+  Switching to the pre-release channel is said in one sentence: it runs what the main branch
+  ships, checked only to come from this repository's CI, with nobody approving each release.
+  Switching back keeps the version the hub runs until a newer stable release exists.
+- **`serve` says it at start**, one line: `updates daily check at 04:37 with GitHub
+(api.github.com, no account), stable channel (openshrimp update settings --check off)`; with
+  no key built in: `… no release key is built in yet, so it calls nothing`.
+- **`--dev --from … --key …`** checks a release in a folder (a CI artifact) or at an address
+  with a key of your own, in memory: it reads no setting, keeps no state, reaches no running hub
+  and refuses `--config-dir` and `--data-dir`. `--from` and `--key` are refused everywhere else
+  (`verify-dir` takes `--key`, and only reads the folder it is given); `serve` refuses them.
+
+**Files:**
+
+```
+<config dir>/updates.json            the settings (the owner's): {"check": true, "at": null,
+                                     "channel": "stable", "automatic": false}
+<state dir>/updates/state.json       the hub's: the last check (when, whether it got an answer,
+                                     its sentence, the channel), the newest index verified per
+                                     channel (version, order, commit: never goes down), GitHub's
+                                     ETag and the releases it stood for
+<data dir>/schedules/hub.updates.json  the daily check's entry in the scheduler
+```
+
+- **Neither file stops the hub:** each field is read on its own; one that is wrong takes its
+  default (and the hub logs which); fields a newer hub wrote are kept when this one writes the
+  file again (and its version number with them); a file that is not JSON is set aside as
+  `<file>.corrupt-<time>`. Written atomically, 0600.
+- **The state dir** (`~/.local/state/openshrimp`, `$XDG_STATE_HOME`, `OPENSHRIMP_STATE_DIR`)
+  belongs to this machine: the update state is not a setting and does not travel with the
+  config dir. Tests and trial runs set all three dirs to temp dirs.
 
 ## Phones: enrolment and the owner role (ADR 0014)
 
@@ -2254,6 +2318,16 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   must come from a loopback origin (`Origin` header), which stops drive-by web pages. The
   opt-ins: `--allow-host <name>` adds exact names for a reverse proxy (see above); `--lan` adds a
   second listener with `/device` alone, for paired devices (see above).
+- **What the hub calls out to by itself** (principle 5: said, and each can be switched off):
+  the connections you add (their own servers), the brain (its harness), and **the daily update
+  check** ([Updates](#updates-openshrimp-update)): once a day at the time `serve` prints, a `GET`
+  to GitHub's public API (`api.github.com`, the list of releases, conditional on the last
+  ETag) and, when a release is there, two small files from `github.com` (its signed index and
+  signature). No account, no cookie, nothing about you: the `User-Agent` is
+  `openshrimp-hub/<version>`. On by default, off with `openshrimp update settings --check off`
+  (or the phone). **With no release key built in (today) it calls nothing.** Downloads go over
+  https to GitHub's hosts only, with a size cap, and nothing is downloaded before the index
+  verifies. `openshrimp voice setup` (never the hub itself) fetches the speech models.
 - MCP and the agents API need a bearer token; refusals are logged. The hub's own brain has a
   token of its own, in memory only, for `/mcp` only ([the brain](#the-brains-mcp-token)).
 - The brain (when configured) is fenced: none of the user's settings, plugins, hooks, MCP

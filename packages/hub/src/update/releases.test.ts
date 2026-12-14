@@ -1,0 +1,387 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  RELEASE_INDEX_FILE,
+  RELEASE_INDEX_MAX,
+  RELEASE_SIG_FILE,
+  releaseFileUrl,
+  releasesUrl,
+  type ReleaseChannel,
+} from "@openshrimp/protocol";
+import { FakeGitHub, fixtureKey, makeRelease, signIndex, type FixtureKey } from "./fake-github.ts";
+import { trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
+import {
+  dirSource,
+  findRelease,
+  githubSource,
+  parseGithubReleases,
+  verifyReleaseDir,
+  type ListingCache,
+  type Seen,
+} from "./releases.ts";
+
+// The release check against a fake GitHub (a `fetch` that answers and counts every request; no
+// network), with keys made for the test.
+
+const stableKey = fixtureKey();
+const preKey = fixtureKey();
+const lists: ReleaseKeyLists = { stable: [stableKey.public], prerelease: [preKey.public] };
+
+function gh() {
+  return new FakeGitHub();
+}
+function publish(
+  g: FakeGitHub,
+  version: string,
+  order: number,
+  key: FixtureKey,
+  o: { prerelease?: boolean; edit?: (i: Record<string, unknown>) => void } = {},
+) {
+  const pre = o.prerelease ?? version.includes("-pre.");
+  g.add({
+    version,
+    prerelease: pre,
+    files: makeRelease({ version, order, key, ...(o.edit ? { edit: o.edit } : {}) }),
+  });
+}
+const find = (
+  g: FakeGitHub,
+  channel: ReleaseChannel,
+  seen: Partial<Record<ReleaseChannel, Seen>> = {},
+  cache: ListingCache | null = null,
+) =>
+  findRelease({
+    source: githubSource({ version: "0.0.0-dev", cache, policy: { fetch: g.fetch } }),
+    channel,
+    keys: trustedKeys(channel, lists),
+    seen,
+  });
+
+describe("finding the newest release per channel", () => {
+  test("stable takes the newest normal release; pre-release the newest of all; drafts never", async () => {
+    const g = gh();
+    publish(g, "0.3.0", 3, stableKey);
+    publish(g, "0.4.0-pre.4", 4, preKey);
+    publish(g, "0.4.0", 5, stableKey);
+    publish(g, "0.4.1-pre.1", 6, preKey);
+    g.add({
+      version: "0.4.1-pre.2",
+      prerelease: true,
+      draft: true,
+      files: makeRelease({ version: "0.4.1-pre.2", order: 7, key: preKey }),
+    });
+
+    const s = await find(g, "stable");
+    expect(s.kind).toBe("found");
+    if (s.kind === "found")
+      expect([s.index.version, s.index.order, s.keyId]).toEqual(["0.4.0", 5, stableKey.id]);
+
+    const p = await find(g, "prerelease");
+    expect(p.kind).toBe("found");
+    if (p.kind === "found") expect([p.index.version, p.keyId]).toEqual(["0.4.1-pre.1", preKey.id]);
+    // The list, then the signature and the index (each through GitHub's redirect): nothing big.
+    expect(g.bigRequests).toEqual([]);
+    expect(g.requests.filter((u) => u.includes("/releases/download/"))).toEqual([
+      releaseFileUrl("v0.4.0", RELEASE_SIG_FILE),
+      releaseFileUrl("v0.4.0", RELEASE_INDEX_FILE),
+      releaseFileUrl("v0.4.1-pre.1", RELEASE_SIG_FILE),
+      releaseFileUrl("v0.4.1-pre.1", RELEASE_INDEX_FILE),
+    ]);
+  });
+
+  test("a stable release newer than every pre-release is the pre-release channel's newest too", async () => {
+    const g = gh();
+    publish(g, "0.4.0-pre.4", 4, preKey);
+    publish(g, "0.4.0", 5, stableKey);
+    const p = await find(g, "prerelease");
+    expect(p.kind === "found" && p.index.version).toBe("0.4.0");
+  });
+
+  test("no release on the channel yet: said so", async () => {
+    const g = gh();
+    publish(g, "0.4.0-pre.1", 1, preKey);
+    expect(await find(g, "stable")).toEqual({
+      kind: "none",
+      text: "No release on the stable channel yet.",
+    });
+  });
+
+  test("GitHub's answer: anything that is not a release with an index and its signature is ignored", () => {
+    expect(parseGithubReleases({ message: "Not Found" })).toEqual([]);
+    expect(
+      parseGithubReleases([
+        {
+          tag_name: "v0.4.0",
+          draft: false,
+          prerelease: false,
+          assets: [{ name: "release.json", size: 10 }],
+        },
+        { tag_name: "spike/1", draft: false, prerelease: false, assets: [] },
+        {
+          tag_name: "v1.0.0-rc.1",
+          draft: false,
+          prerelease: true,
+          assets: [
+            { name: "release.json", size: 1 },
+            { name: "release.json.sig", size: 72 },
+          ],
+        },
+        {
+          tag_name: "v0.4.1",
+          draft: false,
+          prerelease: false,
+          assets: [
+            { name: "release.json", size: 9 },
+            { name: "release.json.sig", size: 72 },
+          ],
+        },
+        null,
+        "v0.5.0",
+      ]),
+    ).toEqual([{ tag: "v0.4.1", version: "0.4.1", prerelease: false, indexSize: 9 }]);
+  });
+});
+
+describe("refused before any big download, each in words", () => {
+  test("a bad signature (the index changed after signing)", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    const files = g.releases[0]!.files;
+    const text = new TextDecoder()
+      .decode(files[RELEASE_INDEX_FILE])
+      .replace('"minHubOrder": 0', '"minHubOrder": 1');
+    files[RELEASE_INDEX_FILE] = new TextEncoder().encode(text);
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain("The newest release (v0.4.0) does not check out");
+    expect(r.text).toContain("does not verify");
+    expect(g.bigRequests).toEqual([]);
+  });
+
+  test("a key the hub does not trust, and the protocol's test keys", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, fixtureKey());
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain("which is not one this hub trusts");
+  });
+
+  test("a wrong channel for the key: a pre-release key never makes a stable release", async () => {
+    const g = gh();
+    // Published as a normal release, an index for the stable channel, signed by the pre-release key.
+    publish(g, "0.5.0", 6, preKey, { prerelease: false });
+    const onStable = await find(g, "stable");
+    expect(onStable.kind).toBe("refused");
+    expect(onStable.text).toContain("not one this hub trusts"); // a stable hub knows no pre-release key
+    const onPre = await find(g, "prerelease");
+    expect(onPre.kind).toBe("refused");
+    expect(onPre.text).toContain("which key " + preKey.id + " may not sign for (only prerelease)");
+    expect(g.bigRequests).toEqual([]);
+  });
+
+  test("a stable hub never takes a pre-release, even one GitHub lists as a normal release", async () => {
+    const g = gh();
+    // GitHub's flag says normal, the tag a stable version, the index a pre-release (signed with
+    // the stable key, which may sign it): the version does not match the tag.
+    publish(g, "0.4.0", 5, stableKey, {
+      edit: (i) => ((i.channel = "prerelease"), (i.version = "0.4.0-pre.9")),
+    });
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+  });
+
+  test("an index whose version is not its tag's", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    g.releases[0]!.version = "0.4.2"; // the same files under another tag
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain("its index is for 0.4.0, but the release is tagged v0.4.2");
+  });
+
+  test("an oversized index: by GitHub's listed size, before downloading it", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    g.releases[0]!.listed = { [RELEASE_INDEX_FILE]: RELEASE_INDEX_MAX + 1 };
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain(
+      `more than the ${RELEASE_INDEX_MAX} an index may have (not downloaded)`,
+    );
+    expect(g.requests).toEqual([releasesUrl()]);
+  });
+
+  test("an oversized index that GitHub lists small: refused by its length as it comes", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    const big = new Uint8Array(RELEASE_INDEX_MAX + 10).fill(0x20);
+    const files = g.releases[0]!.files;
+    files[RELEASE_INDEX_FILE] = big;
+    files[RELEASE_SIG_FILE] = signIndex(big, stableKey);
+    g.releases[0]!.listed = { [RELEASE_INDEX_FILE]: 100 };
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain(
+      "release.json is 65546 bytes, more than the 65536 it may have: not downloaded",
+    );
+    expect(g.bigRequests).toEqual([]);
+  });
+
+  test("an order lower than the newest seen: ignored (a replay), and said so", async () => {
+    const g = gh();
+    publish(g, "0.4.0-pre.7", 7, preKey);
+    const seen = {
+      prerelease: { version: "0.4.0-pre.9", order: 9, commit: "a".repeat(40), at: 1 },
+    };
+    const r = await find(g, "prerelease", seen);
+    expect(r.kind).toBe("older");
+    expect(r.text).toContain(
+      "offers 0.4.0-pre.7 as the newest pre-release release, older than 0.4.0-pre.9",
+    );
+    // The same order as seen is the same release again: found, nothing older.
+    publish(g, "0.4.0-pre.9", 9, preKey);
+    expect((await find(g, "prerelease", seen)).kind).toBe("found");
+  });
+});
+
+describe("talking to GitHub", () => {
+  test("no key for the channel: nothing is asked at all", async () => {
+    const g = gh();
+    const r = await findRelease({
+      source: githubSource({ version: "x", policy: { fetch: g.fetch } }),
+      channel: "stable",
+      keys: trustedKeys("stable", { stable: [], prerelease: [] }),
+      seen: {},
+    });
+    expect(r).toEqual({
+      kind: "no-key",
+      text: expect.stringContaining("No release key is built into this hub yet"),
+    });
+    expect(g.requests).toEqual([]);
+  });
+
+  test("unreachable, or turned away: one line", async () => {
+    const g = gh();
+    g.down = true;
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("unreachable");
+    expect(r.text).toBe(
+      "could not reach GitHub: api.github.com did not answer (fetch failed: connect ECONNREFUSED)",
+    );
+    expect(r.text).not.toContain("\n");
+    g.down = false;
+    g.apiStatus = 403;
+    const t = await find(g, "stable");
+    expect(t.text).toContain("GitHub turned the check away for now (HTTP 403");
+  });
+
+  test("conditional requests: an unchanged list is a 304, and its candidates are reused", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    let cache: ListingCache | null = null;
+    const once = () =>
+      findRelease({
+        source: githubSource({ version: "0.0.0-dev", cache, policy: { fetch: g.fetch } }),
+        channel: "stable",
+        keys: trustedKeys("stable", lists),
+        seen: {},
+        onListing: (l) => {
+          if (l.cache) cache = l.cache;
+        },
+      });
+    expect((await once()).kind).toBe("found");
+    expect(cache).not.toBeNull();
+    expect((await once()).kind).toBe("found");
+    expect(g.notModified).toBe(1);
+  });
+
+  test("the User-Agent names the project and the version, nothing else", async () => {
+    const seen: Record<string, string>[] = [];
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    const spy = (u: string, init?: RequestInit) => {
+      seen.push(Object.fromEntries(new Headers(init?.headers)));
+      return g.fetch(u, init);
+    };
+    await findRelease({
+      source: githubSource({ version: "0.4.0-pre.3+2.abc1234-dev", policy: { fetch: spy } }),
+      channel: "stable",
+      keys: trustedKeys("stable", lists),
+      seen: {},
+    });
+    for (const h of seen) {
+      expect(h["user-agent"]).toBe("openshrimp-hub/0.4.0-pre.3+2.abc1234-dev");
+      expect(
+        Object.keys(h).filter((k) => !["user-agent", "accept", "x-github-api-version"].includes(k)),
+      ).toEqual([]);
+    }
+  });
+});
+
+describe("verify-dir: a release's files, as a hub checks them", () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+  const dirOf = (files: Record<string, Uint8Array>) => {
+    const d = mkdtempSync(join(tmpdir(), "openshrimp-release-"));
+    dirs.push(d);
+    for (const [n, b] of Object.entries(files)) writeFileSync(join(d, n), b);
+    return d;
+  };
+  const both = (k: FixtureKey) => [
+    { public: k.public, channels: ["stable", "prerelease"] as const },
+  ];
+
+  test("a whole release checks out", async () => {
+    const d = dirOf(makeRelease({ version: "0.4.0-pre.3", order: 3, key: preKey }));
+    writeFileSync(join(d, "openshrimp-hub-0.4.0-pre.3.json"), "{}");
+    const r = await verifyReleaseDir(d, both(preKey));
+    expect(r.problems).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.lines.join("\n")).toContain("0.4.0-pre.3 (order 3, pre-release");
+    expect(r.lines.at(-1)).toBe(
+      "Not part of the release (not checked, not published by a hub): openshrimp-hub-0.4.0-pre.3.json",
+    );
+  });
+
+  test("a changed file, a missing one, a manifest by another key: each said", async () => {
+    const files = makeRelease({ version: "0.4.0-pre.3", order: 3, key: preKey });
+    files["openshrimp-hub-0.4.0-pre.3.tar.gz"] = new TextEncoder().encode(
+      "the hub 0.4.0-pre.3, PACKED",
+    );
+    delete files["shrimp-firmware-c6-amoled-2.16.bin"];
+    const d = dirOf(files);
+    const r = await verifyReleaseDir(d, both(preKey));
+    expect(r.ok).toBe(false);
+    expect(r.problems).toEqual([
+      "the hub's tarball (openshrimp-hub-0.4.0-pre.3.tar.gz) does not match the index's SHA-256",
+      "the image for c6-amoled-2.16 (shrimp-firmware-c6-amoled-2.16.bin) is missing",
+    ]);
+    const other = await verifyReleaseDir(
+      dirOf(makeRelease({ version: "0.4.0", order: 4, key: stableKey })),
+      both(preKey),
+    );
+    expect(other.problems[0]).toContain("not one this hub trusts");
+  });
+
+  test("the dev source reads the same folder", async () => {
+    const d = dirOf(makeRelease({ version: "0.4.0-pre.3", order: 3, key: preKey }));
+    const r = await findRelease({
+      source: dirSource(d),
+      channel: "prerelease",
+      keys: both(preKey),
+      seen: {},
+    });
+    expect(r.kind).toBe("found");
+    const onStable = await findRelease({
+      source: dirSource(d),
+      channel: "stable",
+      keys: both(preKey),
+      seen: {},
+    });
+    expect(onStable.text).toContain("it is a pre-release, and this hub is on the stable channel");
+  });
+});

@@ -16,7 +16,8 @@
 | [0012](0012-the-brain-over-acp.md)                      | The brain you bring, over ACP; a provider abstraction with two roles                          | accepted                         |
 | [0013](0013-the-secret-store.md)                        | The secret store: one interface, the strongest backend per platform                           | accepted                         |
 | [0014](0014-the-phone-app-and-the-hub.md)               | The phone app: a paired, trusted peer in the owner role on the encrypted link, over HTTPS     | proposed (partly decided, built) |
-| [0015](0015-firmware-updates-over-the-air.md)           | Firmware over the air: two slots, trust in the release keys and your hub, one system update   | accepted                         |
+| [0015](0015-firmware-updates-over-the-air.md)           | Firmware over the air: two slots, trust in the release keys and your hub, one system update   | accepted (amended 2026-12-14)    |
+| [0016](0016-hub-releases-and-self-update.md)            | The hub as a release: one tarball, a pinned runtime, a launcher that goes back                | accepted                         |
 | [0017](0017-the-shelf-put-away-and-bring-back.md)       | The shelf: put away dismisses what is finished and hides what is alive; state in the hub's OS | accepted                         |
 
 New ADR: next number, `NNNN-short-title.md`, sections Context / Decision / Consequences.

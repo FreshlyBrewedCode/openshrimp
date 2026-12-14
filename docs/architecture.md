@@ -177,11 +177,11 @@ Defined once in `packages/protocol` (Zod, JSON Schema generated), Apache-2.0; th
   only by the hub's pairing core; on a connect link they are fatal. `pairing` (hub → device,
   #132, version 2 only): a pairing window opened or closed, so a board paired the old way asks to
   pair and moves to the encrypted link; additive.
-- Next: firmware updates ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), accepted, epic
+- Firmware updates ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), built by epic
   #174): `update`, `update-state`, `update-cancel` and a binary chunk frame, pulled by the device.
   They are the **lifeline**: stable across all versions, so a shrimp refused for everything else
-  can still be updated. The hub then speaks protocol N and N-1 instead of refusing every other
-  version.
+  can still be updated. The hub speaks protocol N and N-1 instead of refusing every other
+  version. How releases reach the hub: [Releases and updates](#releases-and-updates).
 
 JSON on the wire for now; a compact binary encoding (e.g. CBOR) is a later optimisation behind
 the same schema. In the hub, devices connect at `ws://127.0.0.1:7970/device`, and boards on the
@@ -766,6 +766,28 @@ join, is never a failure: "Set me up over USB" or "Joining Wi-Fi". Guide:
 Input: a double press to talk, a press to send (no always-on wake word: battery, privacy, and
 the C6 can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#voice)).
 
+## Releases and updates
+
+One version for the hub, its firmware and the phone app; the hub leads and carries the firmware
+for each board ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), amended 2026-12-14). Guide:
+[agents/releases.md](agents/releases.md).
+
+- **A release** is made by GitHub's CI on a merge to `main` that changes what ships (a
+  pre-release, `X.Y.Z-pre.N`, from the project's own version script), signed in CI: a signed
+  index (`release.json`, `openshrimp/hub-v1`) naming the hub's tarball, Bun per target and the
+  firmware per board. Publishing, the keys and stable releases are still to be built (#238,
+  #277); today the workflow is a dry run.
+- **The hub finds and checks releases** once a day (`packages/hub/src/update/`), on its channel
+  (stable, or pre-releases opted in), with the keys compiled into it, and verifies before it
+  downloads anything.
+- **A release install** ([ADR 0016](adr/0016-hub-releases-and-self-update.md)) runs side by
+  side in an install root under a POSIX-sh launcher that puts each new release on trial and
+  goes back when it is not healthy. A checkout, a Nix build or another install is updated the
+  owner's way.
+- **The system update** (to be built, #237): one approval, the hub first, then each shrimp over
+  the lifeline; automatic updates are an opt-in. A shrimp trusts only the stable release keys
+  and its own hub's key: a pre-release's firmware reaches it signed again by the hub.
+
 ## Not decided yet
 
 - The rest of the phone's design: [ADR 0014](adr/0014-the-phone-app-and-the-hub.md) is
@@ -773,5 +795,7 @@ the C6 can't do it reliably). Speech-to-text runs on the hub (above, [Voice](#vo
 - How third-party plugins are isolated.
 - How a watched agent's MCP call names its session (for a note on its own widget).
 - Reef connectivity across the internet (relay, tailnet, …).
+- A GitHub identity for agents apart from the owner's, and approving third-party firmware per
+  source or per image (ADR 0015, open points 6 and 10, deferred).
 - The brain over a direct API (the `api` provider and the cheap role through it are configured
   but not built).

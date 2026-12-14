@@ -39,7 +39,17 @@ export interface KitOptions {
   log?: (line: string) => void;
   /** The brain's turns (each `ask()` plays the next); default: approvals that ask. */
   brain?: FakeTurn[];
+  /**
+   * The simulators' own pauses, short (tests): asking again for a pairing window (2 s), "Wrong
+   * code" (2 s) and "Paired" (1.5 s) take tens of milliseconds. A test's 5 s cannot hold the
+   * device's real ones: a simulator that asked before the window opened waits 2 s, "Paired" 1.5 s
+   * more, and a question then takes `QUESTION_TAKES_MS` before its answer counts (#220).
+   */
+  quick?: boolean;
 }
+
+/** The simulators' pauses with `quick` (as the lab's own pairing tests use). */
+const QUICK = { lookingMs: 30, failurePauseMs: 60, pairedMs: 20 };
 
 export interface Kit {
   serving: Serving;
@@ -177,7 +187,12 @@ export async function startKit(o: KitOptions = {}): Promise<Kit> {
     const c = new DeviceClient({
       url: deviceUrl,
       backoff: [200],
-      secure: { link: linkSync, seed: simulatorSeed(storage), pins: pinStore(storage) },
+      secure: {
+        link: linkSync,
+        seed: simulatorSeed(storage),
+        pins: pinStore(storage),
+        ...(o.quick ? QUICK : {}),
+      },
     });
     c.start();
     cleanups.push(() => c.stop());

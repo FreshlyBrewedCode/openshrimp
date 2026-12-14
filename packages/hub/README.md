@@ -93,5 +93,5 @@ Third-party notices (the sandbox's engine): [NOTICE.md](NOTICE.md).
   `openshrimp --version`), see [docs/agents/releases.md](../../docs/agents/releases.md#versions).
 - `selfcheck.ts`: `openshrimp selfcheck`, whether an install has every part it runs on (the link,
   QuickJS, speech, the brain's adapter, the bundles, the plugin; a release's Bun and its
-  TEST-key rule), starting none of them, see
+  TEST key, trusted by a checkout only), starting none of them, see
   [docs/agents/releases.md](../../docs/agents/releases.md#the-hubs-release-tarball).

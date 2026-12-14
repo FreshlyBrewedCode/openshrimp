@@ -5,9 +5,11 @@
  *
  *   bun scripts/release/install-test.ts <openshrimp-hub-<version>.tar.gz> [--port <n>] [--keep]
  *
- * 1. unpacks the tarball (with `Bun.Archive`, as a hub will);
+ * 1. checks the tarball's size and SHA-256 against `openshrimp-hub-<version>.json` next to it
+ *    (what pack-hub.ts wrote; a hub checks the signed index's) before it reads it, then unpacks
+ *    it (with `Bun.Archive`, as a hub will);
  * 2. installs its dependencies with this Bun from the lockfile it carries:
- *    `bun install --frozen-lockfile --production --filter @openshrimp/hub`;
+ *    `bun install --frozen-lockfile --production --ignore-scripts --filter @openshrimp/hub`;
  * 3. runs the unpacked hub's `selfcheck`;
  * 4. starts the unpacked hub's `serve` on 127.0.0.1 (`--port`, default any free port) and fetches
  *    `/health`, `/` and `/app/`; then stops it.
@@ -17,9 +19,17 @@
  * (unless `--keep`) and exits 0, or 1 with the step that failed.
  */
 
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
 class Failed extends Error {}
@@ -53,8 +63,22 @@ async function main(argv: string[]): Promise<number> {
   const temp = mkdtempSync(join(tmpdir(), "openshrimp-install-"));
   const say = (line: string) => console.error(`install-test: ${line}`);
   try {
-    // 1. Unpack.
+    // 1. Check, then unpack.
+    const partFile = tarball.replace(/\.tar\.gz$/, ".json");
+    if (partFile === tarball || !existsSync(partFile))
+      throw new Failed(`no ${basename(partFile)} next to the tarball to check it against`);
+    const want = (
+      JSON.parse(readFileSync(partFile, "utf8")) as {
+        hub?: { file?: string; size?: number; sha256?: string };
+      }
+    ).hub;
     const bytes = await Bun.file(tarball).bytes();
+    const got = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    if (want?.file !== basename(tarball) || want.size !== bytes.length || want.sha256 !== got)
+      throw new Failed(
+        `the tarball is not the one ${basename(partFile)} names (${bytes.length} bytes, sha256 ${got})`,
+      );
+    say(`the tarball matches ${basename(partFile)} (sha256 ${got})`);
     const release = join(temp, "release");
     await new Bun.Archive(bytes).extract(release);
     const [top, ...more] = readdirSync(release);
@@ -71,6 +95,7 @@ async function main(argv: string[]): Promise<number> {
         "install",
         "--frozen-lockfile",
         "--production",
+        "--ignore-scripts",
         "--filter",
         "@openshrimp/hub",
       ],

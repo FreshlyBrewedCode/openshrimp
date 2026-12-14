@@ -5,8 +5,8 @@ import { LINK_VERSION, linkSync } from "@openshrimp/link/bun";
 import { createQuickJsRunner } from "./apps/quickjs.ts";
 import { adapterEntry } from "./brain/claude-code.ts";
 import { DEFAULT_APP_DIR, DEFAULT_LAB_DIR } from "./config.ts";
-import { RELEASE_KEYS, TEST_RELEASE_KEY, trustsTestKey } from "./update/manifest.ts";
-import { detectVersion, HUB_ROOT, RELEASE_FILE, type HubVersion } from "./version.ts";
+import { RELEASE_KEYS, TEST_RELEASE_KEY } from "./update/manifest.ts";
+import { detectVersion, HUB_ROOT, isCheckout, RELEASE_FILE, type HubVersion } from "./version.ts";
 import { WORKER_SCRIPT } from "./voice/speech.ts";
 
 /**
@@ -107,8 +107,10 @@ export async function selfcheck(
   await check("release keys", () => {
     const keys = o.releaseKeys ?? RELEASE_KEYS;
     const test = keys.some((k) => Buffer.from(k).equals(Buffer.from(TEST_RELEASE_KEY)));
-    return stamped && (test || trustsTestKey(root))
-      ? "This release trusts the TEST release key, which a release never may."
+    // Only a checkout may (the same test as the version's): a release, a Nix package, a source
+    // archive or an install whose stamp went missing never.
+    return test && !isCheckout(root)
+      ? `This hub trusts the TEST release key, which only a checkout may (this is a ${version.kind} install).`
       : null;
   });
   await check("link", () => {

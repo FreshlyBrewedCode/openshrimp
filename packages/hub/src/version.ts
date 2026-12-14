@@ -8,7 +8,7 @@ import { join } from "node:path";
  *
  * - **release**: a release install, whose root holds `RELEASE.json` (written when the release is
  *   packed): its version and order.
- * - **checkout**: a git checkout (`.git` at the root): the newest release tag behind HEAD,
+ * - **checkout**: a git checkout (`.git` at the root, no `RELEASE.json`; `isCheckout`): the newest release tag behind HEAD,
  *   `0.4.0-pre.12+3.abc1234-dev` (3 commits after v0.4.0-pre.12, at abc1234; shorter when that
  *   would pass 31 characters); `0.0.0-dev` with no release tag. Order 0: not a release.
  * - **nix**: built into the Nix store; a `RELEASE.json` there gives its version.
@@ -33,6 +33,18 @@ export const HUB_ROOT = join(import.meta.dir, "../../..");
 export const RELEASE_FILE = "RELEASE.json";
 
 export const DEV_VERSION = "0.0.0-dev";
+
+/**
+ * Whether the hub at `root` is a git checkout: `.git` at its root, no release stamp, and not in
+ * the Nix store. The one test for it: the hub's version (`detectVersion`) and the trust in the
+ * TEST release key (`update/manifest.ts`, `trustsTestKey`) both ask it, so they cannot disagree.
+ * Anything else (a release, a Nix package, GitHub's source archive of a tag, a release whose
+ * stamp went missing) is not a checkout.
+ */
+export const isCheckout = (root: string = HUB_ROOT): boolean =>
+  !root.startsWith("/nix/store/") &&
+  existsSync(join(root, ".git")) &&
+  !existsSync(join(root, RELEASE_FILE));
 
 /**
  * The longest version a hub may have: the firmware manifest's version field holds 31 bytes (a
@@ -170,7 +182,7 @@ export function detectVersion(s: VersionSources = {}): HubVersion {
     const r = release();
     return r ? { ...r, kind: "nix" } : { version: DEV_VERSION, order: 0, kind: "nix" };
   }
-  if (existsSync(join(root, ".git"))) {
+  if (isCheckout(root)) {
     // The newest tag that is a release's (`v1.0.0-rc.1` is not), not git describe's nearest.
     const tags = git(root, ["tag", "--list", "v[0-9]*", "--merged", "HEAD"]);
     const tag = tags === null ? null : newestReleaseTag(tags.split("\n").map((t) => t.trim()));

@@ -39,7 +39,9 @@ speech to text (`sherpa-onnx-node` and its native addon for this platform resolv
 not loaded, the worker not started), the brain's adapter (its entry resolves; nothing is
 started), the lab and app builds (as `serve` finds them, `OPENSHRIMP_LAB_DIR` and
 `OPENSHRIMP_APP_DIR` included) and the Claude Code plugin. In a release install it also checks
-the release stamp, that the running Bun is the release's, and that no TEST key is trusted. It
+the release stamp and that the running Bun is the release's; and on any install that is not a
+checkout (a release, a Nix package, a source archive, an install whose stamp went missing) that
+the TEST release key is not trusted. It
 exits 0 with one line (`openshrimp 0.4.0-pre.1 (release): all 10 parts are in place.`), or 1
 with one sentence per part that is not, on stderr. A checkout without `bun run lab:build` and
 `bun run app:build` fails it on those two parts. See
@@ -454,8 +456,8 @@ than this hub …`.
   "Updates over the air"](firmware.md#updates-over-the-air-186)). Before it trusts the hub's key
   only a manifest signed by a key in `RELEASE_KEYS` (today
   one TEST key, behind the development switch `TEST_RELEASE_KEY_SWITCH`, mirrored from the
-  firmware's default feature; a packed release never trusts it, whatever the switch says:
-  `TRUST_TEST_RELEASE_KEY` is false when the hub's root holds a `RELEASE.json`) installs, given
+  firmware's default feature; only a git checkout trusts it, whatever the switch says:
+  `TRUST_TEST_RELEASE_KEY` is false on every other install, by `isCheckout` in `version.ts`) installs, given
   with `--manifest`. **A test manifest must have
   floor 0**: the TEST key counts as a release key, so its floor would hold for good.
 - A shrimp in the middle of a listen or a talk refuses a new offer `busy` (an update waits for

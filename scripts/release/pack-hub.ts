@@ -11,14 +11,16 @@
  * party is re-hosted (the Claude Code binary the brain's adapter pulls in above all).
  *
  *   bun scripts/release/pack-hub.ts --version <x.y.z[-pre.N]> --order <n> [--out <dir>]
- *                                   [--commit <sha>] [--allow-dirty]
+ *                                   [--allow-dirty]
  *
- * Run it from a checkout after `bun run lab:build` and `bun run app:build`. It writes
+ * Run it from a checkout after `bun run lab:build` and `bun run app:build`. It packs HEAD: the
+ * stamp names HEAD's commit, and every file that ships or that the bundles are built from must
+ * match it. It writes
  * `<out>/openshrimp-hub-<version>.tar.gz` and `<out>/openshrimp-hub-<version>.json` (what the
  * release index needs from this step: the tarball's size and SHA-256, and Bun's pins from
  * flake.nix), prints a summary on stderr, and exits 1 when it refuses (in words), 2 for a wrong
- * call. The core (`planFiles`, `reachable`, `refusals`, `bunPins`, `tar`) is pure and tested in
- * `pack-hub.test.ts`.
+ * call. The core (`planFiles`, `reachable`, `refusals`, `bunPins`, `tar`) is pure, and `pack`
+ * runs on any checkout; both are tested in `pack-hub.test.ts`.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -84,7 +86,7 @@ export function planFiles(tracked: readonly Tracked[], workspaces: readonly stri
   });
 }
 
-interface PackageJson {
+export interface PackageJson {
   name: string;
   dependencies?: Record<string, string>;
   exports?: string | Record<string, string>;
@@ -174,7 +176,27 @@ export function isExecutable(b: Uint8Array): boolean {
   );
 }
 
-/** Why the files may not ship, one line each: tests, dependencies, binaries, big files. */
+/** The kinds of file a built bundle may hold; anything else in `dist` is refused (source maps too). */
+export const BUNDLE_FILES = /\.(html|css|js|json|webmanifest|wasm|png|svg|webp|ico|woff2)$/;
+
+/**
+ * What in a shipped file names a build machine: a home folder (`/home/<user>/`, `/Users/<user>/`,
+ * `C:\Users\<user>\`) or a Nix store path (`/nix/store/<hash>-`). The repo is public, and a
+ * user name is private; the reason never quotes it. null: none.
+ */
+export function machinePath(b: Uint8Array): string | null {
+  const s = Buffer.from(b).toString("latin1");
+  if (/\/home\/[a-z_][a-z0-9_.-]*\//i.test(s)) return "a home folder (/home/…/)";
+  if (/\/Users\/[A-Za-z0-9_.-]+\//.test(s)) return "a home folder (/Users/…/)";
+  if (/[A-Za-z]:\\Users\\/.test(s)) return "a home folder (C:\\Users\\…)";
+  if (/\/nix\/store\/[0-9a-z]{32}-/.test(s)) return "a Nix store path (/nix/store/<hash>-…)";
+  return null;
+}
+
+/**
+ * Why the files may not ship, one line each: tests, dependencies, binaries, foreign WebAssembly,
+ * big files, a build machine's paths, and in the bundles anything but what a build makes.
+ */
 export function refusals(files: ReadonlyMap<string, Uint8Array>): string[] {
   const out: string[] = [];
   const linkWasm = files.get(LINK_WASM);
@@ -188,6 +210,13 @@ export function refusals(files: ReadonlyMap<string, Uint8Array>): string[] {
     if (p.endsWith(".wasm") && !(link && Buffer.from(b).equals(link)))
       out.push(`${p} is WebAssembly that is not the link's (the only WebAssembly that ships)`);
     if (b.length > FILE_MAX) out.push(`${p} is ${b.length} bytes, over ${FILE_MAX}`);
+    const machine = machinePath(b);
+    if (machine) out.push(`${p} names a build machine's paths: ${machine}`);
+    const inBundle = /^packages\/[^/]+\/dist\/(.*)$/.exec(p)?.[1];
+    if (inBundle !== undefined && inBundle.split("/").some((seg) => seg.startsWith(".")))
+      out.push(`${p} is a dotfile in a bundle`);
+    else if (inBundle !== undefined && !BUNDLE_FILES.test(inBundle))
+      out.push(`${p} is not a kind of file a bundle is made of`);
   }
   return out;
 }
@@ -371,87 +400,132 @@ export function entriesOf(
 
 // ---------------------------------------------------------------------------------------------
 
-class Refused extends Error {}
+/** A refusal, in words (exit 1). */
+export class Refused extends Error {}
 
-function git(args: string[]): string {
-  const p = Bun.spawnSync(["git", "-C", ROOT, ...args], { stdout: "pipe", stderr: "pipe" });
+function git(root: string, args: string[]): string {
+  const p = Bun.spawnSync(["git", "-C", root, ...args], { stdout: "pipe", stderr: "pipe" });
   if (p.exitCode !== 0) throw new Refused(`git ${args.join(" ")}: ${p.stderr.toString().trim()}`);
   return p.stdout.toString();
 }
 
-function walk(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? walk(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : [],
-  );
+/** Every file under a folder; a link or anything else that is not a file or folder, refused. */
+function walk(dir: string, root: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return walk(p, root);
+    if (e.isFile()) return [p];
+    throw new Refused(`${relative(root, p)} is not a plain file`);
+  });
 }
 
-const sha256 = (b: Uint8Array) => new Bun.CryptoHasher("sha256").update(b).digest("hex");
-const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+export interface Manifest extends PackageJson {
+  devDependencies?: Record<string, string>;
+}
 
-async function main(argv: string[]): Promise<number> {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        version: { type: "string" },
-        order: { type: "string" },
-        out: { type: "string" },
-        commit: { type: "string" },
-        "allow-dirty": { type: "boolean", default: false },
-      },
-      strict: true,
-    }));
-  } catch (e) {
-    console.error(`pack-hub: ${(e as Error).message}`);
-    return 2;
+/**
+ * The workspaces the bundles are built from: the lab, the app, and every workspace they depend
+ * on (dependencies and devDependencies, followed). Their files must match the commit too, or a
+ * bundle could hold what no commit has.
+ */
+export function bundleSources(workspaces: ReadonlyMap<string, Manifest>): string[] {
+  const byName = new Map([...workspaces].map(([dir, p]) => [p.name, dir]));
+  const out = new Set<string>();
+  const queue: string[] = BUNDLES.map((b) => `packages/${b}`);
+  while (queue.length) {
+    const dir = queue.pop()!;
+    if (out.has(dir) || !workspaces.has(dir)) continue;
+    out.add(dir);
+    const m = workspaces.get(dir)!;
+    for (const name of Object.keys({ ...m.dependencies, ...m.devDependencies })) {
+      const d = byName.get(name);
+      if (d) queue.push(d);
+    }
   }
-  const usage =
-    "usage: bun scripts/release/pack-hub.ts --version <x.y.z[-pre.N]> --order <n> [--out <dir>] [--commit <sha>] [--allow-dirty]";
-  const version = values.version ?? "";
-  const order = Number(values.order);
-  if (!parseVersion(version) || !/^[1-9]\d*$/.test(values.order ?? "") || order > 0xffffffff) {
-    console.error(
-      `pack-hub: a release version (x.y.z or x.y.z-pre.N) and an order (1 or more)\n${usage}`,
-    );
-    return 2;
-  }
-  const out = values.out ?? join(ROOT, "dist");
+  return [...out].sort();
+}
 
-  // What git tracks, at the commit the stamp names.
-  const commit = values.commit ?? git(["rev-parse", "HEAD"]).trim();
-  if (!/^[0-9a-f]{40}$/.test(commit))
-    throw new Refused(`the commit is a full hash, not "${commit}"`);
-  const tracked = git(["ls-files", "-s", "-z"])
+export interface PackOptions {
+  /** The checkout to pack (the repository's root). */
+  root: string;
+  version: string;
+  order: number;
+  /** Where the tarball and its index part go. */
+  out: string;
+  /** Pack files that differ from HEAD (a trial; never for a release). */
+  allowDirty?: boolean;
+}
+
+export interface Packed {
+  tarball: string;
+  part: IndexPart;
+  files: number;
+  bytes: number;
+  unreached: number;
+}
+
+/**
+ * Packs the checkout at `root` as it is at HEAD: the stamp names HEAD, and every file that ships
+ * or that the bundles are built from must match it (unless `allowDirty`). Throws `Refused`.
+ */
+export async function pack(o: PackOptions): Promise<Packed> {
+  const { root, version, order } = o;
+  if (!parseVersion(version)) throw new Refused(`"${version}" is not a release version`);
+  if (!Number.isInteger(order) || order < 1 || order > 0xffffffff)
+    throw new Refused(`the order is 1 or more (a u32), not ${order}`);
+
+  // What git tracks at HEAD: the commit the stamp names.
+  const commit = git(root, ["rev-parse", "HEAD"]).trim();
+  const tracked = git(root, ["ls-files", "-s", "-z"])
     .split("\0")
     .filter(Boolean)
     .map((l) => {
       const [meta, path] = l.split("\t") as [string, string];
       return { path, mode: meta.split(" ")[0]! };
     });
-  const root = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+  const rootManifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     workspaces: string[];
   };
-  const planned = planFiles(tracked, root.workspaces);
+  const planned = planFiles(tracked, rootManifest.workspaces);
   const odd = planned.filter((f) => f.mode !== "100644" && f.mode !== "100755");
-  if (odd.length) throw new Refused(`not plain files: ${odd.map((f) => f.path).join(", ")}`);
-  const dirty = git(["status", "--porcelain", "-z", "--", ...planned.map((f) => f.path)]);
-  if (dirty && !values["allow-dirty"])
+  if (odd.length)
     throw new Refused(
-      `files that ship differ from the commit (commit them, or --allow-dirty for a trial): ${dirty.split("\0").filter(Boolean).join(", ")}`,
+      `not plain files (a link, a submodule): ${odd.map((f) => f.path).join(", ")}`,
+    );
+  const workspaces = new Map(
+    planned
+      .filter((f) => f.path.endsWith("/package.json"))
+      .map((f) => [
+        f.path.slice(0, -"/package.json".length),
+        JSON.parse(readFileSync(join(root, f.path), "utf8")) as Manifest,
+      ]),
+  );
+  // Changed or untracked: the files that ship, and all the bundles are built from.
+  const watched = [...planned.map((f) => f.path), ...bundleSources(workspaces)];
+  const dirty = git(root, [
+    "status",
+    "--porcelain",
+    "-z",
+    "--untracked-files=all",
+    "--",
+    ...watched,
+  ])
+    .split("\0")
+    .filter(Boolean);
+  if (dirty.length && !o.allowDirty)
+    throw new Refused(
+      `files that ship, or that the bundles are built from, differ from HEAD (commit them, or --allow-dirty for a trial): ${dirty.join(", ")}`,
     );
 
   // The import walk: code ships only when the hub can load it.
-  const text = new Map<string, string>();
-  for (const f of planned)
-    if (isCode(f.path)) text.set(f.path, readFileSync(join(ROOT, f.path), "utf8"));
-  const shippedPaths = new Map(planned.map((f) => [f.path, text.get(f.path) ?? ""]));
-  const packages = new Map(
-    SOURCE_PACKAGES.map((p) => [
-      `packages/${p}`,
-      JSON.parse(readFileSync(join(ROOT, "packages", p, "package.json"), "utf8")) as PackageJson,
-    ]),
+  const shippedPaths = new Map(
+    planned.map((f) => [f.path, isCode(f.path) ? readFileSync(join(root, f.path), "utf8") : ""]),
   );
+  const packages = new Map(
+    SOURCE_PACKAGES.map((p) => [`packages/${p}`, workspaces.get(`packages/${p}`)!]),
+  );
+  const missing = [...packages].filter(([, m]) => !m).map(([d]) => d);
+  if (missing.length) throw new Refused(`no package.json in ${missing.join(", ")}`);
   const { reached, problems } = reachable(shippedPaths, packages);
   if (problems.length) throw new Refused(`the hub's imports:\n  ${problems.join("\n  ")}`);
   const unreached = planned.filter((f) => isCode(f.path) && !reached.has(f.path));
@@ -461,18 +535,18 @@ async function main(argv: string[]): Promise<number> {
   for (const f of planned)
     if (!isCode(f.path) || reached.has(f.path))
       files.set(f.path, {
-        data: readFileSync(join(ROOT, f.path)),
+        data: readFileSync(join(root, f.path)),
         mode: f.mode === "100755" ? 0o755 : 0o644,
       });
   for (const b of BUNDLES) {
-    const dist = join(ROOT, "packages", b, "dist");
+    const dist = join(root, "packages", b, "dist");
     if (!existsSync(join(dist, "index.html")))
       throw new Refused(`packages/${b}/dist is not built (bun run ${b}:build)`);
-    for (const f of walk(dist))
-      files.set(relative(ROOT, f), { data: readFileSync(f), mode: 0o644 });
+    for (const f of walk(dist, root))
+      files.set(relative(root, f), { data: readFileSync(f), mode: 0o644 });
   }
 
-  const pins = bunPins(readFileSync(join(ROOT, "flake.nix"), "utf8"));
+  const pins = bunPins(readFileSync(join(root, "flake.nix"), "utf8"));
   if (typeof pins === "string") throw new Refused(pins);
   const st = stamp({
     version,
@@ -481,16 +555,13 @@ async function main(argv: string[]): Promise<number> {
     protocol: PROTOCOL_VERSION,
     runtime: { bun: pins.bun },
   });
-  files.set(RELEASE_FILE, {
-    data: Buffer.from(`${JSON.stringify(st, null, 2)}\n`),
-    mode: 0o644,
-  });
+  files.set(RELEASE_FILE, { data: Buffer.from(`${JSON.stringify(st, null, 2)}\n`), mode: 0o644 });
 
   const refused = refusals(new Map([...files].map(([p, f]) => [p, f.data])));
   if (refused.length) throw new Refused(`what would ship:\n  ${refused.join("\n  ")}`);
 
   const top = `openshrimp-hub-${version}`;
-  const mtime = Number(git(["show", "-s", "--format=%ct", commit]).trim());
+  const mtime = Number(git(root, ["show", "-s", "--format=%ct", commit]).trim());
   const tarball = Bun.gzipSync(tar(entriesOf(files, top), mtime), { level: 9 });
 
   // Unpack it as a target would, and check what it says.
@@ -503,19 +574,16 @@ async function main(argv: string[]): Promise<number> {
       throw new Refused(`the unpacked tarball reads as ${JSON.stringify(v)}`);
     if (trustsTestKey(unpacked, true))
       throw new Refused("the unpacked tarball would trust the TEST release key");
-    const back = walk(unpacked)
+    const back = walk(unpacked, unpacked)
       .map((f) => relative(unpacked, f))
       .sort();
-    const want = [...files.keys()].sort();
-    if (back.join("\n") !== want.join("\n"))
+    if (back.join("\n") !== [...files.keys()].sort().join("\n"))
       throw new Refused("the unpacked tarball does not hold exactly the files packed");
   } finally {
     rmSync(check, { recursive: true, force: true });
   }
 
-  mkdirSync(out, { recursive: true });
   const file = `${top}.tar.gz`;
-  await Bun.write(join(out, file), tarball);
   const part: IndexPart = {
     version,
     order,
@@ -528,11 +596,57 @@ async function main(argv: string[]): Promise<number> {
   const misfits = indexPartProblems(part);
   if (misfits.length)
     throw new Refused(`the release index would not take it:\n  ${misfits.join("\n  ")}`);
-  await Bun.write(join(out, `${top}.json`), `${JSON.stringify(part, null, 2)}\n`);
-  const raw = [...files.values()].reduce((a, f) => a + f.data.length, 0);
+  mkdirSync(o.out, { recursive: true });
+  await Bun.write(join(o.out, file), tarball);
+  await Bun.write(join(o.out, `${top}.json`), `${JSON.stringify(part, null, 2)}\n`);
+  return {
+    tarball: join(o.out, file),
+    part,
+    files: files.size,
+    bytes: [...files.values()].reduce((a, f) => a + f.data.length, 0),
+    unreached: unreached.length,
+  };
+}
+
+const sha256 = (b: Uint8Array) => new Bun.CryptoHasher("sha256").update(b).digest("hex");
+const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+
+async function main(argv: string[]): Promise<number> {
+  const usage =
+    "usage: bun scripts/release/pack-hub.ts --version <x.y.z[-pre.N]> --order <n> [--out <dir>] [--allow-dirty]";
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      options: {
+        version: { type: "string" },
+        order: { type: "string" },
+        out: { type: "string" },
+        "allow-dirty": { type: "boolean", default: false },
+      },
+      strict: true,
+    }));
+  } catch (e) {
+    console.error(`pack-hub: ${(e as Error).message}\n${usage}`);
+    return 2;
+  }
+  const version = values.version ?? "";
+  if (!parseVersion(version) || !/^[1-9]\d*$/.test(values.order ?? "")) {
+    console.error(
+      `pack-hub: a release version (x.y.z or x.y.z-pre.N) and an order (1 or more)\n${usage}`,
+    );
+    return 2;
+  }
+  const p = await pack({
+    root: ROOT,
+    version,
+    order: Number(values.order),
+    out: values.out ?? join(ROOT, "dist"),
+    allowDirty: values["allow-dirty"],
+  });
   console.error(
-    `Packed ${join(out, file)}: ${files.size} files, ${mb(raw)} unpacked, ${mb(tarball.length)} packed; sha256 ${part.hub.sha256}.\n` +
-      `${version} (order ${order}, ${st.channel}) from ${commit.slice(0, 12)}, for Bun ${pins.bun}; ${unreached.length} code files no entry reaches were left out.`,
+    `Packed ${p.tarball}: ${p.files} files, ${mb(p.bytes)} unpacked, ${mb(p.part.hub.size)} packed; sha256 ${p.part.hub.sha256}.\n` +
+      `${version} (order ${p.part.order}, ${p.part.channel}) from ${p.part.commit.slice(0, 12)}, for Bun ${p.part.runtime.bun}; ${p.unreached} code files no entry reaches were left out.`,
   );
   return 0;
 }

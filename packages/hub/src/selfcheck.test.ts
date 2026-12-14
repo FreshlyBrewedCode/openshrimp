@@ -71,17 +71,22 @@ test("a release root: its version, and a Bun of another version is refused", asy
   ]);
 });
 
-test("a release that trusts the TEST key fails", async () => {
-  const root = releaseRoot(STAMP);
-  const r = await selfcheck({
-    root,
-    labDir: built(),
-    appDir: built(),
-    releaseKeys: [TEST_RELEASE_KEY],
-  });
-  expect(problems(r.parts)).toEqual([
-    "This release trusts the TEST release key, which a release never may.",
-  ]);
+test("any install but a checkout that trusts the TEST key fails", async () => {
+  const sentence = (kind: string) =>
+    `This hub trusts the TEST release key, which only a checkout may (this is a ${kind} install).`;
+  const trusting = async (root: string) =>
+    problems(
+      (await selfcheck({ root, labDir: built(), appDir: built(), releaseKeys: [TEST_RELEASE_KEY] }))
+        .parts,
+    );
+  // A release; one whose stamp went missing, or a source archive (no .git, no stamp); a Nix package.
+  expect(await trusting(releaseRoot(STAMP))).toEqual([sentence("release")]);
+  expect(await trusting(releaseRoot(null))).toEqual([sentence("unknown")]);
+  expect(await trusting("/nix/store/0000-openshrimp-hub-fake")).toContain(sentence("nix"));
+  // A checkout may.
+  const checkout = releaseRoot(null);
+  mkdirSync(join(checkout, ".git"));
+  expect(await trusting(checkout)).toEqual([]);
 });
 
 test("a stamp that does not read, missing bundles, no plugin: one sentence each", async () => {

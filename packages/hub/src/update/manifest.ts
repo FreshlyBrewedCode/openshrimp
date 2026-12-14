@@ -1,6 +1,4 @@
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import {
   BOARD_C6,
   CHIP_C6,
@@ -14,7 +12,7 @@ import {
   type ManifestError,
 } from "@openshrimp/protocol";
 import { verifyEd25519 } from "../device-auth.ts";
-import { HUB_ROOT, RELEASE_FILE } from "../version.ts";
+import { HUB_ROOT, isCheckout } from "../version.ts";
 import type { FirmwareImage } from "./image.ts";
 
 /**
@@ -109,20 +107,21 @@ export function checkManifest(bytes: Uint8Array, keys: ManifestKeys): ManifestCh
  * keeps the two the same). The key (id `5bb8534e5eeee865`) was made for the first board run of
  * the firmware's receiver; its private half is not in this repository. With it a board can take
  * a test image before its hub's own firmware key is trusted on the panel (epic #174's task 4).
- * A packed release never trusts it, whatever the switch says ([`trustsTestKey`]).
+ * Only a checkout trusts it, whatever the switch says ([`trustsTestKey`]).
  */
 export const TEST_RELEASE_KEY_SWITCH = true;
 
 /**
- * Whether a hub whose root is `root` trusts the TEST key: only with the switch on, and never
- * when the root holds a release stamp (`RELEASE.json`, written by `scripts/release/pack-hub.ts`;
- * any stamp, even one that does not read). The pack step checks this on the tree it packs, and
- * `openshrimp selfcheck` on the installed one.
+ * Whether a hub whose root is `root` trusts the TEST key: only with the switch on, and only in a
+ * git checkout (`isCheckout`, the same test as the hub's version: `.git` at the root and no
+ * release stamp). A release, a Nix package, a source archive, an install whose stamp went
+ * missing: none of them trusts it. The pack step checks this on the tree it packs, and
+ * `openshrimp selfcheck` refuses any install that trusts it and is not a checkout.
  */
 export const trustsTestKey = (root: string = HUB_ROOT, testSwitch = TEST_RELEASE_KEY_SWITCH) =>
-  testSwitch && !existsSync(join(root, RELEASE_FILE));
+  testSwitch && isCheckout(root);
 
-/** Whether this hub trusts the TEST key: the switch, but false in a packed release. */
+/** Whether this hub trusts the TEST key: the switch, in a checkout only. */
 export const TRUST_TEST_RELEASE_KEY = trustsTestKey();
 
 export const TEST_RELEASE_KEY = new Uint8Array(

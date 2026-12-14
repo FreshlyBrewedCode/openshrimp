@@ -1,3 +1,4 @@
+import { NO_ASK, type UpdateAsk } from "./update.ts";
 import type {
   Define,
   Event,
@@ -96,6 +97,8 @@ export interface DeviceState {
    * simulator on the lifeline (lifeline.ts; the client keeps it); null: none.
    */
   older: OlderShown | null;
+  /** "Update?" (design round 10; update.ts, the client keeps it): the hub's own offer, asked. */
+  updateAsk: UpdateAsk;
   /** Hub clock minus device clock (ms): add it to the device clock for the hub's time. */
   clockOffset: number;
   widgets: Record<string, Held>;
@@ -139,6 +142,7 @@ export function initial(first: number): DeviceState {
     pairing: null,
     trust: null,
     older: null,
+    updateAsk: NO_ASK,
     clockOffset: 0,
     widgets: {},
     scene: EMPTY_SCENE,
@@ -189,8 +193,9 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
     case "pairing":
       return s;
     // A firmware update over the air (ADR 0015) is for boards: the simulator's "firmware" is the
-    // page, so it ignores the offer (the hub then says it did not answer). The test receiver is
-    // packages/hub/src/update/fake-receiver.ts.
+    // page. On the encrypted link to the pinned hub the client asks "Update?" about the hub's
+    // own offer (`auto`, update.ts) and ignores any other (the hub then says it did not answer);
+    // here nothing changes. The test receiver is packages/hub/src/update/fake-receiver.ts.
     case "update":
     case "update-cancel":
       return s;

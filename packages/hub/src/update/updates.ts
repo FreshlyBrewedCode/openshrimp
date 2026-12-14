@@ -150,7 +150,8 @@ export type HubReason = "no-answer" | "gone" | "stalled" | "restarts" | "unconfi
 export type DeviceReason = UpdateReason | (string & {});
 
 export type UpdateEvent =
-  | { kind: "offered"; version: string; size: number; again: boolean }
+  /** `ask`: offered with `origin` `auto`, the shrimp asks "Update?" on its screen first. */
+  | { kind: "offered"; version: string; size: number; again: boolean; ask?: boolean }
   /** The device restarted mid-transfer: the image goes over again from byte 0. */
   | { kind: "from-start"; attempt: number }
   | { kind: "progress"; sent: number; size: number; percent: number }
@@ -171,6 +172,14 @@ export type NumberedUpdateEvent = UpdateEvent & { n: number };
 
 /** No `update-state` for an offer within this long: the firmware does not know updates. */
 export const ANSWER_MS = 20_000;
+/**
+ * An offer the shrimp asks about on its screen ("Update?", design round 10; `--ask`): its answer
+ * may take this long (the question waits for a calm, quiet shrimp). Only for a shrimp whose
+ * `hello` says its image (firmware that knows updates; any of it answers an `auto` offer, at
+ * least with `refused` `approval`) and for the lab's simulator (firmware `lab…`, which asks too
+ * and answers Update with `slot`); older firmware gets {@link ANSWER_MS}.
+ */
+export const ASK_MS = 24 * 60 * 60_000;
 /** No pull for this long while connected and sending: the device stalled. */
 export const STALL_MS = 60_000;
 /** A device away during a transfer this long: the update fails (it may be off). */
@@ -226,7 +235,8 @@ const REASONS: Record<UpdateReason | HubReason, string> = {
   downgrade: "the image is older than what it runs, and only your own command may downgrade",
   sideways:
     "the image is another build of the same order, and only your own command may install it",
-  approval: "the image needs a Yes on the shrimp's panel (not built yet)",
+  approval:
+    "it asked on its screen and the answer was Later (it asks again the next day at the earliest), or its firmware cannot ask yet",
   write: "writing its flash failed",
   hash: "the image arrived damaged (its SHA-256 did not match the manifest)",
   image: "ESP-IDF's own check of the image failed",
@@ -286,6 +296,8 @@ class Session {
     readonly manifestBytes: Uint8Array,
     peer: UpdatePeer,
     now: number,
+    /** Offered with `origin` `auto`: the shrimp asks "Update?" on its screen first. */
+    readonly ask = false,
   ) {
     this.peer = peer;
     this.startedAt = now;
@@ -315,8 +327,15 @@ class Session {
 
   offer(): UpdateOffer {
     // The CLI is the owner's own command for this image (ADR 0015, 2), and so is the owner's
-    // Yes on the shrimp to going back to the hub's firmware (`update-request`).
-    return { t: "update", id: this.id, manifest: toBase64url(this.manifestBytes), origin: "owner" };
+    // Yes on the shrimp to going back to the hub's firmware (`update-request`). With `ask` it is
+    // the hub's own offer (`auto`): the shrimp's policy asks on its screen, and its Update is
+    // the Yes (its first `pull`), its Later `refused` `approval` (round 10; no new message).
+    return {
+      t: "update",
+      id: this.id,
+      manifest: toBase64url(this.manifestBytes),
+      origin: this.ask ? "auto" : "owner",
+    };
   }
 }
 
@@ -472,6 +491,8 @@ export class Updates {
     manifestBytes: Uint8Array,
     o: {
       allowDowngrade?: boolean;
+      /** Offer with `origin` `auto`: the shrimp asks "Update?" on its screen first (`--ask`). */
+      ask?: boolean;
       /** This hub's firmware key id (hex): an image it signed goes only to a shrimp that said
        * Yes to that key (the shrimp checks again, and is the authority). */
       hubKeyId?: string | null;
@@ -529,7 +550,17 @@ export class Updates {
         error: `this image (${m.version}, order ${m.order}) is older than what ${name} runs (${now?.version ?? "?"}, order ${nowOrder}); --allow-downgrade if you mean it (never below the shrimp's floor)`,
       };
     const id = this.nextId++ >>> 0 || 1;
-    const s = new Session(id, peer.key, name, image, m, manifestBytes, peer, this.clock.now());
+    const s = new Session(
+      id,
+      peer.key,
+      name,
+      image,
+      m,
+      manifestBytes,
+      peer,
+      this.clock.now(),
+      o.ask ?? false,
+    );
     this.byKey.set(peer.key, s);
     this.byId.set(id, s);
     this.log(
@@ -719,9 +750,13 @@ export class Updates {
       version: s.manifest.version,
       size: s.image.size,
       again: s.events.some((e) => e.kind === "offered"),
+      ...(s.ask ? { ask: true } : {}),
     });
     s.peer?.send(s.offer());
-    s.cancelTimer = this.clock.later(ANSWER_MS, () => {
+    // Asked on its screen: the answer waits for the person (firmware that knows updates only).
+    const asks = s.peer?.image !== undefined || s.peer?.firmware.startsWith("lab") === true;
+    const wait = s.ask && asks ? ASK_MS : ANSWER_MS;
+    s.cancelTimer = this.clock.later(wait, () => {
       if (s.phase === "offered") this.fail(s, "no-answer");
     });
   }

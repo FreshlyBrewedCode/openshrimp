@@ -54,6 +54,8 @@ export interface UpdateOptions {
   /** A signed manifest to send instead of signing here (a release's). */
   manifest?: string;
   allowDowngrade?: boolean;
+  /** Offer it as the hub's own (`origin` `auto`): the shrimp asks "Update?" on its screen. */
+  ask?: boolean;
   /** The release the image belongs to, when it is signed here. */
   version: string;
   openStore: () => Promise<SecretStore>;
@@ -113,6 +115,7 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
   const q = new URLSearchParams({
     device: o.name,
     ...(o.allowDowngrade ? { allowDowngrade: "1" } : {}),
+    ...(o.ask ? { ask: "1" } : {}),
   });
   const started = await o.call(`?${q}`, {
     method: "POST",
@@ -172,7 +175,10 @@ export async function updateCommand(o: UpdateOptions): Promise<number> {
 export function describe(e: NumberedUpdateEvent, name: string): string | null {
   switch (e.kind) {
     case "offered":
-      return e.again ? "Offered again." : `Offered; waiting for ${name}…`;
+      if (e.again) return "Offered again.";
+      return e.ask
+        ? `Offered; ${name} asks "Update?" on its screen once it is calm (a quiet minute); waiting for Update or Later…`
+        : `Offered; waiting for ${name}…`;
     case "from-start":
       return `${name} restarted, so the image goes over again from the start (attempt ${e.attempt} of ${MAX_ATTEMPTS}).`;
     case "progress":

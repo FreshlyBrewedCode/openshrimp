@@ -88,8 +88,6 @@ const WORD_TOP: f32 = 126.0;
 const LINE1_TOP: f32 = 168.0;
 const LINE2_TOP: f32 = 190.0;
 const DOTS_TOP: f32 = 200.0;
-/// An update's bar: below the second line (which the dots' place would cut through).
-const BAR_TOP: f32 = 214.0;
 /// A line of the title card is at most this wide.
 pub const LINE_WIDTH: f32 = SPLASH.line_width;
 
@@ -121,14 +119,80 @@ pub enum Card {
     /// happened and what to do. `asked`: the owner asked for it (serial `safe-mode next`), so
     /// nothing went wrong.
     Safe { asked: bool },
-    /// A firmware update over the air (ADR 0015, section 6): "Updating 42 %", from → to under it
-    /// (`shrimp_core::update::device::from_to`), the progress as a bar in the dots' place. A
-    /// plain screen; the design round (epic #174's task 6) restyles it.
-    Updating { percent: u8, from_to: String },
-    /// The image is written and checked: "Restarting", the bar full. The next boot's card is
-    /// the ordinary one.
-    Restarting { from_to: String },
+    /// "Update?" (design round 10, moment 1, variant B): the card in its "your turn" colours with
+    /// the pills Later and Update ([`Ask`]; [`crate::update::ask`]).
+    Question(Ask),
+    /// "Plug me in": the Yes was given below the power rule; the update starts on the cable.
+    /// `to`: the version; `percent`: the battery's, when known.
+    PlugIn { to: String, percent: Option<u8> },
+    /// A firmware update over the air (round 10, P2): the shrimp fills, "42 %", from → to.
+    Updating(Progress),
+    /// Every byte is in and the image is checked: "Checking", every part lit.
+    Checking(Progress),
+    /// The image is written and checked: "Restarting", the shrimp whole, "Back in a moment".
+    /// The next boot's card is the ordinary one.
+    Restarting { from: String, to: String },
 }
+
+/// What "Update?" says and how its pills stand ([`Card::Question`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    /// The version offered ("0.3.0"): the first line reads "OpenShrimp 0.3.0".
+    pub version: String,
+    /// What the Yes covers ("this shrimp", "starts once plugged in"), the second line.
+    pub covers: String,
+    /// A hold under way: the pill it picks and how far it has filled (0…100).
+    pub fill: Option<(Choice, u8)>,
+    /// Answered: the chosen pill wears its check ([`crate::update::ask::GOT_IT_MS`]).
+    pub chosen: Option<Choice>,
+}
+
+/// An update's progress ([`Card::Updating`], [`Card::Checking`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    /// 0…100: the parts of the shrimp lit ([`lit_parts`]) and the word.
+    pub percent: u8,
+    pub from: String,
+    pub to: String,
+    /// The second line.
+    pub under: Under,
+}
+
+/// The progress card's second line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Under {
+    /// On USB power: "Keep me plugged in", dim.
+    Plugged,
+    /// On the battery: "Leave me on", dim.
+    Battery,
+    /// A press or a tap came: "Buttons pause for now" in white, [`PAUSED_MS`].
+    Paused,
+    /// The link is down: "Waiting for <hub>" in white.
+    Waiting(String),
+}
+
+/// "Buttons pause for now" stays this long after a press or a tap on the progress card.
+pub const PAUSED_MS: Ms = 2_000;
+
+/// The pills of "Update?" (from `crate::update::ask`).
+pub use crate::update::ask::Choice;
+
+/// How many of the shrimp's eight parts are lit at `percent`: one per 12.5 % (`R10Build`).
+pub fn lit_parts(percent: u8) -> u8 {
+    ((percent.min(100) as u16 * 8) / 100) as u8
+}
+
+/// The shrimp's eight parts, from the head (with its antennae) to the tail fan.
+pub const GAUGE: [GlyphId; 8] = [
+    GlyphId::ShrimpGauge1,
+    GlyphId::ShrimpGauge2,
+    GlyphId::ShrimpGauge3,
+    GlyphId::ShrimpGauge4,
+    GlyphId::ShrimpGauge5,
+    GlyphId::ShrimpGauge6,
+    GlyphId::ShrimpGauge7,
+    GlyphId::ShrimpGauge8,
+];
 
 /// Safe mode's way out, on its card: [`crate::boot::Leave`].
 pub const SAFE_LEAVE: &str = "Hold left + right to retry";
@@ -136,7 +200,19 @@ pub const SAFE_LEAVE: &str = "Hold left + right to retry";
 impl Card {
     /// Full orange with a black shrimp: it is the person's turn.
     pub fn yours(&self) -> bool {
-        matches!(self, Card::NotSetUp | Card::ReadyToPair)
+        matches!(self, Card::NotSetUp | Card::ReadyToPair | Card::Question(_))
+    }
+
+    /// One of an update's own cards (design round 10): drawn by [`push_update`].
+    pub fn update(&self) -> bool {
+        matches!(
+            self,
+            Card::Question(_)
+                | Card::PlugIn { .. }
+                | Card::Updating(_)
+                | Card::Checking(_)
+                | Card::Restarting { .. }
+        )
     }
 
     /// The lit dots (0: none drawn).
@@ -170,22 +246,13 @@ impl Card {
             Card::LowBattery => ("Plug me in".into(), "Too low to start"),
             Card::Safe { asked: false } => ("Something failed".into(), SAFE_LEAVE),
             Card::Safe { asked: true } => ("Safe mode".into(), SAFE_LEAVE),
-            Card::Updating { percent, from_to } => {
-                let a = format!("Updating {} %", (*percent).min(100));
-                return (a, fitting(m, from_to));
-            }
-            Card::Restarting { from_to } => return ("Restarting".into(), fitting(m, from_to)),
+            // An update's cards say more than two lines: [`push_update`].
+            Card::Question(a) => return (question_line(m, &a.version), a.covers.clone()),
+            Card::PlugIn { to, .. } => (format!("to update to {to}"), ""),
+            Card::Updating(p) | Card::Checking(p) => (format!("{} to {}", p.from, p.to), ""),
+            Card::Restarting { from, to } => (format!("{from} to {to}"), "Back in a moment"),
         };
         (a, b.into())
-    }
-}
-
-/// An update's second line (from → to) where it fits the card, else none.
-fn fitting(m: &dyn Measure, s: &str) -> String {
-    if width(m, s, 14.0, 500) <= LINE_WIDTH {
-        s.into()
-    } else {
-        String::new()
     }
 }
 
@@ -196,6 +263,10 @@ pub fn card(c: &Card, m: &dyn Measure) -> DisplayList {
 
 /// The title card's commands, inside the screen's clip (an underlay: [`insert_under`]).
 pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
+    if c.update() {
+        push_update(l, c, m);
+        return;
+    }
     let yours = c.yours();
     let (fg, eye) = if yours { (K, O) } else { (O, K) };
     if yours {
@@ -255,30 +326,11 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             centred(l, m, &a, LINE1_TOP, 17.0, 22.0, 600, W);
             centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 500, DIM);
         }
-        Card::Updating { .. } | Card::Restarting { .. } => {
-            centred(l, m, &a, LINE1_TOP, 16.0, 22.0, 500, W);
-            if !b.is_empty() {
-                centred(l, m, &b, LINE2_TOP, 14.0, 18.0, 500, DIM);
-            }
-        }
         _ if !a.is_empty() => {
             let c1 = if *c == Card::Connected { W } else { DIM };
             centred(l, m, &a, LINE1_TOP, 16.0, 22.0, 500, c1);
         }
         _ => {}
-    }
-    // An update's progress, under the two lines: a bar as wide as the three dots and their gaps
-    // (40), the done part warm white on the dots' dim track.
-    let progress = match c {
-        Card::Updating { percent, .. } => Some((*percent).min(100) as f32 / 100.0),
-        Card::Restarting { .. } => Some(1.0),
-        _ => None,
-    };
-    if let Some(p) = progress {
-        fill(l, 100.0, BAR_TOP, 40.0, 8.0, 4.0, OFF);
-        if p > 0.0 {
-            fill(l, 100.0, BAR_TOP, (40.0 * p).max(8.0), 8.0, 4.0, W);
-        }
     }
     let on = c.dots();
     if on > 0 {
@@ -287,6 +339,323 @@ pub fn push_card(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
             fill(l, x, DOTS_TOP, 8.0, 8.0, 4.0, if i < on { W } else { OFF });
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// An update's cards (design round 10, `R10Build` part 1)
+
+/// The pills of "Update?": 28 high, their top at 6, centred under the left and the right
+/// button, as wide as their word plus 24 (56 at least, 86 at most).
+const PILL_TOP: f32 = 6.0;
+const PILL_H: f32 = 28.0;
+const PILL_BORDER: f32 = 2.0;
+const PILL_MIN: f32 = 56.0;
+const PILL_MAX: f32 = 86.0;
+/// The chosen pill grows this much towards the middle, its outer edge staying.
+const PILL_GROWS: f32 = 21.0;
+/// The check before the chosen pill's word, and the gap after it.
+const CHECK: f32 = 17.0;
+const CHECK_GAP: f32 = 4.0;
+/// The arrow between two versions: 18 × 11, a stroke of 2.4, 7 from each number.
+const ARROW_W: f32 = 18.0;
+const ARROW_H: f32 = 11.0;
+const ARROW_STROKE: f32 = 2.4;
+const ARROW_GAP: f32 = 7.0;
+/// The pill and the colour of a part not lit, on orange and on black.
+const TRACK_ON_ORANGE: Color = color::TRACK_ON_ORANGE;
+const UNLIT: Color = color::ORANGE_HALF;
+
+/// The pills' words.
+pub const LATER: &str = "Later";
+pub const UPDATE: &str = "Update";
+
+/// "OpenShrimp <version>" where it fits the line, else the version alone.
+pub fn question_line(m: &dyn Measure, version: &str) -> String {
+    fit(
+        m,
+        &format!("OpenShrimp {version}"),
+        version,
+        17.0,
+        600,
+        LINE_WIDTH,
+    )
+}
+
+/// The progress card's second line, as said, and whether it is white (else dim).
+pub fn under_line(m: &dyn Measure, u: &Under) -> (String, bool) {
+    match u {
+        Under::Plugged => ("Keep me plugged in".into(), false),
+        Under::Battery => ("Leave me on".into(), false),
+        Under::Paused => ("Buttons pause for now".into(), true),
+        Under::Waiting(hub) => (
+            fit(
+                m,
+                &format!("Waiting for {hub}"),
+                "Waiting for the hub",
+                14.0,
+                500,
+                LINE_WIDTH,
+            ),
+            true,
+        ),
+    }
+}
+
+/// The pill's box under button `i` (0: left, 1: right) for its word `w` wide: (x, width).
+fn pill_box(i: usize, word: f32, grown: bool) -> (f32, f32) {
+    let w = (word + 24.0).clamp(PILL_MIN, PILL_MAX) + if grown { PILL_GROWS } else { 0.0 };
+    let base = (word + 24.0).clamp(PILL_MIN, PILL_MAX);
+    let centre = if i == 0 { 60.0 } else { 180.0 };
+    // The outer edge stays where the pill's own box has it; it grows towards the middle.
+    let x = if i == 0 {
+        centre - base / 2.0
+    } else {
+        centre + base / 2.0 - w
+    };
+    (x, w)
+}
+
+/// The hit area of each pill, in the top band (`R10Build`: "each pill answers from its half of
+/// the top band, 120 × 46"): [`crate::update::ask::Choice::at`].
+fn push_pills(l: &mut DisplayList, a: &Ask, m: &dyn Measure) {
+    let words = [LATER, UPDATE];
+    for (i, word) in words.iter().enumerate() {
+        let choice = Choice::of_option(i as u8);
+        let ww = width(m, word, 17.0, 600);
+        let chosen = a.chosen == Some(choice);
+        let other_chosen = a.chosen.is_some() && !chosen;
+        let held = a.fill.filter(|(c, _)| *c == choice);
+        let other_held = a.fill.is_some() && held.is_none();
+        let (x, w) = pill_box(i, ww, chosen);
+        let (y, h, r) = (PILL_TOP, PILL_H, PILL_H / 2.0);
+        let ty = y + (h - 21.0) / 2.0;
+        if chosen {
+            // Got it: filled, the check before its word.
+            fill(l, x, y, w, h, r, K);
+            let total = CHECK + CHECK_GAP + ww;
+            let x0 = x + (w - total) / 2.0;
+            glyph(
+                l,
+                GlyphId::MarkCheck,
+                x0,
+                y + (h - CHECK) / 2.0,
+                CHECK,
+                [O, O, O],
+            );
+            text(
+                l,
+                m,
+                word,
+                x0 + CHECK + CHECK_GAP,
+                ty,
+                17.0,
+                21.0,
+                600,
+                O,
+                0.0,
+            );
+        } else if other_chosen || other_held {
+            // The other one dims to the surface's off colour.
+            stroke(l, x, y, w, h, r, PILL_BORDER, TRACK_ON_ORANGE);
+            text(
+                l,
+                m,
+                word,
+                x + w / 2.0,
+                ty,
+                17.0,
+                21.0,
+                600,
+                TRACK_ON_ORANGE,
+                0.5,
+            );
+        } else if let Some((_, p)) = held {
+            // The hold picks it: an outline that fills from the held button's side, its word
+            // inverting where the fill has passed.
+            stroke(l, x, y, w, h, r, PILL_BORDER, K);
+            text(l, m, word, x + w / 2.0, ty, 17.0, 21.0, 600, K, 0.5);
+            let fw = w * (p.min(100) as f32 / 100.0);
+            if fw > 0.0 {
+                let fx0 = if i == 0 { x } else { x + w - fw };
+                l.cmds.push(Cmd::Clip {
+                    rect: PxRect::from_units(x, y, w, h),
+                    radii: [to_fx(r, SCALE); 4],
+                });
+                l.cmds.push(Cmd::Clip {
+                    rect: PxRect::from_units(fx0, y, fw, h),
+                    radii: [0; 4],
+                });
+                fill(l, x, y, w, h, r, K);
+                text(l, m, word, x + w / 2.0, ty, 17.0, 21.0, 600, O, 0.5);
+                l.cmds.push(Cmd::Unclip);
+                l.cmds.push(Cmd::Unclip);
+            }
+        } else if i == 0 {
+            // Later: outlined.
+            stroke(l, x, y, w, h, r, PILL_BORDER, K);
+            text(l, m, word, x + w / 2.0, ty, 17.0, 21.0, 600, K, 0.5);
+        } else {
+            // Update: filled.
+            fill(l, x, y, w, h, r, K);
+            text(l, m, word, x + w / 2.0, ty, 17.0, 21.0, 600, O, 0.5);
+        }
+    }
+}
+
+/// The shrimp as the gauge: `lit` of its eight parts orange from the head, the rest in the
+/// orange at half; the eye black.
+fn push_gauge(l: &mut DisplayList, lit: u8) {
+    for (i, g) in GAUGE.iter().enumerate() {
+        let c = if (i as u8) < lit { O } else { UNLIT };
+        glyph(l, *g, MARK_X, MARK_TOP, MARK, [c, c, c]);
+    }
+    glyph(l, GlyphId::ShrimpEyeOpen, MARK_X, MARK_TOP, MARK, [K, K, K]);
+}
+
+/// "from → to", centred at `top`: 17 / 22 weight 600 where it fits, else 14 / 18 weight 500,
+/// else the arrow and `to` alone. The arrow is a shape.
+fn push_from_to(l: &mut DisplayList, m: &dyn Measure, from: &str, to: &str, top: f32) {
+    let arrow = ARROW_GAP + ARROW_W + ARROW_GAP;
+    let (size, lh, weight, from) = [(17.0, 22.0, 600), (14.0, 18.0, 500)]
+        .into_iter()
+        .find(|&(s, _, w)| width(m, from, s, w) + arrow + width(m, to, s, w) <= LINE_WIDTH)
+        .map_or((14.0, 18.0, 500, ""), |(s, h, w)| (s, h, w, from));
+    let wa = width(m, from, size, weight);
+    let wb = width(m, to, size, weight);
+    let total = if from.is_empty() {
+        ARROW_W + ARROW_GAP + wb
+    } else {
+        wa + arrow + wb
+    };
+    let mut x = 120.0 - total / 2.0;
+    if !from.is_empty() {
+        text(l, m, from, x, top, size, lh, weight, W, 0.0);
+        x += wa + ARROW_GAP;
+    }
+    let ay = top + (lh - ARROW_H) / 2.0;
+    let mid = ay + ARROW_H / 2.0;
+    let half = ARROW_STROKE / 2.0;
+    segment(
+        l,
+        (x + half, mid),
+        (x + ARROW_W - 2.0 * half, mid),
+        ARROW_STROKE,
+        W,
+    );
+    let tip = (x + ARROW_W - half, mid);
+    segment(l, (tip.0 - ARROW_H / 2.0, ay + half), tip, ARROW_STROKE, W);
+    segment(
+        l,
+        (tip.0 - ARROW_H / 2.0, ay + ARROW_H - half),
+        tip,
+        ARROW_STROKE,
+        W,
+    );
+    text(
+        l,
+        m,
+        to,
+        x + ARROW_W + ARROW_GAP,
+        top,
+        size,
+        lh,
+        weight,
+        W,
+        0.0,
+    );
+}
+
+/// An update's card (design round 10): the question on orange; "Plug me in", progress,
+/// "Checking" and "Restarting" on black. The title card's grid: the mark (88) at (76, 32), the
+/// word (36 / 38) at 126, the lines at 168 and 190.
+pub fn push_update(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
+    match c {
+        Card::Question(a) => {
+            fill(l, 0.0, 0.0, 240.0, 240.0, 0.0, O);
+            glyph(l, GlyphId::Shrimp, MARK_X, MARK_TOP, MARK, [K, K, K]);
+            glyph(l, GlyphId::ShrimpEyeOpen, MARK_X, MARK_TOP, MARK, [O, O, O]);
+            centred(l, m, "Update?", WORD_TOP, 36.0, 38.0, 700, K);
+            let first = question_line(m, &a.version);
+            centred(l, m, &first, LINE1_TOP, 17.0, 22.0, 600, K);
+            let covers = fit(m, &a.covers, "", 14.0, 500, LINE_WIDTH);
+            centred(l, m, &covers, LINE2_TOP, 14.0, 18.0, 500, K);
+            push_pills(l, a, m);
+        }
+        Card::PlugIn { to, percent } => {
+            glyph(l, GlyphId::Battery, MARK_X, MARK_TOP, MARK, [W, W, W]);
+            // The level inside the outline (the glyph's 24 grid: 4.7 to 17.6 wide inside),
+            // at least a sliver.
+            let k = MARK / 24.0;
+            let p = percent.unwrap_or(0).min(100) as f32 / 100.0;
+            let lw = (12.9 * p).max(1.6);
+            fill(
+                l,
+                MARK_X + 4.7 * k,
+                MARK_TOP + 9.2 * k,
+                lw * k,
+                5.6 * k,
+                0.9 * k,
+                W,
+            );
+            centred(l, m, "Plug me in", WORD_TOP, 36.0, 38.0, 700, W);
+            let first = fit(
+                m,
+                &format!("to update to {to}"),
+                "to update",
+                17.0,
+                600,
+                LINE_WIDTH,
+            );
+            centred(l, m, &first, LINE1_TOP, 17.0, 22.0, 600, W);
+            let second = match percent {
+                Some(p) => format!("{p} % · it starts above 50 %"),
+                None => "it starts above 50 %".into(),
+            };
+            centred(l, m, &second, LINE2_TOP, 14.0, 18.0, 500, DIM);
+        }
+        Card::Updating(p) | Card::Checking(p) => {
+            let checking = matches!(c, Card::Checking(_));
+            push_gauge(l, if checking { 8 } else { lit_parts(p.percent) });
+            let word = if checking {
+                "Checking".into()
+            } else {
+                format!("{} %", p.percent.min(100))
+            };
+            centred(l, m, &word, WORD_TOP, 36.0, 38.0, 700, W);
+            push_from_to(l, m, &p.from, &p.to, LINE1_TOP);
+            let (line, white) = under_line(m, &p.under);
+            centred(
+                l,
+                m,
+                &line,
+                LINE2_TOP,
+                14.0,
+                18.0,
+                500,
+                if white { W } else { DIM },
+            );
+        }
+        Card::Restarting { from, to } => {
+            glyph(l, GlyphId::Shrimp, MARK_X, MARK_TOP, MARK, [O, O, O]);
+            glyph(l, GlyphId::ShrimpEyeOpen, MARK_X, MARK_TOP, MARK, [K, K, K]);
+            centred(l, m, "Restarting", WORD_TOP, 36.0, 38.0, 700, W);
+            push_from_to(l, m, from, to, LINE1_TOP);
+            centred(l, m, "Back in a moment", LINE2_TOP, 14.0, 18.0, 500, DIM);
+        }
+        _ => {}
+    }
+}
+
+/// A rounded rectangle's outline, `w` wide, inside its box.
+#[allow(clippy::too_many_arguments)]
+fn stroke(l: &mut DisplayList, x: f32, y: f32, bw: f32, bh: f32, r: f32, w: f32, color: Color) {
+    l.cmds.push(Cmd::Stroke {
+        rect: PxRect::from_units(x, y, bw, bh),
+        radius: to_fx(r, SCALE),
+        width: to_fx(w, SCALE),
+        color,
+        alpha: 255,
+    });
 }
 
 // ---------------------------------------------------------------------------------------------

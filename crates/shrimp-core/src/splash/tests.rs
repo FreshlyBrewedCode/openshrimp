@@ -446,64 +446,303 @@ fn safe_mode_says_what_happened_and_what_to_do_within_the_line() {
     }
 }
 
+fn progress(percent: u8, under: Under) -> Progress {
+    Progress {
+        percent,
+        from: "0.2.0".into(),
+        to: "0.3.0".into(),
+        under,
+    }
+}
+
+fn ask(fill: Option<(Choice, u8)>, chosen: Option<Choice>) -> Card {
+    Card::Question(Ask {
+        version: "0.3.0".into(),
+        covers: "this shrimp".into(),
+        fill,
+        chosen,
+    })
+}
+
+/// The colours of the shrimp's eight parts, in order.
+fn gauge(l: &DisplayList) -> Vec<Color> {
+    l.cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Glyph { glyph, colors, .. } if GAUGE.contains(glyph) => Some(colors[0]),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn an_update_shows_its_percent_from_to_and_a_bar() {
+fn the_shrimp_fills_one_part_per_eighth() {
+    assert_eq!(lit_parts(0), 0);
+    assert_eq!(lit_parts(12), 0);
+    assert_eq!(lit_parts(13), 1, "one from 12.5 %");
+    assert_eq!(lit_parts(42), 3, "the board's 42 %: three of eight");
+    assert_eq!(lit_parts(87), 6, "the board's 87 %: six");
+    assert_eq!(lit_parts(99), 7);
+    assert_eq!(lit_parts(100), 8);
+    assert_eq!(lit_parts(250), 8);
     let m = FontMeasure;
-    let bars = |l: &DisplayList| -> Vec<(Fx, Color)> {
-        l.cmds
-            .iter()
-            .filter_map(|c| match c {
-                Cmd::Fill { rect, color, .. } if rect.y == u(BAR_TOP) => Some((rect.w, *color)),
-                _ => None,
-            })
+    let l = card(&Card::Updating(progress(42, Under::Plugged)), &m);
+    let mut want = vec![color::ORANGE; 3];
+    want.extend([color::ORANGE_HALF; 5]);
+    assert_eq!(gauge(&l), want);
+    // Every part at the mark's place, 88 at (76, 32), the eye over them in black.
+    for c in &l.cmds {
+        if let Cmd::Glyph { glyph, rect, .. } = c {
+            assert_eq!(
+                (rect.x, rect.y, rect.w),
+                (u(76.0), u(32.0), u(88.0)),
+                "{glyph:?}"
+            );
+        }
+    }
+    assert!(l.cmds.iter().any(|c| matches!(
+        c,
+        Cmd::Glyph { glyph: GlyphId::ShrimpEyeOpen, colors, .. } if colors[0] == K
+    )));
+    // Checking: every part lit.
+    let l = card(&Card::Checking(progress(100, Under::Plugged)), &m);
+    assert_eq!(gauge(&l), vec![color::ORANGE; 8]);
+}
+
+#[test]
+fn the_progress_card_says_how_far_from_what_to_what_and_what_to_do() {
+    let m = FontMeasure;
+    let words = |c: &Card| -> Vec<(String, Fx, Color)> {
+        texts(&card(c, &m))
+            .into_iter()
+            .map(|t| (t.0, t.2, t.3))
             .collect()
     };
-    let c = Card::Updating {
-        percent: 42,
-        from_to: "0.2.4 to 0.3.0".into(),
-    };
+    let w = words(&Card::Updating(progress(42, Under::Plugged)));
     assert_eq!(
-        c.lines(&m),
-        ("Updating 42 %".into(), "0.2.4 to 0.3.0".into())
+        w,
+        vec![
+            ("42 %".into(), u(126.0), W),
+            ("0.2.0".into(), u(168.0), W),
+            ("0.3.0".into(), u(168.0), W),
+            ("Keep me plugged in".into(), u(190.0), DIM),
+        ]
     );
-    let l = card(&c, &m);
-    // The track (40 wide) and the done part (42 % of it); no dots.
-    assert_eq!(bars(&l), vec![(u(40.0), OFF), (u(40.0 * 0.42), W)]);
-    assert_eq!(c.dots(), 0);
-    assert!(!c.yours());
-    // Every line on the grid, within the card's width.
-    for t in texts(&l).iter().filter(|t| t.0 != "ShrimpOS") {
-        assert!([u(168.0), u(190.0)].contains(&t.2), "{:?}", t.0);
-    }
-    // Nothing done yet: the track alone; over 100 reads as 100.
-    let zero = card(
-        &Card::Updating {
-            percent: 0,
-            from_to: String::new(),
-        },
-        &m,
-    );
-    assert_eq!(bars(&zero), vec![(u(40.0), OFF)]);
+    // The arrow between the numbers is a shape: three strokes.
+    let quads = card(&Card::Updating(progress(42, Under::Plugged)), &m)
+        .cmds
+        .iter()
+        .filter(|c| matches!(c, Cmd::Quad { .. }))
+        .count();
+    assert_eq!(quads, 3);
     assert_eq!(
-        texts(&zero).len(),
-        2,
-        "the word and one line: no empty second line"
+        words(&Card::Updating(progress(5, Under::Battery)))[3].0,
+        "Leave me on"
     );
-    let over = Card::Updating {
-        percent: 250,
-        from_to: String::new(),
-    };
-    assert_eq!(over.lines(&m).0, "Updating 100 %");
-    // Restarting: the bar full, the same from → to.
+    let paused = words(&Card::Updating(progress(5, Under::Paused)));
+    assert_eq!(paused[3], ("Buttons pause for now".into(), u(190.0), W));
+    let waiting = words(&Card::Updating(progress(
+        5,
+        Under::Waiting("studio".into()),
+    )));
+    assert_eq!(waiting[3], ("Waiting for studio".into(), u(190.0), W));
+    // A name too long for the line: "the hub".
+    let long = words(&Card::Updating(progress(
+        5,
+        Under::Waiting("a-hub-with-a-name-far-too-long-for-this".into()),
+    )));
+    assert_eq!(long[3].0, "Waiting for the hub");
+    // Over 100 reads as 100.
+    assert_eq!(
+        words(&Card::Updating(progress(250, Under::Plugged)))[0].0,
+        "100 %"
+    );
+    assert_eq!(
+        words(&Card::Checking(progress(100, Under::Plugged)))[0].0,
+        "Checking"
+    );
+    // Restarting: the shrimp whole, from → to, "Back in a moment".
     let r = Card::Restarting {
-        from_to: "0.2.4 to 0.3.0".into(),
+        from: "0.2.0".into(),
+        to: "0.3.0".into(),
     };
-    assert_eq!(r.lines(&m), ("Restarting".into(), "0.2.4 to 0.3.0".into()));
-    assert_eq!(bars(&card(&r, &m)), vec![(u(40.0), OFF), (u(40.0), W)]);
-    // A from → to too wide for the card is left out rather than cut.
-    let wide = Card::Updating {
+    let rw = words(&r);
+    assert_eq!(rw[0].0, "Restarting");
+    assert_eq!(rw[3], ("Back in a moment".into(), u(190.0), DIM));
+    // Versions too long for 17: the smaller size; too long for that: the arrow and `to`.
+    let wide = Card::Updating(Progress {
         percent: 5,
-        from_to: "a-very-long-development-release to another-long-one".into(),
+        from: "0.4.0-pre.12".into(),
+        to: "0.4.0-pre.13".into(),
+        under: Under::Plugged,
+    });
+    let ww = texts(&card(&wide, &m));
+    assert!(ww.iter().any(|t| t.0 == "0.4.0-pre.13"), "{ww:?}");
+    let widest = Card::Updating(Progress {
+        percent: 5,
+        from: "aaaaaaaaaaaaaaaa".into(),
+        to: "bbbbbbbbbbbbbbbb".into(),
+        under: Under::Plugged,
+    });
+    let t = texts(&card(&widest, &m));
+    assert!(!t.iter().any(|t| t.0 == "aaaaaaaaaaaaaaaa"));
+    assert!(t.iter().any(|t| t.0 == "bbbbbbbbbbbbbbbb"));
+    // Nothing is wider than the card's line.
+    for c in [Card::Updating(progress(42, Under::Plugged)), wide, widest] {
+        for t in texts(&card(&c, &m)) {
+            let w = m.width(&t.0, &style(17.0, 600));
+            assert!(w <= LINE_WIDTH + 0.5, "{t:?}");
+        }
+    }
+    for c in [Card::Updating(progress(1, Under::Plugged)), r] {
+        assert!(c.update());
+        assert!(!c.yours());
+        assert_eq!(c.dots(), 0);
+    }
+}
+
+#[test]
+fn update_asks_on_orange_with_two_pills() {
+    let m = FontMeasure;
+    let c = ask(None, None);
+    assert!(c.yours() && c.update());
+    let l = card(&c, &m);
+    // Full orange, the black shrimp with the orange eye.
+    assert!(l.cmds.iter().any(|c| matches!(
+        c,
+        Cmd::Fill { rect, color: color::ORANGE, .. } if rect.w == u(240.0) && rect.h == u(240.0)
+    )));
+    let t = texts(&l);
+    let at = |s: &str| t.iter().find(|x| x.0 == s).map(|x| (x.2, x.3));
+    assert_eq!(at("Update?"), Some((u(126.0), K)));
+    assert_eq!(at("OpenShrimp 0.3.0"), Some((u(168.0), K)));
+    assert_eq!(at("this shrimp"), Some((u(190.0), K)));
+    // Later outlined, black on orange; Update filled, orange on black; both in the top band,
+    // centred under the left and the right button.
+    assert_eq!(at("Later").map(|x| x.1), Some(K));
+    assert_eq!(at("Update").map(|x| x.1), Some(O));
+    let strokes: Vec<&PxRect> = l
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Stroke { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(strokes.len(), 1);
+    let r = strokes[0];
+    assert_eq!((r.y, r.h), (u(6.0), u(28.0)));
+    assert_eq!(r.x + r.w / 2, u(60.0));
+    assert!(r.w >= u(56.0) && r.w <= u(86.0));
+    let pill = l
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Fill { rect, color, .. } if *color == K && rect.y == u(6.0) => Some(*rect),
+            _ => None,
+        })
+        .expect("the Update pill");
+    assert_eq!(pill.x + pill.w / 2, u(180.0));
+    // A too long version stands alone on its line.
+    let long = Card::Question(Ask {
+        version: "0.4.0-pre.12345".into(),
+        covers: "starts once plugged in".into(),
+        fill: None,
+        chosen: None,
+    });
+    let lt = texts(&card(&long, &m));
+    assert!(lt.iter().any(|t| t.0 == "0.4.0-pre.12345"), "{lt:?}");
+    assert!(lt.iter().any(|t| t.0 == "starts once plugged in"));
+}
+
+#[test]
+fn a_hold_fills_its_pill_and_got_it_wears_a_check() {
+    let m = FontMeasure;
+    // Held right half way: the Update pill is an outline filling from the right, Later dims.
+    let l = card(&ask(Some((Choice::Update, 50)), None), &m);
+    let t = texts(&l);
+    assert!(t
+        .iter()
+        .any(|x| x.0 == "Later" && x.3 == color::TRACK_ON_ORANGE));
+    let clips: Vec<&PxRect> = l
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Clip { rect, radii } if radii[0] == 0 && rect.y == u(6.0) => Some(rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips.len(), 1);
+    let pill = l
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Stroke { rect, color, .. } if *color == K => Some(*rect),
+            _ => None,
+        })
+        .next()
+        .expect("the held pill's outline");
+    // Half its width, from its right (outer) edge.
+    assert_eq!(clips[0].x + clips[0].w, pill.x + pill.w);
+    assert!((clips[0].w - pill.w / 2).abs() <= 1);
+    // Held left: Later fills from the left.
+    let l = card(&ask(Some((Choice::Later, 30)), None), &m);
+    let clip = l
+        .cmds
+        .iter()
+        .find_map(|c| match c {
+            Cmd::Clip { rect, radii } if radii[0] == 0 && rect.y == u(6.0) => Some(*rect),
+            _ => None,
+        })
+        .unwrap();
+    let left = pill_box(0, m.width(LATER, &style(17.0, 600)), false);
+    assert_eq!(clip.x, u(left.0));
+    // Got it: the chosen pill filled, a check before its word, grown 21 towards the middle,
+    // its outer edge where it was.
+    for (choice, i) in [(Choice::Later, 0), (Choice::Update, 1)] {
+        let l = card(&ask(None, Some(choice)), &m);
+        assert!(l.cmds.iter().any(|c| matches!(
+            c,
+            Cmd::Glyph { glyph: GlyphId::MarkCheck, colors, .. } if colors[0] == O
+        )));
+        let word = [LATER, UPDATE][i];
+        let ww = m.width(word, &style(17.0, 600));
+        let (x0, w0) = pill_box(i, ww, false);
+        let (x1, w1) = pill_box(i, ww, true);
+        assert_eq!(w1, w0 + 21.0);
+        if i == 0 {
+            assert_eq!(x1, x0);
+        } else {
+            assert_eq!(x1 + w1, x0 + w0);
+        }
+        let other = [UPDATE, LATER][i];
+        assert!(texts(&l)
+            .iter()
+            .any(|x| x.0 == other && x.3 == color::TRACK_ON_ORANGE));
+    }
+}
+
+#[test]
+fn plug_me_in_says_why_it_waits() {
+    let m = FontMeasure;
+    let c = Card::PlugIn {
+        to: "0.3.0".into(),
+        percent: Some(34),
     };
-    assert_eq!(wide.lines(&m).1, "");
+    let t = texts(&card(&c, &m));
+    let s: Vec<&str> = t.iter().map(|x| x.0.as_str()).collect();
+    assert_eq!(
+        s,
+        [
+            "Plug me in",
+            "to update to 0.3.0",
+            "34 % · it starts above 50 %"
+        ]
+    );
+    let none = Card::PlugIn {
+        to: "0.3.0".into(),
+        percent: None,
+    };
+    assert_eq!(texts(&card(&none, &m))[2].0, "it starts above 50 %");
+    assert!(!c.yours());
 }

@@ -477,7 +477,7 @@ mod tests {
         .map(|w| json!([w, plain_words(w)]))
         .collect();
         let mut screens_wanted = Vec::new();
-        for bits in 0..(1u8 << Layer::ORDER.len()) {
+        for bits in 0..(1u16 << Layer::ORDER.len()) {
             let wanted: Vec<Layer> = Layer::ORDER
                 .iter()
                 .enumerate()

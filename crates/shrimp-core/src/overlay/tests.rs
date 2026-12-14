@@ -2970,7 +2970,13 @@ fn overlay_vectors() {
     // Whether the overlay can be seen (`screen::cover`): every card, and the rest of the panel.
     use crate::screen::{cover, Layer, Panel};
     use crate::splash::Card;
-    let cards: [(&str, Card); 12] = [
+    let progress = || crate::splash::Progress {
+        percent: 1,
+        from: String::new(),
+        to: String::new(),
+        under: crate::splash::Under::Plugged,
+    };
+    let cards: [(&str, Card); 15] = [
         ("boot", Card::Boot),
         ("wifi", Card::Wifi),
         ("connecting", Card::Connecting(None)),
@@ -2982,16 +2988,28 @@ fn overlay_vectors() {
         ("low_battery", Card::LowBattery),
         ("safe", Card::Safe { asked: false }),
         (
-            "updating",
-            Card::Updating {
-                percent: 1,
-                from_to: String::new(),
+            "question",
+            Card::Question(crate::splash::Ask {
+                version: String::new(),
+                covers: String::new(),
+                fill: None,
+                chosen: None,
+            }),
+        ),
+        (
+            "plug_in",
+            Card::PlugIn {
+                to: String::new(),
+                percent: None,
             },
         ),
+        ("updating", Card::Updating(progress())),
+        ("checking", Card::Checking(progress())),
         (
             "restarting",
             Card::Restarting {
-                from_to: String::new(),
+                from: String::new(),
+                to: String::new(),
             },
         ),
     ];

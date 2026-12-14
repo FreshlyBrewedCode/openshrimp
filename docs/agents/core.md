@@ -26,7 +26,7 @@ the pin in NVS) is `shrimp_core::link` behind the feature `link`, which the firm
 | `pace`                                         | A device's motion speed and easing; `Timeline`: a move's absolute frame schedule                                                                                                                                                                                                                                                                                                   | (device only)                         |
 | `idle`                                         | Dim and screen off: `Idle` (active → dimmed → off, fades), news between scenes, countdowns                                                                                                                                                                                                                                                                                         | (device only)                         |
 | `dots`                                         | The position dots (#81): the scene's `dots` drawn on the right edge; `Dots`, their clock (all for 2 s after a move or a wake, then only the asks); `DotsMode`                                                                                                                                                                                                                      | `sim/dots.ts`                         |
-| `splash`                                       | The device's own moments (#147, design round 7, `R7Build`): the title card (`Card`, `card`), the pairing screens (`Pair`: P2 with the QR code, larger, checking, wrong, paused, the celebration, can't verify), `Qr` (version 6 at M, `qrcodegen-no-heap`), `Handover` (3 s, then "Here I am."), the empty state (`empty_step`, `push_empty`), `insert_under`                      | `sim/splash.ts`, `Splash.tsx`         |
+| `splash`                                       | The device's own moments (#147, design round 7, `R7Build`): the title card (`Card`, `card`), the pairing screens (`Pair`: P2 with the QR code, larger, checking, wrong, paused, the celebration, can't verify), `Qr` (version 6 at M, `qrcodegen-no-heap`), `Handover` (3 s, then "Here I am."), the empty state (`empty_step`, `push_empty`), `insert_under`; an update's cards (#265, design round 10, `R10Build`): `Card::Question` (the pills, `Ask`), `PlugIn`, `Updating` / `Checking` (`Progress`, the gauge `GAUGE` of 8 glyphs, `Under`), `Restarting`, drawn by `push_update`                      | `sim/splash.ts`, `Splash.tsx`         |
 | `overlay`                                      | The shrimp overlay (#118): the hub's `talk` state as a state machine (`Overlay`: buttons, the device's timers), `DoublePress`, `fit` (17, the floor of 15, parts of three lines of 17), a reply's clock (`show_ms`, the bar, the hold), listening (the waves growing, the pale microphone, the cap's bar), the nod, `push` over the scene, `dim`                                   | `sim/overlay.ts`, `Overlay.tsx`       |
 | `touch`                                        | Touch (#145): `Recogniser` (a tap, a flick in four directions, the top edge; no hold, the grip and palm rules), `target` (hit areas: options grown to 44, panes, the roster), `rules` (the scene, the tiles), `cst92xx` (the C6's touch controller's report and axes)                                                                                                              | `sim/touch.ts`                        |
 | `shelf`                                        | The shelf on the device (round 9, ADR 0017, #251): `put_away` (a widget, the hub's `shelf` level: "Dismiss" or "Hide", or nothing on a question), `looked_at` (the pane a hold acts on), the words and the mark's glyph; #252: `left_hold` (the ladder, or the shelf at once), `opens`, `mark_glyph`, `SHELF_WIDGET`. The hold's rules are `press::Hold::{Release, Ladder, Shelf}` | `sim/hold.ts`                         |
@@ -470,6 +470,16 @@ overlay.next_at(now)                                     // the next frame: rise
   replays every step (`sim/vectors.test.ts`: the same event, state, drawn words and whether Yes
   is on) and the hub checks the times and its backstop's (`bubble-time.test.ts`). A deliberate change:
   `SHRIMP_WRITE_OVERLAY_VECTORS=1 cargo test -p shrimp-core vectors`, then make the lab follow.
+- **"Update?"** (`update::ask`, #265, design round 10): the device's question about its own
+  hub's offer (`origin` `auto`), with no message of its own (Update: the first `pull`; Later:
+  `refused` `approval`). `Question` holds the offer and its stage (waiting, shown, chosen,
+  approved), opens after a calm, quiet minute (`may_open`, `QUIET_MS`), takes a hold or a tap
+  begun `GUARD_MS` after it was seen (`accepts`, the trust question's guard), wears the check
+  `GOT_IT_MS`, keeps Later for that image until the next local day (`local_day`, else
+  `LATER_MS`), and hands the transfer the owner's Yes (`due`: `origin` `approved`). `assess` is
+  `check_offer` without the checks a Yes and a wait can change (idle, power, memory), so a held
+  offer is checked again when it starts. Host tests in `update/ask/tests.rs`; the lab mirrors
+  it in `device/update.ts`.
 - **The question guard** (`QuestionGuard`, the review of round 8): an approval takes an answer
   only from an input that began `QuestionGuard::MS` (400) after the question was on screen (the
   rise's end when it opens the overlay, else when it cut in). `press_from` and `touch_from` take
@@ -482,7 +492,8 @@ overlay.next_at(now)                                     // the next frame: rise
   never answers it.
 - **Whether the overlay can be seen** is one decision, `screen::cover(&Panel)` (`screen.rs`):
   the panel's card (every splash card: boot, Wi-Fi, connecting, asleep, too old, low battery,
-  not set up, ready to pair; safe mode; "Updating" and "Restarting"), a pairing screen, the
+  not set up, ready to pair; safe mode; "Update?" and "Plug me in"; "Updating", "Checking" and
+  "Restarting", the last three above approvals), a pairing screen, the
   control centre and its questions (such as the trust question), the hold's screens, a
   preview, a dark panel. `Cover::Seen` draws it; `Hidden` and `Above(Safe | Update)` cover it.
   The firmware builds the `Panel` every round and hands the answer to `Overlay::cover`, which

@@ -263,8 +263,9 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
   approval, and these questions decide what firmware the shrimp will run. The ordinary "Update?"
   may take a tap (round 10). One constant: `shrimp_core::control::QUESTION_YES_BY_TAP`.
 - **Who holds the screen** (written once, `shrimp_core::screen::Layer::ORDER`): safe mode >
-  an update under way ("Updating", "Restarting") > an overlay approval > the trust question >
-  "Your hub is older" / "Downgrade?" > the rest of the overlay > the widgets. These questions
+  an update under way ("Updating", "Checking", "Restarting") > an overlay approval > the trust
+  question > "Your hub is older" / "Downgrade?" > the rest of the overlay > "Update?" (and "Plug
+  me in") > the widgets. These questions
   never expire, so an approval that arrives while one is up takes the screen: the question
   closes unanswered (never a No) and
   shows again once the overlay has closed, its guard counting from when it is seen again; the
@@ -535,6 +536,48 @@ field, a requirement or a constant changes. A decision changes that one place. D
 - **The message version** (`PROTOCOL_VERSION`, in `hello.v`) moves on while the link's stays 3:
   the sign-in on the encrypted link signs version 3 whatever `hello.v` says.
 
+### Built: "Update?" and the progress (#265, design round 10's moments 1 and 2)
+
+- **No new message.** "Update?" is the shrimp's answer to an `update` whose `origin` is `auto`:
+  the policy's "ask on the panel" (section 2), from its own hub only. Nothing goes to the hub
+  while it asks. **Update** is the transfer's first `pull` (the shrimp starts it as the owner's
+  Yes, `origin` `approved`, with every check again); **Later** is `refused` `approval`. The
+  frozen set is unchanged (`shrimp_core::update::ask`).
+- **Who offers `auto`:** `openshrimp device update --ask` today (the system update, #237, later).
+  The hub waits up to a day for the answer (`ASK_MS`), but only for a shrimp whose `hello` says
+  its image (firmware that knows updates: any of it answers an `auto` offer at least with
+  `refused` `approval`) or the lab's simulator; older firmware keeps the 20 s of `ANSWER_MS`
+  and ends `no-answer`, as before. Without `--ask` the command still offers `owner` and starts at
+  once.
+- **Compatibility:** firmware from before this answers `auto` with `refused` `approval` at once
+  (its policy asked and could not), so the hub ends the update `refused` in words; this firmware
+  with an older hub never sees `auto` (that hub offers `owner` only) and updates as before.
+- **When it asks:** the link to its hub up, the hub's scene on screen, nothing of the device's
+  own over it (the tiles, the overlay, a listen, a preview, the hand-over, the power-off), no ask
+  in the hub's scene, no button down, no finger on the glass, and nothing pressed or touched for
+  a minute (nor did it step back for as long). Its first showing wakes a dark screen; later
+  showings wait for a lit one. Anything that takes the screen closes it unanswered (never a No).
+- **Answering:** a hold of left (Later) or right (Update), the pill filling from the hold's mark
+  (0.3 s) to its answer (0.8 s), or a tap on a pill (each from its half of the top band, Update
+  by tap too: `ask::YES_BY_TAP`). Only a press or a touch begun 0.5 s after the card was seen on
+  a lit panel counts (the trust question's guard); a press that wakes a dark panel never does.
+  The chosen pill wears its check for 1 s.
+- **Later** holds for that image until the next local day when the shrimp knows its clock and
+  zone, else for 24 h; an offer of it meanwhile is answered `approval` at once. A restart forgets
+  it: the hub's rhythm decides when it offers again.
+- **Update below the power rule:** "Plug me in" (the level, "it starts above 50 %") for 5 s after
+  the Yes and at every wake; on the cable it starts by itself. It never starts mid-listen or
+  mid-talk, and the transfer's memory is reserved first, as for any offer.
+- **While it runs:** the shrimp fills in eight parts (one per 12.5 %), "from → to" under the
+  percentage, "Keep me plugged in" / "Leave me on", "Waiting for <hub>" while the link is down;
+  a press or a tap says "Buttons pause for now" for 2 s and does nothing else (not even the
+  tiles); the screen dims but never goes off. When every byte is in, "Checking" is drawn first,
+  then the check runs (a second or two of flash reads), then "Restarting".
+- **Not here yet:** the moments after the restart (#266), "Downgrade to <version>?" as H1
+  (#267), the version page and Check (#268), the system update's scope and "Hub first" (#269:
+  they need a message outside the frozen set, for the system update), the phone app's Updates
+  (#270).
+
 ## Verified, and to test later
 
 - **Verified:** ESP-IDF v5.5.2's OTA, rollback and partition documentation for the C6; the source
@@ -546,6 +589,7 @@ field, a requirement or a constant changes. A decision changes that one place. D
   images on a dev machine; CI's `repro` job checks the same on GitHub's runners weekly
   (docs/agents/firmware.md, "Reproducible images").
 - **To test later:** ESP-IDF v5.5.5 instead of the patch, on the C6 and the S3; how a hub rolls back
-  its own failed update; the panel questions; the S3.
+  its own failed update; the panel questions, "Update?" and the filling shrimp on the board (the
+  real transfer, its pace with the moments drawn, the restart); the S3.
 - **Later:** completely wireless onboarding (Wi-Fi, pairing and the firmware key without USB). It
   moves "the cable is the proof of ownership" to the panel or a code on the screen.

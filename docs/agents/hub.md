@@ -380,6 +380,12 @@ sign` or `device update`, under a lock file in the state dir so two first uses m
   shrimp went back). There is no unsigned update.
 - **Only a paired shrimp on the encrypted link** (protocol version 3) is offered one, never a
   device on the clear-text version 2 link.
+- **Asked on the shrimp:** `--ask` offers it as the hub's own (`origin` `auto`): the shrimp asks "Update?" on its screen
+  once it is calm and nothing was pressed or touched for a minute (design round 10, #265);
+  Update starts the transfer, Later ends it `refused` (`approval`, and the shrimp does not ask
+  about that image again before the next day). The hub waits up to a day for the answer
+  (`ASK_MS`) when the shrimp's `hello` says its image (or it is the lab's simulator), else the
+  usual 20 s. Without `--ask` the command is the owner's own Yes (`owner`) and starts at once.
 - **A downgrade** (a lower order number than what the hub installed there last; the hub keeps that
   in `<data dir>/firmware.json`) needs `--allow-downgrade`; the shrimp never goes below its floor.
   `--release <version>` names the release a build belongs to (default: the hub's version marked

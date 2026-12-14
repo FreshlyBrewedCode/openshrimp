@@ -4,14 +4,18 @@ import { canvasMeasure } from "../render/measure.ts";
 import { WidgetPane } from "../render/WidgetPane.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
 import { createOverlay, fromHub } from "../sim/overlay.ts";
-import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
+import { CardView, EmptyMark, PairView, Strip, UpdateCardView } from "../sim/Splash.tsx";
 import {
   RISE_MS,
   codeRight,
   handover,
   handoverTalk,
   type Card,
+  type Choice,
   type PairScreen,
+  type Progress,
+  type Under,
+  type UpdateCard,
 } from "../sim/splash.ts";
 import { widget } from "./common.tsx";
 
@@ -44,6 +48,17 @@ interface Case {
 }
 
 const card = (c: Card) => () => <CardView card={c} />;
+const update = (c: UpdateCard) => () => <UpdateCardView card={c} />;
+/** Round 10's sample update: 0.2.0 → 0.3.0 (`shrimp-render --bin splash`'s). */
+const ask = (fill: [Choice, number] | null, chosen: Choice | null, covers = "this shrimp") =>
+  update({ kind: "question", ask: { version: "0.3.0", covers, fill, chosen } });
+const progress = (percent: number, under: Under, from = "0.2.0", to = "0.3.0"): Progress => ({
+  percent,
+  from,
+  to,
+  under,
+});
+const plugged: Under = { kind: "plugged" };
 const pair = (s: PairScreen) => () => <PairView screen={s} />;
 
 /** The hand-over at `at` ms after "Paired". */
@@ -88,6 +103,84 @@ function cases(): Case[] {
       name: "9-low-battery",
       caption: "9 · Low battery at boot",
       draw: card({ kind: "low-battery" }),
+    },
+    // Design round 10 (#265): the question, "Plug me in", the shrimp that fills, "Checking",
+    // "Restarting".
+    { name: "u1-question", caption: "U1 · Update?", draw: ask(null, null) },
+    {
+      name: "u1-question-plugged",
+      caption: "Below 50 %, on the battery",
+      draw: ask(null, null, "starts once plugged in"),
+    },
+    { name: "u1-question-hold-update", caption: "Holding Update", draw: ask(["update", 40], null) },
+    { name: "u1-question-hold-later", caption: "Holding Later", draw: ask(["later", 70], null) },
+    { name: "u1-question-got-update", caption: "Update · got it", draw: ask(null, "update") },
+    { name: "u1-question-got-later", caption: "Later · got it", draw: ask(null, "later") },
+    {
+      name: "u1-question-pre-release",
+      caption: "A pre-release",
+      draw: update({
+        kind: "question",
+        ask: { version: "0.4.0-pre.12", covers: "this shrimp", fill: null, chosen: null },
+      }),
+    },
+    {
+      name: "u2-plug-me-in",
+      caption: "U2 · Plug me in",
+      draw: update({ kind: "plug-in", to: "0.3.0", percent: 34 }),
+    },
+    {
+      name: "u3-progress-0",
+      caption: "U3 · 0 %",
+      draw: update({ kind: "updating", progress: progress(0, plugged) }),
+    },
+    {
+      name: "u3-progress-42",
+      caption: "42 %",
+      draw: update({ kind: "updating", progress: progress(42, plugged) }),
+    },
+    {
+      name: "u3-progress-87",
+      caption: "87 %",
+      draw: update({ kind: "updating", progress: progress(87, plugged) }),
+    },
+    {
+      name: "u3-progress-battery",
+      caption: "On the battery",
+      draw: update({ kind: "updating", progress: progress(42, { kind: "battery" }) }),
+    },
+    {
+      name: "u3-progress-paused",
+      caption: "A press: buttons pause",
+      draw: update({ kind: "updating", progress: progress(42, { kind: "paused" }) }),
+    },
+    {
+      name: "u3-progress-waiting",
+      caption: "The hub away",
+      draw: update({ kind: "updating", progress: progress(42, { kind: "waiting", hub: HUB }) }),
+    },
+    {
+      name: "u3-progress-cable-image",
+      caption: "From a cable image",
+      draw: update({ kind: "updating", progress: progress(3, plugged, "5c25cc2") }),
+    },
+    {
+      name: "u3-progress-pre-release",
+      caption: "Pre-releases",
+      draw: update({
+        kind: "updating",
+        progress: progress(56, plugged, "0.4.0-pre.12", "0.4.0-pre.13"),
+      }),
+    },
+    {
+      name: "u4-checking",
+      caption: "U4 · Checking",
+      draw: update({ kind: "checking", progress: progress(100, plugged) }),
+    },
+    {
+      name: "u5-restarting",
+      caption: "U5 · Restarting",
+      draw: update({ kind: "restarting", from: "0.2.0", to: "0.3.0" }),
     },
     {
       name: "pair-code",
@@ -170,8 +263,9 @@ export function Splash() {
     <div className="board">
       <h1>The splash, the pairing moment, the empty state</h1>
       <p className="desc">
-        Design round 7 (#147) as the simulator draws it: compare with R7Splash, R7Pair, R7Empty and
-        R7Build, and with the core's own render (shrimp-render --bin splash).
+        Design rounds 7 (#147) and 10 (#265) as the simulator draws them: compare with R7Splash,
+        R7Pair, R7Empty, R7Build, R10Question, R10Progress and R10Build, and with the core's own
+        render (shrimp-render --bin splash).
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 28 }}>
         {all.map((c) => (

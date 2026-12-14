@@ -169,6 +169,38 @@
       }
     },
     {
+      "cover": "hidden",
+      "panel": {
+        "card": "question",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "question",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "plug_in",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "plug_in",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
       "cover": "update",
       "panel": {
         "card": "updating",
@@ -180,6 +212,22 @@
       "cover": "update",
       "panel": {
         "card": "updating",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
+      "cover": "update",
+      "panel": {
+        "card": "checking",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "update",
+      "panel": {
+        "card": "checking",
         "control": true,
         "lit": true
       }
@@ -241,7 +289,7 @@
       }
     }
   ],
-  "order": ["safe", "updating", "approval", "trust", "older", "talk", "widgets"],
+  "order": ["safe", "updating", "approval", "trust", "older", "talk", "question", "widgets"],
   "scenarios": [
     {
       "name": "a reply in parts on its clock",

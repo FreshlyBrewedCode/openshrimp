@@ -23,7 +23,8 @@ import {
 import { dotsAt } from "../sim/dots.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
-import { CardView, EmptyMark, PairView, Strip } from "../sim/Splash.tsx";
+import { CardView, EmptyMark, PairView, Strip, UpdateCardView } from "../sim/Splash.tsx";
+import * as updateAsk from "../device/update.ts";
 import { emptyStep, handing, splashStart, stepSplash, type SplashView } from "../sim/splash.ts";
 import { EMPTY_SCENE } from "../device/state.ts";
 import { renderable } from "../device/renderable.ts";
@@ -123,8 +124,17 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // the overlay is closed and nothing above it wants the screen, and gives way (unanswered) to
   // what outranks it, an overlay approval included (`Control::give_way`), coming back with its
   // guard restarted. The tick below decides it.
-  const [up, setUp] = useState<"trust" | "older" | null>(null);
-  const upRef = useRef<"trust" | "older" | null>(null);
+  const [up, setUp] = useState<"trust" | "older" | "question" | null>(null);
+  const upRef = useRef<"trust" | "older" | "question" | null>(null);
+  // "Update?" (design round 10, device/update.ts): the hub's own offer (`device update --ask`)
+  // asks on the screen when it is its turn, the shrimp is calm and nothing was pressed or
+  // touched for a minute; a hold of left or right (or a tap on a pill) answers it.
+  // Since the page loaded (`performance.now()`'s zero), then the last press or touch.
+  const lastInput = useRef(0);
+  // When each button went down (the held pill's fill), and whether one is down (the tick).
+  const [downAt, setDownAt] = useState<Partial<Record<DeviceButton, number>>>({});
+  const anyDown = useRef(false);
+  const questionUp = up === "question" || updateAsk.onScreen(state.updateAsk, wall);
   const trustUp = up === "trust";
   const trustSpec = useMemo(
     () =>
@@ -291,14 +301,32 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       }
       // The device's own questions in the core's order: what outranks one takes the screen
       // from it (it closes unanswered), and one opens only while the overlay is closed.
+      client.updateTick(now);
+      const ua = state.updateAsk;
+      const calm = state.link === "connected" && sp.view.kind === "scene" && !isOpen(ovRef.current);
       const wanted = [
         overlayLayer(ovRef.current),
         state.trust ? "trust" : null,
         state.older ? "older" : null,
+        updateAsk.onScreen(ua, now) || updateAsk.mayOpen(ua, now, calm, lastInput.current)
+          ? "question"
+          : null,
       ].filter((l): l is Layer => l !== null);
       const first = firstLayer(wanted);
       let mine = upRef.current;
-      if (mine && first !== mine) mine = null;
+      if (mine === "question" && !updateAsk.onScreen(ua, now)) mine = null;
+      if (mine && (first !== mine || (mine === "question" && !calm))) {
+        if (mine === "question") client.updateClose(now);
+        mine = null;
+      }
+      if (
+        !mine &&
+        first === "question" &&
+        updateAsk.mayOpen(ua, now, calm && !anyDown.current, lastInput.current)
+      ) {
+        mine = "question";
+        client.updateOpen(now);
+      }
       if (
         !mine &&
         (first === "trust" || first === "older") &&
@@ -321,7 +349,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         screenCover({
           card: v.kind === "card" ? (v.card.kind.replaceAll("-", "_") as CardName) : null,
           pairing: v.kind === "pair",
-          control: mine !== null,
+          control: mine === "trust" || mine === "older",
+          ...(mine === "question" ? { card: "question" as CardName } : {}),
           lit: true,
         }),
         now,
@@ -341,6 +370,8 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   }, []);
 
   const onButtonDown = (button: DeviceButton) => {
+    lastInput.current = performance.now();
+    setDownAt((d) => ({ ...d, [button]: performance.now() }));
     const d = double.current;
     if (button !== "middle" || !secondPress(d.first, performance.now())) return;
     // The second press of a double press: the overlay opens as it goes down.
@@ -369,6 +400,17 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     const d = double.current;
     if (button === "middle" && d.swallow) {
       d.swallow = false;
+      return;
+    }
+    // "Update?": a whole hold of left (Later) or right (Update), begun a guard after it showed;
+    // a short press does nothing. A middle hold opens nothing here.
+    if (questionUp) {
+      if (kind === "long" && button !== "middle")
+        client.answerUpdate(
+          button === "top" ? "later" : "update",
+          performance.now() - LONG_PRESS_MS,
+          "hold",
+        );
       return;
     }
     // Released after 0.8 s: put away (`dismiss`), if it would still go the same way.
@@ -430,9 +472,21 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
-    if (t.kind === "down") touchDown.current = performance.now();
+    if (t.kind === "down") {
+      touchDown.current = performance.now();
+      lastInput.current = performance.now();
+    }
     if (t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
+    // "Update?": a tap on a pill answers it (each from its half of the top band).
+    if (questionUp) {
+      const c = t.kind === "tap" ? updateAsk.choiceAt(t.x, t.y) : null;
+      if (!c) return setTouchNote(`${what}: nothing (tap a pill)`);
+      const took = client.answerUpdate(c, touchDown.current, "tap");
+      return setTouchNote(
+        took ? `${what}: ${c === "later" ? "Later" : "Update"}` : `${what}: nothing (too soon)`,
+      );
+    }
     // "Your hub is older": a tap dismisses it (a flick up leaves it); on the question only a tap
     // on No does something (a tap never says Yes), and nothing begun before it appeared.
     if (older && olderSpec) {
@@ -554,6 +608,9 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     }
   };
   const pressed = useButtonKeys(onButton, undefined, onButtonDown, holds.onUp, holds.holdOf);
+  useEffect(() => {
+    anyDown.current = pressed.size > 0;
+  }, [pressed]);
   const talk = state.talk;
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
@@ -562,19 +619,44 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   const fromEmpty =
     moving && frameAt(motion.transition, motion.transition.start).panes.length === 0;
   // Over the screen: a pairing screen, the hand-over, the strip, or the hub's overlay.
-  const overlay = olderSpec ? null : handingNow ? (
-    <>
-      <PairView screen={{ kind: "paired", hub: sp.pairedWith }} />
-      <Overlay overlay={sp.hello} now={wall} />
-    </>
-  ) : view.kind === "pair" ? (
-    <PairView screen={view.screen} />
-  ) : (
-    <>
-      {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
-      {ov.cover === "seen" && <Overlay overlay={ov} now={wall} />}
-    </>
-  );
+  // "Update?" over everything of the hub's (its own card, `sim/Splash.tsx`); a hold fills its
+  // pill from the hold's mark (0.3 s) to its answer (0.8 s).
+  const asked = state.updateAsk.asked;
+  const held = (["top", "bottom"] as const).find((b) => pressed.has(b));
+  const heldMs = held !== undefined ? wall - (downAt[held] ?? wall) : 0;
+  const fill: [updateAsk.Choice, number] | null =
+    held !== undefined && heldMs >= 300 && !asked?.chosen
+      ? [held === "top" ? "later" : "update", Math.min(100, ((heldMs - 300) / 500) * 100)]
+      : null;
+  const questionCard =
+    questionUp && asked ? (
+      <UpdateCardView
+        card={{
+          kind: "question",
+          ask: {
+            version: asked.version,
+            covers: "this shrimp",
+            fill,
+            chosen: asked.chosen?.choice ?? null,
+          },
+        }}
+      />
+    ) : null;
+  const overlay =
+    questionCard ??
+    (olderSpec ? null : handingNow ? (
+      <>
+        <PairView screen={{ kind: "paired", hub: sp.pairedWith }} />
+        <Overlay overlay={sp.hello} now={wall} />
+      </>
+    ) : view.kind === "pair" ? (
+      <PairView screen={view.screen} />
+    ) : (
+      <>
+        {view.kind === "scene" && view.strip && <Strip hub={client.pinned?.hub ?? null} />}
+        {ov.cover === "seen" && <Overlay overlay={ov} now={wall} />}
+      </>
+    ));
   // Under the panes: the card (the first pane grows over it), or with no widget at all the
   // empty state's shrimp, stepping by the device's clock.
   const under = olderSpec ? null : view.kind === "card" ? (

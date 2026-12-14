@@ -2063,7 +2063,7 @@ mod tests {
         use crate::screen::{first, Layer, Layer::*};
         assert_eq!(
             Layer::ORDER,
-            [Safe, Updating, Approval, Trust, Older, Talk, Widgets]
+            [Safe, Updating, Approval, Trust, Older, Talk, Question, Widgets]
         );
         assert_eq!(first(&[]), None);
         assert_eq!(first(&[Older, Trust]), Some(Trust));
@@ -2129,7 +2129,8 @@ mod tests {
                 (Approval, Trust),
                 (Trust, Older),
                 (Older, Talk),
-                (Talk, Widgets)
+                (Talk, Question),
+                (Question, Widgets)
             ]
         );
 
@@ -2138,10 +2139,12 @@ mod tests {
         // none), and both cover the overlay above approvals: no press passes to it.
         assert_eq!(first(&[Updating, Safe]), Some(Safe));
         let safe = Card::Safe { asked: true };
-        let updating = Card::Updating {
+        let updating = Card::Updating(crate::splash::Progress {
             percent: 40,
-            from_to: "0.2.0 to 0.3.0".into(),
-        };
+            from: "0.2.0".into(),
+            to: "0.3.0".into(),
+            under: crate::splash::Under::Plugged,
+        });
         let on = |c| Panel {
             card: Some(c),
             lit: true,
@@ -2238,6 +2241,52 @@ mod tests {
         o.hub(reply(), 600, m);
         assert_eq!(o.press_from(B::Top, Some(500), 700), None);
         assert!(o.press_from(B::Top, Some(600), 700).is_some());
+
+        // Talk | Question: a talk gets past "Update?" (round 10): it closes unanswered, never a
+        // Later, and returns once the shrimp is calm and quiet again; nothing begun before it
+        // is seen again answers it.
+        use crate::update::ask::{self, Choice, Offered, Question as Ask, Stage};
+        use crate::update::{Accepted, Decision, Offer, Origin, Signer};
+        assert_eq!(first(&[Question, Talk]), Some(Talk));
+        let offer = Offer {
+            id: 3,
+            manifest: alloc::vec![0; 256],
+            origin: Origin::Auto,
+        };
+        let assessed = Ok((
+            Accepted {
+                manifest: offer.manifest.clone(),
+                order: 2,
+                floor: 0,
+                size: 4096,
+                sha256: [1; 32],
+                signer: Signer::Release,
+            },
+            Decision::Ask,
+        ));
+        let mut q = Ask::default();
+        assert_eq!(q.offered(&offer, &assessed, 0, None), Offered::Asking);
+        assert!(q.may_open(ask::QUIET_MS, true, 0));
+        q.open();
+        q.seen(ask::QUIET_MS);
+        q.close(ask::QUIET_MS + 100);
+        assert_eq!(q.stage(), Some(Stage::Waiting));
+        assert!(!q.may_open(ask::QUIET_MS + 200, true, 0));
+        assert!(q.may_open(2 * ask::QUIET_MS + 100, true, 0));
+        q.open();
+        q.seen(200_000);
+        assert_eq!(
+            q.answer(Choice::Update, 199_000, false, 201_000, None),
+            None
+        );
+
+        // Question | Widgets: over the scene it takes nothing begun on the scene before it was
+        // seen (plus the guard), and then a hold or a tap.
+        assert_eq!(first(&[Widgets, Question]), Some(Question));
+        assert_eq!(q.answer(Choice::Later, 200_100, true, 201_000, None), None);
+        assert!(q
+            .answer(Choice::Later, 200_000 + ask::GUARD_MS, true, 201_000, None)
+            .is_some());
     }
 
     #[test]

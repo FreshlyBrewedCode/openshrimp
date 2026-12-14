@@ -13,6 +13,8 @@ import { ManualClock } from "../test-kit.ts";
 import { buildTestImage, checkImage } from "./image.ts";
 import { manifestFor, signManifest } from "./manifest.ts";
 import {
+  ANSWER_MS,
+  ASK_MS,
   AWAY_MS,
   fileRecords,
   PROOF_WAIT_MS,
@@ -50,7 +52,7 @@ function setup() {
   if (!fields.ok) throw new Error(fields.error);
   const manifest = signManifest(fields.fields, new Uint8Array(32).fill(5));
   const start = () => updates.start("desk", img.image, manifest);
-  return { clock, log, updates, sent, chunks, peer, start, image: img.image };
+  return { clock, log, updates, sent, chunks, peer, start, image: img.image, manifest };
 }
 
 const pull = (offset: number, credit = 8) =>
@@ -127,6 +129,58 @@ describe("the hub's update sessions", () => {
     const s = e.updates.session(7)!;
     expect(s.events.filter((x) => x.kind === "from-start").map((x) => x.kind)).toHaveLength(2);
     expect(s.events.at(-1)).toMatchObject({ kind: "failed", reason: "restarts" });
+  });
+
+  test("--ask offers `auto`: the shrimp asks on its screen, and the hub waits for the answer", () => {
+    // Firmware that knows updates (its `hello` says its image): a day for Update or Later.
+    const e = setup();
+    e.updates.disconnected(1);
+    e.updates.connected({ ...e.peer(2), image: "cd".repeat(32), order: 1 });
+    expect(e.updates.start("desk", e.image, e.manifest, { ask: true })).toEqual({
+      ok: true,
+      id: 7,
+    });
+    expect(e.sent.at(-1)).toMatchObject({ t: "update", id: 7, origin: "auto" });
+    expect(e.updates.session(7)!.events.at(-1)).toMatchObject({ kind: "offered", ask: true });
+    e.clock.advance(ANSWER_MS * 10);
+    expect(e.updates.session(7)!.phase).toBe("offered");
+    // Update on the screen: its first `pull`, as for the owner's own command.
+    e.updates.state(2, pull(0));
+    expect(e.updates.session(7)!.phase).toBe("sending");
+
+    // Later: `refused` `approval`, in words that say so.
+    const later = setup();
+    later.updates.disconnected(1);
+    later.updates.connected({ ...later.peer(2), image: "cd".repeat(32), order: 1 });
+    later.updates.start("desk", later.image, later.manifest, { ask: true });
+    later.updates.state(2, { t: "update-state", id: 7, state: "refused", reason: "approval" });
+    expect(later.updates.session(7)!.events.at(-1)).toMatchObject({
+      kind: "refused",
+      reason: "approval",
+    });
+    expect(reasonText("approval")).toContain("Later");
+
+    // No answer for a day: it ends `no-answer` (the system update offers again on its rhythm).
+    const silent = setup();
+    silent.updates.disconnected(1);
+    silent.updates.connected({ ...silent.peer(2), image: "cd".repeat(32), order: 1 });
+    silent.updates.start("desk", silent.image, silent.manifest, { ask: true });
+    silent.clock.advance(ASK_MS);
+    expect(silent.updates.session(7)!.events.at(-1)).toMatchObject({ reason: "no-answer" });
+  });
+
+  test("--ask to firmware that never said its image: the usual 20 s for an answer", () => {
+    const e = setup();
+    e.updates.start("desk", e.image, e.manifest, { ask: true });
+    expect(e.sent.at(-1)).toMatchObject({ origin: "auto" });
+    e.clock.advance(ANSWER_MS);
+    expect(e.updates.session(7)!.events.at(-1)).toMatchObject({ reason: "no-answer" });
+  });
+
+  test("the owner's own command still offers `owner`", () => {
+    const e = setup();
+    e.start();
+    expect(e.sent.at(-1)).toMatchObject({ t: "update", origin: "owner" });
   });
 
   test("a report for an image this hub did not send is logged, not taken", () => {

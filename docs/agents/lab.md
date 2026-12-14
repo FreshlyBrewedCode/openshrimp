@@ -263,8 +263,17 @@ overrides it. `?bare` shows just the screen.
   `shrimp_core::screen::Layer`); the simulator's tick closes an outranked screen unanswered and
   opens one only while the overlay is closed, its guard restarted (`olderSeen`, `trustSeen`). When the hub turns the Yes
   down, the screen shows again with its words. A new `lifeline` that says something else
-  replaces the open screen (the guard restarts). The simulator takes no firmware: the offer that
-  follows is ignored. The hub lists no way back to a simulator and refuses its ask unless it runs
+  replaces the open screen (the guard restarts). The simulator takes no firmware: an offer
+  from the owner's command (`origin` `owner`) is ignored. **"Update?"** (design round 10, #265;
+  `device/update.ts`, the core's `update::ask` rules): the hub's own offer (`openshrimp device
+update --ask`, `origin` `auto`) on the encrypted link to the pinned hub asks on the screen
+  (`sim/Splash.tsx` `UpdateCardView`) when it is the layer `question`'s turn, the link is up, the
+  hub's scene shows, the overlay is closed and nothing was pressed or touched for a minute. A
+  whole hold of left (Later) or right (Update), the pill filling from 0.3 s, or a tap on a pill
+  (begun 0.5 s after it showed) answers; the check stays 1 s, then Later sends `refused`
+  `approval` (and the same image is answered so at once for 24 h, until the page reloads) and
+  Update `refused` `slot` (the page has no firmware to write). `#/splash` draws every update
+  card (`u1-…` to `u5-…`, the names of `shrimp-render --bin splash`). The hub lists no way back to a simulator and refuses its ask unless it runs
   with `--dev`. Trust answers and `update-request` go out only when the core's `outgoing` rule
   says so (the same vectors). The rules are checked against the core's `lifeline-vectors.json`, and the
   core's recorded `lifeline-exchange.json` is played through them.

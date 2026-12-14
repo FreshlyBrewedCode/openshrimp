@@ -112,6 +112,7 @@ use shrimp_core::touch::rules::{
 };
 use shrimp_core::touch::target::{self as touch_target, Target as TouchTarget};
 use shrimp_core::touch::{live as touch_live, Gesture, Touch};
+use shrimp_core::update::ask::{self as update_ask, Choice};
 use shrimp_core::update::lifeline::{self, Older};
 use shrimp_core::update::outgoing::{self, Outgoing};
 use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
@@ -468,9 +469,10 @@ enum Showing {
     Hub(Option<Why>),
     /// Safe mode's card, for the whole boot (#105); `true`: the owner asked for it.
     Safe(bool),
-    /// A firmware update over the air (ADR 0015): "Updating 42 %" or "Restarting"
-    /// (`ota::Ota::card`).
-    Updating(Card),
+    /// The update's screens (ADR 0015, design round 10): "Update?", "Plug me in", the shrimp
+    /// that fills, "Checking", "Restarting" (`ota::Ota::view`); the number moves whenever what
+    /// they say changes, so nothing is cloned per frame.
+    Updating(u32),
 }
 
 impl Showing {
@@ -730,6 +732,8 @@ enum Side {
     Confirm(ButtonChoice),
     /// "This shrimp": left is Back, right Forget (or Pair).
     Shrimp,
+    /// "Update?" (round 10): left is Later, right Update.
+    Update(Choice),
 }
 
 /// Wi-Fi bars from the signal.
@@ -957,6 +961,8 @@ fn main() -> anyhow::Result<()> {
     // The middle hold under way began in the control centre: its mark shows the back arrow.
     let mut hold_in_tiles = false;
     let mut side: Option<Side> = None;
+    // The last button or finger down (ms): the question "Update?" waits for a quiet minute.
+    let mut input_ms: i64 = 0;
     let mut last_view: Option<View> = None;
     let mut acts: Vec<Act> = Vec::new();
     let mut swallow: Option<Button> = None;
@@ -1231,6 +1237,8 @@ fn main() -> anyhow::Result<()> {
     // the widget's `rev` then. An older hub's strict schema would refuse the field.
     let mut answers_named = false;
     let mut moment_now: Option<Moment> = None;
+    // The update's screen in `moment_now`, by its number (`Showing::Updating`).
+    let mut moment_gen: Option<u32> = None;
     let mut splash_drawn: Option<DisplayList> = None;
     let mut under: Option<Vec<Cmd>> = None;
     let mut under_now: Option<Vec<Cmd>> = None;
@@ -1268,6 +1276,10 @@ fn main() -> anyhow::Result<()> {
     let mut layouts = LayoutCache::default();
     let mut t_steady = now_us();
     let mut t_battery = now_us();
+    // While anything of an update is about (`Ota::active`): the power, read once a second (the
+    // question's "starts once plugged in", "Plug me in", the progress card's second line).
+    let mut update_power: (bool, Option<u8>) = (true, None);
+    let mut t_update_power: i64 = 0;
     let mut t_second = now_us();
     let mut msgs = 0u32;
     let mut redraws = 0u32;
@@ -1803,6 +1815,48 @@ fn main() -> anyhow::Result<()> {
         // the slot before here), and the report the hub is owed, on the encrypted link to the
         // pinned hub only.
         let pinned = keys.pin.is_some();
+        // Every byte is in and "Checking" had a round to be drawn: the check, then `done` (or
+        // why not).
+        for m in ota.verify(keys.pin.as_ref()) {
+            if let Some(n) = net.as_mut() {
+                if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
+                    n.send(&m);
+                }
+            }
+            dirty = true;
+        }
+        // The question "Update?" (round 10): the power, its check ending, and an Update given
+        // starting once the power rule holds and the shrimp is idle (every check again,
+        // `origin` `approved`: the owner's Yes on the panel).
+        {
+            let ms = now_us() / 1000;
+            if ota.active() && ms - t_update_power >= 1000 {
+                t_update_power = ms;
+                let b = pmic.battery().ok();
+                // A gauge that does not read counts as USB (as for an offer).
+                update_power = (b.as_ref().is_none_or(|b| b.usb), b.and_then(|b| b.percent));
+            }
+            ota.question_tick(ms);
+            let (usb, pct) = update_power;
+            if ota.question_due() {
+                let idle_now = !talk.open() && capture.sink().is_none();
+                if !shrimp_core::update::power_holds(usb, pct) {
+                    ota.question_waits_for_power(ms);
+                } else if idle_now && link == Link::Live {
+                    if let Some(n) = net.as_mut() {
+                        if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
+                            let room = room_for_update(&mut capture);
+                            for m in ota.question_start(keys.pin.as_ref(), usb, pct, true, room) {
+                                n.send(&m);
+                            }
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+            // An update under way keeps the screen on, dimmed at most.
+            idle.stay_on(ota.updating());
+        }
         for m in ota.tick(redraws + os_frames, safe_card.is_some(), keys.pin.as_ref()) {
             if let Some(n) = net.as_mut() {
                 if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
@@ -2214,6 +2268,7 @@ fn main() -> anyhow::Result<()> {
                     let ms = t / 1000;
                     if down {
                         presses_n += 1;
+                        input_ms = ms;
                         // A preview shows: any button ends it, and does nothing else.
                         if end_preview("button", &mut preview, &mut screen, &mut idle, ms) {
                             log::info!("input: {} ends the preview (not sent)", b.name());
@@ -2261,7 +2316,13 @@ fn main() -> anyhow::Result<()> {
                             && power_at.is_none()
                             && to != shrimp_core::screen::Takes::Overlay
                         {
-                            new_side = if cc.open && cc.page == Page::Shrimp {
+                            new_side = if !cc.open
+                                && ota.question_shown()
+                                && matches!(showing, Showing::Updating(_))
+                            {
+                                // "Update?": left holds Later, right Update (`Choice`).
+                                b.option().map(|i| Side::Update(Choice::of_option(i as u8)))
+                            } else if cc.open && cc.page == Page::Shrimp {
                                 Some(Side::Shrimp)
                             } else if cc.open {
                                 let st = cc_status!();
@@ -2346,6 +2407,8 @@ fn main() -> anyhow::Result<()> {
                                     Some(Side::Confirm(_)) =>
                                         " (a hold answers the confirm)".into(),
                                     Some(Side::Shrimp) => " (a hold answers This shrimp)".into(),
+                                    Some(Side::Update(c)) =>
+                                        format!(" (a hold answers {} on Update?)", c.name()),
                                     None if hold == Hold::Shelf =>
                                         " (a hold opens the shelf)".into(),
                                     None => String::new(),
@@ -2806,7 +2869,20 @@ fn main() -> anyhow::Result<()> {
                                 // The transfer's buffers, reserved before it is accepted (or
                                 // already, for the same offer again after a dropped link).
                                 let room = idle && room_for_update(&mut capture);
-                                for m in ota.offer(offer, keys.pin.as_ref(), usb, pct, idle, room) {
+                                // "Later" holds until the next local day when the device knows
+                                // its clock and zone (`update::ask::local_day`).
+                                let day = utc_offset
+                                    .and_then(|z| clock.now().map(|t| update_ask::local_day(t, z)));
+                                for m in ota.offer(
+                                    offer,
+                                    keys.pin.as_ref(),
+                                    usb,
+                                    pct,
+                                    idle,
+                                    room,
+                                    now_us() / 1000,
+                                    day,
+                                ) {
                                     if out {
                                         n.send(&m);
                                     }
@@ -3284,6 +3360,7 @@ fn main() -> anyhow::Result<()> {
             match t {
                 Touch::Down { x, y } => {
                     touch_t0 = Some(at);
+                    input_ms = ms;
                     touch_woke = false;
                     // A finger that rests on the glass holds a reply (design round 8); what it
                     // does on release is the gesture's.
@@ -3372,6 +3449,47 @@ fn main() -> anyhow::Result<()> {
                     {
                         log::info!("input: touch ignored (a press or the power-off under way)");
                         continue;
+                    }
+                    // The update's screens (round 10): a tap on a pill answers "Update?" (a
+                    // touch begun a guard after it was seen); while an update runs a touch only
+                    // says "Buttons pause for now". A flick goes on as anywhere else.
+                    if !cc.open && matches!(showing, Showing::Updating(_)) {
+                        if ota.updating() {
+                            ota.pressed(ms);
+                            log::info!("input: touch while updating: buttons pause for now");
+                            dirty = true;
+                            continue;
+                        }
+                        if let Gesture::Tap { x, y } = g {
+                            if ota.question_shown() {
+                                match Choice::at(x, y) {
+                                    Some(c) => {
+                                        let day = utc_offset.and_then(|z| {
+                                            clock.now().map(|t| update_ask::local_day(t, z))
+                                        });
+                                        let msgs = ota.question_answer(c, t0 / 1000, true, ms, day);
+                                        if let (Some(msgs), Some(n)) = (msgs, net.as_mut()) {
+                                            if may_send(
+                                                link,
+                                                on_lifeline,
+                                                n,
+                                                keys.pin.is_some(),
+                                                Outgoing::UpdateState,
+                                            ) {
+                                                for m in msgs {
+                                                    n.send(&m);
+                                                }
+                                            }
+                                        }
+                                        dirty = true;
+                                    }
+                                    None => {
+                                        log::info!("input: a tap off the pills on Update?; nothing")
+                                    }
+                                }
+                                continue;
+                            }
+                        }
                     }
                     let what: &'static str;
                     if cc.open {
@@ -3601,19 +3719,41 @@ fn main() -> anyhow::Result<()> {
             log::info!("power: dry run over; back to the scene");
             dirty = true;
         }
+        // The question "Update?" may show (round 10): the link to its hub up and the hub's scene
+        // on screen (or the question itself), nothing of the device's own over it (the tiles,
+        // the overlay, a listen, a preview, the hand-over, the power-off), no ask in the hub's
+        // scene, no button down and no finger on the glass.
+        let update_calm = link == Link::Live
+            && hub.welcomed
+            && safe_card.is_none()
+            && matches!(showing, Showing::Hub(None) | Showing::Updating(_))
+            && !cc.open
+            && !talk.open()
+            && capture.sink().is_none()
+            && preview.is_none()
+            && handover.is_none()
+            && power_at.is_none()
+            && off_until.is_none()
+            && !seen.wanting.iter().any(|w| w.ask.is_some());
+        let update_quiet = update_calm && !presses.busy() && touch_t0.is_none();
         // Who holds the screen, in the core's one order (`shrimp_core::screen::Layer`): safe
         // mode's card, an update under way, an overlay approval, the trust question, "Your hub is
-        // older". One that an earlier one outranks now closes unanswered (`Control::give_way`,
-        // never a No) and shows again when its turn comes; an approval waits covered until it
-        // does.
+        // older", the overlay, "Update?". One that an earlier one outranks now closes unanswered
+        // (`Control::give_way`, never a No) and shows again when its turn comes; an approval
+        // waits covered until it does.
         let first = {
             use shrimp_core::screen::Layer;
-            let mut wanted = Vec::with_capacity(5);
+            let mut wanted = Vec::with_capacity(6);
             if safe_card.is_some() {
                 wanted.push(Layer::Safe);
             }
-            if ota.card().is_some() {
+            if ota.updating() {
                 wanted.push(Layer::Updating);
+            }
+            if ota.question_on_screen(now_ms)
+                || ota.question_may_open(now_ms, update_calm, input_ms)
+            {
+                wanted.push(Layer::Question);
             }
             wanted.extend(talk.layer());
             if trust.question().is_some() {
@@ -3721,6 +3861,26 @@ fn main() -> anyhow::Result<()> {
             log::info!("trust: the question closed unanswered; it shows again on a lit screen");
             dirty = true;
         }
+        // "Update?" (round 10, `shrimp_core::update::ask`): it opens when it is its turn, the
+        // shrimp is calm and nothing was pressed or touched for a minute; its first showing
+        // wakes a dark screen (as an ask does), later ones wait for a lit one. Anything that
+        // takes the screen closes it unanswered (never a No); it comes back when calm again.
+        if ota.question_shown()
+            && (!update_calm || first != Some(shrimp_core::screen::Layer::Question))
+        {
+            ota.question_close(now_ms, if update_calm { "outranked" } else { "not calm" });
+            dirty = true;
+        }
+        if !ota.question_shown()
+            && first == Some(shrimp_core::screen::Layer::Question)
+            && ota.question_may_open(now_ms, update_quiet, input_ms)
+            && (ota.question_fresh() || (panel_awake && idle.lit(now_ms)))
+        {
+            if ota.question_open() {
+                idle.news(News::Attention, now_ms);
+            }
+            dirty = true;
+        }
         if cc.expired(now_ms) && !presses.busy() {
             log::info!("control: closes (20 s without a press)");
             leave!(now_ms);
@@ -3732,6 +3892,17 @@ fn main() -> anyhow::Result<()> {
                 Act::Short(b) => {
                     if power_at.is_some() || off_until.is_some() {
                         log::info!("input: {} ignored (powering off)", b.name());
+                    } else if !cc.open && ota.updating() {
+                        // An update runs: presses pause (round 10, "Buttons pause for now").
+                        ota.pressed(ms);
+                        log::info!("input: {} while updating: buttons pause for now", b.name());
+                        dirty = true;
+                    } else if !cc.open
+                        && ota.question_shown()
+                        && matches!(showing, Showing::Updating(_))
+                    {
+                        // "Update?" takes a hold of left or right, or a tap on a pill.
+                        log::info!("input: {} short on Update?; a hold answers", b.name());
                     } else if cc.open {
                         let st = cc_status!();
                         let eff = cc.press(b, ms, &st);
@@ -3858,6 +4029,26 @@ fn main() -> anyhow::Result<()> {
                         effect!(eff, ms);
                         dirty = true;
                     }
+                    Some(Side::Update(c)) => {
+                        // Only a hold begun a guard after the card was seen answers it.
+                        let day = utc_offset
+                            .and_then(|z| clock.now().map(|t| update_ask::local_day(t, z)));
+                        let msgs = ota.question_answer(c, side_at, false, ms, day);
+                        if let (Some(msgs), Some(n)) = (msgs, net.as_mut()) {
+                            if may_send(
+                                link,
+                                on_lifeline,
+                                n,
+                                keys.pin.is_some(),
+                                Outgoing::UpdateState,
+                            ) {
+                                for m in msgs {
+                                    n.send(&m);
+                                }
+                            }
+                        }
+                        dirty = true;
+                    }
                     Some(Side::Shrimp) => {
                         let o = b.option().unwrap_or(0) as u8;
                         let st = cc_status!();
@@ -3896,6 +4087,11 @@ fn main() -> anyhow::Result<()> {
                                 dirty = true;
                             }
                         }
+                    } else if ota.updating() {
+                        // An update runs: not even the tiles ("Buttons pause for now").
+                        ota.pressed(ms);
+                        log::info!("control: not while updating (buttons pause for now)");
+                        dirty = true;
                     } else {
                         log::info!("control: opens");
                         cc.open(ms);
@@ -4075,6 +4271,8 @@ fn main() -> anyhow::Result<()> {
                 Ok(()) => log::info!("idle: panel off"),
                 Err(e) => log::warn!("idle: panel sleep failed: {e}"),
             }
+            // "Update?" is seen again once lit (a waking press never answers it).
+            ota.question_unseen();
             // The screen sleeps: the tiles close (it wakes on what was there before).
             if cc.open {
                 log::info!("control: closes (screen off)");
@@ -4089,6 +4287,8 @@ fn main() -> anyhow::Result<()> {
                 log::warn!("idle: panel wake failed: {e}");
             }
             log::info!("NUM|idle|wake|sleep_out_us={}", now_us() - t0);
+            // Waiting for the cable after an Update: "Plug me in" again at every wake.
+            ota.question_woke(now_ms);
             panel_awake = true;
             waking = true;
             dirty = true;
@@ -4201,10 +4401,32 @@ fn main() -> anyhow::Result<()> {
         // minutes.
         let live = link == Link::Live && hub.welcomed && hub.scene.is_some();
         let down_us = t_down.map_or(0, |d| now - d);
+        // The update's screen, built again only when what it says changed (`Ota::refresh`).
+        {
+            let (usb, battery) = update_power;
+            let fill = match (&side, view.and_then(|v| v.fill)) {
+                (Some(Side::Update(c)), Some(f)) => Some((*c, f)),
+                _ => None,
+            };
+            let around = ota::Around {
+                usb,
+                battery,
+                live: link == Link::Live,
+                hub: keys.pin.as_ref().map_or("your hub", |p| p.name.as_str()),
+                fill,
+            };
+            if ota.refresh(now_ms, &around) {
+                dirty = true;
+            }
+        }
+        let update_shows = ota
+            .view()
+            .map(|(_, g)| g)
+            .filter(|_| ota.updating() || first == Some(shrimp_core::screen::Layer::Question));
         let want = if let Some(asked) = safe_card {
             Showing::Safe(asked)
-        } else if let Some(c) = ota.card() {
-            Showing::Updating(c)
+        } else if let Some(g) = update_shows {
+            Showing::Updating(g)
         } else if handover.is_some() {
             Showing::Handover
         } else if live {
@@ -4240,37 +4462,47 @@ fn main() -> anyhow::Result<()> {
         }
         // The splash's moment for what shows: the title card, a pairing screen.
         let pinned_name = keys.pin.as_ref().map(|p| screens::name_of(&p.name));
-        let moment = match &showing {
-            Showing::Boot => Some(Moment::Card(Card::Boot)),
-            Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
-            Showing::Connected => Some(Moment::Card(Card::Connected)),
-            Showing::Updating(c) => Some(Moment::Card(c.clone())),
-            Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
-                pinned_name.clone().unwrap_or_else(|| "your hub".into()),
-            ))),
-            Showing::NoHub(w) => {
-                // Two minutes without the hub: the sleeping card, "No hub since HH:MM" when the
-                // device knows its zone; while a connection is under way, the splash connects.
-                let asleep =
-                    (down_us >= splash::ASLEEP_MS * 1000 && link == Link::Down).then(|| {
-                        utc_offset.and_then(|z| {
-                            clock
-                                .now()
-                                .map(|t| shrimp_core::time::clock_text(t - down_us / 1000, z))
-                        })
-                    });
-                let ctx = Ctx {
-                    hub: pinned_name.as_deref(),
-                    failures: plan.failures(),
-                    qr: pair_qr.as_ref(),
-                    large: qr_large,
-                    asleep,
-                };
-                Some(screens::moment(w, &ctx)).filter(|m| !matches!(m, Moment::Plain(_)))
-            }
-            Showing::Hub(_) => None,
+        // The update's screen is cloned into the moment only when its number moved.
+        let same_update = matches!(showing, Showing::Updating(g) if moment_gen == Some(g) && moment_now.is_some());
+        moment_gen = match showing {
+            Showing::Updating(g) => Some(g),
+            _ => None,
         };
-        if moment != moment_now {
+        let moment = if same_update {
+            None
+        } else {
+            match &showing {
+                Showing::Boot => Some(Moment::Card(Card::Boot)),
+                Showing::Safe(asked) => Some(Moment::Card(Card::Safe { asked: *asked })),
+                Showing::Connected => Some(Moment::Card(Card::Connected)),
+                Showing::Updating(_) => ota.view().map(|(c, _)| Moment::Card(c.clone())),
+                Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
+                    pinned_name.clone().unwrap_or_else(|| "your hub".into()),
+                ))),
+                Showing::NoHub(w) => {
+                    // Two minutes without the hub: the sleeping card, "No hub since HH:MM" when the
+                    // device knows its zone; while a connection is under way, the splash connects.
+                    let asleep =
+                        (down_us >= splash::ASLEEP_MS * 1000 && link == Link::Down).then(|| {
+                            utc_offset.and_then(|z| {
+                                clock
+                                    .now()
+                                    .map(|t| shrimp_core::time::clock_text(t - down_us / 1000, z))
+                            })
+                        });
+                    let ctx = Ctx {
+                        hub: pinned_name.as_deref(),
+                        failures: plan.failures(),
+                        qr: pair_qr.as_ref(),
+                        large: qr_large,
+                        asleep,
+                    };
+                    Some(screens::moment(w, &ctx)).filter(|m| !matches!(m, Moment::Plain(_)))
+                }
+                Showing::Hub(_) => None,
+            }
+        };
+        if !same_update && moment != moment_now {
             // A new run of title cards (from the scene, the sleeping card, a pairing screen):
             // "Connected" is held until it has been up `MIN_MS`.
             let carded = |m: &Option<Moment>| {
@@ -4765,7 +4997,11 @@ fn main() -> anyhow::Result<()> {
                     ov::dim(&mut list);
                     hello.push(&mut list, t0 / 1000);
                 }
-                if let Some(m) = view.and_then(|v| v.mark.map(|m| (v.button, m))) {
+                // "Update?" fills its pill itself (`splash::Ask::fill`): no mark over it.
+                if let Some(m) = view
+                    .and_then(|v| v.mark.map(|m| (v.button, m)))
+                    .filter(|_| !matches!(side, Some(Side::Update(_))))
+                {
                     control::push_mark(&mut list, m.0, m.1, false);
                 }
             } else if matches!(showing, Showing::Hub(None)) && frame.panes.is_empty() {
@@ -4788,6 +5024,7 @@ fn main() -> anyhow::Result<()> {
             let faint_out = in_motion && moving.as_ref().is_some_and(|m| m.moving());
             let d = screen.show(list, filter, in_motion && tune.paced, faint_out)?;
             let t2 = now_us();
+            let woke_drawn = waking;
             if waking {
                 // Drawn while the display was off: show it, then fade up.
                 waking = false;
@@ -4799,6 +5036,16 @@ fn main() -> anyhow::Result<()> {
                 idle.shown(ms_now());
                 talk.visible_from(idle.visible_from(ms_now()));
                 log::info!("NUM|idle|shown|draw_us={}", t2 - t0);
+            }
+            // "Update?" is on the panel: seen now, or once the fade up of a dark screen is over.
+            // Its guard counts from there, as the trust question's does.
+            if matches!(showing, Showing::Updating(_)) && ota.question_shown() {
+                let at = if woke_drawn {
+                    idle.visible_from(ms_now())
+                } else {
+                    ms_now()
+                };
+                ota.question_seen(at);
             }
             if let Some(v) = view.filter(|_| !in_motion) {
                 log::info!(

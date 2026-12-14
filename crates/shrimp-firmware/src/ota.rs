@@ -25,6 +25,14 @@
 //! - **`done`, then the restart:** the main loop sends `done`, draws "Restarting", closes the
 //!   link cleanly (the hub's echo of the close says `done` arrived, `Net::close_clean`) and
 //!   restarts.
+//! - **The question "Update?"** (design round 10, moment 1; `shrimp_core::update::ask`): an offer
+//!   the policy asks about (`origin` `auto` from its own hub) is held, not refused: the main loop
+//!   opens the question when the shrimp is calm, and its answer is the transfer's first `pull`
+//!   (Update) or `refused` `approval` (Later). Nothing of the transfer is reserved while it asks.
+//! - **The update's screens** ([`Ota::refresh`]): the question, "Plug me in", the shrimp that
+//!   fills, "Checking" (drawn before the check runs, [`Ota::verify`]) and "Restarting", built
+//!   only when what they say changes (no allocation per frame), with their place in
+//!   `shrimp_core::screen::Layer::ORDER` ([`Ota::layer`]).
 //! - **Proving itself** ([`Proof`]): with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` a new image
 //!   boots once as `ESP_OTA_IMG_PENDING_VERIFY`; it is marked valid when it has drawn, is 60 s up
 //!   (safe mode's healthy) and got a full `welcome` over `NK` from its pinned hub, within two
@@ -50,12 +58,14 @@ use std::sync::Mutex;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys;
 use shrimp_core::link::store::{self as link_store, Pin};
-use shrimp_core::splash::Card;
+use shrimp_core::screen::Layer;
+use shrimp_core::splash::{Ask, Card, Choice, Progress, Under, PAUSED_MS};
 use shrimp_core::time::Ms;
+use shrimp_core::update::ask::{self, Answered, Offered, Question, Stage};
 use shrimp_core::update::device::{self as dev, ImageEnd, Kept};
 use shrimp_core::update::{
-    self, on_offer, Ctx, Flash, HubRole, KeyId, Manifest, Offer, Out, Proof, Reason, Receiver,
-    Report, Running, TrustedKeys, Verdict, CHUNK_FRAME,
+    self, assess, on_offer, power_holds, Ctx, Flash, HubRole, KeyId, Manifest, Offer, Out, Proof,
+    Reason, Receiver, Report, Running, TrustedKeys, Verdict, CHUNK_FRAME,
 };
 
 use crate::keys::Nvs;
@@ -448,8 +458,20 @@ pub struct Ota {
     /// What to tell the hub once the image is not pending and the link is up.
     report: Option<Report>,
     rx: Option<Receiver<Slot>>,
-    /// The update screen's second line, for the transfer under way.
-    from_to: String,
+    /// "Update?" (round 10): an offer the policy asks about, held until the person answers.
+    question: Question,
+    /// From and to of the update under way or asked about, as its cards say them.
+    from: String,
+    to: String,
+    /// Every byte is in: the check runs once "Checking" is drawn ([`Ota::verify`]).
+    verify_due: bool,
+    /// "Buttons pause for now" until then (a press or a tap on the progress card).
+    paused_until: Ms,
+    /// The update screen as last built ([`Ota::refresh`]), what it says, and a count that moves
+    /// whenever it changes.
+    view: Option<Card>,
+    view_key: Option<ViewKey>,
+    view_gen: u32,
     /// The first chunk of the transfer was written (the screen wakes once).
     started: bool,
     /// `done` went out: the main loop restarts once it has drawn "Restarting".
@@ -517,7 +539,14 @@ impl Ota {
             proof: Proof::new(pending),
             report,
             rx: None,
-            from_to: String::new(),
+            question: Question::default(),
+            from: String::new(),
+            to: String::new(),
+            verify_due: false,
+            paused_until: 0,
+            view: None,
+            view_key: None,
+            view_gen: 0,
             started: false,
             restart: false,
             t_start: 0,
@@ -606,18 +635,130 @@ impl Ota {
         *STATE.lock().unwrap() = line;
     }
 
-    /// The update screen, while a transfer runs (from its first chunk) and while it restarts.
-    pub fn card(&self) -> Option<Card> {
+    /// What the update's screen says now ([`Ota::refresh`] builds it only when this changes).
+    fn key(&self, now: Ms, s: &Around) -> Option<ViewKey> {
+        let under = || {
+            if now < self.paused_until {
+                UnderKey::Paused
+            } else if !s.live {
+                UnderKey::Waiting
+            } else if s.usb {
+                UnderKey::Plugged
+            } else {
+                UnderKey::Battery
+            }
+        };
         if self.restart {
-            return Some(Card::Restarting {
-                from_to: self.from_to.clone(),
+            return Some(ViewKey::Restarting);
+        }
+        if self.verify_due {
+            return Some(ViewKey::Checking { under: under() });
+        }
+        if let Some(r) = self.rx.as_ref().filter(|r| !r.done() && r.written() > 0) {
+            return Some(ViewKey::Progress {
+                percent: r.percent().min(99),
+                under: under(),
             });
         }
-        let r = self.rx.as_ref().filter(|r| !r.done() && r.written() > 0)?;
-        Some(Card::Updating {
-            percent: r.percent().min(99),
-            from_to: self.from_to.clone(),
+        if self.question.plug(now) {
+            return Some(ViewKey::Plug { percent: s.battery });
+        }
+        if self.question.on_screen(now) {
+            let chosen = self.question.chosen(now);
+            let fill = s
+                .fill
+                .filter(|_| chosen.is_none() && self.question.shown())
+                .map(|(c, p)| (c, (p.clamp(0.0, 1.0) * 100.0) as u8));
+            return Some(ViewKey::Question {
+                fill,
+                chosen,
+                plugged: !power_holds(s.usb, s.battery),
+            });
+        }
+        None
+    }
+
+    /// Builds the update's screen when what it says changed: true then (the caller redraws).
+    /// Cheap when nothing changed: a key compared, nothing allocated.
+    pub fn refresh(&mut self, now: Ms, s: &Around) -> bool {
+        let key = self.key(now, s);
+        if key == self.view_key {
+            return false;
+        }
+        let progress = |percent: u8, under: UnderKey, from: &str, to: &str| Progress {
+            percent,
+            from: from.into(),
+            to: to.into(),
+            under: match under {
+                UnderKey::Plugged => Under::Plugged,
+                UnderKey::Battery => Under::Battery,
+                UnderKey::Paused => Under::Paused,
+                UnderKey::Waiting => Under::Waiting(crate::screens::name_of(s.hub)),
+            },
+        };
+        self.view = key.map(|k| match k {
+            ViewKey::Restarting => Card::Restarting {
+                from: self.from.clone(),
+                to: self.to.clone(),
+            },
+            ViewKey::Checking { under } => {
+                Card::Checking(progress(100, under, &self.from, &self.to))
+            }
+            ViewKey::Progress { percent, under } => {
+                Card::Updating(progress(percent, under, &self.from, &self.to))
+            }
+            ViewKey::Plug { percent } => Card::PlugIn {
+                to: self.to.clone(),
+                percent,
+            },
+            ViewKey::Question {
+                fill,
+                chosen,
+                plugged,
+            } => Card::Question(Ask {
+                version: self.question.version().unwrap_or_default().into(),
+                covers: if plugged {
+                    "starts once plugged in"
+                } else {
+                    "this shrimp"
+                }
+                .into(),
+                fill,
+                chosen,
+            }),
+        });
+        self.view_key = key;
+        self.view_gen = self.view_gen.wrapping_add(1);
+        true
+    }
+
+    /// The update's screen as last built, and its count (it moves whenever the screen changes).
+    pub fn view(&self) -> Option<(&Card, u32)> {
+        self.view.as_ref().map(|c| (c, self.view_gen))
+    }
+
+    /// Its place in the order of who holds the screen: an update under way (progress,
+    /// "Checking", "Restarting") above everything but safe mode; the question and "Plug me in"
+    /// over the widgets only.
+    pub fn layer(&self) -> Option<Layer> {
+        self.view_key.map(|k| match k {
+            ViewKey::Question { .. } | ViewKey::Plug { .. } => Layer::Question,
+            _ => Layer::Updating,
         })
+    }
+
+    /// An update under way shows (progress, "Checking", "Restarting"): presses and taps only
+    /// say "Buttons pause for now" ([`Ota::pressed`]).
+    pub fn updating(&self) -> bool {
+        self.layer() == Some(Layer::Updating)
+    }
+
+    /// A press or a tap while an update runs: the progress card says "Buttons pause for now"
+    /// for [`PAUSED_MS`].
+    pub fn pressed(&mut self, now: Ms) {
+        if self.updating() {
+            self.paused_until = now + PAUSED_MS;
+        }
     }
 
     /// True once, when a transfer's first chunk is written: the screen wakes.
@@ -637,6 +778,10 @@ impl Ota {
     /// The hub's offer (over the encrypted link to the pinned hub). Returns the messages to send.
     /// `room`: the transfer's frame buffers are reserved (`net::frames`); they are released
     /// again unless a transfer is under way afterwards.
+    ///
+    /// `now`: uptime ms; `day`: the local day when the device knows its clock and zone (for
+    /// "Later", `shrimp_core::update::ask::local_day`).
+    #[allow(clippy::too_many_arguments)]
     pub fn offer(
         &mut self,
         offer: Offer,
@@ -645,6 +790,8 @@ impl Ota {
         battery: Option<u8>,
         idle: bool,
         room: bool,
+        now: Ms,
+        day: Option<i64>,
     ) -> Vec<String> {
         log::info!(
             "NUM|ota|offer|id={}|manifest_bytes={}|origin={}|usb={usb}|battery={battery:?}|idle={idle}",
@@ -667,23 +814,59 @@ impl Ota {
             idle,
             room,
         };
+        // The question's (round 10): an offer the policy asks about, while no transfer runs. Held
+        // until the person answers; nothing goes to the hub meanwhile.
+        if self.rx.is_none() {
+            let assessed = assess(&offer, &ctx, Slot::next().slot_size());
+            match self.question.offered(&offer, &assessed, now, day) {
+                Offered::NotMine => {}
+                Offered::Asking => {
+                    if let Ok(m) = Manifest::parse(&offer.manifest) {
+                        (self.from, self.to) =
+                            ask::versions(self.release.as_deref(), &self.running.sha256, &m);
+                    }
+                    log::info!("NUM|ota|asks|id={}|{} -> {}", offer.id, self.from, self.to);
+                    self.drop_over();
+                    self.publish(pin);
+                    return Vec::new();
+                }
+                Offered::Again => {
+                    log::info!(
+                        "NUM|ota|asks_again|id={}|stage={:?}",
+                        offer.id,
+                        self.question.stage()
+                    );
+                    self.drop_over();
+                    return Vec::new();
+                }
+                Offered::Answer(out) => {
+                    log::info!(
+                        "NUM|ota|refused|id={}|reason=approval|later_today=true",
+                        offer.id
+                    );
+                    self.drop_over();
+                    return out.to_json().into_iter().collect();
+                }
+            }
+        }
         let was = self.rx.as_ref().map(|r| r.id);
         let out = on_offer(&mut self.rx, &offer, &ctx, Slot::next);
         match (&out, self.rx.as_ref()) {
             (Out::Pull { offset: 0, .. }, Some(r)) if was != Some(r.id) || r.written() == 0 => {
-                let to = Manifest::parse(&r.accepted.manifest).ok();
-                self.from_to = to.map_or_else(String::new, |m| {
-                    dev::from_to(self.release.as_deref(), &self.running.sha256, &m)
-                });
+                if let Ok(m) = Manifest::parse(&r.accepted.manifest) {
+                    (self.from, self.to) =
+                        ask::versions(self.release.as_deref(), &self.running.sha256, &m);
+                }
                 let (free, largest, min) = crate::net::heap();
                 log::info!(
-                    "NUM|ota|accepted|id={}|signer={:?}|order={}|size={}|image={}|{}|free={free}|largest={largest}|min_free={min}",
+                    "NUM|ota|accepted|id={}|signer={:?}|order={}|size={}|image={}|{} -> {}|free={free}|largest={largest}|min_free={min}",
                     r.id,
                     r.accepted.signer,
                     r.accepted.order,
                     r.accepted.size,
                     hex(&r.accepted.sha256),
-                    self.from_to
+                    self.from,
+                    self.to
                 );
                 self.started = true;
                 self.t_start = now_us();
@@ -726,37 +909,12 @@ impl Ota {
                 take_max_write(),
             );
         }
-        let mut msgs: Vec<String> = out.to_json().into_iter().collect();
+        let msgs: Vec<String> = out.to_json().into_iter().collect();
         match out {
-            Out::Verifying { id } => {
-                // What the next boot reports on, kept before the slot is chosen. Not kept (an
-                // NVS write failed, or no storage): the update ends `write` and the slot is never
-                // chosen; one the next boot could not report on does not happen.
-                let kept = match self.nvs.as_ref() {
-                    Some(n) => dev::trying(&mut Nvs(n), &rx.accepted.manifest, id).is_ok(),
-                    None => false,
-                };
-                let done = if kept {
-                    rx.verify()
-                } else {
-                    log::warn!("ota: the try could not be kept in NVS; the update ends");
-                    rx.abandon(Reason::Write)
-                };
-                log::info!(
-                    "NUM|ota|transfer|bytes={}|ms={}|kept={kept}|outcome={done:?}",
-                    rx.written(),
-                    (now_us() - self.t_start) / 1000
-                );
-                match done {
-                    Out::Done { .. } => self.restart = true,
-                    _ if kept => {
-                        if let Some(n) = self.nvs.as_ref() {
-                            let _ = dev::untry(&mut Nvs(n));
-                        }
-                    }
-                    _ => {}
-                }
-                msgs.extend(done.to_json());
+            Out::Verifying { .. } => {
+                // Every byte is in: "Checking" is drawn first, then the check runs
+                // ([`Ota::verify`], the main loop's next round).
+                self.verify_due = true;
             }
             Out::Failed { reason, .. } => log::warn!("NUM|ota|failed|reason={}", reason.name()),
             _ => {}
@@ -765,6 +923,58 @@ impl Ota {
         if step || matches!(out, Out::Verifying { .. } | Out::Failed { .. }) {
             self.publish(pin);
         }
+        msgs
+    }
+
+    /// Every byte is in and "Checking" had its round to be drawn: the check (the SHA-256 the
+    /// manifest signed, then ESP-IDF's own, about a second or two of flash reads) and the slot.
+    /// Returns the messages to send; after `done` the restart is due ([`Ota::restart_due`]).
+    pub fn verify(&mut self, pin: Option<&Pin>) -> Vec<String> {
+        if !std::mem::take(&mut self.verify_due) {
+            return Vec::new();
+        }
+        // Cancelled or failed since the last byte came in: nothing to check.
+        let Some(rx) = self
+            .rx
+            .as_mut()
+            .filter(|r| !r.over() && !r.done() && r.written() == r.accepted.size)
+        else {
+            return Vec::new();
+        };
+        let id = rx.id;
+        // What the next boot reports on, kept before the slot is chosen. Not kept (an NVS write
+        // failed, or no storage): the update ends `write` and the slot is never chosen; one the
+        // next boot could not report on does not happen.
+        let kept = match self.nvs.as_ref() {
+            Some(n) => dev::trying(&mut Nvs(n), &rx.accepted.manifest, id).is_ok(),
+            None => false,
+        };
+        let done = if kept {
+            rx.verify()
+        } else {
+            log::warn!("ota: the try could not be kept in NVS; the update ends");
+            rx.abandon(Reason::Write)
+        };
+        log::info!(
+            "NUM|ota|transfer|bytes={}|ms={}|kept={kept}|outcome={done:?}",
+            rx.written(),
+            (now_us() - self.t_start) / 1000
+        );
+        match done {
+            Out::Done { .. } => self.restart = true,
+            _ if kept => {
+                if let Some(n) = self.nvs.as_ref() {
+                    let _ = dev::untry(&mut Nvs(n));
+                }
+            }
+            _ => {}
+        }
+        if let Out::Failed { reason, .. } = done {
+            log::warn!("NUM|ota|failed|reason={}", reason.name());
+        }
+        let msgs = done.to_json().into_iter().collect();
+        self.drop_over();
+        self.publish(pin);
         msgs
     }
 
@@ -783,8 +993,11 @@ impl Ota {
         out.to_json().into_iter().collect()
     }
 
-    /// The hub withdrew offer `id`.
+    /// The hub withdrew offer `id` (a question about it goes, unanswered).
     pub fn cancel(&mut self, id: u32, pin: Option<&Pin>) -> Vec<String> {
+        if self.question.cancel(id) {
+            log::info!("NUM|ota|question_cancelled|id={id}");
+        }
         let out = self.rx.as_mut().map_or(Out::None, |r| r.cancel(id));
         if out != Out::None {
             log::info!("NUM|ota|cancelled|id={id}");
@@ -800,6 +1013,132 @@ impl Ota {
         if let Some(r) = self.rx.as_mut() {
             r.link_lost();
         }
+        // The question waits, hidden, for the hub to offer it again.
+        self.question.link_lost(now_us() / 1000);
+    }
+
+    // ---- the question "Update?" (round 10; `shrimp_core::update::ask`) ----
+
+    /// The question's card wants the screen now (asking, wearing its check, "Plug me in").
+    pub fn question_on_screen(&self, now: Ms) -> bool {
+        self.question.on_screen(now)
+    }
+
+    /// The question is due to open: `calm`, and nothing pressed or touched since `quiet_since`
+    /// for `shrimp_core::update::ask::QUIET_MS`.
+    pub fn question_may_open(&self, now: Ms, calm: bool, quiet_since: Ms) -> bool {
+        self.question.may_open(now, calm, quiet_since)
+    }
+
+    /// Not shown yet: its first showing may wake a dark screen.
+    pub fn question_fresh(&self) -> bool {
+        self.question.fresh()
+    }
+
+    /// The panel went dark under it: seen again once it is lit (a waking press never answers).
+    pub fn question_unseen(&mut self) {
+        self.question.unseen();
+    }
+
+    /// Anything of an update about (a transfer, a question, its screen): the battery is read
+    /// once a second meanwhile.
+    pub fn active(&self) -> bool {
+        self.rx.is_some() || self.question.stage().is_some() || self.view_key.is_some()
+    }
+
+    /// It opens (the caller checked it is its turn). True on its first showing: the screen
+    /// wakes, as for an ask.
+    pub fn question_open(&mut self) -> bool {
+        let first = self.question.open();
+        log::info!(
+            "NUM|ota|question|shows|id={:?}|first={first}",
+            self.question.id()
+        );
+        first
+    }
+
+    /// Something else takes the screen: it closes unanswered and comes back later.
+    pub fn question_close(&mut self, now: Ms, why: &str) {
+        if self.question.shown() {
+            log::info!("NUM|ota|question|steps_back|why={why}");
+            self.question.close(now);
+        }
+    }
+
+    /// The question is up to be answered.
+    pub fn question_shown(&self) -> bool {
+        self.question.shown()
+    }
+
+    /// The question's card is on a lit panel from `at`: its guard counts from there.
+    pub fn question_seen(&mut self, at: Ms) {
+        if matches!(self.question.stage(), Some(Stage::Shown { seen: None })) {
+            log::info!("NUM|ota|question|seen_at={at}");
+        }
+        self.question.seen(at);
+    }
+
+    /// The person answers (a hold, or a tap with `tap`) with a press or touch begun at
+    /// `began`. Returns the messages to send (Later: `refused` `approval`); nothing if the
+    /// guard refuses it.
+    pub fn question_answer(
+        &mut self,
+        choice: Choice,
+        began: Ms,
+        tap: bool,
+        now: Ms,
+        day: Option<i64>,
+    ) -> Option<Vec<String>> {
+        let a = self.question.answer(choice, began, tap, now, day);
+        log::info!(
+            "NUM|ota|question|answer={}|tap={tap}|began={began}|taken={}",
+            choice.name(),
+            a.is_some()
+        );
+        Some(match a? {
+            Answered::Later(out) => out.to_json().into_iter().collect(),
+            Answered::Update => Vec::new(),
+        })
+    }
+
+    /// Every loop: the question's check ends (Later's card goes; Update's waits to start).
+    pub fn question_tick(&mut self, now: Ms) {
+        self.question.tick(now);
+    }
+
+    /// Update was chosen and its hub is there: the start waits for the power rule and idle.
+    pub fn question_due(&self) -> bool {
+        self.question.due().is_some()
+    }
+
+    /// Update was chosen below the power rule: "Plug me in" (once after the Yes).
+    pub fn question_waits_for_power(&mut self, now: Ms) {
+        self.question.waits_for_power(now);
+    }
+
+    /// The screen woke: "Plug me in" again while the update waits for the cable.
+    pub fn question_woke(&mut self, now: Ms) {
+        self.question.woke(now);
+    }
+
+    /// Starts the update the person said Yes to (`origin` `approved`: the owner's Yes on the
+    /// panel), with every check again: the power rule, idle, the memory (`room`, reserved by the
+    /// caller). Returns the messages to send: the first `pull`, or why not.
+    pub fn question_start(
+        &mut self,
+        pin: Option<&Pin>,
+        usb: bool,
+        battery: Option<u8>,
+        idle: bool,
+        room: bool,
+    ) -> Vec<String> {
+        let Some(offer) = self.question.due() else {
+            return Vec::new();
+        };
+        self.question.started();
+        log::info!("NUM|ota|question|starts|id={}", offer.id);
+        let now = now_us() / 1000;
+        self.offer(offer, pin, usb, battery, idle, room, now, None)
     }
 
     /// `welcome` came over `NK` from the pinned hub (`encrypted`, `pinned`): the proof's last
@@ -982,3 +1321,46 @@ pub static esp_app_desc: sys::esp_app_desc_t = sys::esp_app_desc_t {
     reserv3: [0; 3],
     reserv2: [0; 18],
 };
+
+/// What the update's screen says, compared to know when to build it again ([`Ota::refresh`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewKey {
+    Question {
+        fill: Option<(Choice, u8)>,
+        chosen: Option<Choice>,
+        plugged: bool,
+    },
+    Plug {
+        percent: Option<u8>,
+    },
+    Progress {
+        percent: u8,
+        under: UnderKey,
+    },
+    Checking {
+        under: UnderKey,
+    },
+    Restarting,
+}
+
+/// The progress card's second line, as a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnderKey {
+    Plugged,
+    Battery,
+    Paused,
+    Waiting,
+}
+
+/// What the update's screen depends on besides the update ([`Ota::refresh`]).
+pub struct Around<'a> {
+    /// On USB power, and the battery's percent (when known).
+    pub usb: bool,
+    pub battery: Option<u8>,
+    /// The encrypted link to the pinned hub is up.
+    pub live: bool,
+    /// The pinned hub's name as kept ("Waiting for <hub>").
+    pub hub: &'a str,
+    /// A hold on the question under way: the pill it picks and how far it has filled (0…1).
+    pub fill: Option<(Choice, f32)>,
+}

@@ -348,6 +348,7 @@ async function main(argv: string[]): Promise<number> {
         file: positionals[3]!,
         ...(values.manifest !== undefined ? { manifest: values.manifest } : {}),
         allowDowngrade: values["allow-downgrade"],
+        ask: values.ask,
         noWait: values["no-wait"],
         version: values.release ?? buildVersion(hubVersion()),
         openStore: () => openStoreFor(values),

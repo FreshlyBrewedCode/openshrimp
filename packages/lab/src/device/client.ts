@@ -11,6 +11,9 @@ import {
   toBase64url,
   type FirmwareTrust,
   type Hello,
+  type UpdateCancel,
+  type UpdateOffer,
+  type UpdateState,
 } from "@openshrimp/protocol";
 import { SCHEMA_VERSION } from "@openshrimp/schema";
 import {
@@ -48,6 +51,7 @@ import {
   type TrustVia,
 } from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
+import * as ask from "./update.ts";
 
 /**
  * The simulator as a device: a small client of `@openshrimp/protocol`. It sends `hello`, keeps
@@ -437,6 +441,12 @@ export class DeviceClient {
         }
         return;
       }
+      // An update (ADR 0015): the hub's own offer asks "Update?" (update.ts), on the encrypted
+      // link to the pinned hub only; any other is ignored, as before.
+      if (r.ok && (r.message.t === "update" || r.message.t === "update-cancel")) {
+        if (this.socket === socket && pin) this.onUpdate(r.message);
+        return;
+      }
       // The hub's firmware key (ADR 0015): heard only on the NK link to the pinned hub.
       if (r.ok && r.message.t === "firmware-key") {
         if (this.socket === socket) this.offerFirmwareKey(pin ? "pinned" : "other", r.message.key);
@@ -682,6 +692,52 @@ export class DeviceClient {
       if (this.mayOutgo("update-request") === "send") this.transmit?.(encode(r.request));
     }
     return true;
+  }
+
+  // ---------- "Update?" (design round 10; update.ts) ----------
+
+  private onUpdate(m: UpdateOffer | UpdateCancel) {
+    const s = this.state.updateAsk;
+    if (m.t === "update-cancel") {
+      const next = ask.cancel(s, m.id);
+      if (next !== s) this.set({ ...this.state, updateAsk: next });
+      return;
+    }
+    const r = ask.offered(s, m, performance.now());
+    if (!r) return;
+    if (r.next !== s) this.set({ ...this.state, updateAsk: r.next });
+    if (r.reply) this.sendUpdateState(r.reply);
+  }
+
+  private sendUpdateState(m: UpdateState) {
+    if (this.mayOutgo("update-state") === "send") this.transmit?.(encode(m));
+  }
+
+  /** The question opens now (the page's tick decided it is its turn). */
+  updateOpen(now: number) {
+    this.set({ ...this.state, updateAsk: ask.open(this.state.updateAsk, now) });
+  }
+
+  /** Something else took the screen: it closes unanswered. */
+  updateClose(now: number) {
+    const next = ask.close(this.state.updateAsk, now);
+    if (next !== this.state.updateAsk) this.set({ ...this.state, updateAsk: next });
+  }
+
+  /** A hold or a tap that began at `began` answers it; false when it did nothing. */
+  answerUpdate(choice: ask.Choice, began: number, by: "hold" | "tap"): boolean {
+    const next = ask.answer(this.state.updateAsk, choice, began, by, performance.now());
+    if (!next) return false;
+    this.set({ ...this.state, updateAsk: next });
+    return true;
+  }
+
+  /** Every tick: after the check the answer goes out (Later `approval`; Update `slot`). */
+  updateTick(now: number) {
+    const r = ask.tick(this.state.updateAsk, now);
+    if (!r.reply) return;
+    this.set({ ...this.state, updateAsk: r.next });
+    this.sendUpdateState(r.reply);
   }
 
   /** What the core's rule (`outgoing::gate`) says of `m` on this simulator's link now. */

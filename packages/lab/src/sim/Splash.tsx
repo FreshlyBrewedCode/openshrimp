@@ -4,6 +4,21 @@ import { Glyph } from "../render/Glyph.tsx";
 import { P } from "../render/tokens.ts";
 import { canvasMeasure } from "../render/measure.ts";
 import {
+  LINE_WIDTH,
+  ARROW,
+  CHECK,
+  CHECK_GAP,
+  LATER,
+  PILL_BORDER,
+  PILL_H,
+  PILL_TOP,
+  UPDATE,
+  litParts,
+  pillBox,
+  questionLine,
+  underLine,
+  type Progress,
+  type UpdateCard,
   CONFETTI,
   EMPTY_SIZE,
   MARK,
@@ -539,4 +554,311 @@ export function Strip({ hub }: { hub: string | null }) {
       )}
     </div>
   );
+}
+
+const TRACK = color("trackOnOrange");
+const GAUGE = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `shrimpGauge${i}`);
+
+/** The shrimp as the gauge: `lit` of its eight parts orange from the head, the rest at half. */
+function Gauge({ lit }: { lit: number }) {
+  const mx = 120 - MARK / 2;
+  return (
+    <>
+      {GAUGE.map((g, i) => (
+        <At key={g} x={mx} y={MARK_TOP}>
+          <Glyph name={g} colors={{ body: i < lit ? O : HALF }} width={MARK} height={MARK} />
+        </At>
+      ))}
+      <At x={mx} y={MARK_TOP}>
+        <Glyph name="shrimpEyeOpen" colors={{ eye: K }} width={MARK} height={MARK} />
+      </At>
+    </>
+  );
+}
+
+/** "from → to" centred at `top`: 17 / 600 where it fits, else 14 / 500, else "→ to". */
+function FromTo({ from, to, top }: { from: string; to: string; top: number }) {
+  const arrow = ARROW.gap + ARROW.w + ARROW.gap;
+  const sizes = [
+    [17, 22, 600],
+    [14, 18, 500],
+  ] as const;
+  const s = sizes.find(([z, , w]) => width(from, z, w) + arrow + width(to, z, w) <= LINE_WIDTH);
+  const [size, lh, weight] = s ?? sizes[1];
+  const shown = s ? from : "";
+  const wa = width(shown, size, weight);
+  const wb = width(to, size, weight);
+  const total = shown ? wa + arrow + wb : ARROW.w + ARROW.gap + wb;
+  let x = 120 - total / 2;
+  const parts: ReactNode[] = [];
+  if (shown) {
+    parts.push(
+      <Text key="from" x={x} y={top} size={size} lh={lh} weight={weight} fill={W}>
+        {shown}
+      </Text>,
+    );
+    x += wa + ARROW.gap;
+  }
+  const ay = top + (lh - ARROW.h) / 2;
+  const half = ARROW.stroke / 2;
+  const mid = ay + ARROW.h / 2;
+  const tip = x + ARROW.w - half;
+  parts.push(
+    <svg
+      key="arrow"
+      style={{ position: "absolute", left: 0, top: 0, overflow: "visible" }}
+      width={240}
+      height={240}
+      aria-hidden="true"
+    >
+      <path
+        d={`M${x + half} ${mid}H${x + ARROW.w - 2 * half}M${tip - ARROW.h / 2} ${ay + half}L${tip} ${mid}L${tip - ARROW.h / 2} ${ay + ARROW.h - half}`}
+        fill="none"
+        stroke={W}
+        strokeWidth={ARROW.stroke}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>,
+    <Text key="to" x={x + ARROW.w + ARROW.gap} y={top} size={size} lh={lh} weight={weight} fill={W}>
+      {to}
+    </Text>,
+  );
+  return <>{parts}</>;
+}
+
+/** The pills of "Update?" under the left and right buttons. */
+function Pills({ ask }: { ask: Extract<UpdateCard, { kind: "question" }>["ask"] }) {
+  return (
+    <>
+      {([LATER, UPDATE] as const).map((word, i) => {
+        const choice = i === 0 ? "later" : "update";
+        const ww = width(word, 17, 600);
+        const chosen = ask.chosen === choice;
+        const otherChosen = ask.chosen !== null && !chosen;
+        const held = ask.fill && ask.fill[0] === choice ? ask.fill[1] : null;
+        const otherHeld = ask.fill !== null && held === null;
+        const [x, w] = pillBox(i as 0 | 1, ww, chosen);
+        const box: CSSProperties = {
+          position: "absolute",
+          left: x,
+          top: PILL_TOP,
+          width: w,
+          height: PILL_H,
+          borderRadius: PILL_H / 2,
+          boxSizing: "border-box",
+        };
+        const ty = (PILL_H - 21) / 2;
+        const word17 = (fill: string) => (
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: ty,
+              textAlign: "center",
+              font: font(17, 21, 600),
+              color: fill,
+              whiteSpace: "pre",
+            }}
+          >
+            {word}
+          </div>
+        );
+        if (chosen) {
+          const total = CHECK + CHECK_GAP + ww;
+          const x0 = (w - total) / 2;
+          return (
+            <div key={word} style={{ ...box, background: K }}>
+              <div style={{ position: "absolute", left: x0, top: (PILL_H - CHECK) / 2 }}>
+                <Glyph name="markCheck" colors={{ mark: O, ink: O }} width={CHECK} height={CHECK} />
+              </div>
+              <div
+                style={{
+                  position: "absolute",
+                  left: x0 + CHECK + CHECK_GAP,
+                  top: ty,
+                  font: font(17, 21, 600),
+                  color: O,
+                  whiteSpace: "pre",
+                }}
+              >
+                {word}
+              </div>
+            </div>
+          );
+        }
+        if (otherChosen || otherHeld)
+          return (
+            <div key={word} style={{ ...box, border: `${PILL_BORDER}px solid ${TRACK}` }}>
+              {word17(TRACK)}
+            </div>
+          );
+        if (held !== null) {
+          // The outline, its word, and the fill from the held button's side (a straight edge),
+          // its word inverted where the fill has passed: all inside the pill's round box.
+          const fw = (w * Math.min(100, held)) / 100;
+          return (
+            <div key={word} style={{ ...box, overflow: "hidden" }}>
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  borderRadius: PILL_H / 2,
+                  border: `${PILL_BORDER}px solid ${K}`,
+                }}
+              />
+              {word17(K)}
+              <div
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  height: PILL_H,
+                  width: fw,
+                  ...(i === 0 ? { left: 0 } : { right: 0 }),
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    width: w,
+                    height: PILL_H,
+                    background: K,
+                    ...(i === 0 ? { left: 0 } : { right: 0 }),
+                  }}
+                >
+                  {word17(O)}
+                </div>
+              </div>
+            </div>
+          );
+        }
+        return i === 0 ? (
+          <div key={word} style={{ ...box, border: `${PILL_BORDER}px solid ${K}` }}>
+            <div style={{ position: "absolute", inset: -PILL_BORDER }}>{word17(K)}</div>
+          </div>
+        ) : (
+          <div key={word} style={{ ...box, background: K }}>
+            {word17(O)}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+const progressLines = (p: Progress, word: string) => {
+  const [line, white] = underLine(p.under, (s) => width(s, 14, 500));
+  return (
+    <>
+      <Text y={126} size={36} lh={38} weight={700} fill={W} align="center">
+        {word}
+      </Text>
+      <FromTo from={p.from} to={p.to} top={168} />
+      <Text y={190} size={14} lh={18} weight={500} fill={white ? W : DIM} align="center">
+        {line}
+      </Text>
+    </>
+  );
+};
+
+/**
+ * An update's card (design round 10, `shrimp_core::splash::push_update`, the same grid): the
+ * question on orange with its pills; "Plug me in", the shrimp that fills, "Checking" and
+ * "Restarting" on black.
+ */
+export function UpdateCardView({ card }: { card: UpdateCard }) {
+  const mx = 120 - MARK / 2;
+  switch (card.kind) {
+    case "question": {
+      const a = card.ask;
+      const first = questionLine(a.version, (s) => width(s, 17, 600));
+      const covers = width(a.covers, 14, 500) <= LINE_WIDTH ? a.covers : "";
+      return (
+        <div style={{ ...screen, background: O }} data-splash="question">
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimp" colors={{ body: K }} width={MARK} height={MARK} />
+          </At>
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimpEyeOpen" colors={{ eye: O }} width={MARK} height={MARK} />
+          </At>
+          <Text y={126} size={36} lh={38} weight={700} fill={K} align="center">
+            Update?
+          </Text>
+          <Text y={168} size={17} lh={22} weight={600} fill={K} align="center">
+            {first}
+          </Text>
+          <Text y={190} size={14} lh={18} weight={500} fill={K} align="center">
+            {covers}
+          </Text>
+          <Pills ask={a} />
+        </div>
+      );
+    }
+    case "plug-in": {
+      const k = MARK / 24;
+      const p = Math.min(100, card.percent ?? 0) / 100;
+      const first = `to update to ${card.to}`;
+      return (
+        <div style={{ ...screen, background: K }} data-splash="plug-in">
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="battery" colors={{ battery: W }} width={MARK} height={MARK} />
+          </At>
+          <div
+            style={{
+              position: "absolute",
+              left: mx + 4.7 * k,
+              top: MARK_TOP + 9.2 * k,
+              width: Math.max(1.6, 12.9 * p) * k,
+              height: 5.6 * k,
+              borderRadius: 0.9 * k,
+              background: W,
+            }}
+          />
+          <Text y={126} size={36} lh={38} weight={700} fill={W} align="center">
+            Plug me in
+          </Text>
+          <Text y={168} size={17} lh={22} weight={600} fill={W} align="center">
+            {width(first, 17, 600) <= LINE_WIDTH ? first : "to update"}
+          </Text>
+          <Text y={190} size={14} lh={18} weight={500} fill={DIM} align="center">
+            {card.percent !== null
+              ? `${card.percent} % · it starts above 50 %`
+              : "it starts above 50 %"}
+          </Text>
+        </div>
+      );
+    }
+    case "updating":
+    case "checking": {
+      const p = card.progress;
+      const checking = card.kind === "checking";
+      return (
+        <div style={{ ...screen, background: K }} data-splash={card.kind}>
+          <Gauge lit={checking ? 8 : litParts(p.percent)} />
+          {progressLines(p, checking ? "Checking" : `${Math.min(100, p.percent)} %`)}
+        </div>
+      );
+    }
+    case "restarting":
+      return (
+        <div style={{ ...screen, background: K }} data-splash="restarting">
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimp" colors={{ body: O }} width={MARK} height={MARK} />
+          </At>
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimpEyeOpen" colors={{ eye: K }} width={MARK} height={MARK} />
+          </At>
+          <Text y={126} size={36} lh={38} weight={700} fill={W} align="center">
+            Restarting
+          </Text>
+          <FromTo from={card.from} to={card.to} top={168} />
+          <Text y={190} size={14} lh={18} weight={500} fill={DIM} align="center">
+            Back in a moment
+          </Text>
+        </div>
+      );
+  }
 }

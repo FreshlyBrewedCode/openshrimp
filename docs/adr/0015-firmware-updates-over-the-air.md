@@ -541,9 +541,11 @@ field, a requirement or a constant changes. A decision changes that one place. D
   of `esp-idf-svc` 0.54.2's `ota` module and espflash 4.2.0; the manifest's vectors in Rust and
   TypeScript; the core's checks on the host (signature, revoked key, changed manifest, hash,
   truncated image, board, chip, layout, downgrade, floor, the policy table, the proof); on the
-  board, everything in "Measured on the board".
-- **To test later:** ESP-IDF v5.5.5 instead of the patch, on the C6 and the S3; two CI builds of
-  the same commit (and of a hub-only change) give byte-identical firmware; how a hub rolls back
+  board, everything in "Measured on the board". Reproducible firmware (#231): builds of the same
+  commit from two checkout paths, cold and warm, and of a hub-only change give byte-identical
+  images on a dev machine; CI's `repro` job checks the same on GitHub's runners weekly
+  (docs/agents/firmware.md, "Reproducible images").
+- **To test later:** ESP-IDF v5.5.5 instead of the patch, on the C6 and the S3; how a hub rolls back
   its own failed update; the panel questions; the S3.
 - **Later:** completely wireless onboarding (Wi-Fi, pairing and the firmware key without USB). It
   moves "the cable is the proof of ownership" to the panel or a code on the screen.

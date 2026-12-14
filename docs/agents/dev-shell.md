@@ -23,7 +23,7 @@ First time in a checkout: `nix develop -c bun install`.
 nix develop -c bun run check
 ```
 
-It runs, in order: `format:check` (oxfmt + `cargo fmt --check`), `lint` (`scripts/check-actions.ts`, every action pinned by SHA: [releases.md](releases.md#guardrails); oxlint + `cargo clippy
+It runs, in order: `format:check` (oxfmt + `cargo fmt --check`), `lint` (`scripts/check-actions.ts`, every action pinned by SHA: [releases.md](releases.md#guardrails); `scripts/check-firmware-workspace.ts`; oxlint + `cargo clippy
 -D warnings`), `typecheck` (including `astro check`), `test` (`bun test` + `cargo test`). It must pass before every commit
 and is what CI runs (`.github/workflows/ci.yml`, same flake). Fix formatting with
 `nix develop -c bun run format`.
@@ -41,6 +41,6 @@ files, oxlint and oxfmt cover the whole repo. Run `bun install` to link it into 
 Create `crates/<name>/` with a `Cargo.toml` using `version.workspace = true`,
 `edition.workspace = true` and `publish.workspace = true`. The workspace takes `crates/*`
 automatically. Add its directory to `exclude` in `crates/Cargo.toml` (the firmware's own
-workspace, [firmware.md](firmware.md#reproducible-images)), or cargo says the crate "believes
-it's in a workspace when it's not". Crates meant for the device and the browser stay `no_std` +
+workspace, [firmware.md](firmware.md#reproducible-images)); the gate checks it
+(`scripts/check-firmware-workspace.ts`). Crates meant for the device and the browser stay `no_std` +
 `alloc`.

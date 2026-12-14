@@ -1595,8 +1595,9 @@ every shrimp update for nothing. What made it differ, and what fixes it:
   profiles and `Cargo.lock` live there; `.cargo/config.toml` keeps the build in this directory's
   `target/` and points esp-idf-sys at this directory (`CARGO_WORKSPACE_DIR`), where it finds the
   extra components and `sdkconfig.defaults`. **A new crate in `crates/` goes into that `exclude`
-  list** (cargo fails with "current package believes it's in a workspace when it's not"
-  otherwise).
+  list**: cargo run inside one that is missing takes `crates/Cargo.toml` for its workspace and
+  fails ("error inheriting … from workspace root manifest"). The gate checks the list
+  (`scripts/check-firmware-workspace.ts`).
 - **Already absent:** no version, commit, time or date (the app description is `ota.rs`'s own,
   `build.rs` reads no git; `image.sh` checks); the bootloader's build date is not in an update.
 - **Do not set `CARGO_TARGET_DIR`:** esp-idf-sys finds its options from the target directory's

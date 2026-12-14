@@ -20,8 +20,12 @@ const dirs = readdirSync(crates, { withFileTypes: true })
 
 const missing = dirs.filter((d) => !members.includes(d) && !exclude.includes(d));
 const stale = exclude.filter((d) => !dirs.includes(d));
-if (members.join() !== "shrimp-firmware") console.error(`members must be ["shrimp-firmware"], is ${JSON.stringify(members)}`);
+if (members.join() !== "shrimp-firmware")
+  console.error(`members must be ["shrimp-firmware"], is ${JSON.stringify(members)}`);
 for (const d of missing) console.error(`crates/${d}: add "${d}" to exclude in crates/Cargo.toml`);
-for (const d of stale) console.error(`crates/Cargo.toml excludes "${d}", which is not a crate in crates/`);
+for (const d of stale)
+  console.error(`crates/Cargo.toml excludes "${d}", which is not a crate in crates/`);
 if (missing.length > 0 || stale.length > 0 || members.join() !== "shrimp-firmware") process.exit(1);
-console.log(`check-firmware-workspace: ${exclude.length} crate(s) excluded, the firmware alone a member`);
+console.log(
+  `check-firmware-workspace: ${exclude.length} crate(s) excluded, the firmware alone a member`,
+);

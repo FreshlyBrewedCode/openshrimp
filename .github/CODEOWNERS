@@ -29,3 +29,5 @@
 /crates/shrimp-firmware/components_esp32c6.lock @FreshlyBrewedCode
 /crates/shrimp-firmware/build.rs @FreshlyBrewedCode
 /crates/shrimp-firmware/image.sh @FreshlyBrewedCode
+# The firmware's workspace: its release profile keeps the image reproducible (trim-paths).
+/crates/Cargo.toml @FreshlyBrewedCode

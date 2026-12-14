@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 async function kit(o: Parameters<typeof startKit>[0] = {}): Promise<Kit> {
-  const k = await startKit({ appDir: "/nonexistent", ...o });
+  const k = await startKit({ appDir: "/nonexistent", quick: true, ...o });
   cleanups.push(() => k.stop());
   return k;
 }

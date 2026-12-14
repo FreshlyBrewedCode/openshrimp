@@ -82,3 +82,67 @@ version field of the firmware manifests the hub signs (31 bytes). So it is at mo
 characters by construction (`HUB_VERSION_MAX`): a release version is at most 24 (`+dev` makes
 28), and a checkout's drops the count of commits, then the commit, when the long form would not
 fit (`0.10.0-pre.1234+abc1234-dev`, then `0.10.0-pre.1234-dev`).
+
+## The release index and signing
+
+**What a hub trusts** is a release's index, `release.json`, signed in `release.json.sig`
+(format `openshrimp/hub-v1`): the version, the order, the channel, the commit, the protocol, the
+lowest hub order that may update to it, and the size and SHA-256 of every file (the hub's
+tarball, Bun per target, the firmware per board with its signed `fw-v1` manifest). The schema,
+the signature's layout, the caps and `verifyRelease` are in `packages/protocol`
+([README, "Releases"](../../packages/protocol/README.md#releases-openshrimphub-v1); Apache-2.0,
+so other hubs can check a release too). A hub verifies the bytes as downloaded before it reads
+them, and refuses a changed byte, a wrong context, a key it does not know, a wrong key id or an
+oversized file, each in words.
+
+**The keys.** Releases are signed by a release key (stable) or a pre-release key; their public
+halves will be compiled into the hub (and, for stable, the firmware). **None exists yet**, and
+every key list stays empty until the owner makes one. A key is never made, and no GitHub
+environment or secret is created, without the owner's yes.
+
+**Test keys never sign a release.** The test vectors (`packages/protocol/release-vectors.json`)
+use two made-up keys whose seeds are public on purpose (the ASCII text
+`openshrimp/hub-v1 TEST VECTOR 01` and `… 02`). They, the firmware manifest vectors' keys and
+the firmware's TEST release key are listed in `TEST_KEY_IDS`: `verifyRelease` refuses an index
+signed by one even when it is in the key list (only a test asks for them), and `sign.ts`
+refuses to sign with one.
+
+### Making a key (the owner)
+
+```sh
+nix develop -c bun scripts/release/keygen.ts ~/somewhere-safe/prerelease.seed
+# Made a signing key. Its seed is in …/prerelease.seed (mode 0600): keep it secret, never commit it.
+# key id 1a2b3c4d5e6f7a8b
+# public 0123…cdef
+```
+
+It writes 32 random bytes as 64 hex characters into the file named, with mode 0600. It never
+writes over an existing file, refuses a path inside the repository, and prints the public half
+and the key id only. The seed's content is what goes into the GitHub secret; the public half is
+what a PR commits.
+
+### Signing (the release workflow)
+
+```sh
+export OPENSHRIMP_SIGNING_SEED=…           # from the secret; or pipe it in with --seed-stdin
+bun scripts/release/sign.ts key            # key id … / public …: which key this is
+bun scripts/release/sign.ts release release.json                    # → release.json.sig
+bun scripts/release/sign.ts firmware shrimp-firmware-c6-amoled-2.16.bin \
+  --version 0.4.0-pre.3 --order 3 [--min-order n] [--floor n]       # → <image>.manifest
+bun scripts/release/sign.ts manifest <file> [--out <file>]          # its fields, signed again
+```
+
+- **The seed** comes from the environment variable `OPENSHRIMP_SIGNING_SEED` (removed from the
+  tool's environment once read) or stdin (`--seed-stdin`), never from an argument, which a
+  process list would show. It is never printed and never written: the tools say the key id
+  (`key`: and the public half). `sign.test.ts` runs every command, refusals included, and
+  checks that the seed is in none of the output, in hex, upper case, base64 or part, nor in any
+  file written.
+- **It checks what it signed** before it says so: `release` verifies its own signature and reads
+  the index as a hub would (an index that does not read, or is over 64 KB, is not signed);
+  `firmware` and `manifest` read the new manifest back and check it against the image.
+- `firmware` makes a new `fw-v1` manifest for an image (the hub's `manifestFor` and
+  `signManifest`); `manifest` signs an existing manifest's fields with this key (for an image
+  that did not change since the release before, or to sign again what a dry run signed with a
+  throwaway key).
+- Exit 0 when signed, 1 when refused (in words, on stderr), 2 for a wrong call.

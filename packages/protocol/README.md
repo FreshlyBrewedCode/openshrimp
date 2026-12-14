@@ -1005,6 +1005,43 @@ never in meaning; `fw-v1` stays the manifest's format.
 
 A writer never removes or renames a field or a name, and never changes what one means.
 
+## Releases (`openshrimp/hub-v1`)
+
+How a hub knows a release is ours (epic #227; ADR 0015, section 6; `src/release.ts`). A release
+on GitHub carries `release.json` (the index) and `release.json.sig`; the hub finds releases
+through GitHub's API, but trusts only an index signed by a key it knows. Its order, never a tag
+or GitHub's flags, says which is newer.
+
+- **The signature** (`release.json.sig`, 72 bytes): the signer's key id (8 bytes: the first 8 of
+  SHA-256 of the Ed25519 public key, as the firmware manifest's), then Ed25519 (64 bytes) over
+  `openshrimp/hub-v1`, a newline (`0x0a`), and the index's exact bytes. The context keeps a
+  release signature apart from a firmware manifest's (`openshrimp/fw-v1`) and a device's sign-in.
+- **Verified before it is read** (`verifyRelease(bytes, sig, keys)`): the size (at most 64 KB),
+  the signature's length, the key id among the keys given, the signature over the bytes as
+  downloaded, and only then UTF-8, JSON and the schema. There is no canonical JSON: the signer
+  signs the file as it is. A small-order key never verifies; a test key (`TEST_KEY_IDS`: the
+  vectors' keys, the firmware's TEST key) never verifies unless the caller asks for test keys.
+  Each refusal is a sentence (`message`) with a code (`error`): `too-large`,
+  `signature-length`, `test-key`, `unknown-key`, `signature`, `format`.
+- **The index** (`ReleaseIndex`, Zod; fields a reader does not know are dropped, a change of
+  meaning is a new format):
+
+| Field         | Holds                                                                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`      | `openshrimp/hub-v1`                                                                                                                                                                            |
+| `version`     | `x.y.z` or `x.y.z-pre.N` (fits the firmware manifest's 31 bytes)                                                                                                                               |
+| `order`       | 1 to 2³²−1: one past the release before, on both channels; what newer and older are decided by                                                                                                 |
+| `channel`     | `stable` or `prerelease`: a pre-release index is valid only on a hub on the pre-release channel                                                                                                |
+| `commit`      | the commit on main it was built from (40 hex)                                                                                                                                                  |
+| `protocol`    | the protocol version its hub and firmware speak                                                                                                                                                |
+| `minHubOrder` | the lowest order of a running hub that may update itself to it (0: any)                                                                                                                        |
+| `hub`         | `{file, size, sha256}`: the hub's one tarball for every target (at most 128 MB)                                                                                                                |
+| `runtime`     | `{bun, targets: {<target>: {url, size, sha256}}}`: Bun's version and its official download per target (`linux-x64`; https, at most 256 MB)                                                     |
+| `firmware`    | `{<board>: {file, size, sha256, manifest, firstShipped, order}}`: the image (at most 16 MB), its signed `fw-v1` manifest's file, and the release it first shipped in with that release's order |
+
+File names are plain names (no path): a hub writes them into a folder of its own. Every
+download is checked against its size and SHA-256 while it streams.
+
 ## The owner role
 
 The phone app's vocabulary (ADR 0014; `owner.ts`, exported from the package, version
@@ -1097,6 +1134,14 @@ The firmware manifest's test vectors live with the Rust crate,
 and `src/manifest.test.ts` reads them (the byte layout: the crate's
 [README](../../crates/shrimp-manifest/README.md)).
 
+[`release-vectors.json`](release-vectors.json): the release index's test vectors, made by
+`src/release.test.ts` with `node:crypto` and checked with the package's WebCrypto verifier: two
+**test keys** (their seeds are the ASCII text `openshrimp/hub-v1 TEST VECTOR 01` and `… 02`,
+public on purpose, so never a release key), a signed index, and the cases that must be refused
+(a changed byte, a wrong context, no context, another key, a wrong key id, a cut signature, a
+small-order key, signed bytes that are not an index). After a deliberate change of the format:
+`OPENSHRIMP_WRITE_VECTORS=1 bun test packages/protocol/src/release.test.ts`.
+
 ## TypeScript API
 
 `DeviceMessage`, `HubMessage` and each message's Zod schema; `parseDeviceMessage`,
@@ -1116,3 +1161,7 @@ and the lifeline (`src/lifeline.ts`): `HelloHead`, `OLDEST_FULL_VERSION`, `fully
 (`src/manifest.ts`, ADR 0015, no crypto library): `encodeManifest`, `readManifest` (with the
 reason bytes are not one), `decodeManifest`, `manifestSignedBytes`, the byte lengths, the board,
 layout and chip names; signing and checking it are the hub's (`packages/hub/src/update/manifest.ts`).
+The release index (`src/release.ts`): `ReleaseIndex` and its parts, `verifyRelease` (async,
+WebCrypto), `releaseSignedBytes`, `encodeReleaseSignature`, `releaseKeyId`, `TEST_KEY_IDS`, the
+context, the caps and the byte lengths; signing is the release tooling's
+(`scripts/release/sign.ts`).

@@ -172,6 +172,28 @@ export {
   type ManifestError,
 } from "./manifest.ts";
 export {
+  encodeReleaseSignature,
+  RELEASE_CHANNELS,
+  RELEASE_CONTEXT,
+  RELEASE_HUB_MAX,
+  RELEASE_INDEX_MAX,
+  RELEASE_KEY_ID_BYTES,
+  RELEASE_MANIFEST_BYTES,
+  RELEASE_RUNTIME_MAX,
+  RELEASE_SIG_BYTES,
+  ReleaseFirmware,
+  ReleaseIndex,
+  releaseKeyId,
+  ReleaseRuntime,
+  releaseSignedBytes,
+  TEST_KEY_IDS,
+  verifyRelease,
+  type ReleaseChannel,
+  type ReleaseCheck,
+  type ReleaseError,
+  type VerifyOptions,
+} from "./release.ts";
+export {
   decodeImageChunk,
   encodeImageChunk,
   FIRMWARE_TRUST_STATES,

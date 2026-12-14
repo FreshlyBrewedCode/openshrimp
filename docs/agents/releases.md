@@ -426,3 +426,106 @@ SHA-256:
 
 It fails when any two of cold, cache and warm differ, or when `against` changes nothing in
 `crates/` and still gives another image. It runs only in this repository.
+
+## The release workflow
+
+`.github/workflows/release.yml` (#234) runs on every push to `main`, by hand (`gh workflow run
+release.yml --ref <branch>`), and on pull requests that touch it, `firmware.yml` or
+`scripts/release/`. **It is a dry run: it publishes nothing.** Each run that builds leaves the
+artifact `release-<version>` (14 days) and says "Dry run: not published" in its summary.
+
+| Job        | Does                                                                                                                                                                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan`     | A full clone with tags. The newest release tag (`assemble.ts tags`); with one, its `release.json` and `.sig` from GitHub, checked with the keys the hub trusts, give the previous order (`assemble.ts order`; none yet: `none`). Then `version.ts`: the version, or `skip`. |
+| `firmware` | `firmware.yml` with `release: true` ([Firmware builds](#firmware-builds)): cold, no cache, no TEST release key; the artifact `firmware-c6-amoled-2.16`.                                                                                                                     |
+| `hub`      | The lab and the phone app built, the hub packed with the real version and order (`pack-hub.ts`), the install test; the artifact `hub-<version>` (3 days).                                                                                                                   |
+| `assemble` | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `assemble.ts sign --dry-run` and `verify`; the artifact `release-<version>`.                                                                                                            |
+| `publish`  | **Gated, never run yet.** Signs the artifact again with the pre-release key, checks it with the key the hub trusts, publishes a GitHub pre-release; the tag is made when it is published.                                                                                   |
+
+**What a merge costs:** a merge that changes nothing that ships ends after `plan` (under a
+minute). One that ships runs a cold firmware build and a hub pack in parallel, then `assemble`;
+the firmware build is the long part (measured on #234's runs, below).
+
+**`scripts/release/assemble.ts`** holds every decision; the workflow only moves files
+(`assemble.test.ts` covers it with fixtures):
+
+- `prepare` joins the hub's index part (`openshrimp-hub-<version>.json`) with the sizes of Bun's
+  zips (each checked against the SHA-256 `flake.nix` pins), `minHubOrder` (0: any hub may
+  update to it) and the firmware, and writes the release's folder **unsigned**: draft manifests
+  (zeros for the key id and signature), no `release.json.sig`. It refuses a hub packed from
+  another commit than the run's, an image that is not its `.sha256`'s or is named for another
+  board, and a previous release that does not verify or is not older.
+- **Firmware that did not change keeps its manifest.** The image's SHA-256 is compared with the
+  previous release **of the same channel** (the newest pre-release, downloaded with its index and
+  manifests, its index checked with the hub's keys): the same image keeps that manifest's fields
+  (the release it first shipped in, and its order), and `release.json` names them
+  (`firstShipped`, `order`); it is signed again, which with the same key gives the same bytes
+  (Ed25519 is deterministic). A changed image, no previous release, or a previous release on the
+  other channel gives a new manifest with this release's version and order. With no release yet
+  only the second path runs in CI; the first is covered by the tests.
+- `sign <dir>` signs every manifest's fields and then the index with one key (the seed from
+  `OPENSHRIMP_SIGNING_SEED` or `--seed-stdin`, as `sign.ts`: read once, deleted from the
+  environment, never printed or written). Signing a signed folder signs it again: that is how
+  `publish` turns the dry run's folder into the release. `--dry-run` writes `DRY-RUN.txt` into
+  it; without it, the note is removed.
+- `verify <dir>` checks the folder as a hub would: the signature first (`verifyRelease`, test
+  keys never), then every file's size and SHA-256 against the index, each manifest signed by the
+  index's key, for its image and board, with the index's `firstShipped` and `order`, the
+  tarball's `RELEASE.json` against the index, and no file the index does not name. A dry run's
+  folder (it has `DRY-RUN.txt`) passes only with `--dry-run`. `--key <hex>` is a pre-release
+  key's public half; `--trusted` takes the hub's (`PRERELEASE_KEYS` in
+  `packages/hub/src/update/release-keys.ts`, none until the key exists). The hub's own
+  `openshrimp update verify-dir` is to replace this check in the workflow once it exists.
+- `files <dir>` lists what a release attaches; `tags` and `order` are `plan`'s.
+
+**The dry run's key** is made inside `assemble` with `keygen.ts`, in the runner's temp dir
+(outside the checkout), given to `sign` once on stdin, then deleted; it is never uploaded and is
+gone with the runner. The run's summary names its key id and public half, so the artifact can
+be checked by hand (`assemble.ts verify <dir> --key <public> --dry-run`). No hub trusts it, and
+`DRY-RUN.txt` in the artifact says so: a dry run's artifact cannot be taken for a release.
+The protocol's test-vector keys are never used (the tools refuse them).
+
+**A release's files** (the assets of a GitHub release, and the artifact `release-<version>`):
+
+| File                               | What                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `release.json`                     | The index ([The release index and signing](#the-release-index-and-signing)), at most 64 KB.            |
+| `release.json.sig`                 | 72 bytes: the key id, Ed25519 over `openshrimp/hub-v1\n` and the index. A hub reads this first.        |
+| `openshrimp-hub-<version>.tar.gz`  | The hub, for every target ([The hub's release tarball](#the-hubs-release-tarball)).                    |
+| `shrimp-firmware-<board>.bin`      | The firmware image per board (`c6-amoled-2.16` today).                                                 |
+| `shrimp-firmware-<board>.manifest` | Its 256-byte `fw-v1` manifest, signed by the same key as the index (a hub signs it again for shrimps). |
+| `DRY-RUN.txt`                      | **Only in a dry run's artifact**, never attached to a release.                                         |
+
+Bun is not among them: the index names Bun's official zips by URL, size and SHA-256, and a hub
+downloads them from Bun's own release. `openshrimp-hub-<version>.json` is the hub job's
+artifact only.
+
+**How a fork's pull request is kept away from a secret and from publishing:** the workflow runs
+on `pull_request`, never `pull_request_target`, so a fork's run gets a read-only token and no
+secret (and a first-time contributor's run waits for approval). `publish` runs only for a push
+to `main` of this repository; a pull request that edits the workflow to drop the gate still runs
+as a pull request, with that token. The key lives only in the `prerelease` environment, whose
+deployment branches are `main` only, so not even a branch of this repository reaches it.
+
+**The gate.** `publish` carries `if: github.repository == '…' && github.event_name == 'push' &&
+github.ref == 'refs/heads/main' && vars.OPENSHRIMP_PUBLISH == 'prerelease' && …`. A job whose
+`if` is false is skipped before it gets a runner, so its `environment: prerelease` is never used,
+and the environment is never created (checked: #234's runs left the repository's environments as
+they were). The seed is in the environment of one step (`sign`); after it only this repository's
+scripts and the runner's `gh` run, no action. `contents: write` is `publish`'s only.
+
+### Switching publishing on (the owner, in this order)
+
+1. **The key:** `bun scripts/release/keygen.ts <a file outside any repository>`; keep the file
+   offline. It prints the key id and the public half.
+2. **The public half in the hub:** a PR adds it to `PRERELEASE_KEYS`
+   (`packages/hub/src/update/release-keys.ts`, from the hub's release check) and here; merge it.
+   Until then `publish` would refuse (`verify --trusted` finds no key), and `plan` could not read
+   a release's order.
+3. **The environment:** Settings → Environments → `prerelease` (if it exists already, check its
+   settings: something made it): deployment branches **`main` only**, no reviewers; the secret
+   `PRERELEASE_SIGNING_KEY` with the seed file's content. No repository-level secret.
+4. **The rulesets:** tags `v*`: no update, no deletion (creation by the release workflow);
+   `main`: no force push, no deletion, the `check` job required.
+5. **The variable:** Settings → Variables → `OPENSHRIMP_PUBLISH` = `prerelease`. The next merge
+   that ships publishes `v0.4.0-pre.1`. Unset it to stop publishing; the dry run goes on.

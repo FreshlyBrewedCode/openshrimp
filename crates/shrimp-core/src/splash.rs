@@ -138,7 +138,39 @@ pub enum Card {
     /// the orange shrimp with the warning badge, the word, the reason, "Still on <version>".
     /// Until a press or a tap.
     Told(Told),
+    /// "Older hub" (design round 10, moment 5, H1; `R10Hub`): the hub keeps this shrimp on the
+    /// lifeline. Black, the orange shrimp with the warning badge, the word, the way out, the
+    /// versions; the outlined pill "Go back" under the right button when the hub has firmware to
+    /// go back to ([`HubOlder`], from `crate::update::lifeline::Older`). It stands.
+    Older(HubOlder),
 }
+
+/// What the "Older hub" card says ([`Card::Older`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HubOlder {
+    /// "Older hub" ("Older shrimp" for a shrimp older than its hub).
+    pub word: String,
+    /// "Update your hub", or the hub's words when it turned the Yes down.
+    pub line: String,
+    /// "hub 0.2.0 · shrimp 0.3.0", or "no way back to 0.2.0" below the floor (dim).
+    pub versions: String,
+    /// The pill "Go back" under the right button: there is a way back.
+    pub pill: bool,
+}
+
+impl HubOlder {
+    pub fn of(o: &crate::update::lifeline::Older) -> HubOlder {
+        HubOlder {
+            word: o.word().into(),
+            line: o.detail(),
+            versions: o.versions(),
+            pill: o.back.is_some(),
+        }
+    }
+}
+
+/// The pill's word on the "Older hub" card.
+pub const GO_BACK: &str = "Go back";
 
 /// What "Went back" and "Stopped" say (from `crate::update::after`).
 pub use crate::update::after::{Told, Word};
@@ -222,6 +254,7 @@ impl Card {
                 | Card::Checking(_)
                 | Card::Restarting { .. }
                 | Card::Told(_)
+                | Card::Older(_)
         )
     }
 
@@ -267,6 +300,7 @@ impl Card {
             Card::Updating(p) | Card::Checking(p) => (format!("{} to {}", p.from, p.to), ""),
             Card::Restarting { from, to } => (format!("{from} to {to}"), "Back in a moment"),
             Card::Told(t) => return (t.line.clone(), format!("Still on {}", t.still)),
+            Card::Older(o) => return (o.line.clone(), o.versions.clone()),
         };
         (a, b.into())
     }
@@ -669,6 +703,35 @@ pub fn push_update(l: &mut DisplayList, c: &Card, m: &dyn Measure) {
                 LINE_WIDTH,
             );
             centred(l, m, &still, LINE2_TOP, 14.0, 18.0, 500, DIM);
+        }
+        Card::Older(o) => {
+            glyph(l, GlyphId::Shrimp, MARK_X, MARK_TOP, MARK, [O, O, O]);
+            glyph(l, GlyphId::ShrimpEyeOpen, MARK_X, MARK_TOP, MARK, [K, K, K]);
+            push_warning(l);
+            centred(l, m, &o.word, WORD_TOP, 36.0, 38.0, 700, W);
+            let line = fit(m, &o.line, "", 17.0, 600, LINE_WIDTH);
+            centred(l, m, &line, LINE1_TOP, 17.0, 22.0, 600, W);
+            let versions = fit(m, &o.versions, "", 14.0, 500, LINE_WIDTH);
+            centred(l, m, &versions, LINE2_TOP, 14.0, 18.0, 500, DIM);
+            if o.pill {
+                // Outlined, under the right button, where "Update?" has its Update.
+                let ww = width(m, GO_BACK, 17.0, 600);
+                let (x, w) = pill_box(1, ww, false);
+                let (y, h, r) = (PILL_TOP, PILL_H, PILL_H / 2.0);
+                stroke(l, x, y, w, h, r, PILL_BORDER, W);
+                text(
+                    l,
+                    m,
+                    GO_BACK,
+                    x + w / 2.0,
+                    y + (h - 21.0) / 2.0,
+                    17.0,
+                    21.0,
+                    600,
+                    W,
+                    0.5,
+                );
+            }
         }
         _ => {}
     }

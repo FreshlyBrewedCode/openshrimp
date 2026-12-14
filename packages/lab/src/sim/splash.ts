@@ -378,7 +378,24 @@ export type UpdateCard =
   | { kind: "checking"; progress: Progress }
   | { kind: "restarting"; from: string; to: string }
   /** "Went back" or "Stopped" (`shrimp_core::splash::Card::Told`, `device/after.ts`). */
-  | { kind: "told"; told: Told };
+  | { kind: "told"; told: Told }
+  /** "Older hub" (`shrimp_core::splash::Card::Older`, `device/lifeline.ts`). */
+  | { kind: "older"; older: HubOlder };
+
+/** What the "Older hub" card says (`shrimp_core::splash::HubOlder`). */
+export interface HubOlder {
+  /** "Older hub" or "Older shrimp". */
+  word: string;
+  /** "Update your hub", or the hub's words when it turned the Yes down. */
+  line: string;
+  /** "hub 0.2.0 · shrimp 0.3.0", or "no way back to 0.2.0" (dim). */
+  versions: string;
+  /** The outlined pill "Go back" under the right button. */
+  pill: boolean;
+}
+
+/** The pill's word on the "Older hub" card (`splash::GO_BACK`). */
+export const GO_BACK = "Go back";
 
 /** What "Went back" and "Stopped" say (`shrimp_core::update::after::Told`). */
 export interface Told {

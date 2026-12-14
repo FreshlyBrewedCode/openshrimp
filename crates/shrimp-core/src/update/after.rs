@@ -11,10 +11,16 @@
 //!   strip at the bottom edge, where "Reconnecting" sits, for [`STRIP_MS`] from when it is
 //!   first seen on a lit panel; a dark screen shows it once at the next wake. It takes no input.
 //!   **"Back on 0.2.0"** in its place when the image that proved itself is older (a lower order)
-//!   than the one it replaced: the way back from "Your hub is older" (`R10Hub`).
+//!   than the one it replaced: the way back from "Your hub is older" (`R10Hub`). When the order
+//!   of the one it replaced is not known (a cable image with no kept manifest), or both are the
+//!   same (a sideways build), it says only **"Now on 0.3.0"**: neither "Updated" nor "Back" would
+//!   be honest.
 //! - **"Went back"** ([`Moments::went_back`]): the image tried did not prove itself and the
 //!   shrimp is back on the one before. A black title card with the orange shrimp and the warning
-//!   badge, three lines: the word, the reason ([`line`]), "Still on 0.2.0".
+//!   badge, three lines: the word, the reason ([`line`]), "Still on 0.2.0". It is kept in NVS
+//!   until the press ([`NVS_UNSAID`], [`keep_unsaid`]): the report that clears the rollback goes
+//!   to the hub at the first `welcome`, so without it a restart before the press would lose the
+//!   card unseen. A later "Stopped" never takes its place.
 //! - **"Stopped"** ([`Moments::stopped`]): an update the person saw (its progress showed, or they
 //!   said Update on "Update?") ended before the restart. The same card.
 //! - **Both cards** stay until a press or a tap that began [`GUARD_MS`] after the card was seen
@@ -159,12 +165,87 @@ pub fn splash_version(report: Option<&Report>, running: &str) -> Option<String> 
 
 /// The strip's words: "Updated to 0.3.0", or "Back on 0.2.0" for an image older (a lower order)
 /// than the one it replaced.
-pub fn strip_text(back: bool, version: &str) -> String {
-    if back {
-        format!("Back on {version}")
-    } else {
-        format!("Updated to {version}")
+/// `back`: Some(true) older, Some(false) newer, None not known (no kept manifest of the image it
+/// replaced, or the same order): "Now on 0.3.0".
+pub fn strip_text(back: Option<bool>, version: &str) -> String {
+    match back {
+        Some(true) => format!("Back on {version}"),
+        Some(false) => format!("Updated to {version}"),
+        None => format!("Now on {version}"),
     }
+}
+
+/// Which way the image that proved itself went: its order `tried` against the order of the one
+/// it replaced (`replaced`, None when no manifest of it was kept: a cable image). Some(true):
+/// back (lower); Some(false): up (higher); None: not known, or the same order.
+pub fn way(tried: Option<u32>, replaced: Option<u32>) -> Option<bool> {
+    match (tried, replaced) {
+        (Some(t), Some(r)) if t != r => Some(t < r),
+        _ => None,
+    }
+}
+
+/// The NVS key (the update keys' namespace) of a "Went back" not yet dismissed: kept from the
+/// boot that found the rollback until the press, so a restart before it does not lose the card.
+pub const NVS_UNSAID: &str = "ota_unsaid";
+
+impl Told {
+    /// As kept under [`NVS_UNSAID`]: the word's letter, then the line, the short line and
+    /// "still", one per line.
+    pub fn encode(&self) -> String {
+        let w = match self.word {
+            Word::WentBack => 'W',
+            Word::Stopped => 'S',
+        };
+        format!("{w}\n{}\n{}\n{}", self.line, self.short, self.still)
+    }
+
+    /// [`Told::encode`]'s bytes back; None for anything else.
+    pub fn decode(b: &[u8]) -> Option<Told> {
+        let s = core::str::from_utf8(b).ok()?;
+        let mut it = s.split('\n');
+        let word = match it.next()? {
+            "W" => Word::WentBack,
+            "S" => Word::Stopped,
+            _ => return None,
+        };
+        let (line, short, still) = (it.next()?, it.next()?, it.next()?);
+        if it.next().is_some() || line.is_empty() {
+            return None;
+        }
+        Some(Told {
+            word,
+            line: String::from(line),
+            short: String::from(short),
+            still: String::from(still),
+        })
+    }
+}
+
+/// At most this many bytes under [`NVS_UNSAID`] (a version is 16 characters at most on screen).
+pub const UNSAID_MAX: usize = 160;
+
+/// Keeps `t` as the card still to say (an error is the caller's to log: the card still shows
+/// this boot).
+#[cfg(feature = "link")]
+pub fn keep_unsaid<S: crate::link::store::Store>(s: &mut S, t: &Told) -> Result<(), S::Error> {
+    let e = t.encode();
+    s.set(NVS_UNSAID, &e.as_bytes()[..e.len().min(UNSAID_MAX)])
+}
+
+/// The card still to say from an earlier boot, if one is kept (a read error or a blob that does
+/// not decode counts as none).
+#[cfg(feature = "link")]
+pub fn load_unsaid<S: crate::link::store::Store>(s: &S) -> Option<Told> {
+    let mut buf = [0u8; UNSAID_MAX];
+    let n = s.get(NVS_UNSAID, &mut buf).ok()??;
+    Told::decode(&buf[..n])
+}
+
+/// The card was dismissed: nothing is left to say.
+#[cfg(feature = "link")]
+pub fn said<S: crate::link::store::Store>(s: &mut S) -> Result<(), S::Error> {
+    s.remove(NVS_UNSAID)
 }
 
 /// A card waiting to be seen, or on screen.
@@ -184,7 +265,7 @@ struct Held {
 /// The strip, from when it was first seen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Strip {
-    back: bool,
+    back: Option<bool>,
     version: String,
     seen: Option<Ms>,
 }
@@ -223,10 +304,25 @@ impl Moments {
         self.set(told(ended, reason, tried, still), Some(id), from)
     }
 
+    /// A "Went back" still to say from an earlier boot ([`load_unsaid`]): the card again.
+    pub fn restore(&mut self, told: Told) {
+        self.set(Some(told), None, 0);
+    }
+
+    /// The card held (on screen or waiting) is a "Went back" (kept in NVS until the press).
+    pub fn holds_went_back(&self) -> bool {
+        self.card.as_ref().is_some_and(|c| c.id.is_none())
+    }
+
     fn set(&mut self, told: Option<Told>, id: Option<u32>, from: Ms) -> bool {
         let Some(told) = told else {
             return false;
         };
+        // A "Went back" not yet dismissed is never replaced by a later "Stopped": the rollback
+        // is the bigger news, and the hub knows of the transfer that stopped.
+        if id.is_some() && self.holds_went_back() {
+            return false;
+        }
         self.card = Some(Held {
             told,
             id,
@@ -324,9 +420,9 @@ impl Moments {
         gone
     }
 
-    /// The image proved itself: the strip says so (`back`: it was older than the one it
-    /// replaced).
-    pub fn proven(&mut self, back: bool, version: &str) {
+    /// The image proved itself: the strip says so (`back`: [`way`], Some(true) when it was older
+    /// than the one it replaced, None when that is not known).
+    pub fn proven(&mut self, back: Option<bool>, version: &str) {
         self.strip = Some(Strip {
             back,
             version: String::from(version),
@@ -336,7 +432,7 @@ impl Moments {
 
     /// The strip while it is to be shown at `now` (not seen yet, or seen less than
     /// [`STRIP_MS`] ago): whether it says "Back on", and the version ([`strip_words`]).
-    pub fn strip(&self, now: Ms) -> Option<(bool, &str)> {
+    pub fn strip(&self, now: Ms) -> Option<(Option<bool>, &str)> {
         self.strip
             .as_ref()
             .filter(|s| s.seen.is_none_or(|t| now < t + STRIP_MS))
@@ -370,12 +466,12 @@ pub const STRIP: &str = "~updated";
 pub const STRIP_ROOM: f32 = 149.0;
 
 /// The strip's words as they fit its room: "Updated to <version>" ([`strip_text`]), else "Now
-/// on <version>", else the version alone (the check says the rest); "Back on <version>", else
-/// the version alone.
-pub fn strip_words(back: bool, version: &str, m: &dyn crate::font::Measure) -> String {
+/// on <version>", else the version alone (the check says the rest); "Back on <version>" or "Now
+/// on <version>" (the way not known), else the version alone.
+pub fn strip_words(back: Option<bool>, version: &str, m: &dyn crate::font::Measure) -> String {
     let now_on = format!("Now on {version}");
     let tries = [strip_text(back, version), now_on];
-    let n = if back { 1 } else { 2 };
+    let n = if back == Some(false) { 2 } else { 1 };
     tries[..n]
         .iter()
         .find(|t| crate::splash::width(m, t, 15.0, 600) <= STRIP_ROOM)

@@ -11,11 +11,12 @@
 //!   `version` error and a [`Lifeline`] message, never `welcome`: only the update messages travel.
 //!   An image that runs there never proves itself ([`super::Proof`] needs a full `welcome`), and
 //!   goes back by itself.
-//! - **The screen** ([`Older`], drawn by [`crate::control::older_widget`]): "Your hub is older
-//!   (0.2.0) than this shrimp (0.3.0)", with two ways out: update the hub (words only, the screen
-//!   is dismissed), or go back to the hub's firmware (the question after it,
-//!   [`crate::control::go_back_widget`], an explicit Yes; offered only when the hub has an image
-//!   for this board, at or above the floor, that is not the one running). The Yes
+//! - **The screen** ([`Older`], drawn as the card `crate::splash::Card::Older`, design round 10's
+//!   H1): "Older hub · Update your hub · hub 0.2.0 · shrimp 0.3.0", standing while the hub keeps
+//!   the shrimp on the lifeline, with two ways out: update the hub (words only), or go back to
+//!   the hub's firmware (the pill "Go back", then the question [`crate::control::go_back_widget`],
+//!   an explicit Yes; offered only when the hub has an image for this board, at or above the
+//!   floor, that is not the one running; below the floor "no way back to 0.2.0"). The Yes
 //!   sends `update-request` ([`request_json`]); the hub then offers that image as the owner's
 //!   command, and every check of an offer runs as ever ([`super::check_offer`]). When the hub
 //!   turns it down (a non-fatal `error` `update`), the screen shows again with the hub's words
@@ -68,6 +69,10 @@ pub struct Older {
     /// The hub's firmware for this board to go back to, when there is one at or above the
     /// floor that is not the image running.
     pub back: Option<HubImage>,
+    /// The hub's firmware for this board that the floor forbids going back to (its version, in
+    /// plain characters), when there is no way back: "no way back to 0.2.0" (design round 10,
+    /// `R10Hub`, "Never below the floor").
+    pub below: Option<String>,
     /// The hub's words when it turned the owner's Yes down (`error` `update`, [`Older::refused`]):
     /// the line under the headline says them instead of the way out.
     pub said: Option<String>,
@@ -139,11 +144,20 @@ pub fn older(
             .cloned(),
         Behind::Shrimp => None,
     };
+    let below = match (behind, &back) {
+        (Behind::Hub, None) => l
+            .images
+            .iter()
+            .find(|i| i.board == board && i.order < floor && i.image != running.sha256)
+            .map(|i| plain_version(&i.version)),
+        _ => None,
+    };
     Older {
         behind,
         hub: plain_version(&l.hub),
         shrimp: release.filter(|r| !r.is_empty()).map(plain_version),
         back,
+        below,
         said: None,
     }
 }
@@ -169,8 +183,29 @@ impl Older {
             return w.clone();
         }
         match self.behind {
-            Behind::Hub => "Update the hub".into(),
+            Behind::Hub => "Update your hub".into(),
             Behind::Shrimp => "Your hub updates it".into(),
+        }
+    }
+
+    /// The card's word (design round 10, H1, `R10Hub`): "Older hub", or "Older shrimp" for a
+    /// shrimp older than its hub.
+    pub fn word(&self) -> &'static str {
+        match self.behind {
+            Behind::Hub => "Older hub",
+            Behind::Shrimp => "Older shrimp",
+        }
+    }
+
+    /// The card's dim line: "hub 0.2.0 · shrimp 0.3.0" ("hub 0.2.0" for a shrimp with no
+    /// release), or "no way back to 0.2.0" below the floor.
+    pub fn versions(&self) -> String {
+        if let Some(v) = &self.below {
+            return format!("no way back to {v}");
+        }
+        match &self.shrimp {
+            Some(s) => format!("hub {} · shrimp {s}", self.hub),
+            None => format!("hub {}", self.hub),
         }
     }
 
@@ -187,6 +222,7 @@ impl Older {
     pub fn refused(&self, words: &str) -> Older {
         Older {
             back: None,
+            below: None,
             said: Some(plain_words(words)),
             ..self.clone()
         }
@@ -199,18 +235,17 @@ impl Older {
 ///
 /// - **The newest screen** the hub said ([`OlderState::heard`]): a different one closes an open
 ///   screen unanswered and shows again from the statement (the question's guard starts again).
-/// - **The step it reached** (the question after the statement), for the same screen only.
+/// - **It always shows again from the statement** (the card): the shrimp never opens "Downgrade
+///   to <version>?" by itself, only the person's press on the card's pill does.
 /// - **An answer is about the screen it was given on** (`shown`, what the control centre showed):
-///   the Yes requests exactly the image that question named, and a No or a dismissal of a screen
-///   that is no longer the newest keeps the newer one.
+///   the Yes requests exactly the image that question named, and a Cancel on a screen that is no
+///   longer the newest leaves the newer one as it is.
 /// - **The screen a Yes was said on**, until the hub offers ([`OlderState::offered`]) or turns it
 ///   down in words ([`OlderState::refused`], the statement again with them).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OlderState {
     /// The screen to show (the hub's newest), until it is dismissed or answered.
     pub newest: Option<Older>,
-    /// The newest screen reached its question: it shows again there.
-    pub at_question: bool,
     /// The screen the owner said Yes on, while the hub's answer is due.
     pub asked: Option<Older>,
 }
@@ -223,21 +258,12 @@ impl OlderState {
             return false;
         }
         self.newest = Some(o);
-        self.at_question = false;
         true
-    }
-
-    /// The screen `shown` reached its question.
-    pub fn reached_question(&mut self, shown: Option<&Older>) {
-        if shown.is_some() && shown == self.newest.as_ref() {
-            self.at_question = true;
-        }
     }
 
     fn done_with(&mut self, shown: Option<&Older>) {
         if shown == self.newest.as_ref() {
             self.newest = None;
-            self.at_question = false;
         }
     }
 
@@ -249,18 +275,12 @@ impl OlderState {
         Some(image)
     }
 
-    /// No on the question of `shown`, or its statement dismissed with no question after it.
-    pub fn done(&mut self, shown: Option<&Older>) {
-        self.done_with(shown);
-    }
-
     /// The hub turned the Yes down in `words`: true when the statement shows again with them.
     pub fn refused(&mut self, words: &str) -> bool {
         let Some(o) = self.asked.take() else {
             return false;
         };
         self.newest = Some(o.refused(words));
-        self.at_question = false;
         true
     }
 
@@ -316,11 +336,18 @@ mod tests {
             o.headline(),
             "Your hub is older (0.2.0) than this shrimp (0.3.0)"
         );
-        assert_eq!(o.detail(), "Update the hub");
+        assert_eq!(o.detail(), "Update your hub");
+        assert_eq!(
+            (o.word(), o.versions().as_str()),
+            ("Older hub", "hub 0.2.0 · shrimp 0.3.0")
+        );
         assert_eq!(o.back, Some(image(4, 1)));
-        // Never below the floor: the way back is not offered at all.
+        assert_eq!(o.below, None);
+        // Never below the floor: the way back is not offered at all, and the card says so.
         let o = older(&l, 5, "c6-amoled-2.16", &RUNNING, Some("0.3.0"), 5);
         assert_eq!(o.back, None);
+        assert_eq!(o.below.as_deref(), Some("0.2.0"));
+        assert_eq!(o.versions(), "no way back to 0.2.0");
         // Not for another board, not the image that runs, not when the hub has none.
         assert_eq!(older(&l, 5, "s3", &RUNNING, None, 0).back, None);
         let same = lifeline(3, vec![image(4, 0x5c)]);
@@ -341,7 +368,12 @@ mod tests {
         assert_eq!(o.behind, Behind::Shrimp);
         assert_eq!(o.headline(), "This shrimp is older than your hub (0.2.0)");
         assert_eq!(o.detail(), "Your hub updates it");
+        assert_eq!(
+            (o.word(), o.versions().as_str()),
+            ("Older shrimp", "hub 0.2.0")
+        );
         assert_eq!(o.back, None);
+        assert_eq!(o.below, None);
         let o = older(
             &lifeline(3, vec![]),
             5,
@@ -382,25 +414,19 @@ mod tests {
         );
         let mut s = OlderState::default();
         assert!(s.heard(one.clone()));
-        // The same again changes nothing, the step it reached included.
-        s.reached_question(Some(&one));
+        // The same again changes nothing.
         assert!(!s.heard(one.clone()));
-        assert!(s.at_question);
         // Another: from the statement again.
         assert!(s.heard(two.clone()));
-        assert!(!s.at_question);
         // A Yes given on the question that showed `one` asks for `one`'s image, and keeps `two`.
         assert_eq!(s.yes(Some(&one)), Some(image(4, 1)));
         assert_eq!(s.newest, Some(two.clone()));
         assert_eq!(s.asked, Some(one.clone()));
-        // A stale statement dismissed: the newer screen (with its way back) stays.
+        // Another screen and back: the newest is the one with its way back.
         assert!(s.heard(none.clone()));
         assert!(s.heard(two.clone()));
-        s.done(Some(&none));
         assert_eq!(s.newest, Some(two.clone()));
-        // The newest answered: done with it. A step reached on a stale screen does not count.
-        s.reached_question(Some(&one));
-        assert!(!s.at_question);
+        // The newest answered: done with it.
         assert_eq!(s.yes(Some(&two)), Some(image(6, 2)));
         assert_eq!(s.newest, None);
         // The hub turns it down: the statement again, in its words; an offer clears the ask.
@@ -545,6 +571,8 @@ mod tests {
                     "running": { "board": c6, "image": hex(&r.sha256), "release": release, "floor": floor },
                     "headline": o.headline(),
                     "detail": o.detail(),
+                    "word": o.word(),
+                    "versions": o.versions(),
                     "question": o.question(),
                     "back": o.back.as_ref().map(|b| hex(&b.image)),
                 })

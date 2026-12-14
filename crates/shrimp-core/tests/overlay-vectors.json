@@ -265,6 +265,22 @@
       }
     },
     {
+      "cover": "hidden",
+      "panel": {
+        "card": "older",
+        "control": false,
+        "lit": true
+      }
+    },
+    {
+      "cover": "hidden",
+      "panel": {
+        "card": "older",
+        "control": true,
+        "lit": true
+      }
+    },
+    {
       "cover": "seen",
       "panel": {
         "lit": true

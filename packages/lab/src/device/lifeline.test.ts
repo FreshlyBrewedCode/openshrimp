@@ -25,9 +25,12 @@ import {
 import { DeviceClient } from "./client.ts";
 import {
   answerOlder,
+  GO_BACK_MS,
   goBackDefine,
   helloVersion,
-  olderDefine,
+  olderVersions,
+  olderWord,
+  lapseOlder,
   olderDetail,
   olderHeadline,
   olderOf,
@@ -78,7 +81,7 @@ describe("the rules (the core's)", () => {
     expect(helloVersion(PROTOCOL_VERSION)).toBe(PROTOCOL_VERSION);
   });
 
-  test("a hub older than the shrimp: the statement, then the question, and only a whole hold says Yes", () => {
+  test("a hub older than the shrimp: the card stands, its pill asks, and only a whole hold says Yes", () => {
     const run = (release: string | null, image: string | null = null) => ({
       board: BOARD_C6,
       image,
@@ -87,45 +90,81 @@ describe("the rules (the core's)", () => {
     });
     const o = olderOf(lifeline(3), 5, run("0.3.0"));
     expect(olderHeadline(o)).toBe("Your hub is older (0.2.0) than this shrimp (0.3.0)");
-    const shown = { view: o, page: "older" as const, shown: 0 };
-    // Dismissed (a tap, at 10 000): the question follows, its guard counts from there.
+    expect([olderWord(o), olderDetail(o), olderVersions(o)]).toEqual([
+      "Older hub",
+      "Update your hub",
+      "hub 0.2.0 · shrimp 0.3.0",
+    ]);
+    const shown = { view: o, page: "older" as const, shown: 0, since: 0 };
+    // The card stands: the left, the middle, a tap off the pill, leaving: nothing.
+    for (const input of [
+      { by: "hold" as const, yes: false, began: 1 },
+      { by: "press" as const, yes: false, began: 1 },
+      { by: "tap" as const, yes: false, began: 1 },
+      { by: "leave" as const, yes: false, began: 1 },
+    ])
+      expect(answerOlder(shown, input, 2).took).toBe(false);
+    // The pill (a tap on it, or a short right) at 10 000: the question, its guard from there.
     const d = answerOlder(shown, { by: "tap", yes: true, began: 10_000 }, 10_000);
     expect(d).toEqual({
-      next: { view: o, page: "go-back", shown: 10_000 },
+      next: { view: o, page: "go-back", shown: 10_000, since: 10_000 },
       request: null,
       took: true,
     });
     const asked = d.next!;
-    // The second tap of a double tap, a hold begun before it appeared, a short press: nothing.
+    // The second tap of a double tap, a hold begun before it appeared, a short right: nothing.
     for (const input of [
       { by: "tap" as const, yes: true, began: 10_050 },
       { by: "hold" as const, yes: true, began: 9_000 },
       { by: "hold" as const, yes: true, began: 10_499 },
-      { by: "press" as const, yes: false, began: 11_000 },
+      { by: "press" as const, yes: true, began: 11_000 },
     ])
       expect(answerOlder(asked, input, 12_000).took).toBe(false);
-    // A tap never says Yes; a tap on No, the left hold or leaving say No.
+    // A tap never says Yes; a tap on Cancel, the left hold, a short middle or leaving: the card.
     expect(answerOlder(asked, { by: "tap", yes: true, began: 11_000 }, 11_100).took).toBe(false);
     for (const input of [
       { by: "tap" as const, yes: false, began: 11_000 },
       { by: "hold" as const, yes: false, began: 11_000 },
+      { by: "press" as const, yes: false, began: 11_000 },
       { by: "leave" as const, yes: true, began: 11_000 },
     ])
-      expect(answerOlder(asked, input, 12_000)).toEqual({ next: null, request: null, took: true });
+      expect(answerOlder(asked, input, 12_000)).toEqual({
+        next: { view: o, page: "older", shown: 12_000, since: 12_000 },
+        request: null,
+        took: true,
+      });
+    // 20 s without a press: the card again.
+    expect(lapseOlder(asked, 29_999)).toBeNull();
+    expect(lapseOlder(asked, 30_000)?.page).toBe("older");
+    // A press that does nothing starts the 20 s again (`Control::press`): counted from it.
+    const pressed = answerOlder(asked, { by: "press", yes: true, began: 25_000 }, 25_000);
+    expect([pressed.took, pressed.next?.page, pressed.next?.since]).toEqual([
+      false,
+      "go-back",
+      25_000,
+    ]);
+    expect(lapseOlder(pressed.next, 30_000)).toBeNull();
+    expect(lapseOlder(pressed.next, 45_000)?.page).toBe("older");
     // Yes: the right button's whole hold, begun a guard after the question appeared.
     expect(answerOlder(asked, { by: "hold", yes: true, began: 10_500 }, 11_300)).toEqual({
       next: null,
       request: { t: "update-request", image: "01".repeat(32) },
       took: true,
     });
-    // No way back: dismissed, it closes.
-    const none = { view: olderOf(lifeline(3, []), 5, run(null)), page: "older" as const, shown: 0 };
+    // No way back: the card has no pill, and nothing opens a question.
+    const none = {
+      view: olderOf(lifeline(3, []), 5, run(null)),
+      page: "older" as const,
+      shown: 0,
+      since: 0,
+    };
     expect(olderHeadline(none.view)).toBe("Your hub is older (0.2.0) than this shrimp");
-    expect(answerOlder(none, { by: "tap", yes: true, began: 1 }, 1)).toEqual({
-      next: null,
-      request: null,
-      took: true,
-    });
+    expect(olderVersions(none.view)).toBe("hub 0.2.0");
+    expect(answerOlder(none, { by: "tap", yes: true, began: 1 }, 1).took).toBe(false);
+    // Below the floor: "no way back to 0.2.0".
+    expect(olderVersions(olderOf(lifeline(3), 5, { ...run("0.3.0"), floor: 5 }))).toBe(
+      "no way back to 0.2.0",
+    );
     expect(goBackDefine(none.view)).toBeNull();
     // Only an image for this board, at or above the floor, not the one running.
     const other = { ...image("0.2.0", 1), board: "s3-other" };
@@ -170,11 +209,19 @@ describe("the rules (the core's)", () => {
       expect({
         headline: olderHeadline(o),
         detail: olderDetail(o),
+        word: olderWord(o),
+        versions: olderVersions(o),
         question: olderQuestion(o),
         back: o.back?.image ?? null,
-      }).toEqual({ headline: c.headline, detail: c.detail, question: c.question, back: c.back });
-      // The screens carry these words in the core's elements.
-      expect(olderDefine(o).elements.map((e) => e.type)).toEqual(["Label", "Headline", "Detail"]);
+      }).toEqual({
+        headline: c.headline,
+        detail: c.detail,
+        word: c.word,
+        versions: c.versions,
+        question: c.question,
+        back: c.back,
+      });
+      // The question carries these words in the core's elements.
       if (c.question)
         expect(goBackDefine(o)!.elements.map((e) => e.type)).toEqual([
           "Label",
@@ -190,6 +237,8 @@ describe("the rules (the core's)", () => {
   // leave its screen as it was.
   test("end every step of the core's recorded lifeline exchange as the core did", () => {
     const x = core("lifeline-exchange.json");
+    // The question's 20 s are the core's (`control::GO_BACK_MS`), not a copy that may drift.
+    expect(GO_BACK_MS).toBe(x.goBackMs);
     const running = {
       board: x.device.board,
       image: x.device.running.sha256,
@@ -206,7 +255,7 @@ describe("the rules (the core's)", () => {
           // rule); the same again changes nothing.
           const view = olderOf(step.message, x.device.spoken, running);
           if (JSON.stringify(s?.view) !== JSON.stringify(view))
-            s = { view, page: "older", shown: step.at };
+            s = { view, page: "older", shown: step.at, since: step.at };
           break;
         }
         case "input": {
@@ -218,9 +267,17 @@ describe("the rules (the core's)", () => {
           s = r.next;
           break;
         }
+        case "lapse":
+          s = lapseOlder(s, step.at) ?? s;
+          break;
         case "refused":
           if (asked) {
-            s = { view: refusedOlder(asked.view, step.words), page: "older", shown: step.at };
+            s = {
+              view: refusedOlder(asked.view, step.words),
+              page: "older",
+              shown: step.at,
+              since: step.at,
+            };
             asked = null;
           }
           break;
@@ -239,6 +296,8 @@ describe("the rules (the core's)", () => {
                 page: "older",
                 headline: olderHeadline(s.view),
                 detail: olderDetail(s.view),
+                word: olderWord(s.view),
+                versions: olderVersions(s.view),
                 back: s.view.back?.image ?? null,
               }
             : {
@@ -385,9 +444,10 @@ describe("the simulator against a real hub", () => {
         (l) => l.includes("desk-sim") && l.includes("is on the lifeline") && l.includes("newer"),
       ),
     ).toBe(true);
-    // Dismissed by a tap: the question. The second tap of a double tap does nothing; the
+    // A tap on the card's pill: the question. The second tap of a double tap does nothing; the
     // right button's whole hold, begun a guard after the question appeared, says Yes.
-    expect(r.client.answerOlder(false, performance.now(), "tap")).toBe(true);
+    expect(r.client.answerOlder(false, performance.now(), "tap")).toBe(false);
+    expect(r.client.answerOlder(true, performance.now(), "tap")).toBe(true);
     const asked = r.client.getState().older!;
     expect(asked.page).toBe("go-back");
     expect(r.client.answerOlder(true, performance.now(), "tap")).toBe(false);

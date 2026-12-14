@@ -70,7 +70,7 @@ fn told(ended: Ended, reason: Reason, tried: &str, still: &str) -> Card {
 }
 
 /// The hub's scene (`api`) with a strip of the device's own over its bottom edge.
-fn strip_over_api(back: bool, version: &str) -> DisplayList {
+fn strip_over_api(back: Option<bool>, version: &str) -> DisplayList {
     let w = api();
     let strip = after::strip_widget(&after::strip_words(back, version, &FontMeasure));
     let scene = Scene::parse(r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"api","size":"full","length":240,"surface":"calm2"}]}"#).unwrap();
@@ -204,28 +204,29 @@ fn main() {
         compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
     };
 
-    // "Your hub is older" (ADR 0015, section 5; epic #174's task 5): with the way back to the hub's
-    // firmware, without one, and a shrimp older than its hub.
-    let older = |hub_v: u32, images: Vec<HubImage>, release: Option<&str>, question: bool| {
-        let l = Lifeline {
-            v: hub_v,
-            oldest: hub_v - 1,
-            hub: "0.2.0".into(),
-            images,
+    // "Older hub" (ADR 0015, section 5; design round 10's H1, #267): with the way back to the
+    // hub's firmware (and the question its pill opens), without one, below the floor, and a
+    // shrimp older than its hub.
+    let older =
+        |hub_v: u32, images: Vec<HubImage>, release: Option<&str>, floor: u32, question: bool| {
+            let l = Lifeline {
+                v: hub_v,
+                oldest: hub_v - 1,
+                hub: "0.2.0".into(),
+                images,
+            };
+            let running = Running {
+                order: 9,
+                sha256: [0x5c; 32],
+            };
+            let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, release, floor);
+            if !question {
+                return card(Card::Older(splash::HubOlder::of(&o)));
+            }
+            let w = control::go_back_widget(&o).expect("a way back");
+            let f = control::confirm_frame_of(&w);
+            compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
         };
-        let running = Running {
-            order: 9,
-            sha256: [0x5c; 32],
-        };
-        let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, release, 0);
-        let w = if question {
-            control::go_back_widget(&o).expect("a way back")
-        } else {
-            control::older_widget(&o)
-        };
-        let f = control::confirm_frame_of(&w);
-        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
-    };
     // The statement again after the hub turned the Yes down, in its words.
     let refused = |words: &str| {
         let l = Lifeline {
@@ -239,9 +240,7 @@ fn main() {
             sha256: [0x5c; 32],
         };
         let o = lifeline::older(&l, 5, "c6-amoled-2.16", &running, Some("0.3.0"), 0).refused(words);
-        let w = control::older_widget(&o);
-        let f = control::confirm_frame_of(&w);
-        compose(&f, &|id| (id == w.id).then_some(&w), 0, &m)
+        card(Card::Older(splash::HubOlder::of(&o)))
     };
     let hub_image = HubImage {
         board: "c6-amoled-2.16".into(),
@@ -365,10 +364,10 @@ fn main() {
             }),
         ),
         // Design round 10 (#266): after the restart.
-        ("u6-updated-strip", strip_over_api(false, "0.3.0")),
+        ("u6-updated-strip", strip_over_api(Some(false), "0.3.0")),
         (
             "u6-updated-strip-pre-release",
-            strip_over_api(false, "0.4.0-pre.13"),
+            strip_over_api(Some(false), "0.4.0-pre.13"),
         ),
         (
             "u7-went-back-lost-the-hub",
@@ -446,17 +445,21 @@ fn main() {
         ),
         (
             "cc-hub-older",
-            older(3, vec![hub_image.clone()], Some("0.3.0"), false),
+            older(3, vec![hub_image.clone()], Some("0.3.0"), 0, false),
         ),
         (
             "cc-hub-older-go-back",
-            older(3, vec![hub_image.clone()], Some("0.3.0"), true),
+            older(3, vec![hub_image.clone()], Some("0.3.0"), 0, true),
         ),
         (
             "cc-hub-older-cable-image",
-            older(3, vec![hub_image.clone()], None, false),
+            older(3, vec![hub_image.clone()], None, 0, false),
         ),
-        ("cc-shrimp-older", older(9, vec![], Some("0.1.0"), false)),
+        (
+            "cc-hub-older-below-floor",
+            older(3, vec![hub_image.clone()], Some("0.3.0"), 5, false),
+        ),
+        ("cc-shrimp-older", older(9, vec![], Some("0.1.0"), 0, false)),
         ("cc-hub-older-refused", refused("Hub's key not trusted")),
         (
             "cc-hub-older-refused-busy",

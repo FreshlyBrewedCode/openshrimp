@@ -250,6 +250,7 @@ pub fn moment_name(m: &Moment) -> &'static str {
         Moment::Card(Card::Connecting(_)) => "connecting",
         Moment::Card(Card::Connected(_)) => "connected",
         Moment::Card(Card::Told(_)) => "update: went back / stopped",
+        Moment::Card(Card::Older(_)) => "older hub",
         Moment::Card(Card::NotSetUp) => "not set up",
         Moment::Card(Card::ReadyToPair) => "ready to pair",
         Moment::Card(Card::Asleep(_)) => "hub away (asleep)",

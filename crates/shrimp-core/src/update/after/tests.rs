@@ -202,20 +202,133 @@ fn went_back_survives_an_offer_and_a_transfer() {
 fn the_strip_shows_for_six_seconds_from_when_it_is_seen() {
     let mut m = Moments::default();
     assert_eq!(m.strip(0), None);
-    m.proven(false, "0.3.0");
+    m.proven(Some(false), "0.3.0");
     // Not seen yet (a dark panel, or the overlay over the scene): it waits, however long.
-    assert_eq!(m.strip(600_000), Some((false, "0.3.0")));
+    assert_eq!(m.strip(600_000), Some((Some(false), "0.3.0")));
     assert!(!m.tick(600_000));
     m.strip_seen(600_000);
     m.strip_seen(601_000); // once
-    assert_eq!(m.strip(605_999), Some((false, "0.3.0")));
+    assert_eq!(m.strip(605_999), Some((Some(false), "0.3.0")));
     assert!(!m.tick(605_999));
     assert_eq!(m.strip(606_000), None);
     assert!(m.tick(606_000));
     assert!(!m.tick(606_000));
     // Going back to an older image says so.
-    m.proven(true, "0.2.0");
-    assert_eq!(m.strip(0), Some((true, "0.2.0")));
+    m.proven(Some(true), "0.2.0");
+    assert_eq!(m.strip(0), Some((Some(true), "0.2.0")));
+    // The way not known (a cable image before, no kept manifest): only the version.
+    m.proven(None, "0.3.0");
+    assert_eq!(m.strip(0), Some((None, "0.3.0")));
+}
+
+#[test]
+fn the_way_is_known_only_from_two_different_orders() {
+    assert_eq!(way(Some(3), Some(2)), Some(false));
+    assert_eq!(way(Some(2), Some(3)), Some(true));
+    // No kept manifest of the image it replaced (a cable image), or none of its own.
+    assert_eq!(way(Some(3), None), None);
+    assert_eq!(way(None, Some(3)), None);
+    // The same order (a sideways build): neither up nor back.
+    assert_eq!(way(Some(3), Some(3)), None);
+    assert_eq!(strip_text(None, "0.3.0"), "Now on 0.3.0");
+    assert_eq!(strip_text(Some(true), "0.2.0"), "Back on 0.2.0");
+    assert_eq!(strip_text(Some(false), "0.3.0"), "Updated to 0.3.0");
+}
+
+#[test]
+fn an_unshown_went_back_is_never_replaced_by_a_later_stopped() {
+    let mut m = went_back(Reason::Timeout);
+    // The hub offers again and that transfer stops on a hash before the card was seen.
+    m.offered(9);
+    m.started();
+    assert!(!m.stopped(9, Ended::Failed, Reason::Hash, TRIED, STILL, 0));
+    assert_eq!(m.card(0).unwrap().word, Word::WentBack);
+    assert!(m.holds_went_back());
+    // Once it is dismissed, a "Stopped" is said again.
+    m.open();
+    m.seen(0);
+    assert!(m.press(GUARD_MS));
+    assert!(!m.holds_went_back());
+    assert!(m.stopped(10, Ended::Failed, Reason::Hash, TRIED, STILL, 0));
+    assert!(!m.holds_went_back());
+}
+
+/// A store in memory (the firmware's is NVS, the update keys' namespace).
+#[cfg(feature = "link")]
+#[derive(Default)]
+struct Map(alloc::collections::BTreeMap<String, Vec<u8>>);
+
+#[cfg(feature = "link")]
+impl crate::link::store::Store for Map {
+    type Error = ();
+    fn get(&self, key: &str, buf: &mut [u8]) -> Result<Option<usize>, ()> {
+        match self.0.get(key) {
+            None => Ok(None),
+            Some(v) if v.len() > buf.len() => Err(()),
+            Some(v) => {
+                buf[..v.len()].copy_from_slice(v);
+                Ok(Some(v.len()))
+            }
+        }
+    }
+    fn set(&mut self, key: &str, value: &[u8]) -> Result<(), ()> {
+        self.0.insert(String::from(key), value.to_vec());
+        Ok(())
+    }
+    fn remove(&mut self, key: &str) -> Result<(), ()> {
+        self.0.remove(key);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "link")]
+#[test]
+fn an_unsaid_went_back_outlives_a_restart_until_the_press() {
+    let mut nvs = Map::default();
+    assert_eq!(load_unsaid(&nvs), None);
+    // The boot that found the rollback keeps it.
+    let m = went_back(Reason::Timeout);
+    let t = m.card(0).unwrap().clone();
+    keep_unsaid(&mut nvs, &t).unwrap();
+    assert_eq!(nvs.0.keys().collect::<Vec<_>>(), [NVS_UNSAID]);
+    // A restart before the press: the hub has had the report, the card comes back from NVS.
+    let mut again = Moments::default();
+    again.restore(load_unsaid(&nvs).unwrap());
+    assert_eq!(again.card(0), Some(&t));
+    assert!(again.holds_went_back());
+    // The press dismisses it: nothing is left to say, and nothing else in the store is touched.
+    nvs.0.insert(String::from("pin_key"), alloc::vec![7; 32]);
+    again.open();
+    again.seen(0);
+    assert!(again.press(GUARD_MS));
+    said(&mut nvs).unwrap();
+    assert_eq!(load_unsaid(&nvs), None);
+    assert_eq!(nvs.0.keys().collect::<Vec<_>>(), ["pin_key"]);
+}
+
+#[test]
+fn an_unsaid_card_round_trips_and_garbage_is_none() {
+    for (r, _) in REASONS {
+        if let Some(t) = told(
+            Ended::RolledBack,
+            *r,
+            "0.4.0-pre.123456",
+            "0.3.0-pre.654321",
+        ) {
+            assert_eq!(Told::decode(t.encode().as_bytes()), Some(t.clone()));
+            assert!(t.encode().len() <= UNSAID_MAX, "{}", t.encode());
+        }
+    }
+    for junk in [
+        &b""[..],
+        b"W",
+        b"X\na\nb\nc",
+        b"W\n\nb\nc",
+        b"W\na\nb\nc\nd",
+        &[0xff, 0xfe],
+    ] {
+        assert_eq!(Told::decode(junk), None);
+    }
 }
 
 #[test]
@@ -291,7 +404,7 @@ fn the_after_vectors_are_the_cores() {
             "accepts" => json!(m.accepts(n(&step[1]))),
             "press" => json!(m.press(n(&step[1]))),
             "proven" => {
-                m.proven(step[1].as_bool().unwrap(), step[2].as_str().unwrap());
+                m.proven(step[1].as_bool(), step[2].as_str().unwrap());
                 Value::Null
             }
             "strip" => json!(m.strip(n(&step[1])).map(|(b, v)| strip_text(b, v))),
@@ -390,7 +503,24 @@ fn the_after_vectors_are_the_cores() {
                 ["tick", 606_000],
                 ["tick", 606_000],
                 ["proven", true, "0.2.0"],
+                ["strip", 0],
+                ["proven", null, "0.3.0"],
                 ["strip", 0]
+            ]),
+        ),
+        (
+            "an unshown went back is not replaced by a later stopped",
+            json!([
+                ["wentBack", "timeout"],
+                ["offered", 9],
+                ["started"],
+                ["stopped", 9, "failed", "hash", 0],
+                ["card", 0],
+                ["open"],
+                ["seen", 0],
+                ["press", 500],
+                ["stopped", 10, "failed", "hash", 0],
+                ["card", 0]
             ]),
         ),
     ];
@@ -448,17 +578,25 @@ fn the_strip_is_the_devices_own_widget_with_a_check_in_words_that_fit() {
     use crate::font::FontMeasure;
     use crate::widget::Badge;
     let m = &FontMeasure;
-    assert_eq!(strip_words(false, "0.3.0", m), "Updated to 0.3.0");
-    assert_eq!(strip_words(true, "0.2.0", m), "Back on 0.2.0");
+    assert_eq!(strip_words(Some(false), "0.3.0", m), "Updated to 0.3.0");
+    assert_eq!(strip_words(Some(true), "0.2.0", m), "Back on 0.2.0");
+    assert_eq!(strip_words(None, "0.3.0", m), "Now on 0.3.0");
     // Longer: shorter words, then the version alone (the check says the rest).
-    assert_eq!(strip_words(false, "0.4.0-pre.13", m), "Now on 0.4.0-pre.13");
     assert_eq!(
-        strip_words(false, "0.4.0-pre.123456", m),
+        strip_words(Some(false), "0.4.0-pre.13", m),
+        "Now on 0.4.0-pre.13"
+    );
+    assert_eq!(
+        strip_words(Some(false), "0.4.0-pre.123456", m),
         "0.4.0-pre.123456"
     );
-    assert_eq!(strip_words(true, "0.4.0-pre.123456", m), "0.4.0-pre.123456");
+    assert_eq!(
+        strip_words(Some(true), "0.4.0-pre.123456", m),
+        "0.4.0-pre.123456"
+    );
+    assert_eq!(strip_words(None, "0.4.0-pre.123456", m), "0.4.0-pre.123456");
     for v in ["0.3.0", "0.4.0-pre.13", "0.4.0-pre.123456", "5c25cc2"] {
-        for back in [false, true] {
+        for back in [Some(false), Some(true), None] {
             let w = strip_words(back, v, m);
             assert!(crate::splash::width(m, &w, 15.0, 600) <= STRIP_ROOM, "{w}");
         }

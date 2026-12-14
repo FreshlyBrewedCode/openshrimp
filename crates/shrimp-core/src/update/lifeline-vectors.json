@@ -626,7 +626,7 @@
   "screens": [
     {
       "back": "0101010101010101010101010101010101010101010101010101010101010101",
-      "detail": "Update the hub",
+      "detail": "Update your hub",
       "headline": "Your hub is older (0.2.0x) than this shrimp (0.3.0)",
       "lifeline": {
         "firmware": [
@@ -649,11 +649,13 @@
         "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
         "release": "0.3.0"
       },
-      "spoken": 3
+      "spoken": 3,
+      "versions": "hub 0.2.0x · shrimp 0.3.0",
+      "word": "Older hub"
     },
     {
       "back": "0101010101010101010101010101010101010101010101010101010101010101",
-      "detail": "Update the hub",
+      "detail": "Update your hub",
       "headline": "Your hub is older (0.2.0x) than this shrimp (0.3.0)",
       "lifeline": {
         "firmware": [
@@ -682,11 +684,13 @@
         "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
         "release": "0.3.0"
       },
-      "spoken": 3
+      "spoken": 3,
+      "versions": "hub 0.2.0x · shrimp 0.3.0",
+      "word": "Older hub"
     },
     {
       "back": null,
-      "detail": "Update the hub",
+      "detail": "Update your hub",
       "headline": "Your hub is older (0.2.0x) than this shrimp",
       "lifeline": {
         "firmware": [
@@ -709,11 +713,13 @@
         "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
         "release": null
       },
-      "spoken": 3
+      "spoken": 3,
+      "versions": "no way back to 0.2.0",
+      "word": "Older hub"
     },
     {
       "back": "0303030303030303030303030303030303030303030303030303030303030303",
-      "detail": "Update the hub",
+      "detail": "Update your hub",
       "headline": "Your hub is older (0.2.0x) than this shrimp",
       "lifeline": {
         "firmware": [
@@ -742,7 +748,9 @@
         "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
         "release": ""
       },
-      "spoken": 3
+      "spoken": 3,
+      "versions": "hub 0.2.0x",
+      "word": "Older hub"
     },
     {
       "back": null,
@@ -769,7 +777,9 @@
         "image": "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
         "release": "0.3.0"
       },
-      "spoken": 3
+      "spoken": 3,
+      "versions": "hub 0.2.0x · shrimp 0.3.0",
+      "word": "Older shrimp"
     }
   ],
   "wordsChars": 24

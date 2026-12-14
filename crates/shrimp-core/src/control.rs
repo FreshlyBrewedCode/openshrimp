@@ -27,16 +27,20 @@
 //! something else up) it is not answered: it shows again, and its guard counts again from when
 //! it is seen ([`Control::question_seen`]).
 //!
-//! **"Your hub is older (0.2.0) than this shrimp (0.3.0)"** (ADR 0015, section 5; epic #174's
-//! task 5; [`crate::update::lifeline`]) is the OS's own full screen too, opened by the firmware
-//! ([`Control::ask_older`]) when its hub keeps it on the lifeline. It names the way out in words
-//! ("Update the hub") and is dismissed by a short middle press, a tap or leaving it; it does not
-//! close by itself. When the hub has firmware to go back to, the OS's question follows it: "Go
-//! back to the hub's firmware (0.2.0)?", No and Yes. That question matters as the trust question
-//! does ([`Page::matters`]): the same guard, counted from when the question itself is seen, no
-//! Yes by a tap, no short press, a second button cancels a hold; closed any other way it is not
-//! answered ([`Control::ask_go_back`]). A shrimp older than its hub gets the statement the other
-//! way round ("This shrimp is older …"), and no question.
+//! **"Older hub"** (ADR 0015, section 5; design round 10's H1, `R10Hub`;
+//! [`crate::update::lifeline`]) is the OS's own full screen too, opened by the firmware
+//! ([`Control::ask_older`]) while its hub keeps it on the lifeline: a card that stands ("Older hub ·
+//! Update your hub · hub 0.2.0 · shrimp 0.3.0", `crate::splash::Card::Older`), never dismissed by
+//! a press; a middle hold opens the tiles over it. When the hub has firmware to go back to, the
+//! card has one pill, "Go back", under the right button: a short right press or a tap on it opens
+//! the question in place, "Downgrade to 0.2.0?", Cancel and Go back. That question matters as the
+//! trust question does ([`Page::matters`]): the same guard, counted from when the question itself
+//! is seen, Yes only by the whole hold of right (never a tap), a second button cancels a hold.
+//! Cancel (the left hold, a tap on Cancel, a short middle, leaving it) and [`GO_BACK_MS`] without
+//! a press bring the card back ([`Control::lapse`]); closed any other way it is not answered and
+//! the firmware shows the card again ([`Control::ask_older`]), never the question. The shrimp
+//! itself never asks: only the person's press on the card's pill opens the question.
+//! A shrimp older than its hub gets "Older shrimp · Your hub updates it", and no pill.
 //!
 //! It opens with the ring on Sleep and closes on the middle hold, after [`CLOSE_AFTER_MS`]
 //! without a press and with Sleep. Besides the tiles it draws the OS's full screens of the hold
@@ -82,6 +86,9 @@ pub const TRUST: &str = "~trust-firmware";
 pub const OLDER: &str = "~older";
 /// The id of the OS's own question "Downgrade to <version>?".
 pub const GO_BACK: &str = "~go-back";
+/// "Downgrade to <version>?" goes back to the "Older hub" card after this long without a press
+/// (design round 10, `R10Build`).
+pub const GO_BACK_MS: Ms = 20_000;
 /// A question that matters ([`Page::matters`]: the trust question, "Downgrade to <version>?")
 /// takes an answer only from a press or a touch that began this long after it was
 /// first seen on a lit screen ([`Control::question_seen`], [`Control::accepts`]): one that began
@@ -238,11 +245,10 @@ pub enum Effect {
     Trust(bool),
     /// "Downgrade to <version>?" answered: Yes (the right button's whole hold) asks
     /// the hub for its firmware (`update-request`, [`crate::update::lifeline::request_json`]);
-    /// No (the left hold, a tap on No, leaving it on purpose) changes nothing. Closed any other
-    /// way it is not answered: the firmware opens it again ([`Control::ask_go_back`]).
+    /// Cancel (the left hold, a tap on Cancel, a short middle, leaving it on purpose) changes
+    /// nothing and the "Older hub" card stands again. Closed any other way it is not answered:
+    /// the firmware shows the card again ([`Control::ask_older`]), never the question.
     GoBack(bool),
-    /// "Your hub is older" was dismissed and no question follows (no way back): done.
-    OlderSeen,
     /// Left the control centre.
     Close,
 }
@@ -320,9 +326,10 @@ impl Control {
         self.open && !self.trusting() && !self.older_open() && now - self.since >= CLOSE_AFTER_MS
     }
 
-    /// Opens "Your hub is older …" over whatever shows (the tiles included). It stays until it is
-    /// dismissed ([`Effect::OlderSeen`], or the question after it). The caller opens it only
-    /// while no button is down and no finger is on the glass.
+    /// Opens the "Older hub" card over whatever shows. It stands while the hub keeps the shrimp
+    /// on the lifeline (only the tiles, opened over it by a middle hold, or a screen above it in
+    /// the order close it for a while). The caller opens it only while no button is down and no
+    /// finger is on the glass, and not while the tiles are open.
     pub fn ask_older(&mut self, o: crate::update::lifeline::Older, now: Ms) {
         *self = Control {
             open: true,
@@ -333,10 +340,11 @@ impl Control {
         };
     }
 
-    /// Opens "Downgrade to <version>?" again after it was closed unanswered (the
-    /// screen went off, something else was put up), as [`Control::ask_trust`] does; its guard
-    /// counts again from when it is seen. Nothing when there is no way back.
-    pub fn ask_go_back(&mut self, o: crate::update::lifeline::Older, now: Ms) {
+    /// Tests: straight to "Downgrade to <version>?" (the firmware never opens it by itself, it
+    /// shows the card and only the person's press on its pill opens the question); its guard
+    /// counts from when it is seen. Nothing when there is no way back.
+    #[cfg(test)]
+    pub(crate) fn ask_go_back(&mut self, o: crate::update::lifeline::Older, now: Ms) {
         if o.back.is_none() {
             return;
         }
@@ -354,24 +362,43 @@ impl Control {
         self.open && matches!(self.page, Page::Older | Page::GoBack)
     }
 
-    /// "Your hub is older" is dismissed: the question follows when there is a way back (not yet
-    /// seen: its guard counts from when it is), otherwise it closes, [`Effect::OlderSeen`].
-    fn older_seen(&mut self) -> Effect {
+    /// The pill "Go back" on the "Older hub" card: the question in place when there is a way back
+    /// (not yet seen: its guard counts from when it is); nothing without one.
+    fn open_question(&mut self, now: Ms) -> Effect {
         if self.page == Page::Older && self.older.as_ref().is_some_and(|o| o.back.is_some()) {
             self.page = Page::GoBack;
             self.seen = None;
-            Effect::None
+            self.since = now;
+        }
+        Effect::None
+    }
+
+    /// Cancel on "Downgrade to <version>?": the card stands again.
+    fn back_to_card(&mut self) -> Effect {
+        self.page = Page::Older;
+        self.seen = None;
+        Effect::GoBack(false)
+    }
+
+    /// "Downgrade to <version>?" unanswered for [`GO_BACK_MS`] since it opened or the last
+    /// press: the card again (never an answer). True when it went. The caller calls it only
+    /// while no button is down.
+    pub fn lapse(&mut self, now: Ms) -> bool {
+        if self.open && self.page == Page::GoBack && now - self.since >= GO_BACK_MS {
+            self.page = Page::Older;
+            self.seen = None;
+            true
         } else {
-            self.close();
-            Effect::OlderSeen
+            false
         }
     }
 
-    /// The OS's question or screen the page shows, if it is one ([`question_widget`], and
-    /// [`older_widget`] and [`go_back_widget`] for "Your hub is older").
+    /// The OS's question the page shows, if it is one ([`question_widget`], and
+    /// [`go_back_widget`] for "Downgrade to <version>?"; the "Older hub" card is a card,
+    /// `crate::splash::Card::Older`).
     pub fn question(&self, hub: Option<&str>) -> Option<Widget> {
         match self.page {
-            Page::Older => self.older.as_ref().map(older_widget),
+            Page::Older => None,
             Page::GoBack => self.older.as_ref().and_then(go_back_widget),
             page => question_widget(page, hub),
         }
@@ -429,12 +456,15 @@ impl Control {
                 self.close();
                 Effect::Trust(false)
             }
-            Page::GoBack => {
-                self.close();
-                Effect::GoBack(false)
+            // Leaving the question on purpose is Cancel: the card again.
+            Page::GoBack => self.back_to_card(),
+            // A middle hold on the "Older hub" card opens the tiles over it (the card shows
+            // again once they close).
+            Page::Older => {
+                self.page = Page::Tiles;
+                self.older = None;
+                Effect::None
             }
-            // Leaving "Your hub is older" dismisses it (the question follows, unseen).
-            Page::Older => self.older_seen(),
             _ => Effect::Close,
         }
     }
@@ -564,12 +594,13 @@ impl Control {
             // The trust question is answered by a hold (or a tap on No) only: a short press
             // does nothing, so a press meant for something else never says Yes or No.
             Page::Trust { .. } => Effect::None,
-            // "Your hub is older": a short middle dismisses it (the question follows when there is
-            // a way back).
-            Page::Older if b == Button::Middle => self.older_seen(),
+            // "Older hub": a short right opens the question (only with the pill); nothing else
+            // does anything (the card stands).
+            Page::Older if b == Button::Bottom => self.open_question(now),
             Page::Older => Effect::None,
-            // "Downgrade to <version>?", like the trust question: a hold (or a tap on No)
-            // only, so a press meant for something else never answers it.
+            // "Downgrade to <version>?": a short middle is Cancel; left and right do nothing, so a
+            // press meant for something else never says Go back.
+            Page::GoBack if b == Button::Middle => self.back_to_card(),
             Page::GoBack => Effect::None,
         }
     }
@@ -618,14 +649,15 @@ impl Control {
                 self.close();
                 Effect::Trust(o == 1)
             }
-            // The statement has nothing to answer: any answer (a tap) dismisses it.
-            (Page::Older, _) => self.older_seen(),
-            // Yes only when there is a way back; No closes.
-            (Page::GoBack, o) => {
-                let back = o == 1 && self.older.as_ref().is_some_and(|x| x.back.is_some());
+            // The card: the right (a tap on its pill) opens the question; the left is nothing.
+            (Page::Older, 1) => self.open_question(now),
+            (Page::Older, _) => Effect::None,
+            // Yes only when there is a way back: done here; Cancel: the card again.
+            (Page::GoBack, 1) if self.older.as_ref().is_some_and(|x| x.back.is_some()) => {
                 self.close();
-                Effect::GoBack(back)
+                Effect::GoBack(true)
             }
+            (Page::GoBack, _) => self.back_to_card(),
             _ => Effect::None,
         }
     }
@@ -788,36 +820,17 @@ pub fn trust_widget(hub: &str, changed: bool, key: &crate::update::KeyId) -> Wid
     }
 }
 
-/// "Your hub is older (0.2.0) than this shrimp (0.3.0)" (ADR 0015, section 5): the OS's own full
-/// screen on orange, the way out in words under it ("Update the hub"; a shrimp older than its
-/// hub: "Your hub updates it"), nothing to answer. A plain screen in the design language; the
-/// design round (epic #174's task 6) restyles it. Versions are kept to plain characters
-/// ([`crate::update::lifeline::plain_version`]).
-pub fn older_widget(o: &crate::update::lifeline::Older) -> Widget {
-    let headline = o.headline();
-    let detail = o.detail();
-    let define = format!(
-        r#"{{"t":"define","id":"{OLDER}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
-            {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
-            {{"key":"state","type":"Headline","props":{{"text":"{headline}"}}}},
-            {{"key":"why","type":"Detail","props":{{"text":"{detail}"}}}}]}}"#
-    );
-    match HubMessage::parse(&define) {
-        Ok(HubMessage::Define(w)) => w,
-        _ => panic!("control: the older screen does not parse"),
-    }
-}
-
-/// "Downgrade to 0.2.0?": the OS's own question on orange after
-/// [`older_widget`], No and Yes, answered like every ask (hold left for No, hold right for Yes).
-/// None when there is no way back.
+/// "Downgrade to 0.2.0?": the OS's own question on orange in place of the "Older hub" card
+/// (design round 10, `R10Hub`), Cancel and Go back, answered like every ask (hold left for
+/// Cancel, the whole hold of right for Go back; a tap only Cancel). None when there is no way
+/// back.
 pub fn go_back_widget(o: &crate::update::lifeline::Older) -> Option<Widget> {
     let question = o.question()?;
     let define = format!(
         r#"{{"t":"define","id":"{GO_BACK}","rev":1,"status":"needs-you","kind":"device","surface":"orange","elements":[
             {{"key":"name","type":"Label","props":{{"text":"ShrimpOS"}}}},
             {{"key":"state","type":"Headline","props":{{"text":"{question}"}}}},
-            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"No","value":"no"}},{{"label":"Yes","value":"yes"}}]}}}}]}}"#
+            {{"key":"pick","type":"Choice","props":{{"options":[{{"label":"Cancel","value":"no"}},{{"label":"Go back","value":"yes"}}]}}}}]}}"#
     );
     match HubMessage::parse(&define) {
         Ok(HubMessage::Define(w)) => Some(w),
@@ -1994,37 +2007,45 @@ mod tests {
     }
 
     #[test]
-    fn the_hub_is_older_screen_is_dismissed_then_asks_before_going_back() {
+    fn the_older_hub_card_stands_and_its_pill_opens_the_question() {
         let s = st();
         let mut c = Control::default();
         c.ask_older(older(true), 0);
         assert!(c.older_open());
         assert_eq!(c.page, Page::Older);
-        // It never closes by itself.
+        // It never closes by itself, and it is a card, not a widget.
         assert!(!c.expired(10_000_000));
-        let w = c.question(None).expect("the screen");
-        assert_eq!(w.id, OLDER);
-        // No button on it does anything but the middle, which dismisses it into the question.
+        assert!(c.question(None).is_none());
+        // Left and the short middle do nothing: the card stands (design round 10, `R10Build`).
         assert_eq!(c.press(Button::Top, 1, &s), Effect::None);
-        assert_eq!(c.page, Page::Older);
         assert_eq!(c.press(Button::Middle, 2, &s), Effect::None);
+        assert_eq!(c.tap(0, 2, 3, &s), Effect::None);
+        assert_eq!(c.page, Page::Older);
+        // A short right (or a tap on the pill) opens the question in place.
+        assert_eq!(c.press(Button::Bottom, 3, &s), Effect::None);
         assert_eq!(c.page, Page::GoBack);
         assert!(c.guarded());
         let q = c.question(None).expect("the question");
         assert_eq!(q.id, GO_BACK);
-        // Its words (design round 10, the user's): "Downgrade to <version>?".
+        // Its words (design round 10, the user's): "Downgrade to <version>?", Cancel and Go back.
         assert_eq!(
             c.older.as_ref().and_then(|o| o.question()).as_deref(),
             Some("Downgrade to 0.2.0?")
         );
-        // A short press on the question does nothing (like the trust question).
-        assert_eq!(c.press(Button::Middle, 3, &s), Effect::None);
+        let words = format!("{:?}", q.elements);
+        assert!(
+            words.contains("Cancel") && words.contains("Go back"),
+            "{words}"
+        );
+        // A short left or right on the question does nothing.
+        assert_eq!(c.press(Button::Bottom, 4, &s), Effect::None);
+        assert_eq!(c.press(Button::Top, 4, &s), Effect::None);
         assert_eq!(c.page, Page::GoBack);
-        // Not seen yet: nothing answers it, a Yes no more than a No.
+        // Not seen yet: nothing answers it, a Yes no more than a Cancel.
         assert_eq!(c.answer_from(1, 5000, 6000, &s), Effect::None);
         assert_eq!(c.answer_from(0, 5000, 6000, &s), Effect::None);
         assert_eq!(c.leave(5000, 6000), Effect::None);
-        // Seen at 1000: from 1500 on a whole hold answers; a tap may say No but never Yes.
+        // Seen at 1000: from 1500 on a whole hold answers; a tap may say Cancel but never Yes.
         c.question_seen(1000);
         c.question_seen(4000);
         assert_eq!(c.answer_from(1, 1499, 3000, &s), Effect::None);
@@ -2032,18 +2053,36 @@ mod tests {
         assert_eq!(c.page, Page::GoBack);
         assert_eq!(c.answer_from(1, 1500, 3000, &s), Effect::GoBack(true));
         assert!(!c.open);
-        // No: the left hold, a tap on No, or leaving it on purpose.
-        for no in 0..3 {
+        // Cancel: the left hold, a tap on Cancel, a short middle, or leaving it on purpose. The
+        // card stands again, and its pill opens the question again (the shrimp never asks by
+        // itself), its guard counting from when it is seen again.
+        for no in 0..4 {
             c.ask_go_back(older(true), 10_000);
             c.question_seen(10_000);
             let e = match no {
                 0 => c.answer_from(0, 10_600, 11_400, &s),
                 1 => c.tap(0, 10_600, 10_700, &s),
+                2 => c.press(Button::Middle, 10_700, &s),
                 _ => c.leave(10_600, 11_400),
             };
             assert_eq!(e, Effect::GoBack(false));
-            assert!(!c.open);
+            assert!(c.open);
+            assert_eq!(c.page, Page::Older);
+            assert_eq!(c.press(Button::Bottom, 12_000, &s), Effect::None);
+            assert_eq!(c.page, Page::GoBack);
+            assert_eq!(c.answer_from(1, 11_600, 12_400, &s), Effect::None);
         }
+        // 20 s without a press: the card again, never an answer.
+        c.ask_go_back(older(true), 40_000);
+        assert!(!c.lapse(40_000 + GO_BACK_MS - 1));
+        assert!(c.lapse(40_000 + GO_BACK_MS));
+        assert_eq!(c.page, Page::Older);
+        assert!(c.open);
+        assert!(!c.lapse(90_000));
+        // A middle hold on the card opens the tiles over it.
+        assert_eq!(c.leave(90_000, 90_100), Effect::None);
+        assert!(c.open && c.page == Page::Tiles);
+        assert!(!c.older_open());
         // Closed by itself (the screen going off) is no answer; a new question counts again.
         c.ask_go_back(older(true), 20_000);
         c.question_seen(20_000);
@@ -2230,6 +2269,12 @@ mod tests {
         assert_eq!(o.press_from(B::Top, Some(2100), 2200), None);
         let after = 1000 + QUESTION_GUARD_MS;
         assert_eq!(c.answer_from(0, after, 3000, &s), Effect::GoBack(false));
+        // Cancel: the "Older hub" card stands again, and the reply waits under it until the card
+        // goes (the hub was updated).
+        assert!(c.older_open() && c.page == Page::Older);
+        o.cover(cover(&panel(&c)), 3000);
+        assert_eq!(o.press_from(B::Top, Some(3000), 3100), None);
+        c.close();
         o.cover(cover(&panel(&c)), 3000);
         assert_eq!(o.press_from(B::Top, Some(2900), 3100), None);
         assert!(o.press_from(B::Top, Some(3000), 3100).is_some());
@@ -2312,20 +2357,21 @@ mod tests {
     }
 
     #[test]
-    fn without_a_way_back_the_hub_is_older_screen_only_says_it() {
+    fn without_a_way_back_the_older_hub_card_only_says_it() {
         let s = st();
         let mut c = Control::default();
         c.ask_older(older(false), 0);
-        assert_eq!(c.question(None).expect("the screen").id, OLDER);
-        // Dismissed, it closes: no question, and no Yes anywhere.
-        assert_eq!(c.answer(1, 1, &s), Effect::OlderSeen);
+        // Nothing opens a question, and nothing says Yes: the card stands.
+        for b in [Button::Top, Button::Middle, Button::Bottom] {
+            assert_eq!(c.press(b, 1, &s), Effect::None);
+        }
+        assert_eq!(c.answer(1, 1, &s), Effect::None);
+        assert_eq!(c.tap(1, 1, 2, &s), Effect::None);
+        assert!(c.open && c.page == Page::Older);
         // With no way back the question never opens.
         c.ask_go_back(older(false), 2);
-        assert!(!c.open);
+        assert!(c.open && c.page == Page::Older);
         assert!(go_back_widget(&older(false)).is_none());
-        c.ask_older(older(false), 2);
-        c.press(Button::Middle, 3, &s);
-        assert!(!c.open);
     }
 
     #[test]
@@ -2363,8 +2409,8 @@ mod tests {
         assert!(w.iter().any(|t| t == "5c25cc2"));
     }
 
-    /// Review of #197: "Downgrade to <version>?" appears on a press (a short middle or a
-    /// tap dismisses "Your hub is older"), so like the trust question (#194's review) it must
+    /// Review of #197: "Downgrade to <version>?" appears on a press (a short right or a tap on
+    /// the card's pill), so like the trust question (#194's review) it must
     /// take no answer from a hold that began before it appeared: a hold that fires 1 ms after
     /// the question appeared began a whole hold (`press::SIDE_MS`) before it, on the other page.
     #[test]
@@ -2372,8 +2418,8 @@ mod tests {
         let s = st();
         let mut c = Control::default();
         c.ask_older(older(true), 0);
-        // Dismissed at 10 000 ms: the question appears.
-        c.press(Button::Middle, 10_000, &s);
+        // The pill at 10 000 ms: the question appears.
+        c.press(Button::Bottom, 10_000, &s);
         assert_eq!(c.page, Page::GoBack);
         // A hold that fires 1 ms later began before the question was on screen.
         assert_eq!(
@@ -2392,11 +2438,11 @@ mod tests {
         use crate::press::SIDE_MS;
         let s = st();
         let mut c = Control::default();
-        // Right went down on an approval at 1000; the approval went; "Your hub is older" opens
-        // at 1300, is dismissed at 1400, and the question is seen at 1450.
+        // Right went down on an approval at 1000; the approval went; "Older hub" opens at 1300,
+        // its pill is pressed at 1400, and the question is seen at 1450.
         let began = 1000;
         c.ask_older(older(true), 1300);
-        c.press(Button::Middle, 1400, &s);
+        c.press(Button::Bottom, 1400, &s);
         assert_eq!(c.page, Page::GoBack);
         c.question_seen(1450);
         assert_eq!(c.answer_from(1, began, began + SIDE_MS, &s), Effect::None);
@@ -2404,6 +2450,7 @@ mod tests {
         assert_eq!(c.leave(began, 2500), Effect::None);
         assert_eq!(c.tap(0, began, 1600, &s), Effect::None);
         assert_eq!(c.page, Page::GoBack);
+        c.since = 1400;
         // Begun on the question, the guard after it was seen: it answers.
         assert_eq!(
             c.answer_from(1, 1450 + QUESTION_GUARD_MS, 3000, &s),

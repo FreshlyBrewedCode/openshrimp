@@ -555,7 +555,21 @@ impl Ota {
                 .map_or_else(String::new, |m| ask::version_of(&m));
             if moments.went_back(*reason, &tried, &still) {
                 log::info!("NUM|ota|after|went_back|reason={}", reason.name());
+                // Kept until the press: the report that clears the rollback goes out at the
+                // first `welcome`, and a restart before the press must not lose the card. Only
+                // this key of the update keys' namespace is written (never the pairing keys).
+                if let (Some(n), Some(t)) = (nvs.as_ref(), moments.card(0)) {
+                    if after::load_unsaid(&Nvs(n)).as_ref() != Some(t) {
+                        if let Err(e) = after::keep_unsaid(&mut Nvs(n), t) {
+                            log::warn!("ota: keeping the went back card failed: {e}");
+                        }
+                    }
+                }
             }
+        } else if let Some(t) = nvs.as_ref().and_then(|n| after::load_unsaid(&Nvs(n))) {
+            // A "Went back" an earlier boot found and nobody dismissed: it shows again.
+            log::info!("NUM|ota|after|went_back|unsaid");
+            moments.restore(t);
         }
         let o = Ota {
             nvs,
@@ -1318,12 +1332,14 @@ impl Ota {
         match v {
             Verdict::Valid => {
                 // "Back on" when the image that proved itself is older than the one it replaced
-                // (the way back from "Your hub is older"): the orders of the two kept manifests.
+                // (the way back from "Your hub is older"), "Updated to" when newer: the orders
+                // of the two kept manifests. With no kept manifest of the one it replaced (a
+                // cable image) the way is not known: "Now on".
                 let order =
                     |b: Option<&[u8]>| b.and_then(|b| Manifest::parse(b).ok()).map(|m| m.order);
-                let back = matches!(
-                    (order(self.kept.tried.as_deref()), order(self.kept.running.as_deref())),
-                    (Some(t), Some(r)) if t < r
+                let back = after::way(
+                    order(self.kept.tried.as_deref()),
+                    order(self.kept.running.as_deref()),
                 );
                 let r = unsafe { sys::esp_ota_mark_app_valid_cancel_rollback() };
                 if r != sys::ESP_OK {
@@ -1349,7 +1365,7 @@ impl Ota {
                 // cable flash: `report` names it).
                 if matches!(self.report, Some(Report::Proven { .. })) {
                     let v = after::name(self.release.as_deref(), &self.running.sha256);
-                    log::info!("NUM|ota|after|strip|back={back}|version={v}");
+                    log::info!("NUM|ota|after|strip|back={back:?}|version={v}");
                     self.after.proven(back, &v);
                 }
                 log::info!(
@@ -1452,13 +1468,22 @@ impl Ota {
 
     /// A press or a tap begun at `began` on the card: true if it went (never shown again).
     pub fn after_press(&mut self, began: Ms) -> bool {
+        let went_back = self.after.holds_went_back();
         let gone = self.after.press(began);
         log::info!("NUM|ota|after|press|began={began}|gone={gone}");
+        if gone && went_back {
+            if let Some(n) = self.nvs.as_ref() {
+                if let Err(e) = after::said(&mut Nvs(n)) {
+                    log::warn!("ota: forgetting the went back card failed: {e}");
+                }
+            }
+        }
         gone
     }
 
-    /// The strip's words ("Updated to 0.3.0", "Back on 0.2.0") while it is to be shown.
-    pub fn strip(&self, now: Ms) -> Option<(bool, &str)> {
+    /// The strip's words ("Updated to 0.3.0", "Back on 0.2.0", "Now on 0.3.0") while it is to
+    /// be shown.
+    pub fn strip(&self, now: Ms) -> Option<(Option<bool>, &str)> {
         self.after.strip(now)
     }
 

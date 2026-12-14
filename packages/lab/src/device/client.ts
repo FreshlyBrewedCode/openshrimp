@@ -32,6 +32,7 @@ import {
 import type { Pin, PinStore } from "./secure.ts";
 import {
   answerOlder,
+  lapseOlder,
   helloVersion,
   olderOf,
   outgoing,
@@ -52,6 +53,12 @@ import {
 } from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
 import * as ask from "./update.ts";
+
+/** A page of "Older hub" appearing now: its guard and its 20 s both count from here. */
+const appearsNow = () => {
+  const t = performance.now();
+  return { shown: t, since: t };
+};
 
 /**
  * The simulator as a device: a small client of `@openshrimp/protocol`. It sends `hello`, keeps
@@ -424,8 +431,7 @@ export class DeviceClient {
         });
         // The same screen again (its trust of the hub's key changed nothing): it stays as it is.
         const same = JSON.stringify(this.state.older?.view) === JSON.stringify(view);
-        if (!same)
-          this.set({ ...this.state, older: { view, page: "older", shown: performance.now() } });
+        if (!same) this.set({ ...this.state, older: { view, page: "older", ...appearsNow() } });
         if (pin && this.lifelineSocket !== socket) {
           this.lifelineSocket = socket;
           this.flushTrust();
@@ -437,7 +443,7 @@ export class DeviceClient {
         if (this.socket === socket && this.askedBack) {
           const view = refusedOlder(this.askedBack, r.message.message);
           this.askedBack = null;
-          this.set({ ...this.state, older: { view, page: "older", shown: performance.now() } });
+          this.set({ ...this.state, older: { view, page: "older", ...appearsNow() } });
         }
         return;
       }
@@ -685,9 +691,20 @@ export class DeviceClient {
    * on the question, begun a guard after it appeared, sends `update-request`. False when it did
    * nothing.
    */
+  /** "Downgrade to <version>?" unanswered for 20 s: the "Older hub" card again
+   * (`Control::lapse`, lifeline.ts `lapseOlder`). */
+  olderLapse(now: number) {
+    const next = lapseOlder(this.state.older, now);
+    if (next) this.set({ ...this.state, older: next });
+  }
+
   answerOlder(yes: boolean, began: number, by: OlderInput["by"]): boolean {
     const r = answerOlder(this.state.older, { yes, began, by }, performance.now());
-    if (!r.took) return false;
+    // A press that does nothing on the question still starts its 20 s again.
+    if (!r.took) {
+      if (r.next !== this.state.older) this.set({ ...this.state, older: r.next });
+      return false;
+    }
     const view = this.state.older?.view ?? null;
     this.set({ ...this.state, older: r.next });
     if (r.request) {

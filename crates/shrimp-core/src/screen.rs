@@ -318,6 +318,12 @@ mod tests {
                 short: String::from("It lost the hub"),
                 still: String::from("0.2.0"),
             }),
+            Card::Older(crate::splash::HubOlder {
+                word: String::from("Older hub"),
+                line: String::from("Update your hub"),
+                versions: String::from("hub 0.2.0 · shrimp 0.3.0"),
+                pill: true,
+            }),
         ];
         for c in &cards {
             let p = Panel {

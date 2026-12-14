@@ -42,7 +42,8 @@ export type CardName =
   | "updating"
   | "checking"
   | "restarting"
-  | "told";
+  | "told"
+  | "older";
 
 /** What the panel shows this round besides the overlay (`shrimp_core::screen::Panel`). */
 export interface Panel {

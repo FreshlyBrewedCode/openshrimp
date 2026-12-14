@@ -242,7 +242,13 @@ pub fn control(
             }
             c.tap(u8::from(x >= 120.0), began, now, st)
         }
-        Page::Confirm | Page::Forget | Page::Trust { .. } | Page::Older | Page::GoBack => {
+        // The "Older hub" card: a tap on its pill (the right half of the top band, as on
+        // "Update?") opens the question; anywhere else nothing (the card stands).
+        Page::Older => match crate::update::ask::Choice::at(x, y) {
+            Some(crate::update::ask::Choice::Update) => c.tap(1, began, now, st),
+            _ => Effect::None,
+        },
+        Page::Confirm | Page::Forget | Page::Trust { .. } | Page::GoBack => {
             let Some(w) = c.question(st.hub.as_deref()) else {
                 return Effect::None;
             };
@@ -258,8 +264,6 @@ pub fn control(
             ) {
                 // A tap on Yes on a question that matters gives nothing (`control::QUESTION_YES_BY_TAP`).
                 Target::Option { choice, index } => c.tap(choice.options[index].0, began, now, st),
-                // "Your hub is older" has nothing to answer: a tap dismisses it.
-                _ if c.page == Page::Older => c.tap(0, began, now, st),
                 _ => Effect::None,
             }
         }

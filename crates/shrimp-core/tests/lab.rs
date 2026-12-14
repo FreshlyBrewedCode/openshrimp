@@ -100,7 +100,9 @@ fn scenes_and_layouts_match_the_lab() {
                 _ => false,
             };
             if !hint_ok {
-                errors.push(format!("{at}: the shelf's hint {hint:?}, the lab has {want}"));
+                errors.push(format!(
+                    "{at}: the shelf's hint {hint:?}, the lab has {want}"
+                ));
             }
             let widgets = widgets_of(sc);
             let now = sc["now"].as_i64().unwrap();

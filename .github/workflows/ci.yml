@@ -5,15 +5,20 @@ on:
   push:
     branches: [main]
 
+# Nothing by default; each job asks for what it needs (docs/agents/releases.md, Guardrails).
+permissions: {}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The same flake as local development, so CI and a dev machine run the same toolchain.
-      - uses: DeterminateSystems/nix-installer-action@main
-
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - run: nix develop -c bun install --frozen-lockfile
 
       - run: nix develop -c bun run check

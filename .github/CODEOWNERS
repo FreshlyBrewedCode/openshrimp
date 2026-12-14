@@ -1,0 +1,17 @@
+# The paths that decide what a release is, how it is built and which keys a shrimp or a hub
+# trusts. Without a ruleset that requires a code owner's review this file only asks GitHub to
+# request one; see docs/agents/releases.md, "Guardrails".
+
+# The workflows, Dependabot's config and this file.
+/.github/ @FreshlyBrewedCode
+
+# The release scripts (versions, packing, signing).
+/scripts/release/ @FreshlyBrewedCode
+/scripts/check-actions.ts @FreshlyBrewedCode
+
+# The keys compiled into a hub and a shrimp, and the checks that keep the TEST key out of a release.
+/packages/hub/src/update/release-keys.ts @FreshlyBrewedCode
+/packages/hub/src/update/manifest.ts @FreshlyBrewedCode
+/crates/shrimp-firmware/src/ota.rs @FreshlyBrewedCode
+/crates/shrimp-firmware/build.rs @FreshlyBrewedCode
+/crates/shrimp-firmware/image.sh @FreshlyBrewedCode

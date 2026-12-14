@@ -292,3 +292,71 @@ install registers the plugin from the hub's root, and Bun resolves `import.meta.
 `current`. Pruning that release later would leave Claude Code's plugin pointing at nothing. The
 installer must register `<install root>/current` (or move the registration at each switch) before
 it prunes.
+
+## Guardrails
+
+What keeps the workflows from being turned against a release, without a secret or a GitHub
+setting (#233). Everything here is a file in the repo; the settings that would make it binding
+(rulesets, environments) are the owner's to make and are listed at the end.
+
+**Actions pinned by SHA.** Every `uses:` in `.github/` names its action by the full commit SHA,
+with the version as a comment:
+
+```yaml
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+```
+
+A tag or a branch can be moved to other code by whoever controls the action's repository; a
+commit SHA cannot. `scripts/check-actions.ts` is part of the gate (`bun run lint` runs it first)
+and fails on a `uses:` that is not pinned, has no version comment, or names a Docker image
+without its digest; local actions (`./…`) pass. To add or move an action:
+
+```sh
+gh api repos/<owner>/<repo>/commits/<tag> --jq .sha    # the SHA the tag points at now
+```
+
+and write `<owner>/<repo>@<sha> # <tag>`. Pin the exact release (`v4.4.0`), not the moving major
+(`v4`), in the comment, so the comment says what the SHA is.
+
+**Dependabot** (`.github/dependabot.yml`) opens one grouped PR a week that moves the pins and
+their comments to each action's newest release. Only GitHub Actions: Bun, Cargo and the Nix
+inputs are updated by hand. Read the action's changes before merging such a PR: it is the one
+moment new action code enters CI.
+
+**Least permissions.** Every workflow starts with `permissions: {}` (the token can do nothing),
+and each job asks for what it needs: `contents: read` to check out; the website's `deploy` job
+`pages: write` and `id-token: write`. A job that pushes or publishes (only a release's publish
+step, later) is the only one that may ask for `contents: write`. No workflow uses
+`pull_request_target`, and no job a pull request runs gets a secret.
+
+**`persist-credentials: false`** on every checkout: the token is not left in `.git/config` for a
+later step (or a compromised action) to push with. A job that pushes sets it on its own
+checkout, and nothing else.
+
+**Only this repository publishes.** A job that deploys, publishes or runs on a schedule carries
+`if: github.repository == 'FreshlyBrewedCode/openshrimp'`, so a fork's copy of the workflows
+builds and checks but never deploys the site or runs the weekly jobs on its own account. The
+checks (`ci.yml`, the firmware build) carry no such guard: a fork's contributor should see them
+run.
+
+**Caches.** A cache saved by a pull request's run is scoped to that pull request's ref, so it
+never reaches a run on `main`; a release build therefore restores only what `main` saved. A
+release's publish step will restore no cache and save none.
+
+**CODEOWNERS** (`.github/CODEOWNERS`) names the owner for the paths that decide what a release
+is: the workflows, the release scripts, the compiled-in keys (`ota.rs`, the hub's release keys
+and `manifest.ts`) and the TEST-key checks (`build.rs`, `image.sh`). On its own it only makes
+GitHub request the owner's review on a PR that touches them (not on the owner's own PRs). It
+becomes a gate only with a ruleset that requires a code owner's review, and that cannot work
+while agents open PRs as the owner (nobody can approve their own PR): the real gate for a release
+stays the release environment's branch policy.
+
+**Settings, not files** (the owner's to make; nothing in the repo makes them):
+
+- a tag ruleset for `v*`: no update, no deletion, creation only by the release workflow;
+- the `prerelease` and `release` environments, with their branch policies and secrets;
+- a ruleset on `main` (required checks; code-owner review once someone other than the author
+  can approve).
+
+A workflow that names an environment that does not exist creates it, unprotected: a job that
+names one must not run until the owner has made it (gate it on a repository variable).

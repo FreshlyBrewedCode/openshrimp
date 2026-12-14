@@ -23,7 +23,7 @@ First time in a checkout: `nix develop -c bun install`.
 nix develop -c bun run check
 ```
 
-It runs, in order: `format:check` (oxfmt + `cargo fmt --check`), `lint` (oxlint + `cargo clippy
+It runs, in order: `format:check` (oxfmt + `cargo fmt --check`), `lint` (`scripts/check-actions.ts`, every action pinned by SHA: [releases.md](releases.md#guardrails); oxlint + `cargo clippy
 -D warnings`), `typecheck` (including `astro check`), `test` (`bun test` + `cargo test`). It must pass before every commit
 and is what CI runs (`.github/workflows/ci.yml`, same flake). Fix formatting with
 `nix develop -c bun run format`.

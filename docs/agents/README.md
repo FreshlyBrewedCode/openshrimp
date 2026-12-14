@@ -19,7 +19,7 @@ on this machine, which ports are free and what must not be touched.
 | [The Rust core: layout, scenes, display list, tests](core.md)                      | written (#31)                              |
 | [The link crate: Noise, the PAKE, the WebAssembly build](link.md)                  | written (#121)                             |
 | [Connect Gmail and Google Calendar (with the user)](connect-gmail-and-calendar.md) | written (#137), not yet followed           |
-| [Releases: versions, the release index, signing](releases.md)                      | in progress (epic #227)                    |
+| [Releases: versions, the release index, signing, guardrails](releases.md)          | in progress (epic #227)                    |
 
 ## Rules that apply everywhere
 

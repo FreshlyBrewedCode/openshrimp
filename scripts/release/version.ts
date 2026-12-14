@@ -14,6 +14,11 @@
  * the base file:
  *
  *   bun scripts/release/version.ts --previous-order <n|none> [--repo <dir>] [--base-file <file>]
+ *                                  [--even-if-unchanged]
+ *
+ * `--even-if-unchanged` is for a dry run (a pull request, a run by hand): it gives the version the
+ * next release would have even when nothing that ships changed, so the workflow can still be
+ * tried; a push to main never passes it.
  *
  * It prints `key=value` lines for `$GITHUB_OUTPUT` (`skip`, and for a release `version`, `tag`,
  * `order`) on stdout, and a sentence on stderr. Exit 0 for a release or a skip, 1 when it
@@ -189,7 +194,7 @@ const lines = (s: string) =>
 
 export function main(argv: string[], out = console.log, err = console.error): number {
   const usage =
-    "usage: bun scripts/release/version.ts --previous-order <n|none> [--repo <dir>] [--base-file <file>]";
+    "usage: bun scripts/release/version.ts --previous-order <n|none> [--repo <dir>] [--base-file <file>] [--even-if-unchanged]";
   let values;
   try {
     ({ values } = parseArgs({
@@ -198,6 +203,7 @@ export function main(argv: string[], out = console.log, err = console.error): nu
         "previous-order": { type: "string" },
         repo: { type: "string" },
         "base-file": { type: "string" },
+        "even-if-unchanged": { type: "boolean", default: false },
       },
     }));
   } catch (e) {
@@ -245,7 +251,7 @@ export function main(argv: string[], out = console.log, err = console.error): nu
     tags: r.tags,
     base,
     previousOrder: prev === "none" ? null : Number(prev),
-    shippedChanged: r.shipped.length > 0,
+    shippedChanged: r.shipped.length > 0 || values["even-if-unchanged"],
   });
   switch (next.kind) {
     case "refused":
@@ -258,7 +264,7 @@ export function main(argv: string[], out = console.log, err = console.error): nu
     case "release":
       out(`skip=false\nversion=${next.version}\ntag=${next.tag}\norder=${next.order}`);
       err(
-        `Next release: ${next.version} (order ${next.order}); ${r.since ? `changed since ${r.since}: ${r.shipped.slice(0, 5).join(", ")}${r.shipped.length > 5 ? `, and ${r.shipped.length - 5} more` : ""}` : "the first release"}.`,
+        `Next release: ${next.version} (order ${next.order}); ${r.since && r.shipped.length === 0 ? `nothing that ships changed since ${r.since} (--even-if-unchanged, a dry run)` : r.since ? `changed since ${r.since}: ${r.shipped.slice(0, 5).join(", ")}${r.shipped.length > 5 ? `, and ${r.shipped.length - 5} more` : ""}` : "the first release"}.`,
       );
       return 0;
   }

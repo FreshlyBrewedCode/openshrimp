@@ -55,8 +55,11 @@ on:
         value: ${{ jobs.build.outputs.sha256 }}
 
 concurrency:
-  # A release build is never cancelled by a push, and never cancels one.
-  group: firmware-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release && 'release' || 'dev' }}-${{ github.event_name == 'schedule' && 'repro' || 'build' }}
+  # A release build is never cancelled by a push, and never cancels one. Each release build has a
+  # group of its own (its run): the calling workflow decides what waits for what, and a dry run
+  # by hand on main must not stand in a push's release build's queue (a newer waiting run would
+  # cancel the older waiting one).
+  group: firmware-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release && format('release-{0}', github.run_id) || 'dev' }}-${{ github.event_name == 'schedule' && 'repro' || 'build' }}
   cancel-in-progress: ${{ !inputs.release }}
 
 # Nothing by default; each job asks for what it needs (docs/agents/releases.md, Guardrails).

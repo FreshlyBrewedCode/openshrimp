@@ -860,5 +860,38 @@ export function UpdateCardView({ card }: { card: UpdateCard }) {
           </Text>
         </div>
       );
+    case "told": {
+      // "Went back" / "Stopped" (#266): black, the orange shrimp with the warning badge.
+      const t = card.told;
+      const b = 49;
+      const still = `Still on ${t.still}`;
+      return (
+        <div style={{ ...screen, background: K }} data-splash="told">
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimp" colors={{ body: O }} width={MARK} height={MARK} />
+          </At>
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimpEyeOpen" colors={{ eye: K }} width={MARK} height={MARK} />
+          </At>
+          <At x={mx + MARK + 19 - b} y={MARK_TOP + MARK + 3 - b}>
+            <Glyph
+              name="badgeWarning"
+              colors={{ ring: K, badge: W, ink: K }}
+              width={b}
+              height={b}
+            />
+          </At>
+          <Text y={126} size={36} lh={38} weight={700} fill={W} align="center">
+            {t.word}
+          </Text>
+          <Text y={168} size={17} lh={22} weight={600} fill={W} align="center">
+            {width(t.line, 17, 600) <= LINE_WIDTH ? t.line : t.short}
+          </Text>
+          <Text y={190} size={14} lh={18} weight={500} fill={DIM} align="center">
+            {width(still, 14, 500) <= LINE_WIDTH ? still : ""}
+          </Text>
+        </div>
+      );
+    }
   }
 }

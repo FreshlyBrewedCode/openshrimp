@@ -2976,11 +2976,11 @@ fn overlay_vectors() {
         to: String::new(),
         under: crate::splash::Under::Plugged,
     };
-    let cards: [(&str, Card); 15] = [
+    let cards: [(&str, Card); 16] = [
         ("boot", Card::Boot),
         ("wifi", Card::Wifi),
         ("connecting", Card::Connecting(None)),
-        ("connected", Card::Connected),
+        ("connected", Card::Connected(None)),
         ("not_set_up", Card::NotSetUp),
         ("ready_to_pair", Card::ReadyToPair),
         ("asleep", Card::Asleep(None)),
@@ -3011,6 +3011,15 @@ fn overlay_vectors() {
                 from: String::new(),
                 to: String::new(),
             },
+        ),
+        (
+            "told",
+            Card::Told(crate::update::after::Told {
+                word: crate::update::after::Word::WentBack,
+                line: String::new(),
+                short: String::new(),
+                still: String::new(),
+            }),
         ),
     ];
     let mut covers = vec![];

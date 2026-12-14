@@ -15,8 +15,9 @@ use shrimp_core::overlay::{self, Overlay};
 use shrimp_core::protocol::{HubMessage, Scene};
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::splash::{self, Card, Choice, Handover, Pair, Qr, Under};
+use shrimp_core::update::after::{self, Ended};
 use shrimp_core::update::lifeline::{self, HubImage, Lifeline};
-use shrimp_core::update::Running;
+use shrimp_core::update::{Reason, Running};
 use shrimp_core::widget::Widget;
 use shrimp_render::{render, rgb, write_png, Cut};
 
@@ -60,6 +61,33 @@ fn scene_api() -> Frame {
     frame_of(
         &Scene::parse(r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"api","size":"full","length":240,"surface":"calm2"}]}"#)
             .unwrap(),
+    )
+}
+
+/// "Went back" or "Stopped" from the round's table, 0.3.0 tried, `still` running.
+fn told(ended: Ended, reason: Reason, tried: &str, still: &str) -> Card {
+    Card::Told(after::told(ended, reason, tried, still).expect("a line in the table"))
+}
+
+/// The hub's scene (`api`) with a strip of the device's own over its bottom edge.
+fn strip_over_api(back: bool, version: &str) -> DisplayList {
+    let w = api();
+    let strip = after::strip_widget(&after::strip_words(back, version, &FontMeasure));
+    let scene = Scene::parse(r#"{"profile":"square-240","layout":"focus","panes":[{"widget":"api","size":"full","length":240,"surface":"calm2"}]}"#).unwrap();
+    let f = frame_of(&splash::with_strip(
+        &scene,
+        after::STRIP,
+        Some(shrimp_core::tokens::Surface::Calm2),
+    ));
+    compose(
+        &f,
+        &|id| match id {
+            "api" => Some(&w),
+            after::STRIP => Some(&strip),
+            _ => None,
+        },
+        1_765_000_000_000,
+        &FontMeasure,
     )
 }
 
@@ -230,7 +258,12 @@ fn main() {
             "3-connecting-long-name",
             card(Card::Connecting(Some("OpenShrimp hub on the desk".into()))),
         ),
-        ("4-connected", card(Card::Connected)),
+        ("4-connected", card(Card::Connected(None))),
+        // Design round 10 (#266): a boot that follows an update names the firmware.
+        (
+            "4-connected-after-update",
+            card(Card::Connected(Some("0.3.0".into()))),
+        ),
         ("5-not-set-up", card(Card::NotSetUp)),
         ("6-ready-to-pair", card(Card::ReadyToPair)),
         ("7-hub-away", card(Card::Asleep(Some("14:32".into())))),
@@ -331,8 +364,43 @@ fn main() {
                 to: "0.3.0".into(),
             }),
         ),
-        ("arrival-half", arriving(&card(Card::Connected), 0.5)),
-        ("arrival-end", arriving(&card(Card::Connected), 1.0)),
+        // Design round 10 (#266): after the restart.
+        ("u6-updated-strip", strip_over_api(false, "0.3.0")),
+        (
+            "u6-updated-strip-pre-release",
+            strip_over_api(false, "0.4.0-pre.13"),
+        ),
+        (
+            "u7-went-back-lost-the-hub",
+            card(told(Ended::RolledBack, Reason::Timeout, "0.3.0", "0.2.0")),
+        ),
+        (
+            "u7-went-back-did-not-start",
+            card(told(Ended::RolledBack, Reason::Reset, "0.3.0", "0.2.0")),
+        ),
+        (
+            "u7-went-back-long-version",
+            card(told(
+                Ended::RolledBack,
+                Reason::Timeout,
+                "0.4.0-pre.1234",
+                "0.4.0-pre.1233",
+            )),
+        ),
+        (
+            "u8-stopped-damaged",
+            card(told(Ended::Failed, Reason::Hash, "0.3.0", "0.2.0")),
+        ),
+        (
+            "u8-stopped-signature",
+            card(told(Ended::Refused, Reason::Signature, "0.3.0", "0.2.0")),
+        ),
+        (
+            "u8-stopped-hub-away",
+            card(told(Ended::Failed, Reason::Idle, "0.3.0", "5c25cc2")),
+        ),
+        ("arrival-half", arriving(&card(Card::Connected(None)), 0.5)),
+        ("arrival-end", arriving(&card(Card::Connected(None)), 1.0)),
         (
             "pair-code",
             pair(Pair::Code {

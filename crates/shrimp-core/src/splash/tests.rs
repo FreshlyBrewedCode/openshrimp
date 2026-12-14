@@ -28,7 +28,7 @@ const CARDS: [Card; 11] = [
     Card::Boot,
     Card::Wifi,
     Card::Connecting(None),
-    Card::Connected,
+    Card::Connected(None),
     Card::NotSetUp,
     Card::ReadyToPair,
     Card::Asleep(None),
@@ -333,7 +333,7 @@ fn the_empty_state_steps_round_its_square() {
 #[test]
 fn an_underlay_goes_under_the_panes() {
     let mut l = screen(|l| fill(l, 0.0, 200.0, 240.0, 40.0, 0.0, color::CALM2));
-    let under = card(&Card::Connected, &FontMeasure);
+    let under = card(&Card::Connected(None), &FontMeasure);
     let n = l.cmds.len();
     insert_under(&mut l, &under.cmds[2..under.cmds.len() - 1]);
     assert_eq!(l.cmds.len(), n + under.cmds.len() - 3);
@@ -745,4 +745,90 @@ fn plug_me_in_says_why_it_waits() {
     };
     assert_eq!(texts(&card(&none, &m))[2].0, "it starts above 50 %");
     assert!(!c.yours());
+}
+
+#[test]
+fn a_boot_after_an_update_names_the_firmware_on_the_splash() {
+    let m = FontMeasure;
+    let t = texts(&card(&Card::Connected(Some("0.3.0".into())), &m));
+    let line = t.iter().find(|t| t.0.starts_with("Connected")).unwrap();
+    assert_eq!(line.0, "Connected · 0.3.0");
+    assert_eq!((line.2, line.3), (u(168.0), color::WARM_WHITE));
+    // Too long for the line: "Connected" alone.
+    let long = Card::Connected(Some("0.4.0-pre.12345678".into()));
+    assert!(texts(&card(&long, &m)).iter().any(|t| t.0 == "Connected"));
+}
+
+fn told(word: Word, line: &str, short: &str, still: &str) -> Card {
+    Card::Told(Told {
+        word,
+        line: line.into(),
+        short: short.into(),
+        still: still.into(),
+    })
+}
+
+#[test]
+fn went_back_and_stopped_say_the_word_the_reason_and_where_it_stands() {
+    let m = FontMeasure;
+    let l = card(
+        &told(
+            Word::WentBack,
+            "0.3.0 lost the hub",
+            "It lost the hub",
+            "0.2.0",
+        ),
+        &m,
+    );
+    let t = texts(&l);
+    let at = |s: &str| t.iter().find(|t| t.0 == s).unwrap_or_else(|| panic!("{s}"));
+    assert_eq!(
+        (at("Went back").2, at("Went back").3),
+        (u(126.0), color::WARM_WHITE)
+    );
+    assert_eq!(
+        (at("0.3.0 lost the hub").2, at("0.3.0 lost the hub").3),
+        (u(168.0), color::WARM_WHITE)
+    );
+    assert_eq!(
+        (at("Still on 0.2.0").2, at("Still on 0.2.0").3),
+        (u(190.0), color::DIM)
+    );
+    // Black, the orange shrimp, the warning badge: nothing asked.
+    let glyphs: Vec<GlyphId> = l
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Glyph { glyph, .. } => Some(*glyph),
+            _ => None,
+        })
+        .collect();
+    assert!(glyphs.contains(&GlyphId::Shrimp) && glyphs.contains(&GlyphId::BadgeWarning));
+    assert!(!l
+        .cmds
+        .iter()
+        .any(|c| matches!(c, Cmd::Fill { color, .. } if *color == color::ORANGE)));
+    // A version too long for the line: the reason without it.
+    let l = card(
+        &told(
+            Word::WentBack,
+            "0.4.0-pre.12345678 did not start",
+            "It did not start",
+            "0.4.0-pre.1234567",
+        ),
+        &m,
+    );
+    assert!(texts(&l).iter().any(|t| t.0 == "It did not start"));
+    let l = card(
+        &told(
+            Word::Stopped,
+            "Damaged on the way",
+            "Damaged on the way",
+            "5c25cc2",
+        ),
+        &m,
+    );
+    let t = texts(&l);
+    assert!(t.iter().any(|t| t.0 == "Stopped"));
+    assert!(t.iter().any(|t| t.0 == "Still on 5c25cc2"));
 }

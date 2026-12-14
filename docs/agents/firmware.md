@@ -1413,6 +1413,22 @@ pending and it proves itself like an update.
    report is not acknowledged by the hub: one sent just before the link dropped is not sent
    again (the hub sees the firmware in `hello`; an acknowledgement is a protocol change).
 
+**After the restart** (design round 10's moments 3 and 4, #266; the rules are
+`shrimp_core::update::after`, ADR 0015 "Built: after the restart"). The boot after an update
+says "Connected · <version>" on its splash (`Ota::splash_version`). Once the new image proved
+itself (`NUM|ota|after|strip|back=…|version=…`) the strip "Updated to <version>" ("Back on" for
+an older one) goes over the hub's scene (`after::STRIP` with `splash::with_strip`, the widget in
+`Locals::updated`) when the panel is lit and the tiles, a preview, a listen, "Reconnecting" and a
+peek of the hub's are not there, for 6 s from when it was first drawn (`Ota::strip_seen`;
+`Ota::after_tick` redraws when it ends). A rollback (`NUM|ota|after|went_back|reason=…`) and an
+update the person saw that ended before the restart (`NUM|ota|after|stopped|…`) show "Went
+back" / "Stopped" as the layer `After` (`Ota::after_wants`): on a lit panel over the hub's scene
+or "Reconnecting", no tiles, overlay, listen, preview, hand-over or power-off, the shelf closed,
+no button down and no finger on the glass. Its guard counts from the frame drawn on a lit panel
+(`Ota::after_seen`, `after_unseen` at panel off); any press or tap begun 0.5 s later dismisses it
+(`NUM|ota|after|press|…|gone=true`), a middle hold opens the tiles over it (it steps back,
+`NUM|ota|after|steps_back`, and shows again).
+
 **"Update?"** (design round 10's moment 1, #265; the rules are `shrimp_core::update::ask`, ADR
 0015 "Built: Update? and the progress"). An offer the policy asks about (`origin` `auto` from its
 own hub: `openshrimp device update --ask`) is held, not refused, while no transfer runs; nothing

@@ -482,6 +482,18 @@ overlay.next_at(now)                                     // the next frame: rise
   the shelf closed) and quiet (no button down, no finger on the glass); `left_hold` takes the
   shelf's hold away while an update runs. Host tests in `update/ask/tests.rs`; the lab mirrors
   it in `device/update.ts`.
+- **After an update** (`update::after`, #266, design round 10's moments 3 and 4): what the
+  shrimp says once it restarted or gave up, with no message of its own. `line` is the round's
+  reason table (`Ended` and the protocol's `Reason` to "Went back" / "Stopped" and the line, or
+  `None` for what the hub sorts out by itself); `splash_version` names the firmware on the boot
+  after an update ("Connected · 0.3.0"); `strip_words` and `strip_widget` make the strip
+  "Updated to 0.3.0" (`STRIP`, its fallbacks where it does not fit). `Moments` holds the card
+  ("Went back", "Stopped": `may_open` on a calm lit panel, `seen` / `unseen`, `press` after
+  `GUARD_MS`, `offered` / `started` drop a "Stopped" after `gap`, which waits `RETRY_MS`) and the
+  strip (`proven`, `strip_seen`, `STRIP_MS` from when it is seen). The card is
+  `splash::Card::Told`, the strip goes over the hub's scene with `splash::with_strip`. Host tests
+  in `update/after/tests.rs`; `update/after-vectors.json` (`SHRIMP_AFTER_WRITE=1 cargo test -p
+shrimp-core after_vectors`) is what the lab's `device/after.ts` replays.
 - **The question guard** (`QuestionGuard`, the review of round 8): an approval takes an answer
   only from an input that began `QuestionGuard::MS` (400) after the question was on screen (the
   rise's end when it opens the overlay, else when it cut in). `press_from` and `touch_from` take

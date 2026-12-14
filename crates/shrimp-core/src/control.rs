@@ -2063,7 +2063,7 @@ mod tests {
         use crate::screen::{first, Layer, Layer::*};
         assert_eq!(
             Layer::ORDER,
-            [Safe, Updating, Approval, Trust, Older, Talk, Question, Widgets]
+            [Safe, Updating, Approval, Trust, Older, Talk, After, Question, Widgets]
         );
         assert_eq!(first(&[]), None);
         assert_eq!(first(&[Older, Trust]), Some(Trust));
@@ -2129,7 +2129,8 @@ mod tests {
                 (Approval, Trust),
                 (Trust, Older),
                 (Older, Talk),
-                (Talk, Question),
+                (Talk, After),
+                (After, Question),
                 (Question, Widgets)
             ]
         );
@@ -2241,6 +2242,27 @@ mod tests {
         o.hub(reply(), 600, m);
         assert_eq!(o.press_from(B::Top, Some(500), 700), None);
         assert!(o.press_from(B::Top, Some(600), 700).is_some());
+
+        // Talk | After: a listen or a talk hides "Went back" (round 10, moment 4): it closes
+        // unanswered and shows again once the overlay is gone; a press begun on the overlay never
+        // dismisses it (its guard counts from when it is seen again).
+        use crate::update::after::Moments;
+        assert_eq!(first(&[After, Talk]), Some(Talk));
+        let mut told = Moments::default();
+        assert!(told.went_back(crate::update::Reason::Timeout, "0.3.0", "0.2.0"));
+        told.open();
+        told.seen(0);
+        told.close();
+        assert!(!told.press(10_000), "hidden: the press is the overlay's");
+        told.open();
+        told.seen(20_000);
+        assert!(!told.press(19_900), "begun on the overlay");
+
+        // After | Question: "Update?" waits until the card is gone (it may not open while the
+        // card wants the screen), and a press that dismisses the card never answers it.
+        assert_eq!(first(&[Question, After]), Some(After));
+        assert!(told.press(20_000 + crate::update::after::GUARD_MS));
+        assert_eq!(told.card(20_600), None);
 
         // Talk | Question: a talk gets past "Update?" (round 10): it closes unanswered, never a
         // Later, and returns once the shrimp is calm and quiet again; nothing begun before it

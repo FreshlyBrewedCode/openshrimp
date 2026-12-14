@@ -299,6 +299,18 @@ export const OwnerRequest = z.discriminatedUnion("op", [
     channel: z.enum(RELEASE_CHANNELS).optional(),
     automatic: z.boolean().optional(),
   }),
+  /**
+   * The system update's Yes (ADR 0015, section 6; #237): the hub first, then every shrimp, one
+   * by one. `version`: the release the phone showed (`system.question.version`); another one is
+   * refused (`conflict`), so a Yes never installs what the owner did not see. Refused while a run
+   * is under way, and from a phone set to not trusted (installing is loosening, ADR 0014).
+   */
+  req("updates-start", { version: z.string().min(1).max(32) }),
+  /** "Later": the question comes back the next day (local midnight); automatic runs wait too. */
+  req("updates-later", { version: z.string().min(1).max(32) }),
+  /** Stop a system update: the shrimps not started yet are not started (the hub's own step,
+   * once begun, runs to its restart). */
+  req("updates-cancel", {}),
   /** A role's provider and model, among those set up at the hub. */
   req("set-role", {
     role: z.enum(["assistant", "cheap"]),
@@ -486,7 +498,123 @@ export interface UpdatesState {
     at: number | null;
     text: string;
   } | null;
+  /** The system update (#237): its question, its Later, and the run. Absent: an older hub. */
+  system?: SystemUpdateState | null;
 }
+
+/**
+ * Where a system update is (ADR 0015, section 6; #237). One version, one Yes: the hub first,
+ * then every shrimp, one after another.
+ *
+ * - `hub`: the hub's own step: the firmware is fetched and staged, the new hub installed beside
+ *   this one; `restarting`: switched, the hub restarts into it (and must prove itself);
+ * - `shrimps`: one shrimp at a time; `waiting`: every shrimp left waits (away, below the power
+ *   rule, busy); the run goes on when one can;
+ * - the ends: `done`; `stopped` (a shrimp went back: the rest were not started); `went-back`
+ *   (the new hub was not healthy, the launcher went back: no shrimp was touched); `failed`
+ *   (before the switch: nothing changed); `cancelled`; `replaced` (a newer release's run took
+ *   over a run that only waited).
+ */
+export type SystemPhase =
+  | "hub"
+  | "restarting"
+  | "shrimps"
+  | "waiting"
+  | "done"
+  | "stopped"
+  | "went-back"
+  | "failed"
+  | "cancelled"
+  | "replaced";
+
+/** A shrimp's place in a system update. `current`: it runs the release's firmware already. */
+export type SystemShrimpStep =
+  | "queued"
+  | "updating"
+  | "waiting"
+  | "updated"
+  | "current"
+  | "failed"
+  | "rolled-back"
+  | "not-started"
+  | "skipped";
+
+/** The hub's own step in a system update. `skipped`: it runs the release already. */
+export type SystemHubStep =
+  | "staging"
+  | "installing"
+  | "restarting"
+  | "on-trial"
+  | "updated"
+  | "went-back"
+  | "failed"
+  | "skipped";
+
+export interface SystemUpdateState {
+  /**
+   * The question the moments ask ("Update to 0.4.0? · hub + 2 shrimps"): a newer release this
+   * hub installs with one Yes. Null: none, Later holds, a run is under way, or this hub does not
+   * install itself (`can`).
+   */
+  question: {
+    version: string;
+    channel: ReleaseChannel;
+    /** What the Yes covers: the hub, and the shrimps (by name) that would be updated. */
+    scope: { hub: boolean; shrimps: string[] };
+    text: string;
+  } | null;
+  /** Later was said for `version`: the question comes back at `until` (ms). */
+  later: { version: string; until: number } | null;
+  /** The run under way, or the last one. */
+  run: {
+    id: string;
+    version: string;
+    /** The hub's version when it started. */
+    from: string;
+    /** The owner's Yes, or automatic updates at the daily check's time. */
+    by: "owner" | "automatic";
+    who: string;
+    started: number;
+    /** When it ended (ms); null while it runs. */
+    ended: number | null;
+    phase: SystemPhase;
+    hub: SystemHubStep;
+    shrimps: { name: string; step: SystemShrimpStep; text: string }[];
+    /** Where it is, in one sentence. */
+    text: string;
+  } | null;
+  /** This hub can run a system update (a release install under its launcher); else why not. */
+  can: { ok: boolean; text: string };
+  /**
+   * The newest release is held back: it went back or failed here, so it is not asked about (nor
+   * installed automatically) until a newer release appears. `openshrimp update install
+   * <version>` may still try it. Absent from a hub before this field.
+   */
+  held?: { version: string; text: string } | null;
+  /**
+   * The last run stopped (a shrimp went back) or ended with shrimps not updated, and the hub runs
+   * its version: a Yes for exactly `version` updates those shrimps (firmware only). Absent from
+   * a hub before this field.
+   */
+  rest?: { version: string; shrimps: string[]; text: string } | null;
+}
+
+/** What a system update says as it goes (the moments hang on these; #269, #270). */
+export type SystemUpdateEvent =
+  | { step: "question"; version: string; scope: { hub: boolean; shrimps: string[] } }
+  | { step: "later"; version: string; until: number }
+  | { step: "started"; version: string; by: "owner" | "automatic" }
+  /** Hub first: the firmware is staged and the hub installed. */
+  | { step: "hub"; version: string }
+  /** The hub restarts into the new release (the shrimps' "<hub> is updating"). */
+  | { step: "hub-restarting"; version: string }
+  | { step: "hub-updated"; version: string }
+  | { step: "hub-went-back"; version: string; text: string }
+  /** A shrimp's turn: it counts now, without a question. */
+  | { step: "shrimp"; name: string; version: string }
+  | { step: "shrimp-waiting"; name: string; text: string }
+  | { step: "shrimp-done"; name: string; result: SystemShrimpStep; text: string }
+  | { step: "ended"; phase: SystemPhase; text: string };
 
 /** A shrimp's screen: the scene and the widgets it names (each its spec with its state). */
 export interface ScreenState {
@@ -600,6 +728,10 @@ export interface OwnerResults {
   "updates-check": { ok: boolean; text: string };
   /** The settings as they are now, and one sentence on what the change means. */
   "updates-settings": { settings: UpdatesState["settings"]; said: string };
+  /** The run started (it goes on in the `updates` topic and `update` events). */
+  "updates-start": { run: string; text: string };
+  "updates-later": { until: number; text: string };
+  "updates-cancel": { text: string };
 }
 
 export type OwnerEvent =
@@ -613,7 +745,9 @@ export type OwnerEvent =
       shrimp?: string;
       triesLeft?: number;
       reason?: string;
-    };
+    }
+  /** The system update moved on (#237): the moments hang on it. */
+  | { kind: "update"; event: SystemUpdateEvent };
 
 export type OwnerHubMessage =
   | OwnerWelcome

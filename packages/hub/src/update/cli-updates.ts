@@ -24,6 +24,9 @@ import { readPatch, UPDATES_PATH } from "./updates-api.ts";
  *   update check                       look for a release now
  *   update channel [stable|prerelease] the channel (without one: which, and what each means)
  *   update settings [--check on|off] [--at hh:mm|default] [--automatic on|off]
+ *   update install [version]           the system update: the hub first, then every shrimp
+ *   update later [version]             the question waits until tomorrow
+ *   update cancel                      stop the system update (the shrimps not started yet)
  *   update verify-dir <dir> [--key <public key>]…
  *                                      check a folder holding a release's files, as a hub would
  *   update check --dev --from <dir|url> --key <public key> [--channel stable|prerelease]
@@ -56,7 +59,15 @@ export const UPDATE_HELP = `  update status                  This hub's version,
                                  repository's CI). Without one: the channel and what each means
   update settings [--check on|off] [--at <hh:mm>|default] [--automatic on|off]
                                  The daily check (on by default: one call to GitHub's public API a
-                                 day, no account) and its time; automatic updates (off; stored)
+                                 day, no account) and its time; automatic updates (off: on, the
+                                 daily check installs a newer release without asking)
+  update install [version]       The system update, with one Yes: the hub first (it restarts into
+                                 the new release and must prove itself), then every shrimp, one
+                                 after another. A release install of the hub only; the running hub
+                                 does it
+  update later [version]         Not now: asked again tomorrow
+  update cancel                  Stop the system update: the shrimps not started yet stay as they
+                                 are
   update verify-dir <dir> [--key <public key hex>]
                                  Check a folder holding a release's files as a hub would: the
                                  index's signature, every file's size and SHA-256, the firmware
@@ -67,7 +78,7 @@ export const UPDATE_HELP = `  update status                  This hub's version,
 `;
 
 export const UPDATE_USAGE =
-  "usage: openshrimp update status | check | channel [stable|prerelease] | settings [--check on|off] [--at <hh:mm>|default] [--automatic on|off] | verify-dir <dir> [--key <hex>] | check --dev --from <dir|url> --key <hex>";
+  "usage: openshrimp update status | check | channel [stable|prerelease] | settings [--check on|off] [--at <hh:mm>|default] [--automatic on|off] | install [version] | later [version] | cancel | verify-dir <dir> [--key <hex>] | check --dev --from <dir|url> --key <hex>";
 
 type Out = (line: string) => void;
 
@@ -174,7 +185,7 @@ export function statusLines(s: UpdatesState): string[] {
       : "Daily check: off (openshrimp update settings --check on)",
   );
   lines.push(
-    `Automatic updates: ${s.settings.automatic ? "on (stored; this hub does not install updates by itself yet)" : "off"}`,
+    `Automatic updates: ${s.settings.automatic ? `on${s.installs ? "" : " (this hub does not update itself: it runs nothing)"}` : "off"}`,
   );
   if (s.last) lines.push(`Last check: ${when(s.last.at)}: ${s.last.text}`);
   else lines.push("Last check: none yet");
@@ -183,6 +194,19 @@ export function statusLines(s: UpdatesState): string[] {
     lines.push(
       `Last hub update: ${s.hubUpdate.at !== null ? `${when(s.hubUpdate.at)}: ` : ""}${s.hubUpdate.text}`,
     );
+  const sys = s.system;
+  if (sys?.run) {
+    const r = sys.run;
+    lines.push(
+      `${r.ended === null ? "System update" : "Last system update"}: ${r.version} (${r.by === "automatic" ? "automatic" : r.who}), ${r.ended === null ? r.phase : `${r.phase} ${when(r.ended)}`}: ${r.text}`,
+    );
+    for (const x of r.shrimps) lines.push(`  ${x.name}: ${x.step} (${x.text})`);
+  }
+  if (sys?.later)
+    lines.push(`Later: ${sys.later.version} is asked about again after ${when(sys.later.until)}`);
+  if (sys?.question) lines.push(`${sys.question.text} (openshrimp update install)`);
+  if (sys?.held) lines.push(`Held back: ${sys.held.text}`);
+  if (sys?.rest) lines.push(sys.rest.text);
   lines.push(s.summary);
   return lines;
 }
@@ -254,6 +278,33 @@ export async function updateCommand(
     }
     (res.ok ? out : err)(res.text);
     return res.ok ? 0 : 1;
+  }
+
+  if ((action === "install" || action === "later") && args.length <= 1) {
+    if (!o.hub) {
+      err(
+        "No hub runs on this data dir: the system update runs in the hub (a release install under its launcher). Start it, then ask again.",
+      );
+      return 1;
+    }
+    const body = args.length ? JSON.stringify({ version: args[0] }) : "";
+    const r = await o.hub(`/${action}`, { method: "POST", body });
+    if (r.status === 200) {
+      out(String(r.body.text));
+      return 0;
+    }
+    err(r.status === 0 ? `The hub did not answer: ${String(r.body.error)}` : String(r.body.error));
+    return 1;
+  }
+
+  if (action === "cancel" && args.length === 0) {
+    if (!o.hub) {
+      err("No hub runs on this data dir: no update runs.");
+      return 1;
+    }
+    const r = await o.hub("/cancel", { method: "POST" });
+    (r.status === 200 ? out : err)(String(r.status === 200 ? r.body.text : r.body.error));
+    return r.status === 200 ? 0 : 1;
   }
 
   if (action === "channel" && args.length <= 1) {

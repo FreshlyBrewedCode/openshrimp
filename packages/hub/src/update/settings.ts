@@ -368,6 +368,31 @@ export class StateFile {
     return st;
   }
 
+  /**
+   * The system update's part of the file (`system`, system.ts reads it), as it was last loaded or
+   * written: this class does not read it, only keeps it, like any field it does not know.
+   */
+  get system(): unknown {
+    return this.raw.system;
+  }
+
+  /**
+   * Writes the system update's part, the rest as it is (one file, one writer: the hub that
+   * runs). Returns whether it was written; a failed write is logged, never thrown.
+   */
+  saveSystem(system: unknown): boolean {
+    this.raw = { ...this.raw, system };
+    if (this.readOnly) return false;
+    try {
+      const v = typeof this.raw.v === "number" && this.raw.v > 1 ? this.raw.v : 1;
+      writeJson(this.file, { ...this.raw, v, ...this.state });
+      return true;
+    } catch (e) {
+      this.log(`updates: the system update's state was not written (${(e as Error).message})`);
+      return false;
+    }
+  }
+
   /** Writes the state; fields of a newer hub stay. A failed write is logged, never thrown. */
   save(next: UpdateState): void {
     this.state = next;

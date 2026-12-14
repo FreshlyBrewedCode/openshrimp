@@ -41,13 +41,14 @@ import { handleUpdates, UPDATES_PATH } from "./update/updates-api.ts";
 import type { HubVersion } from "./version.ts";
 import { fileRecords, memoryRecords, Updates } from "./update/updates.ts";
 import { HubFirmware } from "./update/hub-firmware.ts";
+import { SystemUpdate, type SystemUpdateOptions } from "./update/system.ts";
 import { keyIdOf, RELEASE_KEYS } from "./update/manifest.ts";
 import { describeKey, FIRMWARE_KEY_LOCK, firmwareKey } from "./update/firmware-key.ts";
 import { fileTrust, memoryTrust } from "./update/trust.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
-import { DeviceStore } from "./devices.ts";
+import { DeviceStore, kindOf, type DeviceRecord } from "./devices.ts";
 import { OwnerService } from "./owner/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
@@ -242,6 +243,13 @@ export interface ServeOptions {
   updates?: {
     stateDir: string;
     version: HubVersion;
+    /**
+     * The system update's way to start the new release (#237): the hub stops and exits 75, its
+     * launcher starts `current`. Without it the system update cannot finish its hub step.
+     */
+    restart?: () => void;
+    /** Tests: the install step of the system update (default: `installRelease`). */
+    install?: SystemUpdateOptions["install"];
   } & Partial<Pick<ReleaseChecksOptions, "keys" | "testKeys" | "source" | "fetch" | "installRoot">>;
 }
 
@@ -279,6 +287,8 @@ export interface Serving {
   connections: Connections;
   /** The release check; null when `updates` was not given. */
   updates: ReleaseChecks | null;
+  /** The system update (#237); null when `updates` was not given. */
+  system: SystemUpdate | null;
   stop(): Promise<void>;
 }
 
@@ -397,7 +407,9 @@ export function serve(opts: ServeOptions): Serving {
       log(`firmware key: not available (${(e as Error).message})`);
     }
   };
-  void loadFirmwareKey(false);
+  // The system update offers no shrimp firmware before this read ended (a hub-signed image
+  // cannot be checked without the key).
+  const firmwareKeyRead = loadFirmwareKey(false);
   // The pairing core (#125): the window, the session, the limits; the CLI's flow reaches it
   // over loopback (pair-api.ts), a shrimp over the version 3 link (secure-link.ts).
   const pairing = new Pairing({
@@ -509,6 +521,9 @@ export function serve(opts: ServeOptions): Serving {
       log(`updates: the update check is off for this run (${(e as Error).message})`);
       releaseChecks = null;
     }
+  // The system update (#237), made below once the device updates exist; the owner role asks for
+  // it per request.
+  let system: SystemUpdate | null = null;
   // The owner role (ADR 0014): the phone's link, its state and its requests.
   const owner = new OwnerService({
     hub,
@@ -524,6 +539,7 @@ export function serve(opts: ServeOptions): Serving {
     configDir: opts.tokens.dir,
     redirectBase: () => `http://${HOST}:${port}`,
     updates: releaseChecks,
+    system: () => system,
     clock,
     log,
     ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),
@@ -635,6 +651,55 @@ export function serve(opts: ServeOptions): Serving {
     () => (hubFirmwareKey ? Buffer.from(keyIdOf(hubFirmwareKey)).toString("hex") : null),
   );
   hub.onUpdates(updates);
+  // The system update (#237): one Yes, the hub first, then every shrimp; resumed after the
+  // hub's own restart into a new release. Nothing in it may stop the hub's start.
+  if (releaseChecks && opts.updates)
+    try {
+      const u = opts.updates;
+      const listed = opts.devices as { list?: () => DeviceRecord[] } | undefined;
+      system = new SystemUpdate({
+        checks: releaseChecks,
+        version: u.version,
+        installRoot: u.installRoot ?? null,
+        dataDir: opts.dataDir ?? null,
+        updates,
+        hubFirmware,
+        shrimps: () =>
+          (listed?.list?.() ?? [])
+            .filter((d) => kindOf(d) === "shrimp")
+            .map((d) => ({ name: d.name, key: d.key })),
+        hubKey: async () => {
+          if (!opts.secrets) throw new Error("this hub has no secret store for its firmware key");
+          const got = await firmwareKey(opts.secrets, {
+            create: true,
+            lock: join(stateDir(), FIRMWARE_KEY_LOCK),
+          });
+          if (!got) throw new Error("this hub's firmware key could not be made");
+          if (got.created)
+            log(`firmware key: made this hub's firmware key (${describeKey(got.key)})`);
+          hubFirmwareKey = got.key.public;
+          return got.key;
+        },
+        hubKeyId: () =>
+          hubFirmwareKey ? Buffer.from(keyIdOf(hubFirmwareKey)).toString("hex") : null,
+        ready: firmwareKeyRead,
+        clock,
+        log,
+        restart:
+          u.restart ??
+          (() =>
+            log(
+              "system update: the new release is in place, but this hub cannot restart itself: restart it",
+            )),
+        ...(u.install ? { install: u.install } : {}),
+        ...(u.fetch ? { policy: { fetch: u.fetch } } : {}),
+        onEvent: (e) => owner.broadcast({ kind: "update", event: e }),
+      });
+      system.start();
+    } catch (e) {
+      log(`system update: off for this run (${(e as Error).message})`);
+      system = null;
+    }
   // What a removed device said about the firmware key goes with it (`device remove` edits the
   // device store, maybe while the hub was stopped): pruned now and whenever the store changes.
   const pruneTrust = () =>
@@ -911,7 +976,7 @@ export function serve(opts: ServeOptions): Serving {
           );
         }
         srv.timeout(req, 0); // a check waits for GitHub
-        return handleUpdates(req, path, releaseChecks);
+        return handleUpdates(req, path, releaseChecks, system);
       }
 
       // Pairing (#125): the CLI's flow, on a loopback name with the local key only.
@@ -1100,6 +1165,7 @@ export function serve(opts: ServeOptions): Serving {
       removeSayKey();
       void brains.stop();
       void connections.stop();
+      system?.stop();
       void releaseChecks?.stop();
       void data?.schedules.stop();
       void apps?.stop();
@@ -1148,6 +1214,7 @@ export function serve(opts: ServeOptions): Serving {
     voice,
     connections,
     updates: releaseChecks,
+    system,
     async stop() {
       stopping = true;
       pairing.close("ended");
@@ -1160,6 +1227,7 @@ export function serve(opts: ServeOptions): Serving {
       removeSayKey();
       await brains.stop();
       await connections.stop();
+      system?.stop();
       await releaseChecks?.stop();
       await ready.catch(() => {});
       stopRequests();

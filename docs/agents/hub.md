@@ -105,7 +105,10 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
                           key or this hub's key): what a shrimp on the lifeline may go back to.
                           Secret-free builds only (plain `cargo build --release`), never an image
-                          built with `with-env.sh`: any paired shrimp that says it is newer gets it
+                          built with `with-env.sh`: any paired shrimp that says it is newer gets it.
+                          The system update puts a release's firmware here once the new hub proved itself
+  firmware/staged/<version>/  a release's firmware while the system update installs the hub (checked; a
+                          pre-release's signed again with this hub's key); never offered from there
   voice/                  speech to text, fetched by openshrimp voice setup for the language setting (never by the hub itself):
     parakeet-tdt-0.6b-v3-int8/  the multilingual recognizer (CC-BY-4.0: NOTICE; auto, en, de,en; 671 MB),
     fastconformer-de-int8/      the German one (CC-BY-4.0; de, de,en; 137 MB), whisper-tiny-int8/ the
@@ -495,9 +498,11 @@ than this hub …`.
 ## Updates (`openshrimp update`)
 
 The hub **finds and checks releases** of OpenShrimp on GitHub (epic #227; how, in
-[releases.md](releases.md#the-hubs-update-check)). It does not install by itself yet: it says
-what it found, and [`openshrimp hub install`](#installing-the-hub-from-a-release-openshrimp-hub-install)
-installs. **No release key is built in yet**, so today every check says "No release key is built
+[releases.md](releases.md#the-hubs-update-check)) and, on a release install, **installs them with
+one Yes: the hub first, then every shrimp** (the system update, [below](#the-system-update);
+how it runs, in [releases.md](releases.md#the-system-update)).
+[`openshrimp hub install`](#installing-the-hub-from-a-release-openshrimp-hub-install) installs the
+hub alone, by hand. **No release key is built in yet**, so today every check says "No release key is built
 into this hub yet, so it trusts no release" and **calls nothing**.
 
 ```sh
@@ -507,7 +512,11 @@ nix develop -c bun run hub update channel                # which channel, what e
 nix develop -c bun run hub update channel prerelease     # what the main branch ships (says what that means)
 nix develop -c bun run hub update settings --check off   # the daily check off (on: --check on)
 nix develop -c bun run hub update settings --at 03:30    # its time (--at default: 04:00 and this hub's minutes)
-nix develop -c bun run hub update settings --automatic on  # stored; not acted on yet
+nix develop -c bun run hub update settings --automatic on  # the daily check installs a newer release, no question
+nix develop -c bun run hub update install                # the system update: the hub, then every shrimp (a running hub)
+nix develop -c bun run hub update install 0.4.0-pre.3    # only if that is the newest release found
+nix develop -c bun run hub update later                  # not now: asked again after midnight
+nix develop -c bun run hub update cancel                 # stop it (the shrimps not started yet stay as they are)
 nix develop -c bun run hub update verify-dir <dir> --key <public key hex>   # a release's files, as a hub checks them
 nix develop -c bun run hub update check --dev --from <dir|url> --key <public key hex>   # development
 ```
@@ -527,14 +536,15 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   cannot be read (no `/proc`), a live process under that id makes the CLI refuse, and say which
   file to delete. The phone app
   does the same through the owner role (topic `updates`, pushed when it changes, the daily
-  check included; requests `updates-check` and `updates-settings`; the screens come with #214).
-  A phone set to not trusted may not switch to pre-release or turn automatic updates on.
+  check included; requests `updates-check`, `updates-settings`, `updates-start`, `updates-later`
+  and `updates-cancel`; the screens come with #214). A phone set to not trusted may not switch to
+  pre-release, turn automatic updates on or start an update (Later and Cancel it may).
 - **What it says:** "Update available: 0.4.0-pre.3, update it your way (this hub runs from a git
   checkout)" for a checkout, a Nix build or an install the hub cannot place, when the release is
   newer than the release tag it is based on (ADR 0015, open point 8: update it the way you
   installed it); "A release exists: … whether it is older cannot be told" for one with no release
-  tag behind it; "… This hub does not install it by itself yet: `openshrimp hub install` does"
-  for a release install; "Up to
+  tag behind it; "Update available: 0.4.0-pre.3. One Yes updates the hub, then every shrimp:
+  openshrimp update install, or Update in the phone app." for a release install; "Up to
   date: …"; "No release on the stable channel yet."; or, for a check that failed, "The update
   check failed: could not reach GitHub: …; the next check is the daily one at 04:37." in one
   line, and nothing more until the next day. Within a minute of the last check, "Check now"
@@ -562,6 +572,65 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   and refuses `--config-dir` and `--data-dir`. `--from` and `--key` are refused everywhere else
   (`verify-dir` takes `--key`, and only reads the folder it is given); `serve` refuses them.
 
+### The system update
+
+`openshrimp update install` (or Update in the phone app, or automatic updates at the daily
+check's time) takes this hub and every paired shrimp to the newest release found, with one Yes:
+
+- **Only a release install under its launcher** (`<install root>/launcher serve`). A checkout, a
+  Nix build or an install the hub cannot place says "This hub runs from a git checkout: it does
+  not install releases itself; update it your way (then openshrimp device update <shrimp>
+  <image> updates a shrimp)." and runs nothing, not for the shrimps either.
+- **Needs a running hub:** the run lives in it (`POST /api/updates/install`, `/later`,
+  `/cancel` on loopback with the local key; without a hub the CLI says so).
+- **The hub first:** its firmware is fetched, checked and staged, the release installed beside
+  this one, then the hub restarts (exit 75) into it, on trial. Once it proved itself healthy its
+  firmware becomes `<data dir>/firmware/<board>.*` and **the shrimps follow, one after
+  another**, each as the owner's command (no "Update?" on the shrimp; it still waits until idle,
+  and for USB power or above 50 %). It needs the hub's firmware key (made when there is none,
+  for a pre-release) and each shrimp's Yes to it (`device trust-firmware <name>`): a shrimp
+  that does not trust it is said, and the rest go on.
+- **Only up, only the hub's channel:** a shrimp is offered the image only when its firmware is
+  older (a lower order). A shrimp on another build of the same order (one you installed with
+  `device update`) or on newer firmware is left as it is, in words; with automatic updates, so
+  is one whose firmware does not say its order. A pre-release is installed only while the hub
+  follows the pre-release channel at that moment: after `update channel stable`, nothing found
+  or held on the pre-release channel is installed, by hand or automatically, and a run on a
+  pre-release ends (if the switch came during the install, the hub still restarts into it; its
+  firmware goes to no further shrimp, also once it is in place, except by `device update`).
+- **What `status` says** while it runs and after: "System update: 0.4.0-pre.3 (openshrimp update
+  install), restarting: …", a line per shrimp (`queued`, `updating`, `waiting`, `updated`,
+  `current`, `failed`, `rolled-back`, `not-started`, `skipped`), and at the end one sentence:
+  "Updated to 0.4.0-pre.3: the hub and 2 shrimps.", "Stopped: desk went back from 0.4.0-pre.3
+  (…); the other shrimps were not updated. The hub runs 0.4.0-pre.3; openshrimp update install
+  0.4.0-pre.3 updates the others (firmware only, not desk).", "Went back from 0.4.0-pre.3 to
+  0.4.0-pre.2: it stopped twice before it was healthy. No shrimp was touched." After a stop,
+  `status` names the shrimps left behind, and `openshrimp update install <the hub's version>`
+  (or the phone's Update for it) updates them, firmware only; the shrimp that went back is not
+  offered that firmware again (`device update` by hand).
+- **A release that went back or failed here is held back:** `status` says "Held back:
+  0.4.0-pre.3 did not work here on <date>: …"; it is not asked about again and automatic updates do not install it, until a newer release appears.
+  `openshrimp update install <version>` tries it once more (a release whose folder is still in
+  the install root is refused before anything is fetched: delete the folder to try again). A
+  full or read-only disk is this machine's problem, said so, and not held against the release.
+- **A new release that does not prove itself** within 7 minutes (no health mark) ends the run in
+  words, no shrimp touched; cancel works once the new release runs on trial.
+- **A shrimp that is away, below its power rule or busy waits:** the others go on; it is
+  offered again when it signs in, and while it is connected after 15 minutes, 30, 60, then
+  hourly (its wait is logged once, not at every try). A run where only
+  such shrimps are left says "The update to 0.4.0-pre.3 waits for desk (away)." and holds
+  nothing: a newer release's Yes replaces it (checked first: a Yes that cannot run leaves it
+  waiting); Cancel ends it.
+- **One at a time:** a second Yes while the hub or a shrimp is being updated is refused. Cancel
+  is refused during the hub's own step before its restart (never stopped half-way).
+- **After a restart** the run goes on or ends in words; one that ended before the switch is not
+  started again by itself (your next Yes, or the next daily check with automatic updates on).
+- **Later** keeps the question away until the next local midnight (automatic updates wait
+  too); `update install` still works meanwhile.
+- **Automatic updates** (`--automatic on`, off by default): after the daily check, at its time,
+  a newer release is installed without a question, the same way. Never on a checkout, a Nix
+  build or an install the hub cannot place (it logs once that nothing runs).
+
 **Files:**
 
 ```
@@ -570,7 +639,11 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
 <state dir>/updates/state.json       the hub's: the last check (when, whether it got an answer,
                                      its sentence, the channel), the newest index verified per
                                      channel (version, order, commit: never goes down), GitHub's
-                                     ETag per address and the releases it stood for
+                                     ETag per address and the releases it stood for, and
+                                     the system update (`system`: its own `v`, Later, the run
+                                     and each shrimp's step, the releases that failed here; a
+                                     hub that starts resumes it; one in another format is left
+                                     as it is)
 <state dir>/updates/hub.pid          the running hub's process id and start time (removed at
                                      stop): one writer
 <data dir>/schedules/hub.updates.json  the daily check's entry in the scheduler

@@ -231,7 +231,9 @@ by the spare. Signing in CI widens who can reach a release key: the guardrails a
    use and keeps the lifeline, and the shrimp shows a full screen, "Your hub is older (0.2.0) than
    this shrimp (0.3.0)", with two ways out: update the hub (the normal one), or put the shrimp
    back on the hub's firmware (an explicit Yes, never below the floor). **The pre-release channel
-   is per hub**: shrimps follow their hub, nothing mixes.
+   is per hub**: shrimps follow their hub, nothing mixes. _As built (#237): a system update gives a
+   shrimp only its hub's channel and never replaces firmware the owner put on a shrimp sideways
+   or a newer one; see "Built: the system update"._
 4. **Firmware that did not change is not installed again.** Compared by the **output**, never by
    build inputs: CI builds and hashes the firmware on every release; the same SHA-256 as the
    previous release reuses the previous signed manifest, and the hub skips a shrimp that already
@@ -435,12 +437,14 @@ As built in #236, written down in [ADR 0016](0016-hub-releases-and-self-update.m
     release's firmware), and **the power rule still applies** (USB or above 50 %), so a shrimp
     on a low battery waits.
 - **A manual check and install at any time:** "Check for updates now" (the phone app, the
-  shrimp, `openshrimp update check`), and an install the owner starts. Today
-  `openshrimp hub install` installs a release by hand; the rest is to be built.
-- **Built today:** the settings are stored and shown, and the daily check finds and verifies
-  releases (#235). **To be built** ([#237](https://github.com/FreshlyBrewedCode/openshrimp/issues/237)):
-  the system update itself (the hub's own update from the check, staging and re-signing the
-  firmware, the shrimps one by one, "Later", automatic updates, `openshrimp update install`).
+  shrimp, `openshrimp update check`), and an install the owner starts (`openshrimp update
+install`, Update in the phone app; `openshrimp hub install` installs the hub alone, by hand).
+- **Built:** the settings are stored and shown, and the daily check finds and verifies
+  releases (#235); the system update itself
+  ([#237](https://github.com/FreshlyBrewedCode/openshrimp/issues/237): the hub's own update from
+  the check, staging and re-signing the firmware, the shrimps one by one, "Later", automatic
+  updates, `openshrimp update install`), with its decisions in
+  [Built: the system update](#built-the-system-update-237).
 
 ### Stable releases in this iteration
 
@@ -565,7 +569,7 @@ owner, for epic #227): 5, 7 and 13, and the release keys; 6 and 10 stay deferred
    **Decided (2026-12-14): as recommended.** A separate pre-release key in CI, no approval per
    merge; the hub's opt-in pre-release channel verifies against the pre-release public key and
    signs the firmware again with its own key; a shrimp never trusts or contains the pre-release
-   key. Stable releases are signed in a protected environment.
+   key. Stable releases are signed in a protected environment. Built in #237 (`stage.ts`; "Built: the system update").
 6. **Guardrails while agents act with the owner's GitHub account:** CODEOWNERS cannot require a
    review the author gives, and a token that can merge can often approve a deployment.
    _Recommendation: agents get their own GitHub identity (or a token without deployment rights)
@@ -620,7 +624,7 @@ owner, for epic #227): 5, 7 and 13, and the release keys; 6 and 10 stay deferred
     shrimp. The settings: pre-releases (opt in), the time of the daily check, and automatic
     updates (opt in, off by default; never a development or third-party build; the power rule
     still applies). A manual check, and an install, stay possible at any time. Details in
-    [the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update).
+    [the amendment](#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update). Built in #237 ("Built: the system update").
 
 ### Built on the recommendations of 1 to 3 (confirmed 2026-12-12/13)
 
@@ -732,7 +736,8 @@ field, a requirement or a constant changes. A decision changes that one place. D
   in its place rather than being refused. Only a `welcome` over `NK` from the pinned hub starts
   the 30 s wait for a hidden question's offer (`Question::welcomed`), and the `pull` of no chunks
   is said again at the next chance until it went out once (`Question::power_told`).
-- **Who offers `auto`:** `openshrimp device update --ask` today (the system update, #237, later).
+- **Who offers `auto`:** `openshrimp device update --ask`. The system update (#237) offers
+  `owner`: its Yes was given before any shrimp is touched (see "Built: the system update").
   The hub waits up to a day for the answer (`ASK_MS`), but only for a shrimp whose `hello` says
   its image (firmware that knows updates: any of it answers an `auto` offer at least with
   `refused` `approval`) or the lab's simulator; older firmware keeps the 20 s of `ANSWER_MS`
@@ -893,6 +898,143 @@ field, a requirement or a constant changes. A decision changes that one place. D
 - **The lab** draws the card (`UpdateCardView` `older`) and the question in its lifeline flow,
   with the core's rules (`device/lifeline.ts`, the recorded `lifeline-exchange.json`, which the
   hub's test double plays too); `#/splash` has every case side by side with `shrimp-render`.
+
+### Built: the system update (#237)
+
+One version, one Yes: the hub first, then every shrimp, one after another
+(`packages/hub/src/update/system.ts`, `stage.ts`, `channel.ts`). How to use it:
+[hub.md](../agents/hub.md#updates-openshrimp-update); how it runs:
+[releases.md](../agents/releases.md#the-system-update). The decisions the issue left open, and
+those a review added (each with a test):
+
+- **No new device message.** The hub offers each shrimp the image with the update messages
+  that exist; the owner role gains `updates-start {version}`, `updates-later {version}`,
+  `updates-cancel {}`, the `system` part of the `updates` topic (with `held` and `rest`, below)
+  and an `update` event for each moment of #269 and #270 (`question`, `later`, `started`, `hub`,
+  `hub-restarting`, `hub-updated`, `hub-went-back`, `shrimp`, `shrimp-waiting`, `shrimp-done`,
+  `ended`). The moments themselves are #269 and #270.
+- **The origin is `owner`, for an automatic run too.** The Yes was given before any shrimp is
+  touched: the owner's (`openshrimp update install`, the phone's Update), or the owner's standing
+  Yes (automatic updates, turned on by the owner or a trusted phone; open point 13: "without a
+  question"). Section 2's policy installs an `owner` offer without asking, and the shrimp still
+  waits until it is idle and within its power rule. No system run offers `auto`: an `auto` offer
+  would ask "Update?" on every shrimp, a second Yes per shrimp, which the decision rules out.
+- **Only up, never sideways.** A system update offers a shrimp the release's image only when the
+  shrimp says (in its `hello`) that it runs firmware of a **lower order**. A shrimp on another
+  image of the same order (a build the owner installed by hand: open point 9's sideways install)
+  or on newer firmware is left as it is, in words, and the run goes on; that stays
+  `openshrimp device update`, by hand. A shrimp whose firmware does not say its order is updated
+  by the owner's Yes (the shrimp itself still refuses anything older than it runs), never by
+  automatic updates. So a shrimp follows its hub's release unless it runs something the owner
+  chose for it, and section 5's "nothing mixes" means: no hub gives a shrimp firmware of another
+  channel than its own (below).
+- **The channel rule** (`channel.ts`, one function, used at each use): a pre-release (its index
+  and its firmware) only while the hub follows the pre-release channel **at that moment**. It is
+  checked when the index is taken (from memory or a check), before the firmware is fetched, by
+  the staging itself, and again before the install or the shrimps; switching the channel
+  forgets what was found and a Later, and a check that finds nothing newer forgets the last
+  find. **After the install too:** a run on a pre-release ends once the hub follows stable,
+  checked before the restart, before its firmware is put in place, and before every offer to a
+  shrimp (and at once when the channel is switched in the app or the CLI): its staged firmware
+  is dropped, the shrimps not yet updated are marked "not started: the hub follows the stable
+  channel now", and no Yes is shown for them (`rest`). Switched during the install itself, the
+  release is already `current`: the hub restarts into it all the same (it is said), and only its
+  firmware goes to no shrimp; the next stable release replaces it. **A pre-release's firmware
+  already in place** in `<data dir>/firmware/` (the hub runs that pre-release) stays there: the
+  hub that runs it keeps the firmware that goes with it, for a shrimp's own request from the
+  lifeline (the owner's Yes on the shrimp) and for `openshrimp device update` by hand; no system
+  run and no automatic update offers it to a further shrimp. A shrimp updated to a pre-release
+  before a switch to stable keeps it until a newer stable release.
+- **Who may say Yes:** the owner on the CLI (loopback with the local key) and a trusted phone.
+  A phone set to not trusted cannot start an update (installing loosens, ADR 0014), nor turn
+  automatic updates on; it may say Later and Cancel. A phone's Yes names the version it was
+  shown: the question, the one Later holds, or exactly the hub's own version when the last run
+  left shrimps behind on it (`rest`, below); another is a conflict.
+- **Only a release install updates itself** (open point 8). A hub from a checkout, a Nix build or
+  an install it cannot place (`unknown`), and a release not under its launcher, refuse the Yes
+  in words ("update it your way"; then `openshrimp device update` updates a shrimp) and ask no
+  question; **nothing runs for the shrimps either**, not even the firmware alone: such a hub has
+  no release's firmware it could vouch for, and the owner who updates the hub their own way
+  updates the shrimps the same way. Automatic updates there run nothing, said once in the log.
+- **One run at a time.** A second Yes while the hub's step runs, the hub restarts or a shrimp is
+  being updated is refused in words. A run in which only waiting shrimps are left (below) does
+  not hold the hub: the same version's Yes is refused ("it waits for …"); a newer release's Yes
+  is checked first (its index, the channel rule, never older) and only then ends the waiting
+  run as `replaced`; a Yes that cannot run leaves it waiting.
+- **The firmware is staged before the switch**, under `<data dir>/firmware/staged/<version>/`,
+  from the verified index only, each manifest checked with the channel's keys (a stable index's
+  firmware by a stable key, a pre-release's by a pre-release key, never a TEST key) and for
+  exactly that image; a pre-release's is signed again with the hub's key, a stable one's is kept
+  as it is. **It becomes the hub's own firmware only once the new hub proved itself** (its
+  health mark), so a hub that goes back keeps the firmware that goes with it, and the staged
+  folder is dropped. Putting it in place moves each board's image, then its manifest (the
+  commit point: until then the old manifest matches no image, so nothing is offered for that
+  board); a hub that starts finishes a move a crash cut short if it is for the release it runs,
+  and undoes it for any other (the moved image and the board's old manifest, which no longer
+  names it, are removed: nothing is offered for that board until its next update).
+- **The hub first.** Staged, then installed beside the running release (the install of #236),
+  `current` switched, exit 75; the new hub, on trial, finds the run and waits for its own health
+  mark before it touches any shrimp, for 7 minutes at most (the launcher's trial is 5): a hub
+  still running without its mark after that ends the run in words, no shrimp touched. A new
+  release that is not under its launcher ends it at once. **A hub that goes back touches no
+  shrimp**: the release before finds the run, says why (from the launcher's `launch.json`) and
+  ends it `went-back`. A release whose folder is already in the install root (it went back
+  here, or an install was cut short) is not fetched again: the installer never installs over it.
+- **The shrimps, one after another**, in pairing order; simulators (firmware `lab…`) are skipped.
+  No shrimp is offered firmware before the hub's firmware key was read at start (a hub-signed
+  image cannot be checked without it). **A shrimp that rolls back stops the rest** (`stopped`;
+  the hub keeps the new release). The "Stopped" sentence says the way on: `openshrimp update
+install <the hub's version>` (or the phone's Update for it, `rest`) updates the shrimps left
+  behind, firmware only; the shrimp that went back is not offered that release's firmware again
+  by a system update (by hand, `openshrimp device update`). A shrimp that fails otherwise (it
+  does not trust the hub's key, its image is refused) is said and the rest go on.
+- **Waiting, without blocking the others for ever.** A shrimp that is away, below its power rule
+  (USB power or above 50 %), or busy (mid-talk, another update, short of memory) goes to the back
+  of the line and the others go on. It is offered again when it signs in, and while it is
+  connected after 15 minutes, then 30, then 60, then hourly (`RETRY_STEPS_MS`); its wait is said
+  (log, event) once, when it begins or its reason changes. When only such shrimps are left the
+  run is `waiting`: it holds nothing, has no time limit (an away shrimp may be away for a week,
+  and N-1 keeps it working), and ends when the last one updated, by Cancel, or when a newer
+  release's Yes replaces it.
+- **A release that went back or failed here is remembered** (in the stored part, the last 8):
+  one the launcher went back from, one that did not prove itself in time, one whose files were
+  refused or whose install failed (not a download that did not come: that is tried again), and
+  one a shrimp went back from (its words say that `openshrimp update install <version>` tries
+  again). A release cancelled while on trial and then gone back from by the launcher is
+  remembered as gone back all the same. **A fault of this machine is not the release's:** a full
+  disk, a read-only file system, an I/O error or a refused access (`ENOSPC`, `EDQUOT`, `EIO`,
+  `EROFS`, `EACCES`, `EPERM`) in the install or the staging ends the run "a problem of this
+  machine", and the release is asked about again. A remembered release is **not asked about
+  again, and never installed by automatic updates, until a newer release appears** (the state's
+  `held`: "`<version>` did not work here on `<date>`: why"); `openshrimp update install
+<version>` may still try it once more, by the owner's hand, and the installer's own refusal of
+  a folder that is there still holds. **A health mark that comes after the 7 minutes** (a slow
+  machine) is not held against it: a hub that runs that release, proven, drops it from the
+  memory (at start and whenever the state is read), and `rest` offers its firmware for the
+  shrimps the run did not start.
+- **Restarts.** The run is kept in `updates/state.json` (a `system` field with its own `v: 1`)
+  before each step that can end the process, and a hub that starts resumes it or ends it in
+  words: before the switch (the old release runs, phase `hub`) it ends `failed`, "nothing
+  changed", and that run is not started again by itself (a later Yes, or the next daily check
+  with automatic updates on, starts a new one); after the switch (the new release runs) it waits
+  for the proof, as above; after the restart the old release again means the launcher went back;
+  the shrimps' turn resumes, a shrimp whose update the restart cut off is offered again; another
+  release altogether ends the run. What does not read there, or a format other than 1 (a newer
+  release wrote it and the launcher went back), is no run, said once, and **left as it is**
+  until an update is started or held, so the newer release still reads it after a later update.
+  Started means by the owner or by automatic updates after the daily check: an automatic run
+  writes over that file too (with its own format; the newer release then reads no run there,
+  said once).
+- **Later** holds the question until the next local midnight; automatic updates wait too. An
+  install by hand stays possible meanwhile.
+- **Cancel** stops the shrimps' turn (the shrimps not started stay as they are, the update under
+  way is withdrawn), and once the new release runs on trial it ends the run before any shrimp;
+  it is refused during the hub's own step before the restart, which is never stopped half-way.
+- **Automatic updates** run after the daily check, at its time, when it found a newer release
+  that is neither held by Later nor remembered as failed here. With the daily check off nothing
+  runs by itself, and turning automatic updates on then says so.
+- **Not built here:** the moments on the shrimp and in the phone app (#269, #270); one board
+  today (a `board` refusal tries the next staged image).
 
 ## Verified, and to test later
 

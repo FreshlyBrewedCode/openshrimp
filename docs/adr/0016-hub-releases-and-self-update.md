@@ -251,11 +251,15 @@ written.
   `linux-arm64` is pinned, but only `linux-x64` is install-tested; macOS waits for its service
   manager.
 
-## To be built
+## Built since
 
 - **The system update** ([#237](https://github.com/FreshlyBrewedCode/openshrimp/issues/237)): a
-  release hub that installs its own update (today `openshrimp hub install` does, by hand),
-  stages the release's firmware, then updates its shrimps (ADR 0015's amendment).
+  release hub installs its own update (`openshrimp update install`, the phone's Update, or
+  automatic updates), stages the release's firmware, then updates its shrimps; only the
+  `release` kind runs it. ADR 0015, "Built: the system update".
+
+## To be built
+
 - **The keys and publishing** ([#238](https://github.com/FreshlyBrewedCode/openshrimp/issues/238)),
   **stable releases** ([#277](https://github.com/FreshlyBrewedCode/openshrimp/issues/277)), and
   the desk hub on a release install ([#239](https://github.com/FreshlyBrewedCode/openshrimp/issues/239)).

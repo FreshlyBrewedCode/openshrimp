@@ -243,7 +243,7 @@ describe("what a check says", () => {
     publish(r, "0.4.0-pre.3", 3);
     r.clock.advance(CHECK_NOW_MS);
     expect((await pre(RELEASE).check("test3")).text).toBe(
-      "Update available: 0.4.0-pre.3. This hub does not install it by itself yet: `openshrimp hub install` does.",
+      "Update available: 0.4.0-pre.3. One Yes updates the hub, then every shrimp: openshrimp update install, or Update in the phone app.",
     );
   });
 
@@ -335,7 +335,7 @@ describe("what a check says", () => {
     expect(checks.state().channels.map((c) => c.id)).toEqual(["stable", "prerelease"]);
     expect(checks.change({ channel: "stable" }, "t").said).toContain("keeps the version it runs");
     expect(checks.change({ automatic: true }, "t").said).toBe(
-      "Automatic updates are on. This version of the hub does not install updates by itself yet; it keeps the choice for when it does.",
+      `Automatic updates are on: at the daily check's time (${checks.state().settings.at}), a newer release is installed without asking, the hub first, then every shrimp (each when it is plugged in or above 50 %). Only a release install of the hub updates itself.`,
     );
     expect(checks.change({}, "t").said).toBe("Nothing changed.");
   });

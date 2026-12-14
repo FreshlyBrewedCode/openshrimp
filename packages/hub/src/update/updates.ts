@@ -357,6 +357,20 @@ class Session {
 
 export type StartResult = { ok: true; id: number } | { ok: false; error: string; status: number };
 
+/** How an update ended, for the system update's queue (system.ts): its id, the shrimp, the end. */
+export interface UpdateEnd {
+  id: number;
+  name: string;
+  key: string;
+  event: UpdateEvent;
+}
+
+/** What the system update hears: an update that ended, a shrimp that signed in. */
+export interface UpdatesHook {
+  ended?(e: UpdateEnd): void;
+  connected?(peer: UpdatePeer): void;
+}
+
 export class Updates {
   private peers = new Map<number, UpdatePeer>();
   private byKey = new Map<string, Session>();
@@ -366,6 +380,8 @@ export class Updates {
   private nextId: number;
   /** Which shrimps trust this hub's firmware key, and the asks (trust.ts). */
   readonly trust: FirmwareTrustAsks;
+  /** The system update's queue hook (system.ts): told of every end and every sign-in. */
+  private hooks = new Set<UpdatesHook>();
 
   constructor(
     private readonly clock: Clock,
@@ -485,6 +501,17 @@ export class Updates {
   firmwareTrust(connection: number, m: FirmwareTrust) {
     const peer = this.peers.get(connection);
     if (peer) this.trust.answer(peer, m);
+  }
+
+  /** Hears every update that ends and every shrimp that signs in; returns how to stop. */
+  hook(h: UpdatesHook): () => void {
+    this.hooks.add(h);
+    return () => void this.hooks.delete(h);
+  }
+
+  /** The connected shrimps (on the encrypted link). */
+  connectedPeers(): UpdatePeer[] {
+    return [...this.peers.values()];
   }
 
   /** A connected device that can take an update, by name. */
@@ -643,7 +670,11 @@ export class Updates {
       peer.send({ t: "update-cancel", id: cancelled });
     }
     const s = this.byKey.get(peer.key);
-    if (!s || s.over) return;
+    if (!s || s.over) {
+      // After the update's own business: a shrimp that waits in a system update may start now.
+      for (const h of this.hooks) h.connected?.(peer);
+      return;
+    }
     s.peer = peer;
     s.sentTo = 0;
     s.cancelTimer();
@@ -898,5 +929,6 @@ export class Updates {
             ? "cancelled"
             : `${e.kind}: ${"message" in e ? e.message : ""}`;
     this.log(`update #${s.id}: ${what}`);
+    for (const h of this.hooks) h.ended?.({ id: s.id, name: s.name, key: s.key, event: e });
   }
 }

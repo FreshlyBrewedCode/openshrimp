@@ -817,7 +817,6 @@ impl Ota {
             idle,
             room: false,
         };
-        let mut offer = offer;
         // The question's (round 10): an offer the policy asks about, while no transfer runs, or
         // one that takes the place of a transfer paused by a dropped link (the hub gave that one
         // up: it never keeps two). Held until the person answers; nothing goes to the hub
@@ -829,7 +828,7 @@ impl Ota {
         {
             let assessed = assess(&offer, &ctx, Slot::next().slot_size());
             let o = self.question.offered(&offer, &assessed, now, day);
-            if matches!(o, Offered::Asking | Offered::Answer(_)) {
+            if matches!(o, Offered::Asking | Offered::Answer(_) | Offered::Approved) {
                 if let Some(r) = self.rx.take() {
                     log::info!("NUM|ota|gives_way|id={}|to={}", r.id, offer.id);
                     drop(r.give_up());
@@ -838,10 +837,18 @@ impl Ota {
             match o {
                 Offered::NotMine => {}
                 // The same offer the person said Update to (the hub's retry after `memory` or
-                // `gap`): on as the owner's Yes, never asked again.
-                Offered::Approved(yes) => {
-                    log::info!("NUM|ota|question|again_approved|id={}", yes.id);
-                    offer = yes;
+                // `gap`; the same id and image): held approved, never asked again. It starts as
+                // an Update given does (the main loop's `update_ask::Moment`): not below the
+                // power rule ("Plug me in"), mid-listen or under an open screen.
+                Offered::Approved => {
+                    if let Ok(m) = Manifest::parse(&offer.manifest) {
+                        (self.from, self.to) =
+                            ask::versions(self.release.as_deref(), &self.running.sha256, &m);
+                    }
+                    log::info!("NUM|ota|question|again_approved|id={}", offer.id);
+                    self.drop_over();
+                    self.publish(pin);
+                    return Vec::new();
                 }
                 Offered::Asking => {
                     if let Ok(m) = Manifest::parse(&offer.manifest) {
@@ -1142,14 +1149,17 @@ impl Ota {
     }
 
     /// Update was chosen below the power rule: "Plug me in" (once after the Yes). Returns what
-    /// to send: the first time, a `pull` of no chunks (the hub hears the Yes waits for the
-    /// cable; a hub that has no such update answers `update-cancel`).
-    pub fn question_waits_for_power(&mut self, now: Ms) -> Vec<String> {
-        let out = self.question.waits_for_power(now);
-        if out != Out::None {
-            log::info!("NUM|ota|question|waits_for_power|id={:?}", self.question.id());
-        }
-        out.to_json().into_iter().collect()
+    /// to send until it went out ([`Ota::question_power_told`]): a `pull` of no chunks (the hub
+    /// hears the Yes waits for the cable; a hub that has no such update answers
+    /// `update-cancel`).
+    pub fn question_waits_for_power(&mut self, now: Ms) -> Option<String> {
+        self.question.waits_for_power(now).to_json()
+    }
+
+    /// The `pull` of no chunks went out: said once.
+    pub fn question_power_told(&mut self) {
+        log::info!("NUM|ota|question|waits_for_power|id={:?}", self.question.id());
+        self.question.power_told();
     }
 
     /// A press or a tap on "Plug me in": the card goes (the Yes stays; it shows again at the
@@ -1192,9 +1202,10 @@ impl Ota {
     /// it, and with it a `welcome` that does not count).
     pub fn welcomed(&mut self, encrypted: bool, pinned: bool) {
         self.proof.welcomed(encrypted, pinned, true);
-        // A question hidden by the dropped link: its hub offers it again now, or has forgotten
-        // it (`ask::AGAIN_MS`).
-        self.question.link_back(now_us() / 1000);
+        // A question hidden by the dropped link: its own hub offers it again now, or has
+        // forgotten it (`ask::AGAIN_MS`). Only the pinned hub over `NK` is its own.
+        self.question
+            .welcomed(now_us() / 1000, encrypted, pinned);
     }
 
     /// Every loop: a transfer the hub left (`idle`), the proof. `frames`: frames drawn since

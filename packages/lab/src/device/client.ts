@@ -704,11 +704,9 @@ export class DeviceClient {
     if (m.t === "update-cancel") return this.setAsk(ask.cancel(s, m.id).next);
     const r = ask.offered(s, m, performance.now());
     this.setAsk(r.next);
-    // Said at once: Later holds. The same offer the person said Update to: no firmware here
-    // (`slot`). Any other the simulator does not answer, as before.
+    // Said at once: Later holds. The same offer the person said Update to is held approved: the
+    // tick answers it `slot` (no firmware here). Any other the simulator does not answer.
     if (r.out.kind === "answer") this.sendUpdateState(r.out.reply);
-    if (r.out.kind === "approved")
-      this.sendUpdateState({ t: "update-state", id: m.id, state: "refused", reason: "slot" });
   }
 
   private setAsk(next: ask.UpdateAsk) {

@@ -37,8 +37,9 @@
 //!   person said Update and the shrimp waits for the cable; a hub that has no such update
 //!   answers it with `update-cancel`, and the question goes.
 //! - **The Yes is kept for the transfer** ([`Question::started`]): the same offer again in this
-//!   boot (the hub's retry after `memory` or `gap`) goes straight on as approved
-//!   ([`Offered::Approved`]), never asks again.
+//!   boot (the hub's retry after `memory` or `gap`; the same id and image) is held approved
+//!   ([`Offered::Approved`]), never asks again, and starts as an Update given does: once the
+//!   power rule holds, the shrimp is idle and no screen is open ([`Moment`]).
 //! - **Only the own hub's offers** reach it: the policy also asks about a guest hub's offers
 //!   (`Decision::Ask`), but the firmware takes offers from its pinned hub only (`HubRole::Own`);
 //!   a guest's would need a question of its own.
@@ -219,8 +220,9 @@ pub enum Offered {
     /// Said at once: this image was put off with Later earlier today (`refused` `approval`).
     Answer(Out),
     /// The same offer the person said Update to in this boot (the hub's retry after `memory`
-    /// or `gap`): take it as approved, the caller the usual way (`crate::update::on_offer`).
-    Approved(Offer),
+    /// or `gap`): held at [`Stage::Approved`], it starts as an Update given does
+    /// ([`Question::due`], [`Moment`]), "Plug me in" below the power rule.
+    Approved,
 }
 
 /// An answer the person gave ([`Question::answer`]).
@@ -246,6 +248,8 @@ struct Held {
     told: bool,
     /// "Plug me in" from here.
     plug_at: Option<Ms>,
+    /// The hub heard the Yes waits for the cable (the `pull` of no chunks went out).
+    power_told: bool,
     /// Hidden by a dropped link, and the link back since: the hub offers it again by
     /// [`AGAIN_MS`] after, or it goes.
     back_at: Option<Ms>,
@@ -350,11 +354,25 @@ impl Question {
             return Offered::NotMine;
         };
         self.held = None;
+        let version = Manifest::parse(&a.manifest)
+            .map(|m| version_of(&m))
+            .unwrap_or_else(|_| short(&a.sha256));
+        let held = |stage| Held {
+            offer: offer.clone(),
+            sha256: a.sha256,
+            version,
+            stage,
+            here: true,
+            told: stage == Stage::Approved,
+            plug_at: None,
+            power_told: false,
+            back_at: None,
+        };
+        // The same id and the same image: the Yes holds. Another image under the same id is
+        // another update, and asks.
         if self.yes == Some((offer.id, a.sha256)) {
-            return Offered::Approved(Offer {
-                origin: Origin::Approved,
-                ..offer.clone()
-            });
+            self.held = Some(held(Stage::Approved));
+            return Offered::Approved;
         }
         self.yes = None;
         if self.later_holds(&a.sha256, now, day) {
@@ -363,19 +381,7 @@ impl Question {
                 reason: Reason::Approval,
             });
         }
-        let version = Manifest::parse(&a.manifest)
-            .map(|m| version_of(&m))
-            .unwrap_or_else(|_| short(&a.sha256));
-        self.held = Some(Held {
-            offer: offer.clone(),
-            sha256: a.sha256,
-            version,
-            stage: Stage::Waiting,
-            here: true,
-            told: false,
-            plug_at: None,
-            back_at: None,
-        });
+        self.held = Some(held(Stage::Waiting));
         Offered::Asking
     }
 
@@ -560,21 +566,30 @@ impl Question {
     }
 
     /// Update was chosen and the power rule does not hold: "Plug me in" shows now for
-    /// [`PLUG_MS`] (once after the Yes; [`Question::woke`] again at every wake). The first
-    /// time, the hub hears it: a `pull` of no chunks (`credit` 0), the Yes waiting for the
-    /// cable (returned; send it).
+    /// [`PLUG_MS`] (once after the Yes; [`Question::woke`] again at every wake). Until the hub
+    /// heard it ([`Question::power_told`]), it returns a `pull` of no chunks (`credit` 0) to
+    /// send, the Yes waiting for the cable: at every call, so a send the link did not allow
+    /// goes out at the next chance.
     pub fn waits_for_power(&mut self, now: Ms) -> Out {
-        if let Some(h) = self.held.as_mut() {
-            if h.stage == Stage::Approved && h.plug_at.is_none() {
-                h.plug_at = Some(now);
-                return Out::Pull {
-                    id: h.offer.id,
-                    offset: 0,
-                    credit: 0,
-                };
-            }
+        let Some(h) = self.held.as_mut().filter(|h| h.stage == Stage::Approved) else {
+            return Out::None;
+        };
+        h.plug_at.get_or_insert(now);
+        if h.power_told || !h.here {
+            return Out::None;
         }
-        Out::None
+        Out::Pull {
+            id: h.offer.id,
+            offset: 0,
+            credit: 0,
+        }
+    }
+
+    /// The `pull` of no chunks went out: the hub heard the Yes waits for the cable (once).
+    pub fn power_told(&mut self) {
+        if let Some(h) = self.held.as_mut() {
+            h.power_told = true;
+        }
     }
 
     /// A press or a tap on "Plug me in": the card goes (the Yes stays given; it shows again at
@@ -623,6 +638,15 @@ impl Question {
         if let Some(h) = self.held.as_mut() {
             h.here = false;
             h.back_at = None;
+        }
+    }
+
+    /// A `welcome` at `now`, `encrypted` (over `NK`) from the `pinned` hub: the link to its own
+    /// hub is back ([`Question::link_back`]). From any other hub (a guest, a hub on the clear
+    /// link) it is not: the own hub's question keeps waiting for its own hub.
+    pub fn welcomed(&mut self, now: Ms, encrypted: bool, pinned: bool) {
+        if encrypted && pinned {
+            self.link_back(now);
         }
     }
 

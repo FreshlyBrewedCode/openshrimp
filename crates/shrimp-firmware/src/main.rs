@@ -1854,12 +1854,14 @@ fn main() -> anyhow::Result<()> {
                 };
                 match moment.start() {
                     update_ask::Start::Power => {
-                        // The first time the hub hears the Yes waits for the cable.
-                        let msgs = ota.question_waits_for_power(ms);
-                        if let Some(n) = net.as_mut() {
-                            if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState) {
-                                for m in msgs {
-                                    n.send(&m);
+                        // The hub hears the Yes waits for the cable: once it went out (a send
+                        // the link does not allow now goes at the next chance).
+                        if let Some(m) = ota.question_waits_for_power(ms) {
+                            if let Some(n) = net.as_mut() {
+                                if may_send(link, on_lifeline, n, pinned, Outgoing::UpdateState)
+                                    && n.send(&m)
+                                {
+                                    ota.question_power_told();
                                 }
                             }
                         }

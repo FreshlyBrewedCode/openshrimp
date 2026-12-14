@@ -1438,7 +1438,9 @@ preview or the power-off (`update_ask::Moment`: it waits until they close). Belo
 (`NUM|ota|question|steps_back|why=…`); a dropped link hides it until the hub offers the same id
 again, and a hub that does not within 30 s of the `welcome` has forgotten it
 (`NUM|ota|question|ends`); `update-cancel` drops it. The Yes is kept for the transfer: the hub's
-retry of the same offer goes on as approved (`NUM|ota|question|again_approved`). An `auto` offer
+retry of the same offer (same id and image) is held approved and starts as an Update given does
+(`NUM|ota|question|again_approved`). Only a `welcome` over `NK` from the pinned hub starts the 30 s
+wait (`Question::welcomed`); the `pull` of no chunks is sent again until it went out once. An `auto` offer
 while a transfer waits after a dropped link takes its place as a question (`NUM|ota|gives_way`).
 
 **The update's screens cost nothing per frame:** `Ota::refresh` compares a small key (what the

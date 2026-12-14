@@ -560,9 +560,13 @@ field, a requirement or a constant changes. A decision changes that one place. D
   being back (`ask::AGAIN_MS`; a restarted hub never does) goes on the shrimp by itself, so a hub
   restart leaves no question behind, whether it waits, shows or waits for the cable.
 - **A retry keeps the Yes.** The person's Update is kept with its offer's id and image for this
-  boot: the hub's retry of the same offer (after `memory` or `gap`) goes on as approved, never
-  asks again. While a transfer waits after a dropped link, another `auto` offer from the hub
-  (which then gave the first up) asks "Update?" in its place rather than being refused.
+  boot: the hub's retry of the same offer (after `memory` or `gap`) is held approved, never asks
+  again, and starts as an Update given does (below the power rule "Plug me in", never mid-listen
+  or under an open screen); the same id with another image asks. While a transfer waits after a
+  dropped link, another `auto` offer from the hub (which then gave the first up) asks "Update?"
+  in its place rather than being refused. Only a `welcome` over `NK` from the pinned hub starts
+  the 30 s wait for a hidden question's offer (`Question::welcomed`), and the `pull` of no chunks
+  is said again at the next chance until it went out once (`Question::power_told`).
 - **Who offers `auto`:** `openshrimp device update --ask` today (the system update, #237, later).
   The hub waits up to a day for the answer (`ASK_MS`), but only for a shrimp whose `hello` says
   its image (firmware that knows updates: any of it answers an `auto` offer at least with

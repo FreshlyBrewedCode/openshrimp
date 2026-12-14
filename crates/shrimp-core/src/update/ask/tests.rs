@@ -454,7 +454,21 @@ fn the_yes_below_the_power_rule_reaches_the_hub_as_a_pull_of_no_chunks() {
         .unwrap(),
         r#"{"t":"update-state","id":7,"state":"pull","offset":0,"credit":0}"#
     );
-    assert_eq!(q.waits_for_power(4_000), Out::None, "once");
+    // Not sent (the link did not allow it): said again at the next chance, until it went out.
+    assert_eq!(
+        q.waits_for_power(3_200),
+        Out::Pull {
+            id: 7,
+            offset: 0,
+            credit: 0
+        }
+    );
+    assert!(
+        q.plug(3_200) && !q.plug(3_100 + PLUG_MS),
+        "the card counts from the first"
+    );
+    q.power_told();
+    assert_eq!(q.waits_for_power(4_000), Out::None, "once it went out");
     q.woke(60_000);
     assert_eq!(
         q.waits_for_power(60_000),
@@ -463,6 +477,25 @@ fn the_yes_below_the_power_rule_reaches_the_hub_as_a_pull_of_no_chunks() {
     );
     // A hub that has no such update answers it with `update-cancel`: the question goes.
     assert!(q.cancel(7));
+    assert_eq!(q.stage(), None);
+}
+
+#[test]
+fn only_a_welcome_from_the_own_hub_starts_the_wait_for_its_offer() {
+    let (mut q, _) = approved();
+    q.link_lost(4_000);
+    // A guest hub, or a hub on the clear link: not the own hub back.
+    q.welcomed(10_000, true, false);
+    q.welcomed(10_000, false, true);
+    assert!(
+        !q.tick(10_000 + 10 * AGAIN_MS),
+        "the question waits for its own hub"
+    );
+    assert_eq!(q.stage(), Some(Stage::Approved));
+    // The own hub, over NK: it offers it again within AGAIN_MS, or it goes.
+    q.welcomed(500_000, true, true);
+    assert!(!q.tick(500_000 + AGAIN_MS - 1));
+    assert!(q.tick(500_000 + AGAIN_MS));
     assert_eq!(q.stage(), None);
 }
 
@@ -502,13 +535,30 @@ fn after_the_yes_the_same_offer_again_goes_on_as_approved() {
     assert_eq!(q.stage(), None);
     assert_eq!(
         q.offered(&o, &asked(&o), 10_000, None),
-        Offered::Approved(Offer {
-            origin: Origin::Approved,
-            ..o.clone()
-        }),
+        Offered::Approved,
         "never asks again"
     );
-    assert_eq!(q.stage(), None);
+    // Held approved: it starts as an Update given does (`Moment`), never at once under an open
+    // screen, mid-listen or below the power rule ("Plug me in" then, and the hub hears it).
+    assert_eq!(q.stage(), Some(Stage::Approved));
+    assert!(!q.on_screen(10_000) && !q.shown(), "no question on screen");
+    let due = q.due().expect("due");
+    assert_eq!((due.id, due.origin), (7, Origin::Approved));
+    assert!(matches!(
+        q.waits_for_power(10_000),
+        Out::Pull { credit: 0, .. }
+    ));
+    assert!(q.plug(10_000));
+    q.started();
+    // The same id with another image is another update: it asks.
+    let other_image = offer(7, 2);
+    assert_eq!(
+        q.offered(&other_image, &asked(&other_image), 10_500, None),
+        Offered::Asking,
+        "the Yes is the image's, not the id's"
+    );
+    let (mut q, o) = approved();
+    q.started();
     // Another id is another update: it asks.
     let other = Offer { id: 8, ..o.clone() };
     assert_eq!(
@@ -637,7 +687,7 @@ fn the_ask_vectors_are_the_cores() {
                     Offered::Asking => "asking",
                     Offered::Again => "again",
                     Offered::Answer(_) => "answer",
-                    Offered::Approved(_) => "approved",
+                    Offered::Approved => "approved",
                 })
             }
             "mayOpen" => json!(q.may_open(n(&step[1]), step[2].as_bool().unwrap(), n(&step[3]))),
@@ -798,7 +848,7 @@ fn the_ask_vectors_are_the_cores() {
             ]),
         ),
         (
-            "an Update given waits for its hub, and its Yes is kept for the transfer",
+            "an Update given waits for its hub; its Yes is kept for the same id and image",
             json!([
                 ["offer", 7, 1, "auto", 0],
                 ["open"],
@@ -811,6 +861,12 @@ fn the_ask_vectors_are_the_cores() {
                 ["due"],
                 ["started"],
                 ["offer", 7, 1, "auto", 4_000],
+                ["due"],
+                ["onScreen", 4_000],
+                ["started"],
+                ["offer", 7, 2, "auto", 4_500],
+                ["cancel", 7],
+                ["offer", 7, 1, "auto", 4_600],
                 ["offer", 8, 1, "auto", 5_000],
                 ["cancel", 8],
                 ["offer", 7, 1, "auto", 6_000]

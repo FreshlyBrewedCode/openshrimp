@@ -84,7 +84,7 @@ export type Offered =
   | { kind: "again" }
   /** Said at once: Later holds for this image (`refused` `approval`). */
   | { kind: "answer"; reply: UpdateState }
-  /** The same offer the person said Update to: it goes on as approved. */
+  /** The same offer the person said Update to: held approved, it starts as an Update given. */
   | { kind: "approved" };
 
 /**
@@ -107,28 +107,25 @@ export function offered(
   if (updateOrigin(m.origin) !== "auto" || !read?.ok)
     return { next: { ...s, asked: null }, out: { kind: "not-mine" } };
   const image = hex(read.manifest.sha256);
+  const version = read.manifest.version || image.slice(0, 7);
+  const held = (stage: Stage): Asked => ({
+    id: m.id,
+    manifest: m.manifest,
+    image,
+    version,
+    stage,
+    here: true,
+    told: stage.kind === "approved",
+    backAt: null,
+  });
+  // The same id and the same image: the Yes holds, it is held approved (it starts as an Update
+  // given does). Another image under the same id asks.
   if (s.yes?.id === m.id && s.yes.image === image)
-    return { next: { ...s, asked: null }, out: { kind: "approved" } };
+    return { next: { ...s, asked: held({ kind: "approved" }) }, out: { kind: "approved" } };
   const base = { ...s, asked: null, yes: null };
   if (s.later?.image === image && now - s.later.at < LATER_MS)
     return { next: base, out: { kind: "answer", reply: refused(m.id, "approval") } };
-  const version = read.manifest.version || image.slice(0, 7);
-  return {
-    next: {
-      ...base,
-      asked: {
-        id: m.id,
-        manifest: m.manifest,
-        image,
-        version,
-        stage: { kind: "waiting" },
-        here: true,
-        told: false,
-        backAt: null,
-      },
-    },
-    out: { kind: "asking" },
-  };
+  return { next: { ...base, asked: held({ kind: "waiting" }) }, out: { kind: "asking" } };
 }
 
 const refused = (id: number, reason: string): UpdateState => ({

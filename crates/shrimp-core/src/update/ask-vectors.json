@@ -363,7 +363,7 @@
       ]
     },
     {
-      "name": "an Update given waits for its hub, and its Yes is kept for the transfer",
+      "name": "an Update given waits for its hub; its Yes is kept for the same id and image",
       "steps": [
         {
           "do": ["offer", 7, 1, "auto", 0],
@@ -418,7 +418,37 @@
         {
           "do": ["offer", 7, 1, "auto", 4000],
           "is": "approved",
+          "stage": "approved"
+        },
+        {
+          "do": ["due"],
+          "is": 7,
+          "stage": "approved"
+        },
+        {
+          "do": ["onScreen", 4000],
+          "is": false,
+          "stage": "approved"
+        },
+        {
+          "do": ["started"],
+          "is": null,
           "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 2, "auto", 4500],
+          "is": "asking",
+          "stage": "waiting"
+        },
+        {
+          "do": ["cancel", 7],
+          "is": true,
+          "stage": "none"
+        },
+        {
+          "do": ["offer", 7, 1, "auto", 4600],
+          "is": "asking",
+          "stage": "waiting"
         },
         {
           "do": ["offer", 8, 1, "auto", 5000],

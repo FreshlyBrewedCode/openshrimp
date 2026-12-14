@@ -431,8 +431,8 @@ It fails when any two of cold, cache and warm differ, or when `against` changes 
 
 What a published release looks like, so the hub and the release workflow agree. The names live
 in one place, `packages/protocol/src/release.ts` (Apache-2.0; the workflow imports them from
-there): `RELEASE_REPOSITORY`, `releaseTag`, `hubTarballFile`, `firmwareFiles`, `releasesUrl`,
-`releaseFileUrl`, `RELEASE_DOWNLOAD_HOSTS`.
+there): `RELEASE_REPOSITORY`, `releaseTag`, `hubTarballFile`, `firmwareFiles`,
+`latestReleaseUrl`, `releasesUrl`, `releaseFileUrl`, `RELEASE_DOWNLOAD_HOSTS`.
 
 - **The tag** is `v<version>` (`v0.4.0-pre.3`), on the commit the release was built from. A
   pre-release is published as a GitHub **pre-release**, a stable release as a normal one; a
@@ -444,15 +444,21 @@ there): `RELEASE_REPOSITORY`, `releaseTag`, `hubTarballFile`, `firmwareFiles`, `
     (`c6-amoled-2.16` today).
   - Bun is not an asset: the index names Bun's own download per target. The
     `openshrimp-hub-<version>.json` part is a workflow artifact, not an asset.
-- **How a hub finds the newest:** one `GET https://api.github.com/repos/FreshlyBrewedCode/openshrimp/releases?per_page=30`
-  (no account; 60 calls an hour per address are allowed without one, and a 304 for an
-  unchanged list does not count). Among the releases that are not drafts, whose tag is a
-  release tag and that carry both `release.json` and `release.json.sig`: on the stable channel
-  the newest normal release with a stable version, on the pre-release channel the newest of
-  all, **by the tag's version**. Only that one's index is fetched. So the newest release must
-  never be published before its index and signature are uploaded (a draft first, published
-  last), and 30 is enough as long as a hub on the stable channel is never more than 29
-  pre-releases behind the last stable release (a later version can page).
+- **How a hub finds the newest:** one request without an account (60 calls an hour per address
+  are allowed without one, and a 304 for an unchanged answer does not count):
+  - **the stable channel:** `GET https://api.github.com/repos/FreshlyBrewedCode/openshrimp/releases/latest`,
+    GitHub's latest release, which is never a draft or a pre-release however many pre-releases
+    followed it (a 404 means there is none yet). That one is taken as it is, whatever its
+    flags: its signed index decides. A latest marked wrongly is refused by its index (a
+    pre-release) or ignored by its order (an older release);
+  - **the pre-release channel:** `GET https://api.github.com/repos/FreshlyBrewedCode/openshrimp/releases?per_page=30`;
+    among the releases that are not drafts, whose tag is a release tag and that carry both
+    `release.json` and `release.json.sig`, the newest of all **by the tag's version**.
+
+  Only that one release's index is fetched. So the newest release must never be published
+  before its index and signature are uploaded (a draft first, published last), and a stable
+  release must be published as GitHub's latest (the default for a normal release).
+
 - **Downloads** go to `https://github.com/<repository>/releases/download/<tag>/<file>`, which
   GitHub redirects to its storage (`objects.githubusercontent.com`,
   `release-assets.githubusercontent.com`); a hub follows https redirects to those hosts only.
@@ -460,10 +466,11 @@ there): `RELEASE_REPOSITORY`, `releaseTag`, `hubTarballFile`, `firmwareFiles`, `
 ## The hub's update check
 
 Code: `packages/hub/src/update/` (`releases.ts` finds and checks, `checks.ts` runs the daily check
-and keeps the state, `settings.ts` the files, `fetch-verify.ts` every download, `release-keys.ts`
-the keys, `cli-updates.ts` the commands). Commands, settings and files: [hub.md](hub.md#updates-openshrimp-update).
-It **finds and checks** releases; it installs nothing (installing the hub and staging the
-firmware are later tasks of the epic).
+and keeps the state, `settings.ts` the files, `fetch-verify.ts` every download, `verified.ts` what
+only a verified index can vouch for, `release-keys.ts` the keys, `cli-updates.ts` the commands).
+Commands, settings and files: [hub.md](hub.md#updates-openshrimp-update). It **finds and checks**
+releases; it installs nothing (installing the hub and staging the firmware are later tasks of
+the epic).
 
 - **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` and `PRERELEASE_KEYS`,
   **both empty** until the owner makes a key. With no key for its channel a hub trusts no
@@ -476,29 +483,47 @@ firmware are later tasks of the epic).
   a pre-release key, which may sign nothing else. The pre-release channel runs what the main
   branch ships, checked only to come from this repository's CI, with nobody approving each
   release: the switch is the owner's, and says so.
-- **Verify before downloading:** the list, then the signature (72 bytes) and the index (at most
-  64 KB, refused by GitHub's listed size before it is fetched, and cut off while it streams);
-  `verifyRelease`; the index's version must be its tag's; only then would anything big be
-  fetched. Every download (`fetch-verify.ts`) is https to the release hosts only, follows
-  redirects by hand to those hosts, enforces a size cap while it streams, and
-  `downloadVerified` keeps a file only when its size and SHA-256 match the verified index.
+- **Verify before downloading:** the listing, then the signature (72 bytes) and the index (at
+  most 64 KB, refused by GitHub's listed size before it is fetched, and cut off while it
+  streams); `verifyIndex`; the index's version must be its tag's; only then would anything big
+  be fetched. Every download (`fetch-verify.ts`) is https to the release hosts only, follows
+  redirects by hand to those hosts, enforces a size cap while it streams, and gives up a body
+  that stops coming (the time-out covers the whole request) in its own sentence.
+- **What a download is checked against comes only from a verified index:** `downloadVerified`
+  takes a `VerifiedAsset`, which only `hubAsset`, `runtimeAsset` and `firmwareAsset` make, and
+  only from a `VerifiedIndex`, which only `verifyIndex` makes (`verified.ts`). Both are branded
+  types, frozen, and checked at run time, so the install (J) and staging firmware (K) cannot
+  pass a size or hash from anywhere else by accident. The file is kept only when its size and
+  SHA-256 match.
 - **Never backwards, never held back by a replay:** the hub keeps the newest verified index it
   has seen per channel (version, order, commit) in its update state. An index with a lower
   order than that is ignored and logged ("an old index served again, or a release taken
   back"); what was seen stays available. **"Update available" means an order above the running
-  hub's**, so a checkout (order 0) sees every release as newer, and is told "update it your way"
-  (ADR 0015, open point 8), like a Nix build or an install the hub cannot place; a release
-  install is told that it cannot install it by itself yet.
+  hub's.** A checkout or a build without a release stamp has order 0, so it is compared by the
+  release tag it is based on (its version, `0.4.0-pre.12+3.abc1234-dev`, names it): a release
+  newer than that tag is "update available: …, update it your way" (ADR 0015, open point 8);
+  with no release tag behind it (`0.0.0-dev`), the hub says that a release exists and that how
+  old this checkout is cannot be told. A release install is told that it cannot install it by
+  itself yet.
 - **The daily check** is on by default (ADR 0015, open point 12) and runs in the hub's scheduler
   (`schedules/hub.updates.json` in the data dir) at `04:00` plus a number of minutes from the
   hub's id (the same every day, different per hub, so hubs do not all call at once), or at the
-  time the settings give, in the hub's local time. A hub that was down at that time checks once
-  when it starts. One switch turns it off. **The outbound call:** `GET` to `api.github.com` with
-  `If-None-Match` (the last answer's ETag), then, when a release is there, two small files from
+  time the settings give, in the hub's local time: **once a day, and a missed check is caught up
+  once at start** (a hub that was down at that time checks once when it starts, however many
+  days it missed). One switch turns it off. **The outbound call:** `GET` to `api.github.com`
+  (the latest release, or the list on the pre-release channel) with `If-None-Match` (the last
+  answer's ETag for that address), then, when a release is there, two small files from
   `github.com` (the index and its signature, through GitHub's redirect). No account, no cookie;
   the `User-Agent` is `openshrimp-hub/<version>`. **A failed check** (no answer, a refusal, the
   rate limit) says so in one line, in the log and the state, and waits for the next day: no
-  retry. "Check now" (CLI, phone) reaches GitHub at most once a minute.
+  retry. "Check now" (CLI, phone) reaches GitHub at most once a minute, whatever the channel.
+- **Never in the hub's way:** nothing in the check stops or delays the hub's start. A daily
+  check that cannot be scheduled (a read-only `schedules/` folder, a full disk) is one line in
+  the log and in `serve`'s banner; the hub runs without it and "Check now" still works. A
+  broken `updates.json` the hub cannot set aside is logged once per change of the file.
+- **A phone set to not trusted** (`device trust <name> off`) may tighten the update settings
+  but not loosen them (ADR 0014): it cannot switch to pre-release or turn automatic updates
+  on.
 - **Automatic updates** (`automatic`, off): stored and shown; acting on them comes with the
   system update.
 - **`openshrimp update verify-dir <dir> --key <public key>`** checks a folder holding a

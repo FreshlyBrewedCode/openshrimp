@@ -1,9 +1,24 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  BOARD_C6,
+  hubTarballFile,
+  RELEASE_INDEX_FILE,
+  RELEASE_SIG_FILE,
+  releaseFileUrl,
+} from "@openshrimp/protocol";
+import { fixtureKey, makeRelease } from "./fake-github.ts";
 import { DownloadError, downloadVerified, fetchCapped, type FetchPolicy } from "./fetch-verify.ts";
+import {
+  firmwareAsset,
+  hubAsset,
+  runtimeAsset,
+  verifyIndex,
+  type VerifiedAsset,
+  type VerifiedIndex,
+} from "./verified.ts";
 
 // The download helper the update check, the install and staging firmware share: https to the
 // release hosts only, redirects checked, a size cap while streaming, the SHA-256 before the file
@@ -20,7 +35,6 @@ const temp = () => {
 };
 
 const FILE = new TextEncoder().encode("the hub's tarball, every byte of it");
-const SHA = createHash("sha256").update(FILE).digest("hex");
 const URL0 = "https://github.com/o/r/releases/download/v1/file.tar.gz";
 const STORE = "https://objects.githubusercontent.com/x/file.tar.gz";
 
@@ -122,64 +136,125 @@ describe("the size cap", () => {
   });
 });
 
-describe("downloadVerified", () => {
-  const file = (o: Partial<Parameters<typeof downloadVerified>[0]> = {}) => {
-    const d = temp();
-    return {
-      url: URL0,
-      size: FILE.length,
-      sha256: SHA,
-      max: 1000,
-      to: join(d, "file.tar.gz"),
-      what: "the hub's tarball",
-      ...o,
-    };
+describe("downloadVerified: only what a verified index names", () => {
+  const key = fixtureKey();
+  const files = makeRelease({ version: "0.4.0", order: 4, key });
+  const TARBALL = files[hubTarballFile("0.4.0")]!;
+  const KEYS = [
+    {
+      public: key.public,
+      channels: ["stable" as const, "prerelease" as const],
+    },
+  ];
+  const verified = async () => {
+    const v = await verifyIndex(files[RELEASE_INDEX_FILE]!, files[RELEASE_SIG_FILE]!, KEYS);
+    if (!v.ok) throw new Error(v.message);
+    return v.index;
   };
+  const URL1 = releaseFileUrl("v0.4.0", hubTarballFile("0.4.0"));
+  const STORE1 = "https://objects.githubusercontent.com/x/tarball";
+  const to = () => join(temp(), "hub.tar.gz");
 
   test("the right bytes are kept", async () => {
-    const s = server({ [URL0]: redirect(STORE), [STORE]: stream(FILE) });
-    const f = file();
-    expect(await downloadVerified(f, s.policy)).toEqual({
-      file: f.to,
-      size: FILE.length,
-      sha256: SHA,
+    const s = server({ [URL1]: redirect(STORE1), [STORE1]: stream(TARBALL) });
+    const a = hubAsset(await verified());
+    expect([a.url, a.size, a.what]).toEqual([URL1, TARBALL.length, "the hub's tarball"]);
+    const file = to();
+    expect(await downloadVerified(a, file, s.policy)).toEqual({
+      file,
+      size: TARBALL.length,
+      sha256: a.sha256,
     });
-    expect(new Uint8Array(readFileSync(f.to))).toEqual(FILE);
-    expect(readdirSync(join(f.to, ".."))).toEqual(["file.tar.gz"]);
+    expect(new Uint8Array(readFileSync(file))).toEqual(new Uint8Array(TARBALL));
+    expect(readdirSync(join(file, ".."))).toEqual(["hub.tar.gz"]);
   });
 
   test("a wrong byte, a longer file, a shorter one, a wrong length: thrown away, nothing left", async () => {
-    const wrong = new Uint8Array(FILE);
+    const wrong = new Uint8Array(TARBALL);
     wrong[3] = wrong[3]! ^ 1;
-    const longer = new Uint8Array([...FILE, 0]);
+    const longer = new Uint8Array([...TARBALL, 0]);
+    const n = TARBALL.length;
     const cases: [() => Response, string][] = [
       [stream(wrong), "the hub's tarball does not match the release's SHA-256: thrown away"],
       [
         stream(longer),
-        `the hub's tarball is longer than the ${FILE.length} bytes the release says: thrown away`,
+        `the hub's tarball is longer than the ${n} bytes the release says: thrown away`,
       ],
       [
-        stream(FILE.subarray(1)),
-        `the hub's tarball ended at ${FILE.length - 1} of ${FILE.length} bytes: thrown away`,
+        stream(TARBALL.subarray(1)),
+        `the hub's tarball ended at ${n - 1} of ${n} bytes: thrown away`,
       ],
       [
         body(longer),
-        `the hub's tarball is ${FILE.length + 1} bytes, not the ${FILE.length} the release says: not downloaded`,
+        `the hub's tarball is ${n + 1} bytes, not the ${n} the release says: not downloaded`,
       ],
     ];
+    const a = hubAsset(await verified());
     for (const [answer, words] of cases) {
-      const f = file();
-      expect(await refused(downloadVerified(f, server({ [URL0]: answer }).policy))).toBe(words);
-      expect(existsSync(f.to)).toBe(false);
-      expect(readdirSync(join(f.to, ".."))).toEqual([]);
+      const file = to();
+      expect(await refused(downloadVerified(a, file, server({ [URL1]: answer }).policy))).toBe(
+        words,
+      );
+      expect(readdirSync(join(file, ".."))).toEqual([]);
     }
   });
 
-  test("a size above the kind's cap is refused before any request", async () => {
-    const s = server({ [URL0]: body(FILE) });
-    expect(await refused(downloadVerified(file({ size: 2000 }), s.policy))).toContain(
-      "more than the 1000 it may have",
-    );
+  test("sizes and hashes from anywhere but a verified index are refused before any request", async () => {
+    const s = server({ [URL1]: stream(TARBALL) });
+    const index = await verified();
+    const real = hubAsset(index);
+    const byHand = { ...real, sha256: "0".repeat(64) } as VerifiedAsset;
+    const unverified = JSON.parse(
+      new TextDecoder().decode(files[RELEASE_INDEX_FILE]!),
+    ) as VerifiedIndex;
+    for (const attempt of [
+      () => downloadVerified(byHand, to(), s.policy),
+      () => downloadVerified({ ...real } as VerifiedAsset, to(), s.policy),
+      async () => downloadVerified(hubAsset(unverified), to(), s.policy),
+    ])
+      expect(
+        await attempt().then(
+          () => "downloaded",
+          (e: Error) => e.constructor.name,
+        ),
+      ).toBe("TypeError");
+    // What was verified cannot be changed afterwards.
+    expect(() => {
+      (index.hub as { sha256: string }).sha256 = "0".repeat(64);
+    }).toThrow();
+    expect(() => {
+      (real as { size: number }).size = 1;
+    }).toThrow();
     expect(s.asked).toEqual([]);
+    expect(firmwareAsset(index, BOARD_C6)?.what).toBe(`the image for ${BOARD_C6}`);
+    expect(runtimeAsset(index, "linux-x64")?.url).toContain("oven-sh/bun");
+    expect(runtimeAsset(index, "plan9-mips")).toBeNull();
+  });
+});
+
+describe("a body that stops coming", () => {
+  test("the time-out covers the body: given up in its own sentence", async () => {
+    const policy: FetchPolicy = {
+      timeoutMs: 50,
+      fetch: async (_u, init) => {
+        // Headers at once, then a body that never ends: only the time-out stops it.
+        const signal = init?.signal;
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new Uint8Array([1, 2, 3]));
+            signal?.addEventListener("abort", () => c.error(signal.reason));
+          },
+        });
+        return new Response(body, { status: 200 });
+      },
+    };
+    const e = await fetchCapped(URL0, 1000, "the index", policy).then(
+      () => null,
+      (x: DownloadError) => x,
+    );
+    expect([e?.kind, e?.message]).toEqual([
+      "unreachable",
+      "the index stopped coming: the download took longer than it may and was given up",
+    ]);
   });
 });

@@ -194,6 +194,7 @@ export {
   RELEASES_PER_PAGE,
   releaseFileUrl,
   releasesUrl,
+  latestReleaseUrl,
   releaseTag,
   tagVersion,
   ReleaseFirmware,

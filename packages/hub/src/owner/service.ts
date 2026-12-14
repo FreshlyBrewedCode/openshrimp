@@ -30,7 +30,7 @@ import type { Pairing } from "../pairing.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { OwnerHandle, OwnerLinkIo, OwnerRole } from "../secure-link.ts";
 import type { TalkFlow } from "../talk.ts";
-import type { ReleaseChecks } from "../update/checks.ts";
+import { SettingsError, type ReleaseChecks } from "../update/checks.ts";
 import { OwnerAsks } from "./asks.ts";
 import { OwnerPairFlow } from "./pair-flow.ts";
 import { setRole } from "./roles.ts";
@@ -683,8 +683,22 @@ class OwnerSession {
         if (!u)
           return fail("unavailable", "no update check", "This hub does not check for updates.");
         const { op: _op, t: _t, id: _id, ...patch } = m;
-        const r = u.change(patch, `phone ${phone.name}`);
-        return ok({ settings: u.state().settings, said: r.said });
+        // ADR 0014: a phone set to not trusted may tighten, not loosen. Following pre-release
+        // builds and installing without asking loosen; the stable channel, automatic off, and
+        // the daily check's switch and time do not.
+        if (!this.trusted && (patch.channel === "prerelease" || patch.automatic === true))
+          return fail(
+            "refused",
+            `${phone.name} is not trusted for loosening`,
+            `This phone is set to not trusted for loosening, so it cannot switch to pre-release or turn on automatic updates (openshrimp device trust ${phone.name} on).`,
+          );
+        try {
+          const r = u.change(patch, `phone ${phone.name}`);
+          return ok({ settings: u.state().settings, said: r.said });
+        } catch (e) {
+          if (e instanceof SettingsError) return fail("unavailable", e.message, e.message);
+          throw e;
+        }
       }
       case "set-role": {
         const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);

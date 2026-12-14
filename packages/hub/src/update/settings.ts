@@ -8,12 +8,13 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  statSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { RELEASE_CHANNELS, type ReleaseChannel } from "@openshrimp/protocol";
 import type { Log } from "../hub.ts";
-import type { ListingCache, Seen, Candidate } from "./releases.ts";
+import type { Candidate, ListingCaches, Seen } from "./releases.ts";
 
 /**
  * The hub's update settings and its update state (epic #227; docs/agents/hub.md, "Updates").
@@ -27,8 +28,9 @@ import type { ListingCache, Seen, Candidate } from "./releases.ts";
  * **Neither file ever stops the hub.** Each field is read on its own: one that is missing or
  * wrong takes its default (and the hub says which); fields this version does not know (a newer
  * hub wrote them) are kept as they are when the file is written again; a file that is not JSON
- * at all is set aside (`<file>.corrupt-<time>`) and the defaults apply. Writes are atomic (temp
- * file, fsync, rename), mode 0600.
+ * at all is set aside (`<file>.corrupt-<time>`) and the defaults apply (by the hub; a CLI command
+ * that only reads, `update status`, leaves the file as it is). Writes are atomic (temp file,
+ * fsync, rename), mode 0600.
  */
 
 export const UPDATES_FILE = "updates.json";
@@ -70,8 +72,11 @@ export const checkTime = (s: UpdateSettings, hubId: Uint8Array): string =>
 
 type Raw = Record<string, unknown>;
 
-/** Reads a JSON object file; a file that is not one is set aside. Missing: null. */
-function readObject(file: string, log: Log): Raw | null {
+/**
+ * Reads a JSON object file; a file that is not one is set aside unless `readOnly` (then only
+ * ignored). Missing: null.
+ */
+function readObject(file: string, log: Log, readOnly = false): Raw | null {
   if (!existsSync(file)) return null;
   let text: string;
   try {
@@ -85,6 +90,10 @@ function readObject(file: string, log: Log): Raw | null {
     if (v && typeof v === "object" && !Array.isArray(v)) return v as Raw;
   } catch {
     // below
+  }
+  if (readOnly) {
+    log(`updates: ${file} is not a JSON object; the defaults apply (left as it is)`);
+    return null;
   }
   const aside = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   try {
@@ -123,10 +132,14 @@ export interface LoadedSettings {
   raw: Raw;
 }
 
-/** The settings from the config dir; never throws. */
-export function loadSettings(configDir: string, log: Log = () => {}): LoadedSettings {
+/** The settings from the config dir; never throws. `readOnly`: a broken file is left as it is. */
+export function loadSettings(
+  configDir: string,
+  log: Log = () => {},
+  o: { readOnly?: boolean } = {},
+): LoadedSettings {
   const file = join(configDir, UPDATES_FILE);
-  const raw = readObject(file, log) ?? {};
+  const raw = readObject(file, log, o.readOnly === true) ?? {};
   const problems: string[] = [];
   const s: UpdateSettings = { ...DEFAULT_SETTINGS };
   const take = <K extends keyof UpdateSettings>(
@@ -154,6 +167,46 @@ export function loadSettings(configDir: string, log: Log = () => {}): LoadedSett
   );
   take("automatic", (v): v is boolean => typeof v === "boolean", "true or false");
   return { settings: s, file, problems, raw };
+}
+
+/** A file's identity: an atomic write makes a new one (a new inode), any edit a new mtime. */
+function identity(file: string): string {
+  try {
+    const st = statSync(file);
+    return `${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+/**
+ * The settings as the running hub reads them: again only when the file changed (the phone's
+ * topic asks for them often), so a broken file, or one that cannot be set aside (a read-only
+ * config dir), is logged once per change, not on every read.
+ */
+export class SettingsFile {
+  private seen: string | null = null;
+  private loaded: LoadedSettings | null = null;
+
+  constructor(
+    readonly configDir: string,
+    private readonly log: Log,
+    private readonly readOnly = false,
+  ) {}
+
+  get(): LoadedSettings {
+    const file = join(this.configDir, UPDATES_FILE);
+    const now = identity(file);
+    if (this.loaded && now === this.seen) return this.loaded;
+    const l = loadSettings(this.configDir, this.log, {
+      readOnly: this.readOnly,
+    });
+    for (const p of l.problems) this.log(`updates: ${p}`);
+    this.loaded = l;
+    // Read after loading: a file set aside meanwhile is "missing" now, and stays read as such.
+    this.seen = identity(file);
+    return l;
+  }
 }
 
 export type SettingsPatch = Partial<UpdateSettings>;
@@ -189,11 +242,18 @@ export interface UpdateState {
   last: LastCheck | null;
   /** The newest index verified per channel: never goes down. */
   seen: Partial<Record<ReleaseChannel, Seen>>;
-  /** GitHub's ETag for the list, and what it stood for. */
-  github: ListingCache | null;
+  /** GitHub's ETags per address (the latest release, the list), and what each stood for. */
+  github: ListingCaches;
 }
 
-export const emptyState = (): UpdateState => ({ last: null, seen: {}, github: null });
+export const emptyState = (): UpdateState => ({
+  last: null,
+  seen: {},
+  github: {},
+});
+
+/** The most addresses whose ETag is kept (there are two). */
+const MAX_CACHED = 4;
 
 const isU32 = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
@@ -236,9 +296,11 @@ export class StateFile {
   private raw: Raw = {};
   state: UpdateState = emptyState();
 
+  /** `readOnly` (the CLI's `update status`): a broken file is left as it is, nothing is written. */
   constructor(
     stateDir: string,
     private readonly log: Log = () => {},
+    private readonly readOnly = false,
   ) {
     this.file = join(stateDir, STATE_DIR, STATE_FILE);
     this.load();
@@ -246,7 +308,7 @@ export class StateFile {
 
   /** Reads the file again; what does not read takes its default, said once in the log. */
   load(): UpdateState {
-    const raw = readObject(this.file, this.log) ?? {};
+    const raw = readObject(this.file, this.log, this.readOnly) ?? {};
     this.raw = raw;
     const st = emptyState();
     const bad: string[] = [];
@@ -278,11 +340,17 @@ export class StateFile {
       }
     }
     if (raw.github !== undefined && raw.github !== null) {
-      const g = raw.github as Raw;
-      const cands = Array.isArray(g?.candidates) ? g.candidates.map(readCandidate) : null;
-      if (typeof g?.etag === "string" && cands && cands.every((c) => c !== null))
-        st.github = { etag: g.etag, candidates: cands as Candidate[] };
-      else bad.push("github");
+      const all = typeof raw.github === "object" ? Object.entries(raw.github as Raw) : null;
+      let ok = all !== null;
+      for (const [url, v] of (all ?? []).slice(0, MAX_CACHED)) {
+        const g = v as Raw | null;
+        const cands = Array.isArray(g?.candidates) ? g.candidates.map(readCandidate) : null;
+        if (url.startsWith("https://") && typeof g?.etag === "string" && cands?.every((c) => c))
+          st.github[url] = { etag: g.etag, candidates: cands as Candidate[] };
+        else ok = false;
+      }
+      // An ETag that does not read is only a lost shortcut: the next check asks in full.
+      if (!ok) bad.push("github");
     }
     if (bad.length)
       this.log(
@@ -295,6 +363,7 @@ export class StateFile {
   /** Writes the state; fields of a newer hub stay. A failed write is logged, never thrown. */
   save(next: UpdateState): void {
     this.state = next;
+    if (this.readOnly) return;
     try {
       // A newer hub's file keeps its version number: this one only wrote the fields it knows.
       const v = typeof this.raw.v === "number" && this.raw.v > 1 ? this.raw.v : 1;

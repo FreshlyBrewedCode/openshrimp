@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -36,8 +37,17 @@ const NO_KEYS: ReleaseKeyLists = { stable: [], prerelease: [] };
 const HUB_ID = new Uint8Array(16).fill(7);
 const MINUTES = checkMinutes(HUB_ID);
 const AT = `04:${String(MINUTES).padStart(2, "0")}`;
-const CHECKOUT: HubVersion = { version: "0.0.0-dev", order: 0, kind: "checkout" };
-const RELEASE: HubVersion = { version: "0.4.0-pre.2", order: 2, kind: "release" };
+/** A checkout 4 commits after v0.3.0. */
+const CHECKOUT: HubVersion = {
+  version: "0.3.0+4.abc1234-dev",
+  order: 0,
+  kind: "checkout",
+};
+const RELEASE: HubVersion = {
+  version: "0.4.0-pre.2",
+  order: 2,
+  kind: "release",
+};
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -236,6 +246,32 @@ describe("what a check says", () => {
     );
   });
 
+  test("a checkout is compared by the release tag it is based on; with none, that is said", async () => {
+    const r = rig();
+    publish(r, "0.4.0", 5);
+    const said = async (version: string) => {
+      r.clock.advance(CHECK_NOW_MS);
+      const { checks } = open(r, {
+        version: { version, order: 0, kind: "checkout" },
+        scheduler: false,
+      });
+      return (await checks.check("t")).text;
+    };
+    expect(await said("0.3.0+4.abc1234-dev")).toBe(
+      "Update available: 0.4.0, update it your way (this hub runs from a git checkout).",
+    );
+    // Based on the release itself, or ahead of it: nothing to update.
+    expect(await said("0.4.0+12.abc1234-dev")).toBe(
+      "Up to date: 0.4.0+12.abc1234-dev is the newest on the stable channel.",
+    );
+    expect(await said("0.4.1-pre.2-dev")).toBe(
+      "Up to date: 0.4.1-pre.2-dev is the newest on the stable channel.",
+    );
+    expect(await said("0.0.0-dev")).toBe(
+      "A release exists: 0.4.0. This hub runs from a git checkout with no release tag behind it, so whether it is older cannot be told: update it your way if it is.",
+    );
+  });
+
   test("Check now reaches GitHub at most once a minute; one check at a time", async () => {
     const r = rig();
     publish(r, "0.4.0", 5);
@@ -248,6 +284,25 @@ describe("what a check says", () => {
     r.clock.advance(CHECK_NOW_MS);
     await checks.check("phone");
     expect(r.github.requests.length).toBeGreaterThan(asked);
+  });
+
+  test("switching the channel back and forth does not reach GitHub more than once a minute", async () => {
+    const r = rig();
+    publish(r, "0.4.0", 5);
+    publish(r, "0.4.1-pre.1", 6);
+    const { checks } = open(r, { scheduler: false });
+    await checks.check("phone");
+    const asked = r.github.requests.length;
+    for (const channel of ["prerelease", "stable", "prerelease"] as const) {
+      checks.change({ channel }, "phone");
+      await checks.check("phone");
+    }
+    expect(r.github.requests.length).toBe(asked);
+    expect((await checks.check("phone")).text).toBe(
+      "Checked less than a minute ago (on the stable channel): ask again in a minute to check the pre-release channel.",
+    );
+    r.clock.advance(CHECK_NOW_MS);
+    expect((await checks.check("phone")).text).toContain("0.4.1-pre.1");
   });
 
   test("a replayed older index never takes back what was seen; it is logged", async () => {
@@ -282,6 +337,63 @@ describe("what a check says", () => {
       "Automatic updates are on. This version of the hub does not install updates by itself yet; it keeps the choice for when it does.",
     );
     expect(checks.change({}, "t").said).toBe("Nothing changed.");
+  });
+});
+
+describe("never in the hub's way", () => {
+  // Root writes through a read-only folder: there the failure cannot be made this way.
+  const asRoot = process.getuid?.() === 0;
+
+  test.skipIf(asRoot)(
+    "a schedule file that cannot be written: one line, the hub goes on without the daily check",
+    async () => {
+      const r = rig();
+      const dir = join(r.data, "schedules");
+      mkdirSync(dir, { recursive: true });
+      chmodSync(dir, 0o500);
+      cleanups.push(() => chmodSync(dir, 0o700));
+      publish(r, "0.4.0", 5);
+      const { checks } = open(r); // start() must not throw
+      expect(checks.next()).toBeNull();
+      const lines = r.log.filter((l) => l.includes("the daily check could not be set up"));
+      expect(lines.length).toBe(1);
+      expect(lines[0]).toContain("the hub runs without it (openshrimp update check still works)");
+      expect(checks.startLine()).toContain("the daily check could not be set up");
+      expect(checks.state().summary).toContain("Check now still works");
+      // Check now works; a change of the settings is kept, and says the schedule waits.
+      expect((await checks.check("t")).text).toContain("Update available: 0.4.0");
+      expect(checks.change({ at: "05:00" }, "t").said).toContain(
+        "The daily check could not be scheduled",
+      );
+      expect(loadSettings(r.config).settings.at).toBe("05:00");
+    },
+  );
+
+  test.skipIf(asRoot)(
+    "a broken settings file in a read-only config dir is logged once, not on every read",
+    () => {
+      const r = rig();
+      writeFileSync(join(r.config, UPDATES_FILE), "{ not json");
+      chmodSync(r.config, 0o500);
+      cleanups.push(() => chmodSync(r.config, 0o700));
+      const { checks } = open(r, { scheduler: false });
+      for (let i = 0; i < 20; i++) checks.state();
+      const said = r.log.filter((l) => l.includes(UPDATES_FILE) && l.includes("not a JSON object"));
+      expect(said.length).toBe(1);
+      expect(checks.settings().channel).toBe("stable");
+    },
+  );
+
+  test("settings with a wrong field are said once, until the file changes", () => {
+    const r = rig();
+    writeFileSync(join(r.config, UPDATES_FILE), JSON.stringify({ check: "yes" }));
+    const { checks } = open(r, { scheduler: false });
+    for (let i = 0; i < 5; i++) checks.state();
+    const wrong = () => r.log.filter((l) => l.includes('"check" is not true or false')).length;
+    expect(wrong()).toBe(1);
+    writeFileSync(join(r.config, UPDATES_FILE), JSON.stringify({ check: "no", at: "1" }));
+    checks.state();
+    expect(wrong()).toBe(2);
   });
 });
 

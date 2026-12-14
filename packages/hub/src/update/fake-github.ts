@@ -17,8 +17,9 @@ import { keyIdOf, manifestFor, publicKeyOf, signManifest } from "./manifest.ts";
 /**
  * Tests only: release keys made for the test (never the protocol's TEST keys, which
  * `verifyRelease` refuses), releases signed with them, and a fake GitHub behind a `fetch`: the
- * API's list of releases (with an ETag), the download address and its redirect to GitHub's
- * storage. No network: every request is answered here, and counted.
+ * API's latest release and its list of releases (one page of `per_page`, each with an ETag), the
+ * download address and its redirect to GitHub's storage. No network: every request is answered
+ * here, and counted.
  */
 
 export interface FixtureKey {
@@ -131,6 +132,11 @@ export class FakeGitHub {
   apiStatus: number | null = null;
   /** Conditional requests answered 304. */
   notModified = 0;
+  /**
+   * The release GitHub calls latest, by version (a maintainer can mark one by hand, rightly or
+   * not); by default the newest that is neither a draft nor a pre-release, as GitHub picks it.
+   */
+  latest: string | null = null;
 
   readonly repo = RELEASE_REPOSITORY;
 
@@ -143,8 +149,8 @@ export class FakeGitHub {
     return this.requests.filter((u) => /\.(tar\.gz|bin|zip)$/.test(u));
   }
 
-  private list(): unknown[] {
-    return this.releases.map((r) => ({
+  private json(r: FakeRelease) {
+    return {
       tag_name: releaseTag(r.version),
       name: releaseTag(r.version),
       draft: r.draft === true,
@@ -155,7 +161,26 @@ export class FakeGitHub {
         size: r.listed?.[name] ?? b.length,
         browser_download_url: `https://github.com/${this.repo}/releases/download/${releaseTag(r.version)}/${name}`,
       })),
-    }));
+    };
+  }
+
+  private latestRelease(): FakeRelease | undefined {
+    return this.latest !== null
+      ? this.releases.find((r) => r.version === this.latest)
+      : this.releases.find((r) => !r.draft && !r.prerelease);
+  }
+
+  /** An API answer with an ETag; a matching If-None-Match is a 304. */
+  private api(body: string, init?: RequestInit): Response {
+    const etag = `"${sha(new TextEncoder().encode(body)).slice(0, 16)}"`;
+    if (new Headers(init?.headers).get("if-none-match") === etag) {
+      this.notModified++;
+      return new Response(null, { status: 304, headers: { etag } });
+    }
+    return new Response(body, {
+      status: 200,
+      headers: { etag, "content-type": "application/json" },
+    });
   }
 
   fetch = async (input: string, init?: RequestInit): Promise<Response> => {
@@ -164,17 +189,17 @@ export class FakeGitHub {
     const u = new URL(input);
     if (u.hostname === "api.github.com" && u.pathname === `/repos/${this.repo}/releases`) {
       if (this.apiStatus) return new Response("{}", { status: this.apiStatus });
-      const body = JSON.stringify(this.list());
-      const etag = `"${sha(new TextEncoder().encode(body)).slice(0, 16)}"`;
-      const h = new Headers(init?.headers);
-      if (h.get("if-none-match") === etag) {
-        this.notModified++;
-        return new Response(null, { status: 304, headers: { etag } });
-      }
-      return new Response(body, {
-        status: 200,
-        headers: { etag, "content-type": "application/json" },
-      });
+      const perPage = Number(u.searchParams.get("per_page") ?? 30);
+      return this.api(
+        JSON.stringify(this.releases.slice(0, perPage).map((r) => this.json(r))),
+        init,
+      );
+    }
+    if (u.hostname === "api.github.com" && u.pathname === `/repos/${this.repo}/releases/latest`) {
+      if (this.apiStatus) return new Response("{}", { status: this.apiStatus });
+      const r = this.latestRelease();
+      if (!r) return new Response('{"message":"Not Found"}', { status: 404 });
+      return this.api(JSON.stringify(this.json(r)), init);
     }
     const dl = new RegExp(`^/${this.repo}/releases/download/([^/]+)/([^/]+)$`).exec(u.pathname);
     if (u.hostname === "github.com" && dl)

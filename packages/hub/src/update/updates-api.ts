@@ -1,5 +1,5 @@
 import { RELEASE_CHANNELS } from "@openshrimp/protocol";
-import type { ReleaseChecks } from "./checks.ts";
+import { SettingsError, type ReleaseChecks } from "./checks.ts";
 import { HHMM, type SettingsPatch } from "./settings.ts";
 
 /**
@@ -63,7 +63,12 @@ export async function handleUpdates(
     }
     const patch = readPatch(body);
     if (typeof patch === "string") return json({ error: patch }, 400);
-    return json(checks.change(patch, "openshrimp update"));
+    try {
+      return json(checks.change(patch, "openshrimp update"));
+    } catch (e) {
+      if (e instanceof SettingsError) return json({ error: e.message }, 500);
+      throw e;
+    }
   }
   return json({ error: "not found" }, 404);
 }

@@ -472,7 +472,7 @@ found. **No release key is built in yet**, so today every check says "No release
 into this hub yet, so it trusts no release" and **calls nothing**.
 
 ```sh
-nix develop -c bun run hub update status                 # version, channel, daily check, what was found
+nix develop -c bun run hub update status                 # version, channel, daily check, what was found (local time)
 nix develop -c bun run hub update check                  # look now (GitHub at most once a minute)
 nix develop -c bun run hub update channel                # which channel, what each means
 nix develop -c bun run hub update channel prerelease     # what the main branch ships (says what that means)
@@ -486,15 +486,26 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
 - **With a hub running on the data dir** the commands go to it over loopback with its local key
   (`GET /api/updates`, `POST /api/updates/check`, `POST /api/updates/settings`; refused without
   the key, or from another machine); the hub that keeps the state checks and changes it. Without
-  one they read and write the files themselves. The phone app does the same through the owner
-  role (topic `updates`, requests `updates-check` and `updates-settings`; the screens come with
-  #214).
+  one, `status` and `channel` or `settings` without a change only read (a broken file is left as
+  it is), a change writes the settings file only, and `check` writes the state. **One writer:**
+  a running hub keeps `<state dir>/updates/hub.pid`; when that process lives but does not answer
+  on the port asked (another `--port`), `check` and the changes refuse and say so. The phone app
+  does the same through the owner role (topic `updates`, pushed when it changes, the daily
+  check included; requests `updates-check` and `updates-settings`; the screens come with #214).
+  A phone set to not trusted may not switch to pre-release or turn automatic updates on.
 - **What it says:** "Update available: 0.4.0-pre.3, update it your way (this hub runs from a git
-  checkout)" for a checkout, a Nix build or an install the hub cannot place (ADR 0015, open point
-  8: update it the way you installed it); "… This hub cannot install it by itself yet" for a
-  release install; "Up to date: …"; "No release on the stable channel yet."; or, for a check that
-  failed, "The update check failed: could not reach GitHub: …; the next check is the daily one
-  at 04:37." in one line, and nothing more until the next day.
+  checkout)" for a checkout, a Nix build or an install the hub cannot place, when the release is
+  newer than the release tag it is based on (ADR 0015, open point 8: update it the way you
+  installed it); "A release exists: … whether it is older cannot be told" for one with no release
+  tag behind it; "… This hub cannot install it by itself yet" for a release install; "Up to
+  date: …"; "No release on the stable channel yet."; or, for a check that failed, "The update
+  check failed: could not reach GitHub: …; the next check is the daily one at 04:37." in one
+  line, and nothing more until the next day. Within a minute of the last check, "Check now"
+  answers from it and does not call GitHub, whatever the channel.
+- **The daily check** runs once a day at its time; a check missed while the hub was down is
+  caught up once at start. If its schedule cannot be written (a read-only `schedules/`, a full
+  disk) the hub says so in one line and runs without it; nothing in the update check stops or
+  delays the hub's start.
 - **The channel** (`stable`, the default, or `prerelease`) decides which releases and keys count.
   Switching to the pre-release channel is said in one sentence: it runs what the main branch
   ships, checked only to come from this repository's CI, with nobody approving each release.
@@ -515,7 +526,8 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
 <state dir>/updates/state.json       the hub's: the last check (when, whether it got an answer,
                                      its sentence, the channel), the newest index verified per
                                      channel (version, order, commit: never goes down), GitHub's
-                                     ETag and the releases it stood for
+                                     ETag per address and the releases it stood for
+<state dir>/updates/hub.pid          the running hub's process id (removed at stop): one writer
 <data dir>/schedules/hub.updates.json  the daily check's entry in the scheduler
 ```
 
@@ -2320,10 +2332,12 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   second listener with `/device` alone, for paired devices (see above).
 - **What the hub calls out to by itself** (principle 5: said, and each can be switched off):
   the connections you add (their own servers), the brain (its harness), and **the daily update
-  check** ([Updates](#updates-openshrimp-update)): once a day at the time `serve` prints, a `GET`
-  to GitHub's public API (`api.github.com`, the list of releases, conditional on the last
-  ETag) and, when a release is there, two small files from `github.com` (its signed index and
-  signature). No account, no cookie, nothing about you: the `User-Agent` is
+  check** ([Updates](#updates-openshrimp-update)): once a day at the time `serve` prints (a
+  missed one caught up once at start), a `GET` to GitHub's public API (`api.github.com`: the
+  latest release on the stable channel, the newest page of releases on the pre-release one;
+  conditional on the last ETag for that address) and, when a release is there, two small files
+  from `github.com` (its signed index and signature). No account, no cookie, nothing about
+  you: the `User-Agent` is
   `openshrimp-hub/<version>`. On by default, off with `openshrimp update settings --check off`
   (or the phone). **With no release key built in (today) it calls nothing.** Downloads go over
   https to GitHub's hosts only, with a size cap, and nothing is downloaded before the index

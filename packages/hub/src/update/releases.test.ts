@@ -6,6 +6,7 @@ import {
   RELEASE_INDEX_FILE,
   RELEASE_INDEX_MAX,
   RELEASE_SIG_FILE,
+  latestReleaseUrl,
   releaseFileUrl,
   releasesUrl,
   type ReleaseChannel,
@@ -18,7 +19,7 @@ import {
   githubSource,
   parseGithubReleases,
   verifyReleaseDir,
-  type ListingCache,
+  type ListingCaches,
   type Seen,
 } from "./releases.ts";
 
@@ -50,7 +51,7 @@ const find = (
   g: FakeGitHub,
   channel: ReleaseChannel,
   seen: Partial<Record<ReleaseChannel, Seen>> = {},
-  cache: ListingCache | null = null,
+  cache: ListingCaches | null = null,
 ) =>
   findRelease({
     source: githubSource({ version: "0.0.0-dev", cache, policy: { fetch: g.fetch } }),
@@ -144,6 +145,65 @@ describe("finding the newest release per channel", () => {
   });
 });
 
+describe("the stable channel asks for GitHub's latest release", () => {
+  test("more than a page of pre-releases after the last stable release: it is still found", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    for (let n = 1; n <= 35; n++) publish(g, `0.5.0-pre.${n}`, 5 + n, preKey);
+    const s = await find(g, "stable");
+    expect(s.kind === "found" && s.index.version).toBe("0.4.0");
+    expect(g.requests[0]).toBe(latestReleaseUrl());
+    // The pre-release channel reads one page, newest first: the newest pre-release.
+    const p = await find(g, "prerelease");
+    expect(p.kind === "found" && p.index.version).toBe("0.5.0-pre.35");
+    expect(g.bigRequests).toEqual([]);
+  });
+
+  test("a latest that is wrongly a pre-release: refused by its signed index, nothing big fetched", async () => {
+    const g = gh();
+    publish(g, "0.4.0", 5, stableKey);
+    publish(g, "0.5.0-pre.1", 6, preKey, { prerelease: false });
+    g.latest = "0.5.0-pre.1";
+    const r = await find(g, "stable");
+    expect(r.kind).toBe("refused");
+    expect(r.text).toContain("The newest release (v0.5.0-pre.1) does not check out");
+    expect(g.bigRequests).toEqual([]);
+    // Signed with the stable key as a pre-release: a stable hub trusts that key for stable only.
+    const h = gh();
+    publish(h, "0.5.0-pre.2", 7, stableKey, { prerelease: false });
+    h.latest = "0.5.0-pre.2";
+    const t = await find(h, "stable");
+    expect(t.text).toContain(`which key ${stableKey.id} may not sign for (only stable)`);
+  });
+
+  test("a latest that is wrongly an older release: ignored by its order", async () => {
+    const g = gh();
+    publish(g, "0.3.0", 3, stableKey);
+    publish(g, "0.4.0", 5, stableKey);
+    g.latest = "0.3.0";
+    const seen = {
+      stable: { version: "0.4.0", order: 5, commit: "a".repeat(40), at: 1 },
+    };
+    const r = await find(g, "stable", seen);
+    expect(r.kind).toBe("older");
+    expect(r.text).toContain("offers 0.3.0 as the newest stable release, older than 0.4.0");
+  });
+
+  test("a latest without a signed index: said so, nothing taken", async () => {
+    const g = gh();
+    g.add({
+      version: "0.3.0",
+      prerelease: false,
+      files: { "notes.txt": new Uint8Array(1) },
+    });
+    const r = await find(g, "stable");
+    expect(r).toEqual({
+      kind: "none",
+      text: "No release on the stable channel to take: GitHub's latest release (v0.3.0) is not one this hub can check (no release tag, or no signed index).",
+    });
+  });
+});
+
 describe("refused before any big download, each in words", () => {
   test("a bad signature (the index changed after signing)", async () => {
     const g = gh();
@@ -210,7 +270,7 @@ describe("refused before any big download, each in words", () => {
     expect(r.text).toContain(
       `more than the ${RELEASE_INDEX_MAX} an index may have (not downloaded)`,
     );
-    expect(g.requests).toEqual([releasesUrl()]);
+    expect(g.requests).toEqual([latestReleaseUrl()]);
   });
 
   test("an oversized index that GitHub lists small: refused by its length as it comes", async () => {
@@ -277,24 +337,36 @@ describe("talking to GitHub", () => {
     expect(t.text).toContain("GitHub turned the check away for now (HTTP 403");
   });
 
-  test("conditional requests: an unchanged list is a 304, and its candidates are reused", async () => {
+  test("conditional requests: an unchanged answer is a 304, per address, and its candidates are reused", async () => {
     const g = gh();
     publish(g, "0.4.0", 5, stableKey);
-    let cache: ListingCache | null = null;
-    const once = () =>
+    publish(g, "0.4.1-pre.1", 6, preKey);
+    const cache: ListingCaches = {};
+    const once = (channel: ReleaseChannel) =>
       findRelease({
-        source: githubSource({ version: "0.0.0-dev", cache, policy: { fetch: g.fetch } }),
-        channel: "stable",
-        keys: trustedKeys("stable", lists),
+        source: githubSource({
+          version: "0.0.0-dev",
+          cache,
+          policy: { fetch: g.fetch },
+        }),
+        channel,
+        keys: trustedKeys(channel, lists),
         seen: {},
         onListing: (l) => {
-          if (l.cache) cache = l.cache;
+          if (l.cache)
+            cache[l.cache.url] = {
+              etag: l.cache.etag,
+              candidates: l.cache.candidates,
+            };
         },
       });
-    expect((await once()).kind).toBe("found");
-    expect(cache).not.toBeNull();
-    expect((await once()).kind).toBe("found");
-    expect(g.notModified).toBe(1);
+    expect((await once("stable")).kind).toBe("found");
+    expect((await once("prerelease")).kind).toBe("found");
+    expect(Object.keys(cache).sort()).toEqual([latestReleaseUrl(), releasesUrl()].sort());
+    // Back and forth: each address keeps its own ETag, so both answers are 304s.
+    expect((await once("stable")).kind).toBe("found");
+    expect((await once("prerelease")).kind).toBe("found");
+    expect(g.notModified).toBe(2);
   });
 
   test("the User-Agent names the project and the version, nothing else", async () => {

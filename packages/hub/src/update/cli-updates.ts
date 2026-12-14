@@ -3,7 +3,14 @@ import { join } from "node:path";
 import type { ReleaseChannel, ReleaseKey, UpdatesState } from "@openshrimp/protocol";
 import { SAY_KEY_FILE } from "../server.ts";
 import type { HubVersion } from "../version.ts";
-import { CHANNEL_WORDS, ReleaseChecks, type CheckResult } from "./checks.ts";
+import {
+  available,
+  CHANNEL_WORDS,
+  ReleaseChecks,
+  runningHubPid,
+  SettingsError,
+  type CheckResult,
+} from "./checks.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys } from "./release-keys.ts";
 import { dirSource, findRelease, urlSource, verifyReleaseDir } from "./releases.ts";
@@ -24,7 +31,11 @@ import { readPatch, UPDATES_PATH } from "./updates-api.ts";
  *
  * With a hub running on this data dir the commands go to it over loopback with its local key
  * (as `device update` does): the hub that keeps the state is the one that checks and changes
- * it. Without one, they read and write the same files themselves.
+ * it. Without one, they read and write the same files themselves: `status`, and `channel` or
+ * `settings` without a change, only read (a broken file is left as it is); a change writes the
+ * settings file only; `check` writes the state. **One writer:** a hub that runs on this state dir
+ * (`updates/hub.pid`, a live process) but does not answer on the port asked is never written
+ * beside: `check` and the changes refuse, and say how to reach it. Times are local.
  *
  * **`--dev --from … --key …` never touches the hub's settings or state:** it runs `findRelease`
  * alone, in memory, with the one key given and nothing seen before; it reads no settings, writes
@@ -111,7 +122,12 @@ export interface UpdateCommandOptions {
   err?: Out;
 }
 
-const when = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+/** A time as this machine's local time, said so (the daily check's time is local too). */
+const when = (ms: number) => {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} local time`;
+};
 
 /** A public key in hex (64 characters), or null. */
 export function parseKey(hex: string): Uint8Array | null {
@@ -126,7 +142,7 @@ export function statusLines(s: UpdatesState): string[] {
   const lines = [`openshrimp ${s.current.version} (${kind}), on the ${channel} channel`];
   lines.push(
     s.settings.check
-      ? `Daily check: on, at ${s.settings.at}${s.settings.atDefault ? " (the default: 04:00 and this hub's own minutes)" : ""}${s.next !== null ? `; next ${when(s.next)}` : ""}`
+      ? `Daily check: on, at ${s.settings.at} local time${s.settings.atDefault ? " (the default: 04:00 and this hub's own minutes)" : ""}${s.next !== null ? `; next ${when(s.next)}` : ""}`
       : "Daily check: off (openshrimp update settings --check on)",
   );
   lines.push(
@@ -170,7 +186,8 @@ export async function updateCommand(
     err("--dev is for update check --dev --from <dir|url> --key <public key>");
     return 2;
   }
-  const local = () =>
+  /** These files, read here (`all`: only read; `state`: the settings may be written). */
+  const local = (readOnly?: "all" | "state") =>
     new ReleaseChecks({
       configDir: o.configDir,
       stateDir: o.stateDir,
@@ -179,6 +196,7 @@ export async function updateCommand(
       clock: { now: () => Date.now(), later: () => () => {} },
       log: () => {},
       scheduler: null,
+      ...(readOnly ? { readOnly } : {}),
     });
 
   if (action === "status" && args.length === 0) {
@@ -186,7 +204,7 @@ export async function updateCommand(
     const r = o.hub ? await o.hub("", { method: "GET" }) : null;
     if (r?.status === 200) state = r.body as unknown as UpdatesState;
     else {
-      state = local().state();
+      state = local("all").state();
       if (r)
         err(`(the hub did not answer: ${String(r.body.error ?? r.status)}; read from the files)`);
     }
@@ -199,7 +217,7 @@ export async function updateCommand(
     const r = o.hub ? await o.hub("/check", { method: "POST" }) : null;
     if (r?.status === 200) res = r.body as unknown as CheckResult;
     else {
-      if (r) err(`(the hub did not answer: ${String(r.body.error ?? r.status)}; checking here)`);
+      if (notHere(r, o, err)) return 1;
       res = await local().check("openshrimp update check");
     }
     (res.ok ? out : err)(res.text);
@@ -208,7 +226,7 @@ export async function updateCommand(
 
   if (action === "channel" && args.length <= 1) {
     if (args.length === 0) {
-      const s = local().settings();
+      const s = local("all").settings();
       out(`This hub follows the ${s.channel === "stable" ? "stable" : "pre-release"} channel.`);
       for (const c of ["stable", "prerelease"] as const) out(`  ${c}: ${CHANNEL_WORDS[c]}`);
       return 0;
@@ -240,7 +258,7 @@ export async function updateCommand(
     if (f.at !== undefined) body.at = f.at === "default" ? null : f.at;
     if (f.channel !== undefined) body.channel = f.channel;
     if (Object.keys(body).length === 0) {
-      const s = local().state().settings;
+      const s = local("all").state().settings;
       out(
         `check ${s.check ? "on" : "off"}, at ${s.at}${s.atDefault ? " (default)" : ""}, channel ${s.channel}, automatic ${s.automatic ? "on" : "off"}`,
       );
@@ -256,10 +274,34 @@ export async function updateCommand(
   return null;
 }
 
+/**
+ * Whether the update state belongs to a hub that is not answering here (it answered with an
+ * error, or one runs on this state dir but not on the port asked): then this command refuses,
+ * and says how to reach it. One writer of `state.json`, never two.
+ */
+function notHere(
+  r: { status: number; body: Record<string, unknown> } | null,
+  o: UpdateCommandOptions,
+  err: Out,
+): boolean {
+  if (r && r.status !== 0) {
+    err(`The hub answered: ${String(r.body.error ?? r.status)}. Nothing was done here.`);
+    return true;
+  }
+  const pid = runningHubPid(o.stateDir);
+  if (pid !== null) {
+    err(
+      `A hub runs on this machine (process ${pid}) and keeps the update state, but it did not answer${r ? ` (${String(r.body.error)})` : ""}: give its --port, or stop it first. Nothing was done here.`,
+    );
+    return true;
+  }
+  return false;
+}
+
 async function change(
   patch: SettingsPatch,
   o: UpdateCommandOptions,
-  local: () => ReleaseChecks,
+  local: (readOnly?: "all" | "state") => ReleaseChecks,
   out: Out,
   err: Out,
 ): Promise<number> {
@@ -270,15 +312,16 @@ async function change(
     out(String(r.body.said));
     return 0;
   }
-  if (r && r.status !== 0) {
-    err(String(r.body.error ?? `the hub answered ${r.status}`));
+  if (notHere(r, o, err)) return 1;
+  try {
+    // The settings file only: the state is the hub's, and left as it is.
+    out(local("state").change(patch, "openshrimp update").said);
+  } catch (e) {
+    if (!(e instanceof SettingsError)) throw e;
+    err(e.message);
     return 1;
   }
-  if (r)
-    err(
-      `(the hub did not answer: ${String(r.body.error)}; written to the settings file, read at its next start)`,
-    );
-  out(local().change(patch, "openshrimp update").said);
+  if (r) err("(no hub answered: written to the settings file, read at its next start)");
   return 0;
 }
 
@@ -347,10 +390,26 @@ async function devCheckCommand(o: UpdateCommandOptions, out: Out, err: Out): Pro
     return 1;
   }
   out(found.text);
+  const i = found.index;
+  const a = available(
+    {
+      [i.channel]: {
+        version: i.version,
+        order: i.order,
+        commit: i.commit,
+        at: 0,
+      },
+    },
+    channel,
+    o.version,
+  );
+  const hub = `This hub (${o.version.version}, order ${o.version.order})`;
   out(
-    found.index.order > o.version.order
-      ? `This hub (${o.version.version}, order ${o.version.order}) would see it as an update.`
-      : `This hub (${o.version.version}, order ${o.version.order}) is as new or newer: no update.`,
+    !a
+      ? `${hub} is as new or newer: no update.`
+      : a.comparable
+        ? `${hub} would see it as an update.`
+        : `${hub} has no release tag behind it: it would say that a release exists.`,
   );
   return 0;
 }

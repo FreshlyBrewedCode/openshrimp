@@ -386,10 +386,12 @@ export function duplicateKey(json: string): string | null {
  *   (`openshrimp-hub-<version>.tar.gz`), and per board the image and its signed manifest
  *   (`shrimp-firmware-<board>.bin`, `shrimp-firmware-<board>.manifest`). Bun is not an asset:
  *   the index names Bun's own download.
- * - **Finding the newest:** one request, without an account, for the newest
- *   `RELEASES_PER_PAGE` releases (`releasesUrl`); the newest by the tag's version among those of
- *   the channel (stable: normal releases; pre-release: both) that carry an index and its
- *   signature. Its index is then fetched and verified; the index's version must be the tag's.
+ * - **Finding the newest:** one request, without an account. The stable channel asks for
+ *   GitHub's latest release (`latestReleaseUrl`: never a draft or a pre-release, however many
+ *   pre-releases followed it). The pre-release channel asks for the newest `RELEASES_PER_PAGE`
+ *   releases (`releasesUrl`) and takes the newest by the tag's version among those that carry an
+ *   index and its signature. Either way the index is then fetched and verified, and the index's
+ *   version must be the tag's: GitHub's flags only find a candidate.
  * - **Downloads** come from `releaseFileUrl` (github.com), which GitHub redirects to its
  *   storage: `RELEASE_DOWNLOAD_HOSTS` are the hosts a download may be sent to, https only.
  */
@@ -419,6 +421,9 @@ export const firmwareFiles = (board: string): { image: string; manifest: string 
 /** The newest releases, newest first (GitHub's REST API, no account). */
 export const releasesUrl = (repo: string = RELEASE_REPOSITORY): string =>
   `${GITHUB_API}/repos/${repo}/releases?per_page=${RELEASES_PER_PAGE}`;
+/** GitHub's latest release: the newest that is neither a draft nor a pre-release. */
+export const latestReleaseUrl = (repo: string = RELEASE_REPOSITORY): string =>
+  `${GITHUB_API}/repos/${repo}/releases/latest`;
 /** Where a release's file is downloaded from. */
 export const releaseFileUrl = (
   tag: string,

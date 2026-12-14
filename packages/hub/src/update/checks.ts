@@ -1,21 +1,31 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { ReleaseChannel, UpdatesState } from "@openshrimp/protocol";
 import type { Clock, Log } from "../hub.ts";
 import type { Scheduler } from "../schedule.ts";
-import type { HubVersion } from "../version.ts";
+import {
+  compareVersions,
+  DEV_VERSION,
+  parseVersion,
+  type HubVersion,
+  type Version,
+} from "../version.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import {
   findRelease,
   githubSource,
-  type ListingCache,
+  type ListingCaches,
   type ReleaseSource,
   type Seen,
 } from "./releases.ts";
 import {
   checkTime,
-  loadSettings,
   saveSettings,
+  SettingsFile,
+  STATE_DIR,
   StateFile,
+  writeJson,
   type SettingsPatch,
   type UpdateSettings,
   type UpdateState,
@@ -28,15 +38,20 @@ import {
  * checkout, a Nix build or an unknown install is told "update it your way" (ADR 0015, open point
  * 8); a release install learns that an update exists (installing it is a later task).
  *
- * **The outbound call** (principle 5): one GET to GitHub's public API for the list of releases
- * (`api.github.com`, conditional on the last answer's ETag), then two small files of the newest
- * release from github.com (the index and its signature, a few KB). No account, no cookie; the
+ * **The outbound call** (principle 5): one GET to GitHub's public API (`api.github.com`; the
+ * stable channel asks for the latest release, the pre-release channel for the newest page of
+ * releases; conditional on the last answer's ETag for that address), then two small files of
+ * that release from github.com (the index and its signature, a few KB). No account, no cookie; the
  * `User-Agent` says `openshrimp-hub/<version>`. On by default (ADR 0015, open point 12), one switch
  * turns it off (`check: false`). **With no release key built in, nothing is called at all**: the
  * hub could trust no answer, so it does not ask.
  *
  * **Never a retry storm:** a failed check says why in one line and waits for the next day; the
- * owner's "Check now" reaches GitHub at most once a minute.
+ * owner's "Check now" reaches GitHub at most once a minute, whatever the channel.
+ *
+ * **Never in the hub's way:** nothing here may stop or delay the hub's start. A daily check that
+ * cannot be set up (its schedule file cannot be written: a read-only folder, a full disk) is one
+ * line in the log, and the hub runs without it.
  */
 
 /** The scheduler entry of the daily check (`schedules/hub.updates.json` in the data dir). */
@@ -44,6 +59,11 @@ export const UPDATES_OWNER = "hub:updates";
 export const DAILY_ID = "daily";
 /** "Check now" reaches the source at most once in this long; within it, the last result. */
 export const CHECK_NOW_MS = 60_000;
+/**
+ * The running hub's process id, in the state dir (`updates/hub.pid`): a CLI that finds it alive
+ * does not write the update state itself (one writer), it asks that hub or refuses.
+ */
+export const HUB_PID_FILE = "hub.pid";
 
 /** What each channel means, said where it is chosen. */
 export const CHANNEL_WORDS: Record<ReleaseChannel, string> = {
@@ -60,10 +80,26 @@ const KIND_WORDS: Record<HubVersion["kind"], string> = {
 };
 
 /** "Update available" in words: who installs it depends on how this hub was installed. */
-export function availableWords(version: string, hub: HubVersion): string {
+export function availableWords(
+  a: { version: string; comparable: boolean },
+  hub: HubVersion,
+): string {
+  if (!a.comparable)
+    return `A release exists: ${a.version}. This hub runs from ${KIND_WORDS[hub.kind]} with no release tag behind it, so whether it is older cannot be told: update it your way if it is.`;
   return hub.kind === "release"
-    ? `Update available: ${version}. This hub cannot install it by itself yet.`
-    : `Update available: ${version}, update it your way (this hub runs from ${KIND_WORDS[hub.kind]}).`;
+    ? `Update available: ${a.version}. This hub cannot install it by itself yet.`
+    : `Update available: ${a.version}, update it your way (this hub runs from ${KIND_WORDS[hub.kind]}).`;
+}
+
+/**
+ * The release a hub that is not one is based on: a checkout's or a build's version is the newest
+ * release tag behind it (`0.4.0-pre.12+3.abc1234-dev` → 0.4.0-pre.12; version.ts); null with no
+ * tag (`0.0.0-dev`).
+ */
+export function baseRelease(hub: HubVersion): Version | null {
+  if (hub.version === DEV_VERSION) return null;
+  const core = hub.version.replace(/-dev$/, "").split("+")[0]!;
+  return parseVersion(core);
 }
 
 export interface ReleaseChecksOptions {
@@ -76,12 +112,19 @@ export interface ReleaseChecksOptions {
   log: Log;
   /** The data dir's scheduler; without one there is no daily check (only "Check now"). */
   scheduler: Scheduler | null;
+  /**
+   * The CLI without a running hub: `state` read-only (a broken state file is left as it is and
+   * nothing is written), `all` read-only (the settings too). The hub: neither.
+   */
+  readOnly?: "state" | "all";
+  /** The serving hub: it keeps `updates/hub.pid` while it runs (one writer of the state). */
+  serving?: boolean;
   /** Tests: the keys (production: the built-in lists, `release-keys.ts`, and nothing else). */
   keys?: ReleaseKeyLists;
   /** Tests: accept the protocol's test keys when they are in `keys`. */
   testKeys?: boolean;
-  /** Where releases are found (default: GitHub, with the last ETag). */
-  source?: (cache: ListingCache | null) => ReleaseSource;
+  /** Where releases are found (default: GitHub, with the last ETags). */
+  source?: (cache: ListingCaches) => ReleaseSource;
   /** The fetch for the default source (tests: a fake GitHub). */
   fetch?: FetchPolicy["fetch"];
 }
@@ -93,19 +136,22 @@ export interface CheckResult {
 
 export class ReleaseChecks {
   readonly file: StateFile;
+  private readonly settingsFile: SettingsFile;
   private readonly keys: ReleaseKeyLists;
   private running: Promise<CheckResult> | null = null;
   private unhandle: (() => void) | null = null;
+  /** Why the daily check is not scheduled, when setting it up failed (null: all well). */
+  private broken: string | null = null;
 
   constructor(private readonly o: ReleaseChecksOptions) {
     this.keys = o.keys ?? BUILT_IN_RELEASE_KEYS;
-    this.file = new StateFile(o.stateDir, o.log);
+    this.file = new StateFile(o.stateDir, o.log, o.readOnly !== undefined);
+    this.settingsFile = new SettingsFile(o.configDir, o.log, o.readOnly === "all");
   }
 
-  /** The settings, read fresh (the CLI may have changed them). */
+  /** The settings, read again when the file changed (the CLI may have changed them). */
   settings(): UpdateSettings {
-    const l = loadSettings(this.o.configDir, this.o.log);
-    return l.settings;
+    return this.settingsFile.get().settings;
   }
 
   /** Whether this hub has a key it could trust a release on `channel` with. */
@@ -113,38 +159,91 @@ export class ReleaseChecks {
     return trustedKeys(channel, this.keys).length > 0;
   }
 
-  /** The daily check's handler, and its entry as the settings say. */
+  /**
+   * The daily check's handler, and its entry as the settings say. Never throws: what fails is a
+   * line in the log, and the hub runs on without the daily check.
+   */
   start(): void {
-    const l = loadSettings(this.o.configDir, this.o.log);
-    for (const p of l.problems) this.o.log(`updates: ${p}`);
-    const s = this.o.scheduler;
-    if (!s) return;
-    this.unhandle = s.handle(UPDATES_OWNER, async () => {
-      await this.check("the daily check", { daily: true });
-      // Always settled: a failed check waits for the next day (no retries from the scheduler).
-      return { ok: true };
-    });
-    this.reschedule(l.settings);
+    try {
+      const settings = this.settings();
+      if (this.o.serving) this.writePid();
+      const s = this.o.scheduler;
+      if (!s) return;
+      this.unhandle = s.handle(UPDATES_OWNER, async () => {
+        await this.check("the daily check", { daily: true });
+        // Always settled: a failed check waits for the next day (no retries from the scheduler).
+        return { ok: true };
+      });
+      this.reschedule(settings);
+    } catch (e) {
+      this.setUpFailed(e);
+    }
   }
 
   async stop(): Promise<void> {
     this.unhandle?.();
     this.unhandle = null;
     await this.running?.catch(() => {});
+    if (this.o.serving) this.removePid();
   }
 
-  /** The daily check's entry: there at the settings' time when the check is on, else gone. */
-  private reschedule(settings: UpdateSettings) {
+  private setUpFailed(e: unknown) {
+    this.broken = (e as Error)?.message ?? String(e);
+    this.o.log(
+      `updates: the daily check could not be set up (${this.broken}); the hub runs without it (openshrimp update check still works)`,
+    );
+  }
+
+  /**
+   * The daily check's entry: there at the settings' time when the check is on, else gone. A
+   * schedule file that cannot be written is logged (`setUpFailed`), never thrown.
+   */
+  private reschedule(settings: UpdateSettings): boolean {
     const s = this.o.scheduler;
-    if (!s) return;
-    if (!settings.check) {
-      s.cancel(UPDATES_OWNER, DAILY_ID);
-      return;
+    if (!s) return true;
+    try {
+      if (!settings.check) s.cancel(UPDATES_OWNER, DAILY_ID);
+      else {
+        const at = checkTime(settings, this.o.hubId);
+        const cur = s.get(UPDATES_OWNER, DAILY_ID);
+        if (!cur || cur.at !== at || cur.repeat !== "daily")
+          s.add({
+            owner: UPDATES_OWNER,
+            id: DAILY_ID,
+            target: "check",
+            at,
+            repeat: "daily",
+          });
+      }
+      this.broken = null;
+      return true;
+    } catch (e) {
+      this.setUpFailed(e);
+      return false;
     }
-    const at = checkTime(settings, this.o.hubId);
-    const cur = s.get(UPDATES_OWNER, DAILY_ID);
-    if (cur && cur.at === at && cur.repeat === "daily") return;
-    s.add({ owner: UPDATES_OWNER, id: DAILY_ID, target: "check", at, repeat: "daily" });
+  }
+
+  private get pidFile(): string {
+    return join(this.o.stateDir, STATE_DIR, HUB_PID_FILE);
+  }
+
+  private writePid() {
+    try {
+      writeJson(this.pidFile, { pid: process.pid });
+    } catch (e) {
+      this.o.log(
+        `updates: ${this.pidFile} was not written (${(e as Error).message}); the CLI may not see that this hub runs`,
+      );
+    }
+  }
+
+  private removePid() {
+    try {
+      if (runningHubPid(this.o.stateDir, { self: true }) === process.pid)
+        rmSync(this.pidFile, { force: true });
+    } catch {
+      // Left behind: the next CLI finds no process by that id and goes on.
+    }
   }
 
   /** When the daily check runs next (ms), or null. */
@@ -161,14 +260,23 @@ export class ReleaseChecks {
 
   /**
    * Looks for a release now. One at a time (a second caller gets the running one's result); the
-   * owner's checks reach the source at most once a minute.
+   * owner's checks reach the source at most once a minute, by time alone (switching the channel
+   * back and forth spends no more of GitHub's limit for calls without an account).
    */
   check(by: string, o: { daily?: boolean } = {}): Promise<CheckResult> {
     if (this.running) return this.running;
     const last = this.file.load().last;
-    const channel = this.settings().channel;
-    if (!o.daily && last && last.channel === channel && this.o.clock.now() - last.at < CHECK_NOW_MS)
-      return Promise.resolve({ ok: last.ok, text: last.text });
+    if (!o.daily && last && this.o.clock.now() - last.at < CHECK_NOW_MS) {
+      const channel = this.settings().channel;
+      return Promise.resolve(
+        last.channel === channel
+          ? { ok: last.ok, text: last.text }
+          : {
+              ok: false,
+              text: `Checked less than a minute ago (on the ${channelName(last.channel)} channel): ask again in a minute to check the ${channelName(channel)} channel.`,
+            },
+      );
+    }
     this.running = this.run(by).finally(() => {
       this.running = null;
     });
@@ -179,7 +287,7 @@ export class ReleaseChecks {
     const settings = this.settings();
     const channel = settings.channel;
     const st = this.file.load();
-    let cache = st.github;
+    const cache: ListingCaches = { ...st.github };
     const source = this.o.source
       ? this.o.source(cache)
       : githubSource({
@@ -194,7 +302,11 @@ export class ReleaseChecks {
       seen: st.seen,
       ...(this.o.testKeys ? { testKeys: true } : {}),
       onListing: (l) => {
-        if (l.cache) cache = l.cache;
+        if (l.cache)
+          cache[l.cache.url] = {
+            etag: l.cache.etag,
+            candidates: l.cache.candidates,
+          };
       },
     });
     const now = this.o.clock.now();
@@ -215,10 +327,10 @@ export class ReleaseChecks {
     let text: string;
     if (found.kind === "no-key") text = found.text;
     else if (!ok) text = `The update check failed: ${found.text}; ${this.nextWords(settings)}.`;
-    else if (avail) text = availableWords(avail.version, this.o.version);
+    else if (avail) text = availableWords(avail, this.o.version);
     else if (found.kind === "none") text = found.text;
     else
-      text = `Up to date: ${this.o.version.version} is the newest on the ${channel === "stable" ? "stable" : "pre-release"} channel.`;
+      text = `Up to date: ${this.o.version.version} is the newest on the ${channelName(channel)} channel.`;
     if (found.kind === "older") this.o.log(`updates: ${found.text}`);
     if (found.kind === "refused") this.o.log(`updates: ${found.text}`);
     next.last = { at: now, ok, text, channel };
@@ -227,17 +339,26 @@ export class ReleaseChecks {
     return { ok, text };
   }
 
-  /** Changes the settings, as the owner asked; the daily check follows them at once. */
+  /**
+   * Changes the settings, as the owner asked; the daily check follows them at once. Throws
+   * `SettingsError` (a sentence) when the settings cannot be written.
+   */
   change(patch: SettingsPatch, by: string): { settings: UpdateSettings; said: string } {
     const before = this.settings();
-    const settings = saveSettings(this.o.configDir, patch, this.o.log);
-    this.reschedule(settings);
-    const said = changeWords(
+    let settings: UpdateSettings;
+    try {
+      settings = saveSettings(this.o.configDir, patch, this.o.log);
+    } catch (e) {
+      throw new SettingsError(`The update settings were not written: ${(e as Error).message}.`);
+    }
+    let said = changeWords(
       before,
       settings,
       checkTime(settings, this.o.hubId),
       this.hasKey(settings.channel),
     );
+    if (!this.reschedule(settings))
+      said = `${said || "Saved."} The daily check could not be scheduled (${this.broken}): it follows the settings at the hub's next start.`;
     this.o.log(`updates: ${by}: ${said || "nothing changed"}`);
     return { settings, said: said || "Nothing changed." };
   }
@@ -251,7 +372,7 @@ export class ReleaseChecks {
       ? {
           version: avail.version,
           channel: avail.channel,
-          text: availableWords(avail.version, this.o.version),
+          text: availableWords(avail, this.o.version),
         }
       : null;
     const last = st.last ? { at: st.last.at, ok: st.last.ok, text: st.last.text } : null;
@@ -263,6 +384,8 @@ export class ReleaseChecks {
     else if (last) summary = last.text;
     else if (settings.check && next !== null)
       summary = `Not checked yet: the daily check runs at ${checkTime(settings, this.o.hubId)}.`;
+    else if (settings.check && this.broken)
+      summary = `Not checked yet. The daily check could not be set up (${this.broken}); Check now still works.`;
     else summary = "Not checked yet. The daily check is off.";
     return {
       current: { version: this.o.version.version, kind: this.o.version.kind },
@@ -286,7 +409,9 @@ export class ReleaseChecks {
   /** The line `serve` prints: the outbound call, when, to where, and how to turn it off. */
   startLine(): string {
     const s = this.settings();
-    const channel = s.channel === "stable" ? "stable" : "pre-release";
+    const channel = channelName(s.channel);
+    if (this.broken)
+      return `the daily check could not be set up (${this.broken}), ${channel} channel`;
     if (!s.check)
       return `off (the daily check; openshrimp update settings --check on), ${channel} channel`;
     if (!this.hasKey(s.channel))
@@ -296,19 +421,58 @@ export class ReleaseChecks {
   }
 }
 
-/** The newest release seen on the channels a hub on `channel` follows, if newer than the hub. */
+/** A settings write that failed, in a sentence. */
+export class SettingsError extends Error {}
+
+const channelName = (c: ReleaseChannel) => (c === "stable" ? "stable" : "pre-release");
+
+/**
+ * The newest release seen on the channels a hub on `channel` follows, if newer than the hub: a
+ * release install by its order; a checkout or a build (order 0) by the release tag it is based
+ * on (`baseRelease`); one with no tag behind it cannot be compared (`comparable: false`).
+ */
 export function available(
   seen: Partial<Record<ReleaseChannel, Seen>>,
   channel: ReleaseChannel,
   hub: HubVersion,
-): (Seen & { channel: ReleaseChannel }) | null {
+): (Seen & { channel: ReleaseChannel; comparable: boolean }) | null {
   const channels: ReleaseChannel[] = channel === "stable" ? ["stable"] : ["stable", "prerelease"];
   let best: (Seen & { channel: ReleaseChannel }) | null = null;
   for (const c of channels) {
     const s = seen[c];
     if (s && (!best || s.order > best.order)) best = { ...s, channel: c };
   }
-  return best && best.order > hub.order ? best : null;
+  if (!best) return null;
+  if (hub.order > 0) return best.order > hub.order ? { ...best, comparable: true } : null;
+  const base = baseRelease(hub);
+  if (!base) return { ...best, comparable: false };
+  const v = parseVersion(best.version);
+  return v && compareVersions(v, base) > 0 ? { ...best, comparable: true } : null;
+}
+
+/**
+ * The hub that keeps the update state on this state dir, if one runs (`updates/hub.pid`, a live
+ * process): the CLI then asks it, or refuses, and never writes the state beside it. `self`: this
+ * process counts too.
+ */
+export function runningHubPid(stateDir: string, o: { self?: boolean } = {}): number | null {
+  const file = join(stateDir, STATE_DIR, HUB_PID_FILE);
+  if (!existsSync(file)) return null;
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown }).pid;
+  } catch {
+    return null;
+  }
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
+  if (pid === process.pid) return o.self ? pid : null;
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch (e) {
+    // EPERM: it runs, as another user.
+    return (e as NodeJS.ErrnoException).code === "EPERM" ? pid : null;
+  }
 }
 
 /** What a change of the settings means, in a sentence or a few. */

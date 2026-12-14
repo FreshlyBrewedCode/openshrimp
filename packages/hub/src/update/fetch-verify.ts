@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { RELEASE_DOWNLOAD_HOSTS } from "@openshrimp/protocol";
+import { assertVerifiedAsset, type VerifiedAsset } from "./verified.ts";
 
 /**
  * Fetching a release's files (epic #227): the one place the hub downloads from the internet, for
@@ -13,9 +14,11 @@ import { RELEASE_DOWNLOAD_HOSTS } from "@openshrimp/protocol";
  * - **A size cap enforced while streaming:** a `Content-Length` above the cap is refused before a
  *   byte is read, and the stream is cut the moment it passes the cap (a server may lie about the
  *   length, or send none).
- * - **`downloadVerified`** knows the exact size and SHA-256 beforehand (from a verified index)
- *   and writes to `<file>.part`, renamed into place only when both match; a wrong byte throws the
- *   file away.
+ * - **`downloadVerified`** takes a `VerifiedAsset` (verified.ts), which only a verified index
+ *   can produce: its exact size and SHA-256 never come from anywhere else. It writes to
+ *   `<file>.part`, renamed into place only when both match; a wrong byte throws the file away.
+ * - **A time-out covers the whole request**, the body included: a server that stops sending is
+ *   given up with its own sentence (`stalled`), not left hanging.
  * - **Nothing personal is sent:** the `User-Agent` names the project and the hub's version, no
  *   account, no cookie.
  *
@@ -125,7 +128,7 @@ export async function readCapped(res: Response, max: number, what: string): Prom
   }
   const chunks: Uint8Array[] = [];
   let got = 0;
-  for await (const chunk of streamOf(res)) {
+  for await (const chunk of streamOf(res, what)) {
     got += chunk.length;
     if (got > max) throw new DownloadError(`${what} is more than ${max} bytes: cut off`, "refused");
     chunks.push(chunk);
@@ -139,18 +142,38 @@ export async function readCapped(res: Response, max: number, what: string): Prom
   return out;
 }
 
-async function* streamOf(res: Response): AsyncGenerator<Uint8Array> {
+/** A body's chunks; a read that fails (the time-out, a dropped connection) says so in words. */
+async function* streamOf(res: Response, what: string): AsyncGenerator<Uint8Array> {
   if (!res.body) return;
   const reader = res.body.getReader();
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      yield value;
+      let r: { done: boolean; value?: Uint8Array };
+      try {
+        r = await reader.read();
+      } catch (e) {
+        throw bodyError(e, what);
+      }
+      if (r.done || !r.value) return;
+      yield r.value;
     }
   } finally {
     void reader.cancel().catch(() => {});
   }
+}
+
+/** Why a body stopped coming, as a sentence. */
+export function bodyError(e: unknown, what: string): DownloadError {
+  const name = (e as Error)?.name;
+  if (name === "TimeoutError" || name === "AbortError")
+    return new DownloadError(
+      `${what} stopped coming: the download took longer than it may and was given up`,
+      "unreachable",
+    );
+  return new DownloadError(
+    `${what} broke off while it was coming (${(e as Error)?.message ?? String(e)})`,
+    "unreachable",
+  );
 }
 
 /** A small file (an index, a signature), at most `max` bytes. */
@@ -172,28 +195,18 @@ export async function fetchCapped(
   return readCapped(res, max, what);
 }
 
-export interface VerifiedFile {
-  url: string;
-  /** The exact size and SHA-256 (lowercase hex) the file must have: from a verified index. */
-  size: number;
-  sha256: string;
-  /** The largest the file may be at all (the index's cap for its kind). */
-  max: number;
-  /** Where it goes; written as `<to>.part` and renamed only when it matches. */
-  to: string;
-  /** What it is, for the messages ("the hub's tarball"). */
-  what: string;
-}
-
 /**
- * Download a file whose size and SHA-256 are known: streamed to `<to>.part`, hashed as it comes,
- * cut off past its size, renamed into place only when the size and the hash match. On any
- * failure nothing is left behind. For the install (task J) and staging firmware (task K).
+ * Download a file a verified index names (a `VerifiedAsset`: `hubAsset`, `runtimeAsset`,
+ * `firmwareAsset` in verified.ts) to `to`: streamed to `<to>.part`, hashed as it comes, cut off
+ * past its size, renamed into place only when the size and the hash match. On any failure
+ * nothing is left behind. For the install (task J) and staging firmware (task K).
  */
 export async function downloadVerified(
-  f: VerifiedFile,
+  f: VerifiedAsset,
+  to: string,
   policy: FetchPolicy,
 ): Promise<{ file: string; size: number; sha256: string }> {
+  assertVerifiedAsset(f);
   if (!Number.isInteger(f.size) || f.size < 0 || f.size > f.max)
     throw new DownloadError(
       `${f.what} is said to be ${f.size} bytes, more than the ${f.max} it may have: not downloaded`,
@@ -218,13 +231,13 @@ export async function downloadVerified(
       "refused",
     );
   }
-  const part = `${f.to}.${randomBytes(4).toString("hex")}.part`;
+  const part = `${to}.${randomBytes(4).toString("hex")}.part`;
   const fd = openSync(part, "wx", 0o600);
   const hash = createHash("sha256");
   let got = 0;
   let ok = false;
   try {
-    for await (const chunk of streamOf(res)) {
+    for await (const chunk of streamOf(res, f.what)) {
       got += chunk.length;
       if (got > f.size)
         throw new DownloadError(
@@ -247,10 +260,10 @@ export async function downloadVerified(
       );
     fsyncSync(fd);
     ok = true;
-    return { file: f.to, size: got, sha256 };
+    return { file: to, size: got, sha256 };
   } finally {
     closeSync(fd);
-    if (ok) renameSync(part, f.to);
+    if (ok) renameSync(part, to);
     else rmSync(part, { force: true });
   }
 }

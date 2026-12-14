@@ -484,8 +484,12 @@ export function serve(opts: ServeOptions): Serving {
     .catch((e) => log(`connections: sign-ins: ${(e as Error).message}`));
   appConnections = connectionsForApps(connections);
   // The release check (epic #227): the daily check and "Check now"; it installs nothing.
-  const releaseChecks = opts.updates
-    ? new ReleaseChecks({
+  // The release check (#235): nothing in it may stop or delay the hub's start; what fails is
+  // one line in the log, and the hub runs without it.
+  let releaseChecks: ReleaseChecks | null = null;
+  if (opts.updates)
+    try {
+      releaseChecks = new ReleaseChecks({
         configDir: opts.tokens.dir,
         stateDir: opts.updates.stateDir,
         hubId: hub.hubId,
@@ -493,13 +497,17 @@ export function serve(opts: ServeOptions): Serving {
         clock,
         log,
         scheduler: data?.schedules ?? null,
+        serving: true,
         ...(opts.updates.keys ? { keys: opts.updates.keys } : {}),
         ...(opts.updates.testKeys ? { testKeys: true } : {}),
         ...(opts.updates.source ? { source: opts.updates.source } : {}),
         ...(opts.updates.fetch ? { fetch: opts.updates.fetch } : {}),
-      })
-    : null;
-  releaseChecks?.start();
+      });
+      releaseChecks.start();
+    } catch (e) {
+      log(`updates: the update check is off for this run (${(e as Error).message})`);
+      releaseChecks = null;
+    }
   // The owner role (ADR 0014): the phone's link, its state and its requests.
   const owner = new OwnerService({
     hub,

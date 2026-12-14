@@ -6,6 +6,7 @@ import {
   GITHUB_API,
   hubTarballFile,
   IMAGE_MAX_BYTES,
+  latestReleaseUrl,
   MANIFEST_BYTES,
   readManifest,
   RELEASE_HUB_MAX,
@@ -17,7 +18,6 @@ import {
   releaseFileUrl,
   releasesUrl,
   tagVersion,
-  verifyRelease,
   type ReleaseChannel,
   type ReleaseIndex,
   type ReleaseKey,
@@ -33,6 +33,7 @@ import {
 import { checkImage } from "./image.ts";
 import { mismatch, verifyManifest } from "./manifest.ts";
 import { NO_KEY_WORDS } from "./release-keys.ts";
+import { verifyIndex, type VerifiedIndex } from "./verified.ts";
 
 /**
  * Finding and checking a release (epic #227; docs/agents/releases.md, "The hub's update check"):
@@ -60,8 +61,15 @@ export interface Candidate {
 /** A source's list: the candidates, and for GitHub what the next conditional request sends. */
 export interface Listing {
   candidates: Candidate[];
-  /** GitHub's `ETag` and the candidates it stands for: 304 Not Modified reuses them. */
-  cache?: ListingCache;
+  /**
+   * The source picked the release itself (GitHub's latest, for the stable channel): the first
+   * candidate is the one, whatever its flags say; its signed index decides.
+   */
+  picked?: boolean;
+  /** Why there is no candidate, when the source knows more than "none". */
+  none?: string;
+  /** GitHub's `ETag` for the address asked, and the candidates it stands for. */
+  cache?: ListingCache & { url: string };
   /** GitHub said nothing changed since `cache`. */
   notModified?: boolean;
 }
@@ -71,10 +79,13 @@ export interface ListingCache {
   candidates: Candidate[];
 }
 
+/** The ETag cache per address (the latest release, the list): each asked conditionally. */
+export type ListingCaches = Record<string, ListingCache>;
+
 export interface ReleaseSource {
   /** Where it looks, in words ("GitHub", a folder). */
   readonly name: string;
-  list(): Promise<Listing>;
+  list(channel: ReleaseChannel): Promise<Listing>;
   /** A file of a candidate, at most `max` bytes (refused past it, while it streams). */
   file(c: Candidate, name: string, max: number): Promise<Uint8Array>;
 }
@@ -82,11 +93,14 @@ export interface ReleaseSource {
 /** The longest answer the release list may be (30 releases with their notes and assets). */
 export const RELEASE_LIST_MAX = 4 * 1024 * 1024;
 
-/** GitHub's REST API, without an account: one request for the list, then the two small files. */
+/**
+ * GitHub's REST API, without an account: one request (the stable channel: the latest release;
+ * the pre-release channel: the newest page of releases), then the two small files.
+ */
 export function githubSource(o: {
   version: string;
   repo?: string;
-  cache?: ListingCache | null;
+  cache?: ListingCaches | null;
   policy?: Omit<FetchPolicy, "hosts" | "headers">;
 }): ReleaseSource {
   const repo = o.repo ?? RELEASE_REPOSITORY;
@@ -99,29 +113,50 @@ export function githubSource(o: {
   const files: FetchPolicy = { ...o.policy, headers: { "User-Agent": headers["User-Agent"] } };
   return {
     name: "GitHub",
-    async list() {
-      const conditional: Record<string, string> = o.cache ? { "If-None-Match": o.cache.etag } : {};
-      const { res } = await fetchFollowing(releasesUrl(repo), api, conditional);
-      if (res.status === 304 && o.cache) {
+    async list(channel) {
+      const url = channel === "stable" ? latestReleaseUrl(repo) : releasesUrl(repo);
+      const cached = o.cache?.[url];
+      const conditional: Record<string, string> = cached ? { "If-None-Match": cached.etag } : {};
+      const { res } = await fetchFollowing(url, api, conditional);
+      const picked = channel === "stable";
+      if (res.status === 304 && cached) {
         void res.body?.cancel();
-        return { candidates: o.cache.candidates, cache: o.cache, notModified: true };
+        return {
+          candidates: cached.candidates,
+          cache: { url, ...cached },
+          notModified: true,
+          picked,
+        };
+      }
+      // No latest release: none yet (GitHub answers 404 until the first stable one).
+      if (res.status === 404 && picked) {
+        void res.body?.cancel();
+        return { candidates: [], picked };
       }
       if (res.status !== 200) {
         void res.body?.cancel();
         throw new DownloadError(`GitHub answered ${res.status}`, "status", res.status);
       }
-      const body = await readCapped(res, RELEASE_LIST_MAX, "GitHub's list of releases");
+      const what = picked ? "GitHub's latest release" : "GitHub's list of releases";
+      const body = await readCapped(res, RELEASE_LIST_MAX, what);
       let json: unknown;
       try {
         json = JSON.parse(new TextDecoder().decode(body));
       } catch {
-        throw new DownloadError("GitHub's list of releases is not JSON", "refused");
+        throw new DownloadError(`${what} is not JSON`, "refused");
       }
-      const candidates = parseGithubReleases(json);
+      const candidates = parseGithubReleases(picked ? [json] : json);
       const etag = res.headers.get("etag");
+      const tag = (json as { tag_name?: unknown } | null)?.tag_name;
       return {
         candidates,
-        ...(etag && etag.length <= 256 ? { cache: { etag, candidates } } : {}),
+        picked,
+        ...(picked && candidates.length === 0
+          ? {
+              none: `GitHub's latest release${typeof tag === "string" ? ` (${tag.slice(0, 40)})` : ""} is not one this hub can check (no release tag, or no signed index)`,
+            }
+          : {}),
+        ...(etag && etag.length <= 256 ? { cache: { url, etag, candidates } } : {}),
       };
     },
     file: (c, name, max) => {
@@ -169,6 +204,7 @@ export function dirSource(dir: string): ReleaseSource {
     name: dir,
     list: async () => ({
       candidates: [{ tag: null, version: null, prerelease: false, indexSize: null }],
+      picked: true,
     }),
     file: async (_c, name, max) => readFileCapped(join(dir, name), max, name),
   };
@@ -183,6 +219,7 @@ export function urlSource(base: string, policy: FetchPolicy = {}): ReleaseSource
     name: u.origin + u.pathname,
     list: async () => ({
       candidates: [{ tag: null, version: null, prerelease: false, indexSize: null }],
+      picked: true,
     }),
     file: (_c, name, max) => fetchCapped(new URL(name, root).href, max, name, p),
   };
@@ -251,7 +288,8 @@ export type Found =
   | {
       kind: "found";
       text: string;
-      index: ReleaseIndex;
+      /** Verified: what J and K download is named by it (`hubAsset`, `firmwareAsset`). */
+      index: VerifiedIndex;
       keyId: string;
       bytes: Uint8Array;
       sig: Uint8Array;
@@ -290,20 +328,30 @@ function reachWords(e: unknown, source: string): Found {
 /**
  * Finds the newest release on `channel` in the source and checks it: its signature (with the
  * keys for that channel), its channel, that its version is its tag's, and its order against the
- * newest seen. Fetches the list and the two small files of one release, never more.
+ * newest seen. Fetches one listing (GitHub's latest on the stable channel, its newest page on the
+ * pre-release one) and the two small files of one release, never more. A wrongly marked latest
+ * changes nothing: a pre-release is refused by its signed index, an older release by its order.
  */
 export async function findRelease(o: FindOptions): Promise<Found> {
   if (o.keys.length === 0) return { kind: "no-key", text: NO_KEY_WORDS };
   let listing: Listing;
   try {
-    listing = await o.source.list();
+    listing = await o.source.list(o.channel);
   } catch (e) {
     return reachWords(e, o.source.name);
   }
   o.onListing?.(listing);
-  const c = newestCandidate(listing.candidates, o.channel);
+  // GitHub's latest is taken as it is (its flags may be wrong): the signed index decides below.
+  const c = listing.picked
+    ? (listing.candidates[0] ?? null)
+    : newestCandidate(listing.candidates, o.channel);
   if (!c)
-    return { kind: "none", text: `No release on the ${channelWords(o.channel)} channel yet.` };
+    return {
+      kind: "none",
+      text: listing.none
+        ? `No release on the ${channelWords(o.channel)} channel to take: ${listing.none}.`
+        : `No release on the ${channelWords(o.channel)} channel yet.`,
+    };
   const name = c.tag ?? "the release";
   const refuse = (why: string): Found => ({
     kind: "refused",
@@ -323,7 +371,9 @@ export async function findRelease(o: FindOptions): Promise<Found> {
     if (e instanceof DownloadError && e.kind === "refused") return refuse(e.message);
     return reachWords(e, o.source.name);
   }
-  const v = await verifyRelease(bytes, sig, o.keys, { testKeys: o.testKeys === true });
+  const v = await verifyIndex(bytes, sig, o.keys, {
+    testKeys: o.testKeys === true,
+  });
   if (!v.ok) return refuse(v.message);
   const index = v.index;
   if (c.version !== null && index.version !== c.version)
@@ -408,7 +458,9 @@ export async function verifyReleaseDir(
     problems.push((e as Error).message);
     return done(null);
   }
-  const v = await verifyRelease(bytes, sig, keys, { testKeys: o.testKeys === true });
+  const v = await verifyIndex(bytes, sig, keys, {
+    testKeys: o.testKeys === true,
+  });
   if (!v.ok) {
     problems.push(v.message);
     return done(null);

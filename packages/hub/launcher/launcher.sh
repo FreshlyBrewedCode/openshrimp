@@ -279,8 +279,12 @@ wait_child() {
 stop_child() {
   [ -n "$child" ] || return 0
   kill -TERM "$child" 2>/dev/null
+  # The timer's own sleep goes with it (no stray process left for systemd to kill).
   (
-    sleep "$STOP_SECONDS"
+    trap 'kill "$timer_sleep" 2>/dev/null; exit 0' TERM
+    sleep "$STOP_SECONDS" &
+    timer_sleep=$!
+    wait "$timer_sleep"
     kill -KILL "$child" 2>/dev/null
   ) &
   killer=$!
@@ -292,7 +296,12 @@ stop_child() {
 ticker=
 start_ticker() {
   (
-    while sleep 1; do
+    tick_sleep=
+    trap 'kill "$tick_sleep" 2>/dev/null; exit 0' TERM
+    while :; do
+      sleep 1 &
+      tick_sleep=$!
+      wait "$tick_sleep" || exit 0
       kill -USR1 "$$" 2>/dev/null || exit 0
     done
   ) &

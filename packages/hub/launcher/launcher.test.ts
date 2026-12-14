@@ -402,4 +402,34 @@ for (const shell of SHELLS)
         "set OPENSHRIMP_BUN to a Bun 1.4.2 (for a service: Environment=OPENSHRIMP_BUN=<path> in its unit)",
       );
     });
+    test("no stray sleep is left behind: the stop timer's and the ticker's go with them", async () => {
+      const r = onTrial({ mode: "never" });
+      // Every sleep the launcher starts notes its process id.
+      const shim = shims(join(r, "shim"), {
+        sleep: `echo $$ >> "${r}/sleeps"\nexec "$REAL" "$@"`,
+      });
+      // A long stop timer (20 s for real), so a sleep it left behind would still run.
+      const l = launch(shell, r, ["serve"], {
+        PATH: `${shim}:${process.env.PATH ?? ""}`,
+        OPENSHRIMP_STOP_SECONDS: "10",
+      });
+      // Not healthy in time: stopped (the stop timer runs), back to pre.1, then stopped.
+      await until(() => hubLog(r).includes("0.4.0-pre.1 healthy"), 15_000, "going back");
+      l.p.kill("SIGTERM");
+      // Not l.done(): a sleep left behind holds the launcher's stderr open, and that would wait for it.
+      expect(await l.p.exited).toBe(0);
+      await Bun.sleep(300);
+      const pids = readFileSync(join(r, "sleeps"), "utf8").trim().split("\n").map(Number);
+      expect(pids.length).toBeGreaterThan(2);
+      const alive = pids.filter((pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      expect(alive).toEqual([]);
+      await l.done();
+    }, 20_000);
   });

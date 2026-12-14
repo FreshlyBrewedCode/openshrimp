@@ -307,9 +307,14 @@ with the version as a comment:
 ```
 
 A tag or a branch can be moved to other code by whoever controls the action's repository; a
-commit SHA cannot. `scripts/check-actions.ts` is part of the gate (`bun run lint` runs it first)
-and fails on a `uses:` that is not pinned, has no version comment, or names a Docker image
-without its digest; local actions (`./…`) pass. To add or move an action:
+commit SHA cannot. `scripts/check-actions.ts` is part of the gate (`bun run lint` runs it first,
+its tests run with `bun test`). It parses every YAML file in `.github/` and every `action.yml` in
+the repo (composite actions) and checks each `uses` value wherever it sits and however it is
+written (block, `{uses: …}`, `"uses":`, `uses :`): it fails on one that is not a full commit SHA
+or names a Docker image without its digest; local actions (`./…`) pass. Comments are not in the
+parsed tree, so a second pass finds each pinned value in the file's text and fails when a line
+that holds it has no `# <version>` after it (or when no single line holds it). To add or move an
+action:
 
 ```sh
 gh api repos/<owner>/<repo>/commits/<tag> --jq .sha    # the SHA the tag points at now
@@ -344,8 +349,11 @@ never reaches a run on `main`; a release build therefore restores only what `mai
 release's publish step will restore no cache and save none.
 
 **CODEOWNERS** (`.github/CODEOWNERS`) names the owner for the paths that decide what a release
-is: the workflows, the release scripts, the compiled-in keys (`ota.rs`, the hub's release keys
-and `manifest.ts`) and the TEST-key checks (`build.rs`, `image.sh`). On its own it only makes
+is and how it is built: the workflows; the release scripts and the gate's `check-*` scripts;
+the root `package.json` and `bun.lock`; the keys and the verification of a release and its
+firmware (`packages/protocol/src/release.ts`, `packages/hub/src/update/`, `ota.rs`); and what
+the firmware image is built from (its flake, toolchain, ESP-IDF patches, `.cargo/config.toml`,
+`Cargo.toml`, `sdkconfig.defaults`, the component lock, `build.rs`, `image.sh`). On its own it only makes
 GitHub request the owner's review on a PR that touches them (not on the owner's own PRs). It
 becomes a gate only with a ruleset that requires a code owner's review, and that cannot work
 while agents open PRs as the owner (nobody can approve their own PR): the real gate for a release

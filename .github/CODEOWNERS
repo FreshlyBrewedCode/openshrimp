@@ -1,17 +1,31 @@
-# The paths that decide what a release is, how it is built and which keys a shrimp or a hub
-# trusts. Without a ruleset that requires a code owner's review this file only asks GitHub to
-# request one; see docs/agents/releases.md, "Guardrails".
+# What decides what a release is, how it is built and which keys a shrimp or a hub trusts. Without
+# a ruleset that requires a code owner's review this file only asks GitHub to request one; see
+# docs/agents/releases.md, "Guardrails".
 
 # The workflows, Dependabot's config and this file.
 /.github/ @FreshlyBrewedCode
 
-# The release scripts (versions, packing, signing).
+# The release scripts (versions, the index, signing) and the gate's guard scripts.
 /scripts/release/ @FreshlyBrewedCode
-/scripts/check-actions.ts @FreshlyBrewedCode
+/scripts/check-*.ts @FreshlyBrewedCode
+# The scripts the gate and the release workflow run, and the dependencies a hub release packs.
+/package.json @FreshlyBrewedCode
+/bun.lock @FreshlyBrewedCode
 
-# The keys compiled into a hub and a shrimp, and the checks that keep the TEST key out of a release.
-/packages/hub/src/update/release-keys.ts @FreshlyBrewedCode
-/packages/hub/src/update/manifest.ts @FreshlyBrewedCode
+# The keys compiled into a hub and a shrimp, and how a release and its firmware are verified.
+/packages/protocol/src/release.ts @FreshlyBrewedCode
+/packages/hub/src/update/ @FreshlyBrewedCode
 /crates/shrimp-firmware/src/ota.rs @FreshlyBrewedCode
+
+# What the firmware image is built from: its toolchain, ESP-IDF and its patch, the build's
+# settings, and the checks that keep the TEST key and build-machine paths out of a release.
+/crates/shrimp-firmware/flake.nix @FreshlyBrewedCode
+/crates/shrimp-firmware/flake.lock @FreshlyBrewedCode
+/crates/shrimp-firmware/rust-toolchain.toml @FreshlyBrewedCode
+/crates/shrimp-firmware/patches/ @FreshlyBrewedCode
+/crates/shrimp-firmware/.cargo/config.toml @FreshlyBrewedCode
+/crates/shrimp-firmware/Cargo.toml @FreshlyBrewedCode
+/crates/shrimp-firmware/sdkconfig.defaults @FreshlyBrewedCode
+/crates/shrimp-firmware/components_esp32c6.lock @FreshlyBrewedCode
 /crates/shrimp-firmware/build.rs @FreshlyBrewedCode
 /crates/shrimp-firmware/image.sh @FreshlyBrewedCode

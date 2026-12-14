@@ -32,6 +32,25 @@ It prints its URLs and logs what connects (devices, refused requests, MCP calls)
 it. Ports: see `LOCAL.md` in the main checkout for the ones free on this machine. In tests use
 `--port 0` (any free port), a temp `--config-dir` and a temp `--data-dir`.
 
+**Is everything there?** `openshrimp selfcheck` checks that this install has every part it runs
+on, without starting any of them and without reading the config or data dir: the link's
+WebAssembly (it loads it and asks its version), QuickJS (it runs `1 + 1` in the app sandbox),
+speech to text (`sherpa-onnx-node` and its native addon for this platform resolve; the addon is
+not loaded, the worker not started), the brain's adapter (its entry resolves; nothing is
+started), the lab and app builds (as `serve` finds them, `OPENSHRIMP_LAB_DIR` and
+`OPENSHRIMP_APP_DIR` included) and the Claude Code plugin. In a release install it also checks
+the release stamp and that the running Bun is the release's; and on any install that is not a
+checkout (a release, a Nix package, a source archive, an install whose stamp went missing) that
+the TEST release key is not trusted. It
+exits 0 with one line (`openshrimp 0.4.0-pre.1 (release): all 10 parts are in place.`), or 1
+with one sentence per part that is not, on stderr. A checkout without `bun run lab:build` and
+`bun run app:build` fails it on those two parts. See
+[releases.md](releases.md#the-hubs-release-tarball).
+
+```sh
+nix develop -c bun run hub selfcheck
+```
+
 ## Tokens and roles
 
 MCP and the HTTP API need a bearer token; each client gets its own. A token carries **grants**
@@ -436,8 +455,10 @@ than this hub …`.
 - A shrimp needs the two-slot layout and firmware with the receiver (#186, [firmware.md,
   "Updates over the air"](firmware.md#updates-over-the-air-186)). Before it trusts the hub's key
   only a manifest signed by a key in `RELEASE_KEYS` (today
-  one TEST key, behind the development switch `TRUST_TEST_RELEASE_KEY`, mirrored from the
-  firmware's default feature) installs, given with `--manifest`. **A test manifest must have
+  one TEST key, behind the development switch `TEST_RELEASE_KEY_SWITCH`, mirrored from the
+  firmware's default feature; only a git checkout trusts it, whatever the switch says:
+  `TRUST_TEST_RELEASE_KEY` is false on every other install, by `isCheckout` in `version.ts`) installs, given
+  with `--manifest`. **A test manifest must have
   floor 0**: the TEST key counts as a release key, so its floor would hold for good.
 - A shrimp in the middle of a listen or a talk refuses a new offer `busy` (an update waits for
   idle); offer again once it is idle.

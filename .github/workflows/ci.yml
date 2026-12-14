@@ -17,3 +17,21 @@ jobs:
       - run: nix develop -c bun install --frozen-lockfile
 
       - run: nix develop -c bun run check
+
+  # The hub's release tarball (docs/agents/releases.md, "The hub's release tarball"): pack it,
+  # then install it in a temp dir as a target would (the frozen lockfile, production only),
+  # selfcheck it and serve / and /app/ from it. linux-x64. The version is a stand-in: this job
+  # proves the tarball, the release workflow gives it its real version.
+  hub-pack:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - run: nix develop -c bun install --frozen-lockfile
+      - run: nix develop -c bun run lab:build && nix develop -c bun run app:build
+      - run: nix develop -c bun scripts/release/pack-hub.ts --version 0.0.0-pre.1 --order 1 --out "$RUNNER_TEMP/hub"
+      - run: nix develop -c bun scripts/release/install-test.ts "$RUNNER_TEMP/hub/openshrimp-hub-0.0.0-pre.1.tar.gz"

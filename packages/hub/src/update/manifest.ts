@@ -12,6 +12,7 @@ import {
   type ManifestError,
 } from "@openshrimp/protocol";
 import { verifyEd25519 } from "../device-auth.ts";
+import { HUB_ROOT, isCheckout } from "../version.ts";
 import type { FirmwareImage } from "./image.ts";
 
 /**
@@ -106,11 +107,24 @@ export function checkManifest(bytes: Uint8Array, keys: ManifestKeys): ManifestCh
  * keeps the two the same). The key (id `5bb8534e5eeee865`) was made for the first board run of
  * the firmware's receiver; its private half is not in this repository. With it a board can take
  * a test image before its hub's own firmware key is trusted on the panel (epic #174's task 4).
- * Release CI (task 9) turns both off and brings the real keys.
+ * Only a checkout trusts it, whatever the switch says ([`trustsTestKey`]).
  */
-export const TRUST_TEST_RELEASE_KEY = true;
+export const TEST_RELEASE_KEY_SWITCH = true;
 
-const TEST_RELEASE_KEY = new Uint8Array(
+/**
+ * Whether a hub whose root is `root` trusts the TEST key: only with the switch on, and only in a
+ * git checkout (`isCheckout`, the same test as the hub's version: `.git` at the root and no
+ * release stamp). A release, a Nix package, a source archive, an install whose stamp went
+ * missing: none of them trusts it. The pack step checks this on the tree it packs, and
+ * `openshrimp selfcheck` refuses any install that trusts it and is not a checkout.
+ */
+export const trustsTestKey = (root: string = HUB_ROOT, testSwitch = TEST_RELEASE_KEY_SWITCH) =>
+  testSwitch && isCheckout(root);
+
+/** Whether this hub trusts the TEST key: the switch, in a checkout only. */
+export const TRUST_TEST_RELEASE_KEY = trustsTestKey();
+
+export const TEST_RELEASE_KEY = new Uint8Array(
   Buffer.from("3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408c305b10c113a1cc061", "hex"),
 );
 

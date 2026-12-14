@@ -1,12 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { createPrivateKey, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeManifest } from "@openshrimp/protocol";
+import { detectVersion } from "../version.ts";
 import {
   checkManifest,
   RELEASE_KEYS,
+  TEST_RELEASE_KEY_SWITCH,
   TRUST_TEST_RELEASE_KEY,
+  trustsTestKey,
   keyIdOf,
   publicKeyOf,
   signManifest,
@@ -148,7 +152,48 @@ describe("the release keys", () => {
     const defaults = /^default = \[([^\]]*)\]/m.exec(cargo);
     expect(defaults).not.toBeNull();
     const firmwareTrusts = defaults![1]!.includes('"insecure-test-release-key"');
-    expect(TRUST_TEST_RELEASE_KEY).toBe(firmwareTrusts);
+    expect(TEST_RELEASE_KEY_SWITCH).toBe(firmwareTrusts);
     expect(RELEASE_KEYS.map(toHex)).toEqual(TRUST_TEST_RELEASE_KEY ? withTest : without);
+  });
+});
+
+describe("the TEST key: a checkout only", () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+  /** A hub root of each install kind (detectVersion agrees: the same test). */
+  const root = (kind: "checkout" | "release" | "release, stamp lost" | "both" | "bad stamp") => {
+    const r = mkdtempSync(join(tmpdir(), "openshrimp-stamp-"));
+    dirs.push(r);
+    if (kind === "checkout" || kind === "both") mkdirSync(join(r, ".git"));
+    if (kind === "release" || kind === "both")
+      writeFileSync(join(r, "RELEASE.json"), '{"version":"0.4.0-pre.1","order":1}');
+    if (kind === "bad stamp") writeFileSync(join(r, "RELEASE.json"), "not json");
+    return r;
+  };
+  const kindOf = (r: string) => detectVersion({ root: r, git: () => null, warn: () => {} }).kind;
+
+  test("a checkout follows the switch", () => {
+    const r = root("checkout");
+    expect(kindOf(r)).toBe("checkout");
+    expect(trustsTestKey(r, true)).toBe(true);
+    expect(trustsTestKey(r, false)).toBe(false);
+    // This checkout: the switch as committed.
+    expect(TRUST_TEST_RELEASE_KEY).toBe(TEST_RELEASE_KEY_SWITCH);
+  });
+
+  test("a release, a Nix package, an unknown install never trust it", () => {
+    for (const [kind, r] of [
+      ["release", root("release")],
+      ["release", root("both")],
+      ["unknown", root("bad stamp")],
+      // A source archive of a tag, or a release whose stamp went missing: no .git, no stamp.
+      ["unknown", root("release, stamp lost")],
+      ["nix", "/nix/store/0000-openshrimp-hub-fake"],
+    ] as const) {
+      expect([r, kindOf(r)]).toEqual([r, kind]);
+      expect([r, trustsTestKey(r, true)]).toEqual([r, false]);
+    }
   });
 });

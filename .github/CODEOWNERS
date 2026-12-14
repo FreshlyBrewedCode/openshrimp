@@ -2,10 +2,11 @@
 # a ruleset that requires a code owner's review this file only asks GitHub to request one; see
 # docs/agents/releases.md, "Guardrails".
 
-# The workflows, Dependabot's config and this file.
+# The workflows (the release workflow, release.yml, among them), Dependabot's config and this file.
 /.github/ @FreshlyBrewedCode
 
-# The release scripts (versions, the index, signing) and the gate's guard scripts.
+# The release scripts (versions, the index, signing, assembling a release) and the gate's guard
+# scripts.
 /scripts/release/ @FreshlyBrewedCode
 /scripts/check-*.ts @FreshlyBrewedCode
 # The scripts the gate and the release workflow run, and the dependencies a hub release packs.

@@ -40,13 +40,22 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   **A grid alone full screen** (#222) takes left, right and middle itself, as the board does
   (`sim/grid.ts`): left and right step its pointer, middle opens the pointed agent full screen
   and goes back; at the ends the press goes on to the OS (or the hub).
+  **Holding left to put away** (round 9, #251, `sim/hold.ts`, the twin of `shrimp_core::shelf`
+  and the release rule of `shrimp_core::press`): as left goes down on the widget you look at
+  (`lookedAt`: alone, or the open pane), `putAwayOf` says "Dismiss" (finished) or "Hide" (alive;
+  in hub mode only to a hub whose `welcome` said `shelf`). `HoldMark.tsx` draws the mark with its
+  glyph and the word in the byline's time slot from 0.3 s; at 0.8 s it is armed and the release
+  puts the widget away: the local OS's `put-away`, or `dismiss` to the hub (`usePutAwayHold`,
+  and `holdOf` / `onButtonUp` on `Device` and `useButtonKeys`). A question's hold acts at 0.8 s
+  while held, as before.
   Space plays and pauses, `r` restarts.
 - **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
   events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser
   (`sim/touch.ts`, the twin of `shrimp_core::touch`) and its gesture to the same rule set: a tap
   on a pane opens it (again: full screen, again: back to the stack; the hub gets a `tap` event),
   a tap on an option answers at once once the scene has been still 0.4 s, flick up / down are the
-  right / left buttons, a flick to the side dismisses a notice, a flick down from the top band
+  right / left buttons, a flick to the side puts away what is not a question (dismisses a notice,
+  hides what is alive; in hub mode a hub without `shelf` gets only notices), a flick down from the top band
   says it would open the tiles (the simulator has no control centre), and while the shrimp
   overlay is up every touch is its (`overlay.ts` `touch`). On a grid alone full screen (#223) a
   tap on a roster icon or "+N" points at it, a tap on the pointed one opens it and a tap on the

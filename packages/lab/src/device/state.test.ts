@@ -36,6 +36,9 @@ describe("receiving", () => {
     expect(s).toMatchObject({ link: "connected", hub: "0.0.0", widgets: {}, scene: EMPTY_SCENE });
     expect(clockOf(s, 9_000)).toBe(2_000_000);
     expect(clockOf(s, 9_500)).toBe(2_000_500);
+    // The hub's shelf level (#251): absent from an older hub, so only a notice is sent away.
+    expect(s.shelf).toBe(0);
+    expect(receive(s, { ...welcome(), shelf: 1 }, 9_600).shelf).toBe(1);
   });
 
   test("define adds a widget; the same id and rev again is a no-op; a new rev replaces it", () => {

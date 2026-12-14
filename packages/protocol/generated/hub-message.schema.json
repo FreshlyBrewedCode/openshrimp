@@ -170,6 +170,11 @@
             "state"
           ],
           "additionalProperties": false
+        },
+        "shelf": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
         }
       },
       "required": [

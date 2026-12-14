@@ -211,6 +211,7 @@ fn tap(hub: &Hub, now: i64, x: f32, y: f32) -> Action {
             now,
             measure: &FontMeasure,
             grid: hub.pointer_grid(),
+            shelf: hub.shelf,
         },
     )
 }

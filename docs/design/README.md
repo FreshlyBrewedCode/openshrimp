@@ -128,8 +128,10 @@ show, decided while building `packages/os` and **proposed, not yet confirmed by 
   values) restarts the five minutes, also from notice to notice, and wakes a quiet notice.
 - **Seeing is quiet and by itself** (round 7, the user's pick on #105): a notice the user opened
   (focused or opened with a button or a tap) goes quiet when they leave it: the calm surface and
-  rank, its mark stays, it keeps its place. Nothing is removed. Dismissing is on purpose and only
-  for what is finished (a flick to the side, the hold on left: [Touch](#touch)). The five minutes
+  rank, its mark stays, it keeps its place. Nothing is removed. Putting away is on purpose (a
+  flick to the side, the hold on left let go after 0.8 s: [Buttons](#buttons), [Touch](#touch)):
+  it dismisses what is finished and hides what is alive
+  ([the shelf](#the-shelf-and-its-hint-round-9)). The five minutes
   still quiet a notice nobody opened.
 - **Order by attention (the agents, by default):** widgets keep their place, except the agents,
   which the hub orders by attention (the user's verdict after the playtest: "the ordering looks
@@ -181,9 +183,32 @@ Design round 9 ([round-9-widgets.md](rounds/round-9-widgets.md), "What the user 
 #249, [ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md)). **Put away** is the act:
 it **dismisses** what is finished (a notice: gone for good) and **hides** what is alive (to the
 shelf, below the screen; its job runs on and it comes back by itself when it rings, asks,
-finishes or fails). An open question is never put away. Built so far (#250): the scene
-policy, the assistant's one tool (`put_away`, `bring_back`) and the hint. Holding left to hide,
-the shelf screen and the ways to it follow in #251 and #252.
+finishes or fails). An open question is never put away. Built so far: the scene policy, the
+assistant's one tool (`put_away`, `bring_back`) and the hint (#250); putting away on the device
+(#251, below). The shelf screen and the ways to it follow in #252.
+
+- **On the device** (#251): **hold left** on the widget you look at, or **flick it to the side**.
+  The word comes before the act: from 0.3 s the byline's time gives its place to **"Dismiss"**
+  on what is finished or **"Hide"** on what is alive, and the hold mark under the button carries
+  the **check** or the **arrow down** (`holdHide`). The hold is the first step of a ladder and
+  acts **on the release**: from 0.8 s it is armed (the ring whole, the word stays) and letting
+  go puts the widget away; letting go before does nothing. Finished or alive is the widget's
+  status (a notice is finished; calm and working are alive); the agents' grid is alive while one
+  of its agents is not done. On an open question nothing changes: its holds are its answers, at
+  0.8 s while held, and a flick on it does nothing (folding an ask is round 9's life epic). The
+  device sends `dismiss` for both; the hub decides. To a hub older than the shelf (no `shelf` in
+  its `welcome`) the device sends only a notice's, as before. While an agent opened from the
+  grid (#244) is on screen, neither the hold nor the flick puts anything away: back to the grid
+  first. The word stands at the byline's right end on every form (on the outcome form the time
+  after the name is covered).
+  **Changed for living widgets, to be judged in daily use:** a slow left press (0.3 s or more)
+  no longer navigates in a focus or an open pane and no longer steps the grid's pointer; from
+  0.8 s it hides. A sideways flick (more sideways than vertical) on a working widget hides it
+  too. A mistake is undone from the shelf.
+
+![The hold of left on a working agent at 0.3, 0.55 and 0.8 s and held on (armed), then after
+the release: hidden, the timer behind it with the hint; the hold on a finished agent
+("Dismiss"); on an older hub a living widget shows no hold](builds/shelf-hold.png)
 
 - **The hint** (the round's "a small hint", instead of no mark): a short handle on the **left
   edge, half-way down**, the side the shelf is pulled from. 4 × 24 units, 6 in from the edge
@@ -555,15 +580,15 @@ means up** (the pane above, the previous widget, the first option), **right mean
 pane below, the next widget, the second option). The reducer calls them `top` and `bottom`; they
 are names for the directions, left = `top`, right = `bottom`.
 
-| Button           | Stack or accordion                                                                                                                                | Focus                                                                                                                                  | While a peek rises       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open) | previous widget full screen                                                                                                            | settle it into the split |
-| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                            | next widget full screen                                                                                                                | settle it into the split |
-| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                               | back to the stack, it open; on a grid of more than three items: opens the pointed item, again back to the grid ([Entities](#entities)) | look at it (focus)       |
-| long left        | on the widget you look at: an unanswered ask's first option; a notice or an answered ask: "Dismiss" (it leaves)                                   | the same                                                                                                                               | the same, on the peek    |
-| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                   | the same                                                                                                                               | the same, on the peek    |
-| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                             | the same                                                                                                                               | the same                 |
-| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                  | the same                                                                                                                               | the same                 |
+| Button           | Stack or accordion                                                                                                                                                                                                                   | Focus                                                                                                                                  | While a peek rises       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| left (`top`)     | open the pane above (nothing open: the last one); past the first, back to equal panes (an accordion stops at the first, it always keeps one open)                                                                                    | previous widget full screen                                                                                                            | settle it into the split |
+| right (`bottom`) | open the pane below (nothing open: the first one); past the last, back to equal panes (an accordion stops at the last)                                                                                                               | next widget full screen                                                                                                                | settle it into the split |
+| middle           | focus the open pane full screen (nothing open: the most urgent one)                                                                                                                                                                  | back to the stack, it open; on a grid of more than three items: opens the pointed item, again back to the grid ([Entities](#entities)) | look at it (focus)       |
+| long left        | on the widget you look at: an unanswered ask's first option (at 0.8 s); anything else is put away when you let go after 0.8 s: "Dismiss" on what is finished, "Hide" on what is alive ([the shelf](#the-shelf-and-its-hint-round-9)) | the same                                                                                                                               | the same, on the peek    |
+| long right       | on the widget you look at: an unanswered ask's second option; otherwise nothing                                                                                                                                                      | the same                                                                                                                               | the same, on the peek    |
+| long middle      | the device's own: the control centre at 0.8 s, then power off (never sent to the hub)                                                                                                                                                | the same                                                                                                                               | the same                 |
+| double middle    | opens the shrimp overlay, listening ([below](#the-shrimp-overlay-talking), `R5dTalk`); a single middle press waits 250 ms for it                                                                                                     | the same                                                                                                                               | the same                 |
 
 **From an even split one button steps through everything** (the user's rule, 2026-12-11): right
 opens the first pane and every further right press the next one, until past the last the panes
@@ -574,12 +599,17 @@ button.
 
 **One clock for every press** (#69, `control-centre.md`): under 0.3 s a press is short and fires
 on release; from 0.3 s a hold shows a mark under the held button and a release does nothing; left
-and right act at **0.8 s** while still down, where a hold means something; the middle button opens
+and right act at **0.8 s** while still down, where a hold answers (a question's option, the
+device's own questions); putting away (left, round 9) is armed at 0.8 s and acts when you let go,
+the first step of a ladder whose next step opens the shelf (#252). On a living widget that is new
+(to be judged in daily use): a slow left press there no longer navigates or steps a grid's
+pointer, and from 0.8 s it hides. The middle button opens
 the control centre at 0.8 s (`tune hold_tiles`, #94: 1 s was "a bit long"), says "Keep holding to
 power off" at twice that (1.6 s), shows "Off" from three quarters of the power chip's hold time
 (4.5 s of 6, at least 1.2 s before the power-off, so it reads: #94) and powers off just before the
-power chip would. Where a hold means nothing (left or right on a calm or working widget, in the
-tiles, right on a notice) nothing shows and the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
+power chip would. Where a hold means nothing (right on what is not a question, left on an even
+split or in the tiles, left on a living widget for a hub older than the shelf) nothing shows and
+the release is a short press however long it took. The middle hold's mark shows the app icon when it opens the control centre and a back
 arrow (`holdBack`) when it began in the control centre and so closes it (#94: "maybe there we
 could have a different icon then. Like a back icon"). The tiles show the time at the top left
 (`HH:MM`, from the hub's `utcOffset` in `welcome`) and **the device's name** dim at the right (as
@@ -596,18 +626,22 @@ button reads **Pair**. The control centre's rules and boards:
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only
 unanswered ask on screen, if there is exactly one. While left or right is held on an ask, the
 option it picks fills from the held button's side and the other dims; at 0.8 s it is chosen and
-shows "got it". The first option is the left one on screen, so the left button takes it. On a
-notice, from 0.3 s the time at the right of its byline gives its place to the hold's word,
-**"Dismiss"** (15, weight 600, the text colour; it said "Seen" until round 7, when seeing became
-quiet and by itself), and at 0.8 s the notice leaves.
+shows "got it". The first option is the left one on screen, so the left button takes it. On
+anything else left puts away (round 9, #251): from 0.3 s the time at the right of its byline
+gives its place to the hold's word, **"Dismiss"** on what is finished (15, weight 600, the text
+colour; it said "Seen" until round 7, when seeing became quiet and by itself) or **"Hide"** on
+what is alive, the mark shows the check or the arrow down, and letting go after 0.8 s dismisses
+or hides it (before #251 a notice left at 0.8 s while held: now every widget acts the same way).
 
-Asks are never dismissed with a button (answer them), nor are calm or working widgets (their
-owner removes them). Touching a choice on a peeking widget settles the peek.
+Asks are never put away with a button (answer them). Touching a choice on a peeking widget
+settles the peek.
 
 **The buttons answer on the device itself** (touch or not): the C6 board decides from the scene
 whether a hold means something (the looked-at pane holds an unanswered Choice whose buttons
 show, or it is a notice), shows the hold at once, and at 0.8 s chooses the option itself ("got
-it") and sends `choose`; for a notice it sends the long `top` and the hub's OS dismisses it. Long
+it") and sends `choose`; to put away it sends `dismiss` for the widget when the button goes up
+after 0.8 s, if the widget would still go the same way (before #251, the long `top` at 0.8 s for
+a notice; the hub's OS still dismisses the notice you look at on that, for older firmware). Long
 middle stays on the device. _From the C6 firmware (#69); replaces the rule of #35 that a short left /
 right answered a lone ask._ On the C6 the buttons are, left to right on the top edge, BOOT, PWR,
 KEY.
@@ -637,17 +671,17 @@ lands on the tile, the dots come up after a flick. The core (`shrimp_core::touch
 simulator (`sim/touch.ts`) follow the same numbers (`metrics.Touch`) and the same gesture traces
 (`packages/schema/touch-gestures.json`).
 
-| Gesture                      | Does                                                                       | The same on the buttons                          |
-| ---------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------ |
-| tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack | middle, on the thing you touch (`tap` event)     |
-| tap an option, a pill        | answers, at once                                                           | hold left or right; in the overlay a short press |
-| tap a tile                   | presses it; the ring goes with the finger                                  | left or right to it, then middle                 |
-| tap a roster icon, "+N"      | points at it; on the pointed one, opens it; on the opened item, back       | left or right to it, then middle                 |
-| flick up / down              | the next / the previous widget, pane or agent of a grid                    | right / left                                     |
-| flick to the side            | dismisses what is finished (a notice, a settled answer, a quiet outcome)   | hold left ("Dismiss")                            |
-| flick down from the top edge | opens the tiles; a flick up closes them                                    | hold middle                                      |
-| flick down on the overlay    | the shrimp sinks                                                           | left                                             |
-| a hold, two fingers          | nothing                                                                    | a hold on a button still means what it means     |
+| Gesture                      | Does                                                                                                                                                          | The same on the buttons                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| tap a pane, a strip, a peek  | opens it; on the open pane, full screen; at full screen, back to the stack                                                                                    | middle, on the thing you touch (`tap` event)     |
+| tap an option, a pill        | answers, at once                                                                                                                                              | hold left or right; in the overlay a short press |
+| tap a tile                   | presses it; the ring goes with the finger                                                                                                                     | left or right to it, then middle                 |
+| tap a roster icon, "+N"      | points at it; on the pointed one, opens it; on the opened item, back                                                                                          | left or right to it, then middle                 |
+| flick up / down              | the next / the previous widget, pane or agent of a grid                                                                                                       | right / left                                     |
+| flick to the side            | puts away: dismisses what is finished, hides what is alive (new for living widgets, to be judged in daily use); a question, an agent opened from the grid: no | hold left ("Dismiss" or "Hide"), let go          |
+| flick down from the top edge | opens the tiles; a flick up closes them                                                                                                                       | hold middle                                      |
+| flick down on the overlay    | the shrimp sinks                                                                                                                                              | left                                             |
+| a hold, two fingers          | nothing                                                                                                                                                       | a hold on a button still means what it means     |
 
 - **A tap** fires on release, if the finger moved under 12 units and was down under 0.5 s.
 - **A flick is a decision, not a drag:** recognised the moment it has travelled 24 units within
@@ -689,8 +723,9 @@ also when it moves or lifts later (picking the device up is a thumb that rests).
 more (a palm, a cloth) are no gesture, and touch is ignored until 0.5 s after the last one lifts.
 The first touch on a dimmed or dark screen only wakes it; asleep by the Sleep tile, only a button
 wakes it. Only a tap on a target that acts does something you cannot take back; a flick only
-navigates or sends away something that is finished, so the worst a brush of the glass does is
-turn a page.
+navigates or puts away (what is finished for good, as before; what is alive only to the shelf),
+so the worst a brush of the glass does is turn a page, lose a notice that was over, or hide
+something that can be brought back. No flick ever ends a job (round 9).
 
 **Buttons only:** power off (the long hold), opening the overlay to talk (the double press), and
 waking a shrimp put to sleep by the Sleep tile. **Touch only:** nothing you need; a shrimp with a
@@ -706,7 +741,8 @@ say if any is wrong):
 - A flick during a move navigates as a press during a move does (the next move starts from where
   the panes are). A flick that starts on an option navigates: flicks never answer.
 - A sideways flick acts on the widget under the finger: full screen the one in view, in a stack
-  the pane it began on, a peek itself; a notice is dismissed, anything else does nothing.
+  the pane it began on, a peek itself; a notice is dismissed, what is alive hidden (#251; a hub
+  older than the shelf is sent only a notice), a question does nothing.
 - A tap while a peek rises: on the peek it looks at it (as middle), on the pane under it settles
   the peek (as left and right). At full screen a tap anywhere but an option goes back to the
   stack; with one widget alone a tap does nothing.

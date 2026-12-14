@@ -112,6 +112,8 @@ pub struct Hub {
     changed: Vec<String>,
     /// A grid's item opened full screen (#222).
     opened: Option<Opened>,
+    /// The hub's shelf level (`welcome`'s `shelf`, [`crate::shelf`]): 0 for an older hub.
+    pub shelf: u8,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the
@@ -153,6 +155,16 @@ impl Hub {
     /// The grid whose item is open, if any (#222).
     pub fn opened(&self) -> Option<&str> {
         self.opened.as_ref().map(|o| o.grid.as_str())
+    }
+
+    /// What putting widget `id` away does, as the hold of left sees it (#251,
+    /// [`crate::shelf::put_away`]): nothing while one of its items is open on this device (#244:
+    /// the word would be drawn over one agent and hide the whole grid; back to the grid first).
+    pub fn put_away(&self, id: &str) -> Option<crate::shelf::PutAway> {
+        if self.opened() == Some(id) {
+            return None;
+        }
+        crate::shelf::put_away(self.widget(id)?, self.shelf)
     }
 
     pub fn answer(&self, id: &str) -> Option<Answer> {
@@ -211,11 +223,13 @@ impl Hub {
                 utc_offset,
                 name,
                 talk,
+                shelf,
             } => {
                 log::info!(
-                    "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?})",
+                    "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?}, shelf {shelf})",
                     talk.as_ref().map(|t| t.state.name())
                 );
+                self.shelf = shelf;
                 self.stale = core::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;

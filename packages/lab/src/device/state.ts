@@ -111,6 +111,11 @@ export interface DeviceState {
   talkVia: "welcome" | "talk";
   /** The hub reads revisions on answers (its `welcome` carried `talk`, #100): a choice names one. */
   named: boolean;
+  /**
+   * The hub's shelf level (`welcome`'s `shelf`, ADR 0017): from 1 a `dismiss` on a living widget
+   * hides it (#251); 0, an older hub: only a notice is sent away (`sim/hold.ts`).
+   */
+  shelf: number;
   /** The hub's last `stop` (`n` counts them): the overlay ends a listen on it (`sim/overlay.ts`). */
   stopped: { reason: StopMessage["reason"]; n: number } | null;
   /** Events sent and not yet acknowledged, oldest first. */
@@ -141,6 +146,7 @@ export function initial(first: number): DeviceState {
     talk: IDLE_TALK,
     talkVia: "talk",
     named: false,
+    shelf: 0,
     stopped: null,
     pending: [],
     next: first,
@@ -174,6 +180,7 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
         talk: m.talk ?? { ...IDLE_TALK },
         talkVia: "welcome",
         named: m.talk !== undefined,
+        shelf: m.shelf ?? 0,
       };
     case "talk":
       return { ...s, talk: m, talkVia: "talk" };

@@ -170,22 +170,41 @@ describe("the rule set on the scene", () => {
     expect(sceneAction(tap(120, 120), empty, W, true, 0, M)).toEqual({ kind: "none" });
   });
 
-  test("a sideways flick dismisses a notice and nothing else", () => {
+  test("a sideways flick puts away what is not a question (round 9, #251)", () => {
     const f = frameOf(split("api", "grey", "done", "white"));
     for (const d of ["left", "right"] as const) {
       expect(sceneAction(flick(d, 120, 180), f, W, true, 0, M)).toEqual({
         kind: "dismiss",
         widget: "done",
       });
-      expect(sceneAction(flick(d, 120, 60), f, W, true, 0, M)).toEqual({ kind: "none" });
-    }
-    for (const [id, s] of [
-      ["ask", "orange"],
-      ["idle", "black"],
-    ] as const)
-      expect(sceneAction(flick("right", 120, 120), frameOf(focus(id, s)), W, true, 0, M)).toEqual({
-        kind: "none",
+      // What is alive goes too: the hub hides it.
+      expect(sceneAction(flick(d, 120, 60), f, W, true, 0, M)).toEqual({
+        kind: "dismiss",
+        widget: "api",
       });
+    }
+    expect(
+      sceneAction(flick("right", 120, 120), frameOf(focus("ask", "orange")), W, true, 0, M),
+    ).toEqual({ kind: "none" });
+    expect(
+      sceneAction(flick("right", 120, 120), frameOf(focus("idle", "black")), W, true, 0, M),
+    ).toEqual({ kind: "dismiss", widget: "idle" });
+    // A hub older than the shelf (no `shelf` in its welcome): only a notice, as before.
+    const older = (g: Gesture, fr = f) => sceneAction(g, fr, W, true, 0, M, undefined, null, 0);
+    expect(older(flick("left", 120, 180))).toEqual({ kind: "dismiss", widget: "done" });
+    expect(older(flick("left", 120, 60))).toEqual({ kind: "none" });
+    expect(older(flick("right", 120, 120), frameOf(focus("idle", "black")))).toEqual({
+      kind: "none",
+    });
+  });
+
+  test("an agent opened from the grid is not put away: back to the grid first (#244)", () => {
+    const fr = frameOf(focus("idle", "black"));
+    const grid = (open: boolean) => ({ id: "idle", open, pointer: 0 });
+    const act = (open: boolean) =>
+      sceneAction(flick("right", 120, 120), fr, W, true, 0, M, undefined, grid(open));
+    expect(act(true)).toEqual({ kind: "none" });
+    expect(act(false)).toEqual({ kind: "dismiss", widget: "idle" });
   });
 });
 

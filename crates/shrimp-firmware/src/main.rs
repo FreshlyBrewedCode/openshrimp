@@ -95,7 +95,7 @@ use shrimp_core::link::shrimp_link::Kind;
 use shrimp_core::link::{Attempt, Connected, Ending, PairShow, Pin, Plan, Shows};
 use shrimp_core::morph::Content;
 use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
-use shrimp_core::press::{Act, Presses, View};
+use shrimp_core::press::{Act, Hold, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
     hello_version, AudioFormat, Edge, Event as HubEvent, Hello, HubIntro, HubMessage, SceneDots,
@@ -103,6 +103,7 @@ use shrimp_core::protocol::{
 };
 use shrimp_core::raster::Filter;
 use shrimp_core::settings::{SetError, Settings};
+use shrimp_core::shelf::{self, looked_at, PutAway};
 use shrimp_core::sign_in::{decode_challenge, to_base64url, HubId};
 use shrimp_core::splash::{self, Card, Handover, Qr};
 use shrimp_core::tokens::{Status as WidgetStatus, Step, Surface};
@@ -722,24 +723,13 @@ fn with_strip(hub: &Hub) -> Option<Frame> {
 enum Side {
     /// The ask you look at (a hub widget).
     Ask(ButtonChoice),
-    /// A notice you look at: left marks it seen.
-    Notice(String),
+    /// The widget you look at, which left puts away on its release after 0.8 s (round 9,
+    /// #251): "Dismiss" on what is finished, "Hide" on what is alive.
+    PutAway(String, PutAway),
     /// The control centre's "Power off?" or "Forget <hub>?".
     Confirm(ButtonChoice),
     /// "This shrimp": left is Back, right Forget (or Pair).
     Shrimp,
-}
-
-/// The pane you look at in a frame: the only one, or the open pane of a stack (clearly the
-/// largest); in an even split none.
-fn looked_at(f: &Frame) -> Option<&str> {
-    let panes: Vec<_> = f.panes.iter().filter(|p| p.peek.is_none()).collect();
-    let area = |p: &&shrimp_core::frame::FramePane| p.rect.w * p.rect.h;
-    let big = panes.iter().max_by(|a, b| area(a).total_cmp(&area(b)))?;
-    let alone = panes
-        .iter()
-        .all(|p| std::ptr::eq(*p, *big) || area(p) * 1.2 < area(big));
-    alone.then_some(big.widget.as_str())
 }
 
 /// Wi-Fi bars from the signal.
@@ -2280,22 +2270,27 @@ fn main() -> anyhow::Result<()> {
                                 });
                                 match choice {
                                     Some(c) => Some(Side::Ask(c)),
-                                    None if b == Button::Top => hub
-                                        .frame
-                                        .as_ref()
-                                        .and_then(looked_at)
-                                        .filter(|id| {
-                                            hub.widget(id)
-                                                .is_some_and(|w| w.status == WidgetStatus::Notice)
+                                    // Holds see the widgets as sent; a grid with an item
+                                    // opened here puts nothing away (#222, #244).
+                                    None if b == Button::Top => {
+                                        hub.frame.as_ref().and_then(looked_at).and_then(|id| {
+                                            let how = hub.put_away(id)?;
+                                            Some(Side::PutAway(id.to_string(), how))
                                         })
-                                        .map(|id| Side::Notice(id.to_string())),
+                                    }
                                     None => None,
                                 }
                             } else {
                                 None
                             };
                         }
-                        if cc.button_down(&mut presses, b, ms, new_side.is_some(), woke) {
+                        // An answer acts while held (its guard); putting away on the release.
+                        let hold = match &new_side {
+                            Some(Side::PutAway(..)) => Hold::Release,
+                            Some(_) => Hold::Now,
+                            None => Hold::No,
+                        };
+                        if cc.button_down(&mut presses, b, ms, hold, woke) {
                             side = new_side;
                             side_at = ms;
                             hold_in_tiles = cc.open;
@@ -2304,7 +2299,10 @@ fn main() -> anyhow::Result<()> {
                                 b.name(),
                                 match &side {
                                     Some(Side::Ask(c)) => format!(" (a hold answers {})", c.widget),
-                                    Some(Side::Notice(w)) => format!(" (a hold marks {w} seen)"),
+                                    Some(Side::PutAway(w, how)) => format!(
+                                        " (a hold says {} on {w}, on the release)",
+                                        how.word()
+                                    ),
                                     Some(Side::Confirm(_)) =>
                                         " (a hold answers the confirm)".into(),
                                     Some(Side::Shrimp) => " (a hold answers This shrimp)".into(),
@@ -3387,6 +3385,7 @@ fn main() -> anyhow::Result<()> {
                                 now: hub_now,
                                 measure: &FontMeasure,
                                 grid: hub.pointer_grid(),
+                                shelf: hub.shelf,
                             },
                         );
                         // An option whose widget changed under the finger answers nothing.
@@ -3768,9 +3767,18 @@ fn main() -> anyhow::Result<()> {
                             pending_rx.get_or_insert(now);
                         }
                     }
-                    Some(Side::Notice(w)) => {
-                        log::info!("input: {} long marks {w} seen", b.name());
-                        to_hub!(b, true, ms);
+                    // Released after 0.8 s: put away, if the widget would still go the same way
+                    // (the word shown was the act; a widget that became a question, went or
+                    // changed from finished to alive under the hold is left alone).
+                    Some(Side::PutAway(w, how)) => {
+                        let now_how = hub.widget(&w).and_then(|x| shelf::put_away(x, hub.shelf));
+                        if now_how == Some(how) {
+                            log::info!("input: {} released: {} {w}", b.name(), how.word());
+                            to_hub_event!(HubEvent::Dismiss { widget: w }, ms);
+                        } else {
+                            log::info!("input: {w} changed under the hold; not put away");
+                        }
+                        dirty = true;
                     }
                     Some(Side::Confirm(c)) => {
                         let o = c.options[b.option().unwrap_or(0)].0;
@@ -4581,21 +4589,32 @@ fn main() -> anyhow::Result<()> {
                                 );
                             }
                         }
-                        // A hold on a notice: its byline's time says the hold's word.
-                        if let (Some(Side::Notice(id)), true) = (&side, v.mark.is_some()) {
-                            if let Some(w) = hub.widget(id) {
-                                control::push_hold_word(
-                                    &mut l,
-                                    &frame,
-                                    w,
-                                    hub_now,
-                                    &FontMeasure,
-                                    &mut layouts,
-                                );
+                        // Putting away: its byline's time says the hold's word ("Dismiss" or
+                        // "Hide"), and the mark carries its glyph (the check, the arrow down).
+                        let put = match &side {
+                            Some(Side::PutAway(id, how)) if v.mark.is_some() => {
+                                if let Some(w) = hub.widget(id) {
+                                    control::push_hold_word(
+                                        &mut l,
+                                        &frame,
+                                        w,
+                                        how.word(),
+                                        hub_now,
+                                        &FontMeasure,
+                                        &mut layouts,
+                                    );
+                                }
+                                Some(*how)
                             }
-                        }
+                            _ => None,
+                        };
                         if let Some(m) = v.mark {
-                            control::push_mark(&mut l, v.button, m, false);
+                            match put {
+                                Some(how) => {
+                                    control::push_mark_glyph(&mut l, v.button, m, how.glyph())
+                                }
+                                None => control::push_mark(&mut l, v.button, m, false),
+                            }
                         }
                     }
                     // A finger on a live option (#145): it shows pressed (filled, the other

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LONG_PRESS_MS, type DeviceButton, type Press } from "./Device.tsx";
+import { releaseOf, type HoldKind } from "./hold.ts";
 
 /** Keyboard stand-ins for the three buttons; hold for a long press. */
 const KEYS: Record<string, DeviceButton> = {
@@ -11,16 +12,24 @@ const KEYS: Record<string, DeviceButton> = {
 
 /**
  * ↑ Enter ↓ press the device's three buttons; a press held for `LONG_PRESS_MS` fires as long,
- * while still held. Returns the buttons held now, for drawing them pressed. `other` gets every
- * other key. Keys held live in a ref: the listeners are renewed on every render.
+ * while still held, except a put-away hold (`holdOf` says `release`, round 9), which is long on
+ * its release after that. Returns the buttons held now, for drawing them pressed. `other` gets
+ * every other key. Keys held live in a ref: the listeners are renewed on every render.
  */
 export function useButtonKeys(
   onButton: (button: DeviceButton, press: Press) => void,
   other?: (e: KeyboardEvent) => void,
   onDown?: (button: DeviceButton) => void,
+  onUp?: (button: DeviceButton) => void,
+  holdOf?: (button: DeviceButton) => HoldKind,
 ): ReadonlySet<DeviceButton> {
   const [pressed, setPressed] = useState<ReadonlySet<DeviceButton>>(new Set());
-  const held = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; fired: boolean }>());
+  const held = useRef(
+    new Map<
+      string,
+      { timer: ReturnType<typeof setTimeout>; fired: boolean; at: number; kind: HoldKind }
+    >(),
+  );
   useEffect(() => {
     const keys = held.current;
     const down = (e: KeyboardEvent) => {
@@ -31,9 +40,11 @@ export function useButtonKeys(
       if (e.repeat || keys.has(e.key)) return;
       const h = {
         fired: false,
+        at: performance.now(),
+        kind: holdOf?.(b) ?? ("now" as HoldKind),
         timer: setTimeout(() => {
           h.fired = true;
-          onButton(b, "long");
+          if (h.kind !== "release") onButton(b, "long");
         }, LONG_PRESS_MS),
       };
       keys.set(e.key, h);
@@ -46,7 +57,11 @@ export function useButtonKeys(
       if (!b || !h) return;
       clearTimeout(h.timer);
       keys.delete(e.key);
-      if (!h.fired) onButton(b, "short");
+      if (h.kind === "release") {
+        const r = releaseOf({ button: b, at: h.at, kind: h.kind }, performance.now());
+        if (r) onButton(b, r);
+      } else if (!h.fired) onButton(b, "short");
+      onUp?.(b);
       setPressed((p) => {
         const n = new Set(p);
         n.delete(b);

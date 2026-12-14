@@ -522,14 +522,14 @@ debounced edge (`Event::Edge`), the main loop feeds it to `shrimp_core::press::P
 time and draws what its `view` says. Every edge is logged (`button: key (right) down`), every act
 as `NUM|press|<act>|uptime_ms=…`.
 
-| Held for    | Middle (PWR)                                                                                                                    | Left or right, where a hold means something |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| under 0.3 s | the release is a short press (navigation, to the hub)                                                                           | the same                                    |
-| from 0.3 s  | the hold mark under the button (the app icon; the back arrow when the hold began in the control centre); a release does nothing | the mark with the check; the option fills   |
-| 0.8 s       | the control centre opens (or closes if open): `tune hold_tiles`                                                                 | it acts, the button still down (below)      |
-| 1.6 s       | "Keep holding to power off" with its bar (twice `hold_tiles`); letting go: the tiles                                            |                                             |
-| 0.75·T      | "Off": decided, letting go no longer stops it (at least 1.2 s before the power-off)                                             |                                             |
-| T − 0.3 s   | the power-off (`tune poweroff=real`), or its dry run                                                                            |                                             |
+| Held for    | Middle (PWR)                                                                                                                    | Left or right, where a hold means something                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| under 0.3 s | the release is a short press (navigation, to the hub)                                                                           | the same                                                                                             |
+| from 0.3 s  | the hold mark under the button (the app icon; the back arrow when the hold began in the control centre); a release does nothing | the mark with the check; the option fills; putting away: the mark with its glyph and the hold's word |
+| 0.8 s       | the control centre opens (or closes if open): `tune hold_tiles`                                                                 | an answer acts, the button still down; putting away is armed and acts on the release (below)         |
+| 1.6 s       | "Keep holding to power off" with its bar (twice `hold_tiles`); letting go: the tiles                                            |                                                                                                      |
+| 0.75·T      | "Off": decided, letting go no longer stops it (at least 1.2 s before the power-off)                                             |                                                                                                      |
+| T − 0.3 s   | the power-off (`tune poweroff=real`), or its dry run                                                                            |                                                                                                      |
 
 T is the PMIC's power-key time, read at boot ([Power off](#the-hold-and-power-off)): 6 s on the
 board, so "Off" at 4.5 s and the power-off at 5.7 s: "Off" shows 1.2 s (#94; T − 1 s before,
@@ -540,9 +540,20 @@ ignored.
 shows at once): left or right on an unanswered ask whose buttons show (the core's
 `input::button_choice`: the focused ask, the open pane of an accordion, a half pane when it is the
 only ask showing buttons) picks the first / second option at 0.8 s: "got it" at once and `choose`
-to the hub. Left on a notice you look at (the only pane, or the clearly largest one) sends a long
-`top`; the hub's OS dismisses it ("seen"). Anywhere else (a working agent, right on a notice, the
-tiles) nothing shows and the release is a short press however long it took. **Short presses
+to the hub. **Left on anything else you look at puts it away** (round 9, #251; the core's
+`shelf::looked_at`: the only pane, or the clearly largest one; `shelf::put_away` says how): the
+hold is `press::Hold::Release`, the first step of a ladder. From 0.3 s the byline's time says
+"Dismiss" (a notice, or a grid whose agents are all done) or "Hide" (calm, working, a grid with an
+agent at work), and the mark carries the check or the arrow down (`control::push_mark_glyph`,
+`holdHide`, baked at the mark's 14 units only). At 0.8 s it is armed (the ring whole, nothing
+sent); when the button goes up after that the firmware sends `dismiss` for the widget (the hub
+dismisses or hides it), unless the widget went or would now go another way
+(`input: … changed under the hold; not put away`). Letting go before 0.8 s does nothing. A hub
+that does not say `shelf` in its `welcome` (older than #251; `Hub::shelf` is 0) gets only a
+notice's `dismiss`: a living widget then has no hold. Before #251 a notice's hold sent a long `top`
+at 0.8 s; the hub's OS still takes that from older firmware. Anywhere else (right on what is not
+a question, an even split, the tiles) nothing shows and the release is a short press however
+long it took. **Short presses
 always navigate**: the rule of #35 that a short left / right answered a lone ask is gone. Long
 middle is the device's and never sent.
 
@@ -618,6 +629,8 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   left or right does not answer an ask that changed while it was held either. A gesture goes to the tiles (`touch::rules::control`), the overlay
   (`Overlay::touch`) or the scene (`touch::rules::scene`: `tap`, `choose` with "got it",
   `button top|bottom`, `dismiss`); a flick down from the top band opens the tiles from anywhere.
+  A sideways flick sends `dismiss` for what the hold of left would put away (`Scene::shelf`: the
+  hub's level, so an older hub gets only notices); on a question it does nothing.
 - **The grid's roster** (#223): on a grid alone full screen with a pointer
   (`Hub::pointer_grid`, given to the rules as `Scene::grid`) a tap on a roster icon or "+N"
   points at its item on the device (`TouchAction::Point`, `Hub::point`: the bar and the hero
@@ -626,8 +639,8 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   left or right does, and to the hub only when that is false. None of it reaches the hub. The
   hit test lays the grid out once per tap and reads the icons' places off its draws
   (`touch::target::roster_at`): nothing per frame, no list of places.
-- **The hold's word:** left held on a notice shows "Dismiss" where its byline's time was
-  (`control::push_hold_word`), from 0.3 s, as `control-centre.md` drew "Seen".
+- **The hold's word:** left held to put away shows "Dismiss" or "Hide" where its byline's time
+  was (`control::push_hold_word`), from 0.3 s, as `control-centre.md` drew "Seen".
 - **Serial:** `touch tap <x> <y>`, `touch up|down|left|right [<x> <y>]`, `touch edge` inject a
   gesture (a contact down first) without a finger, in design units. `tune touch_log=on` logs
   every report.

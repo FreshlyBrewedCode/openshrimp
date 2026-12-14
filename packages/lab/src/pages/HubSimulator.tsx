@@ -6,6 +6,9 @@ import { withAnswer } from "../render/answered.ts";
 import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import { frameAt, layersAt } from "../sim/motion.ts";
+import { frameOf } from "../sim/frame.ts";
+import { lookedAt, putAwayOf } from "../sim/hold.ts";
+import { HoldMark, usePutAwayHold } from "../sim/HoldMark.tsx";
 import {
   ContentMotionPicker,
   SceneInfo,
@@ -331,10 +334,28 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     d.swallow = true;
     step((o) => listen(o, performance.now()));
   };
+  // The hold of left on the widget you look at (round 9, #251), as the board does it: as it goes
+  // down, on the hub's scene at rest and the widgets as sent (a grid, never its opened item),
+  // what it would put away for this hub (`welcome`'s `shelf`); only while the scene is what the
+  // screen shows and nothing covers it (the overlay, the device's own questions).
+  const holds = usePutAwayHold(() => {
+    if (shownScene !== state.scene || isOpen(ovRef.current) || older || trustUp) return null;
+    const id = lookedAt(frameOf(state.scene));
+    // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
+    const how = id && gridNow.open !== id ? putAwayOf(hubSpecs[id], state.shelf) : null;
+    return id && how ? { widget: id, how } : null;
+  });
   const onButton = (button: DeviceButton, kind: Press) => {
     const d = double.current;
     if (button === "middle" && d.swallow) {
       d.swallow = false;
+      return;
+    }
+    // Released after 0.8 s: put away (`dismiss`), if it would still go the same way.
+    const h = button === "top" && kind === "long" ? holds.take() : null;
+    if (h?.widget && h.how) {
+      if (gridNow.open !== h.widget && putAwayOf(hubSpecs[h.widget], state.shelf) === h.how)
+        client.dismiss(h.widget);
       return;
     }
     // "Your hub is older": a short middle dismisses it. "Downgrade to <version>?" as the
@@ -472,6 +493,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       canvasMeasure,
       undefined,
       roster,
+      state.shelf,
     );
     switch (a.kind) {
       case "none":
@@ -504,7 +526,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return void gridTakes("middle");
     }
   };
-  const pressed = useButtonKeys(onButton, undefined, onButtonDown);
+  const pressed = useButtonKeys(onButton, undefined, onButtonDown, holds.onUp, holds.holdOf);
   const talk = state.talk;
   const bare = new URLSearchParams(location.search).has("bare");
   const frame = frameAt(motion.transition, anim);
@@ -544,12 +566,15 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       pressed={pressed}
       onButton={onButton}
       onButtonDown={onButtonDown}
+      onButtonUp={holds.onUp}
+      holdOf={holds.holdOf}
       onTouch={onTouch}
       onGesture={onGesture}
       onContact={(down) => step((o) => [finger(o, down, performance.now()), null])}
       contentMotion={contentMotion}
       bare={bare}
       overlay={overlay}
+      hold={<HoldMark hold={holds.hold} frame={frame} widgets={hubSpecs} now={client.now()} />}
       under={under}
     />
   );

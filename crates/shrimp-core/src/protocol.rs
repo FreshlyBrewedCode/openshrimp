@@ -207,6 +207,8 @@ enum Raw {
         name: Option<String>,
         #[serde(default, deserialize_with = "lenient_talk")]
         talk: Option<Talk>,
+        #[serde(default, deserialize_with = "lenient_level")]
+        shelf: u8,
     },
     Scene {
         scene: Scene,
@@ -431,6 +433,12 @@ impl RawTalk {
 
 /// `welcome`'s talk state, or None when it does not read (a newer hub's state, a broken field):
 /// the welcome itself still counts.
+/// `welcome`'s `shelf`: a small whole number; anything else reads as 0 (an older hub's).
+fn lenient_level<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(0))
+}
+
 fn lenient_talk<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Talk>, D::Error> {
     let v = Value::deserialize(d)?;
     Ok(serde_json::from_value::<RawTalk>(v)
@@ -481,6 +489,9 @@ pub enum HubMessage {
         /// shows the truth at once. Its presence says the hub reads `rev` on answers. None from
         /// an older hub.
         talk: Option<Talk>,
+        /// What the hub's shelf takes from a device (ADR 0017): 1, a `dismiss` on a living widget
+        /// hides it (#251). 0 from an older hub: only a notice is sent away.
+        shelf: u8,
     },
     Define(Widget),
     Patch {
@@ -595,6 +606,7 @@ impl HubMessage {
                 utc_offset,
                 name,
                 talk,
+                shelf,
             } => HubMessage::Welcome {
                 v,
                 hub,
@@ -604,6 +616,7 @@ impl HubMessage {
                 // A name the screens can carry: at most 64 characters, none empty.
                 name: name.filter(|n| !n.trim().is_empty() && n.chars().count() <= 64),
                 talk,
+                shelf,
             },
             Raw::Scene { scene } => HubMessage::Scene(scene),
             Raw::Forget { id } => HubMessage::Forget { id },
@@ -1364,8 +1377,25 @@ mod tests {
                 utc_offset: None,
                 name: None,
                 talk: None,
+                shelf: 0,
             }
         );
+        // #251: the hub's shelf level; anything but a small number reads as an older hub's.
+        for (field, level) in [
+            (r#","shelf":1"#, 1),
+            (r#","shelf":2"#, 2),
+            (r#","shelf":"yes""#, 0),
+            (r#","shelf":999"#, 0),
+            ("", 0),
+        ] {
+            let m = HubMessage::parse(&alloc::format!(
+                r#"{{"t":"welcome","v":3,"hub":"0.1","now":5{field}}}"#
+            ));
+            assert!(
+                matches!(m, Ok(HubMessage::Welcome { shelf, .. }) if shelf == level),
+                "{field}"
+            );
+        }
         // #100: the talk state now, for this device; one that does not read is none (the
         // welcome still counts).
         assert!(matches!(
@@ -1401,6 +1431,7 @@ mod tests {
                 utc_offset: Some(60),
                 name: None,
                 talk: None,
+                shelf: 0,
             }
         );
         // #147: the device's name in the hub's list, for its own screens; an empty one is none.

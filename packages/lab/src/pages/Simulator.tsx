@@ -226,8 +226,15 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
   // The hold of left on the widget you look at (round 9, #251): as it goes down, what it would
   // put away (the scene at rest, the widgets as sent, the OS's statuses); on the release after
   // 0.8 s the OS puts it away (the hub's `dismiss`), if it would still go the same way.
+  // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
   const putAwayNow = (s: Sim, id: string) =>
-    putAwayOf(sentSpecs(s.pb)[id], HUB_HIDES, s.pb.state.widgets.find((w) => w.id === id)?.status);
+    s.pb.grid.open === id
+      ? null
+      : putAwayOf(
+          sentSpecs(s.pb)[id],
+          HUB_HIDES,
+          s.pb.state.widgets.find((w) => w.id === id)?.status,
+        );
   const holds = usePutAwayHold(() => {
     const id = lookedAt(frameOf(sceneNow(sim.pb)));
     const how = id ? putAwayNow(sim, id) : null;

@@ -1033,3 +1033,24 @@ fn review_197_a_double_tap_on_the_older_screen_does_not_say_yes_to_going_back() 
         "the second tap of a double tap said Yes to going back"
     );
 }
+
+#[test]
+fn an_agent_opened_from_the_grid_is_never_put_away_back_to_the_grid_first() {
+    // #244 opens the pointed agent full screen on the device; a hold or a flick would hide the
+    // whole grid under a word drawn over one agent (#251 review): nothing until back.
+    let mut h = grid_hub(5);
+    h.shelf = crate::shelf::HUB_HIDES;
+    let side = flick(Dir::Right, 120.0, 120.0);
+    assert_eq!(grid_act(&h, side), Action::Dismiss("g".into()));
+    assert!(h.put_away("g").is_some());
+    assert!(
+        h.press(crate::buttons::Button::Middle),
+        "middle opens the agent"
+    );
+    assert_eq!(h.opened(), Some("g"));
+    assert_eq!(grid_act(&h, side), Action::None);
+    assert_eq!(h.put_away("g"), None, "the hold of left: no word, no ring");
+    assert!(h.press(crate::buttons::Button::Middle), "back to the grid");
+    assert_eq!(grid_act(&h, side), Action::Dismiss("g".into()));
+    assert!(h.put_away("g").is_some());
+}

@@ -105,9 +105,28 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   baked only at the mark's 14 units).
 - **The first step acts on the release.** Holding left is a ladder (round 9, "The shelf,
   changed"): from 0.8 s the hold is armed (the ring whole, the word stays) and letting go acts.
-  Letting go before does nothing, as before. This now holds for a notice too (it was dismissed at
-  0.8 s while held), so the ladder behaves the same on every widget. The next step (the shelf,
-  task 3) comes after the first. In the core, `press::Hold::Release` beside `Hold::Now`.
+  Letting go between 0.3 and 0.8 s does nothing. This now holds for a notice too (it was
+  dismissed at 0.8 s while held), so the ladder behaves the same on every widget. The next step
+  (the shelf, task 3) comes after the first. In the core, `press::Hold::Release` beside
+  `Hold::Now`.
+- **What changed for living widgets** (to be judged in daily use): before #251 a hold of left on
+  a calm or working widget meant nothing, so its release was a short press however long it took.
+  Now, to a hub that hides:
+  - a slow left press (0.3 s or more) no longer navigates in a focus or an open pane, and no
+    longer steps the grid's pointer;
+  - from 0.8 s it hides the widget;
+  - a sideways flick (more sideways than vertical) on a working widget hides it too.
+
+  What was hidden by mistake comes back from the shelf.
+
+- **Not on an agent opened from the grid** (#244): while one of the grid's agents is open on
+  the device, the hold of left and the sideways flick put nothing away (no word, no ring). The
+  hide would take the whole grid away under a word drawn over one agent, so the way is back to
+  the grid first (`Hub::put_away`).
+- **The word's place:** the byline's right end, where the time sits on most forms. On the
+  outcome form, where the time follows the name, the time is covered there and the word still
+  stands at the right end. A long name can still run up to the word; the outcome form's byline
+  is #253's.
 - **An open question keeps its guard:** its holds answer at 0.8 s while held, and a flick on it
   does nothing (folding an ask is the life epic's).
 - **Finished or alive on the device** is the widget's status from its `define` (a notice is

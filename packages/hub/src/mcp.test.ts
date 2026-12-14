@@ -193,6 +193,61 @@ describe("the shelf: put_away and bring_back (ADR 0017)", () => {
     expect((await call(hub, "bring_back", { id: "gone" }, bob)).isError).toBe(true);
   });
 
+  test("an owner naming its own question withdraws it; a sweep or another caller spares it", async () => {
+    const { hub } = setup();
+    shown(hub, status("needs-you"), "ask");
+    // A sweep spares it, even for its owner.
+    expect(textOf(await call(hub, "put_away", { all: true }, alice))).toContain("Spared");
+    // Another caller (compose) naming it: spared.
+    expect(textOf(await call(hub, "put_away", { ids: ["ask"] }, bob))).toContain("Spared");
+    expect(hub.where("ask")).toBe("screen");
+    // Its owner naming it: withdrawn, as dismiss did before the shelf.
+    expect(textOf(await call(hub, "put_away", { ids: ["ask"] }, alice))).toBe(
+      'Withdrawn (your open questions, unanswered): "ask".',
+    );
+    expect(hub.has("ask")).toBe(false);
+    // The old name, by its owner: the same.
+    shown(hub, status("needs-you"), "ask2");
+    expect(textOf(await call(hub, "dismiss", { id: "ask2" }, alice))).toContain("Withdrawn");
+    expect(hub.has("ask2")).toBe(false);
+  });
+
+  test("the selection goes by the hub's rules: kind defaults to app, previews are finished", async () => {
+    const { hub } = setup();
+    shown(hub, status("working"), "plain");
+    shown(hub, status("working", { kind: "timer" }), "timer");
+    const preview = hub.show(status("working"), { id: "preview", owner: "app:x", finished: true });
+    if (!preview.ok) throw new Error(preview.error);
+    // A widget without kind is an app's.
+    expect(
+      textOf(await call(hub, "put_away", { all: true, kind: "app", only: "alive" }, bob)),
+    ).toBe('Hidden (alive, on the shelf; they run on): "plain".');
+    // The preview is working, but over from the start: finished.
+    expect(textOf(await call(hub, "put_away", { all: true, only: "finished" }, bob))).toBe(
+      'Dismissed (finished, gone): "preview".',
+    );
+    expect(hub.where("timer")).toBe("screen");
+  });
+
+  test("bring_back onto a screen of questions: it waits, and the answer says so", async () => {
+    const { hub } = setup();
+    shown(hub, status("working"), "timer");
+    await call(hub, "put_away", { ids: ["timer"] }, bob);
+    for (const id of ["q1", "q2", "q3", "q4", "q5", "q6"]) shown(hub, status("needs-you"), id);
+    expect(textOf(await call(hub, "bring_back", { id: "timer" }, bob))).toContain(
+      '"timer" waits for room',
+    );
+    expect(hub.where("timer")).toBe("waiting");
+    expect(hub.snapshot().scene.panes.map((p) => p.widget)).not.toContain("timer");
+  });
+
+  test("show's answer and description name the tools that exist", async () => {
+    const { hub } = setup();
+    const r = textOf(await call(hub, "show", { widget: status("working") }, bob));
+    expect(r).toContain("Pass this id to update, put_away or bring_back.");
+    expect(r).not.toContain("dismiss");
+  });
+
   test("dismiss, the old name, puts one widget away", async () => {
     const { hub } = setup();
     shown(hub, status("working"), "timer");
@@ -200,7 +255,7 @@ describe("the shelf: put_away and bring_back (ADR 0017)", () => {
     expect(hub.where("timer")).toBe("shelf");
   });
 
-  test("the device's dismiss: a notice goes and its owner hears; a living widget is hidden silently", () => {
+  test("the device's dismiss: a notice goes and its owner hears; a living widget is hidden (its owner hears `hidden`)", () => {
     const { hub, device } = setup();
     const heard: string[] = [];
     hub.onWidgetEvent((e) => heard.push(`${e.kind}:${e.id}`));
@@ -211,7 +266,7 @@ describe("the shelf: put_away and bring_back (ADR 0017)", () => {
     device.send({ t: "event", kind: "dismiss", widget: "done" });
     expect(hub.where("timer")).toBe("shelf");
     expect(hub.has("done")).toBe(false);
-    expect(heard).toEqual(["dismiss:done", "gone:done"]);
+    expect(heard).toEqual(["hidden:timer", "dismiss:done", "gone:done"]);
     device.take();
     device.send({ t: "event", kind: "dismiss", widget: "ask" });
     expect(device.of("error")[0]?.message).toContain("never put away");

@@ -25,17 +25,24 @@ a restart, what "finished" means before widgets have a leave time, and what goes
 ## Decision
 
 - **The words.** _Put away_ is the act, on the device and in the tools. It **dismisses** what is
-  finished (gone for good) and **hides** what is alive (to the shelf; its job runs on, its owner
-  hears nothing). An open question is **spared**: never hidden, never dismissed (its holds are its
-  answers). Stopping a job stays the owning app's own act, never part of putting away.
-- **Finished or alive, for now.** A widget is finished when its status is `notice`, quiet or not
-  (an outcome, a notice, a settled answer). `calm` and `working` are alive. `needs-you` is a
-  question. A widget the hub knows to be over from the start is finished whatever its status (an
-  app's preview, shown by `app_test`). Round 9's rule 6 names the real field, a widget's time to
-  leave. Once that exists (the life epic: the Timer app, ageing), it replaces this rule in one
-  place: `putAwayAs` in `packages/os`.
+  finished (gone for good) and **hides** what is alive (to the shelf; its job runs on). An open
+  question is **spared**: never hidden, and dismissed only when its owner withdraws it (below).
+  Stopping a job stays the owning app's own act, never part of putting away.
+- **Finished or alive, for now.** A widget is finished when its status is `notice`, quiet or not (an
+  outcome, a notice, a settled answer). `calm` and `working` are alive. `needs-you` is a question. A
+  widget the hub knows to be over from the start is finished whatever its status (an app's preview,
+  shown by `app_test`). An owner may say the opposite: the agents' grid is **alive while an agent in
+  it is not finished**, even when its status is `notice` because one of them is done (`show`'s
+  `alive`). Put away, it is hidden, never dismissed: the hub tells the owner first (`hidden`,
+  below), the grid lets its finished agents go and is drawn again without them, and only then goes
+  to the shelf, as `working`. A grid of only finished agents is dismissed. (Before this, "clear the
+  screen" dismissed a grid holding one done agent, and the agents at work in it were on no screen,
+  no shelf and no list until their next report.) The selection filters (`only`) go by the same rule
+  (`putAwayOf` in the hub), previews and the grid included. Round 9's rule 6 names the real field, a
+  widget's time to leave. Once that exists (the life epic: the Timer app, ageing), it replaces this
+  rule in one place: `putAwayAs` in `packages/os`.
 - **The state lives in the hub's scene policy** (`packages/os`, principle 2: the OS owns where
-  things are). A widget's entry gets `hidden` (the rank it had when it went), a place beside
+  things are). A widget's entry gets `hidden` (when it went), a place beside
   `parked` (live, but waiting for room). A hidden widget is never on screen, frees its place for a
   waiting one, and is skipped by focus, the open pane, the peek, the dots and stepping. The device
   decides nothing about it. It sends `dismiss` as it always has and draws the scenes it gets.
@@ -43,21 +50,34 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   out"). The hub has one scene for every connected device today, so for now hiding on one shrimp
   hides on all of them; when scenes become per device, `hidden` is per device with them. ADR
   0011's order per owner is untouched: an owner that orders by attention still orders its widgets
-  among the places they hold, hidden or not.
+  among the places they hold, hidden or not, and a widget brought back is in the place its
+  owner's order gave it (tested in `reduce.test.ts`).
 - **Not kept across a hub restart.** The OS state is in memory. After a restart everything alive
   is on screen again, so nothing gets lost from view (principle 5). If daily use finds this
   annoying (a deploy brings back five hidden agents), the hidden set can be saved with the agents'
   state later.
-- **Coming back by itself.** A hidden widget comes back when it wants you more than when you hid
-  it: its rank rises above the rank it had (a working agent finishes or fails, anything starts to
-  ask), or it gets news while it wants attention. It arrives as any widget does: a peek over a
-  focus, the open pane in a stack.
+- **Coming back by itself.** A hidden widget comes back only for what round 9 lists: it rings,
+  asks, finishes or fails (its status becomes `needs-you` or `notice`), or it gets news that wants
+  attention. Starting work again (`calm` to `working`, an agent starting a turn) and calm news
+  keep it on the shelf. It arrives as any widget does: a peek over a focus, the open pane in a
+  stack. (A first version compared ranks, which let calm to working bring it back.)
+- **The shelf never holds a finished widget** (round 9, point 4). A hidden widget that finishes
+  comes back, also as a quiet (settled) notice: its ending is there to be seen, and the user
+  dismisses it as any finished widget. The reducer keeps the rule: hiding a notice or a question
+  does nothing, and `normalize` brings back any hidden widget that is one.
 - **Bringing back on purpose.** It comes back full screen (focus), and middle then gives the stack
-  with the widget in it (round 9, point 4). With six on screen, the lowest-ranked widget goes to
-  wait, as it does for a newcomer that needs attention.
+  with the widget in it (round 9, point 4). With six on screen, the lowest-ranked widget that
+  nobody looks at goes to wait, but **never one that wants attention** (a question, news): with
+  only such widgets on screen, the widget brought back waits for room itself, and `bring_back`'s
+  answer says so.
+- **Withdrawing a question.** The caller that showed a question may take it back: when it names
+  the id of a widget it owns, putting away lets a question go (as `dismiss` did before). A sweep
+  (`all`) and a caller who is not the owner always spare questions, and the device's `dismiss`
+  never removes one.
 - **The device's `dismiss`** becomes a put-away in the hub. On a notice that is a dismissal, as it
   was. On a living widget it hides (devices send that from task 2 on). On a question nothing
-  happens. The owner hears `dismiss` only for a dismissal.
+  happens. The owner hears `dismiss` for a dismissal, and `hidden` just before a hide (so it can
+  reshape the widget, as the grid does); apps ignore `hidden`.
 - **On the wire:** one additive field in the `scene`, `shelf`: how many widgets are hidden (absent
   at 0). Firmware that does not know it ignores it.
 - **The hint.** Round 9 first recommended no mark; the user asked for a small hint. It is a short
@@ -67,7 +87,10 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   the empty screen. Its geometry is a token (`shelf.hint`), so the lab and the core draw the same.
 - **The assistant's tools.** `put_away` replaces `dismiss`. It takes `ids`, or `all` narrowed by
   `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …). It answers
-  with what it dismissed, hid and spared. `bring_back` takes one `id`. `list` says where each
+  with what it dismissed, withdrew, hid and spared. `kind` goes by the catalog's default (a widget
+  without one is an `app`). `bring_back` takes one `id`; `show`'s description sends a widget on
+  the shelf there (not a second `show`), and its answer names `update`, `put_away` and
+  `bring_back`. `list` says where each
   widget is: on screen, on the shelf, or waiting for room. A `dismiss` call from a client holding
   an older tool list runs as `put_away` of that one id. An app's functions keep `screen.dismiss`
   for their own widgets: an owner taking its own widget off is a dismissal, not a put-away.

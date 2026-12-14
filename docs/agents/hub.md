@@ -1499,7 +1499,7 @@ sizes. The screen tools:
 | `show`       | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
 | `update`     | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
 | `ask`        | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
-| `put_away`   | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, hid and spared, a line each                                     |
+| `put_away`   | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, withdrew, hid and spared, a line each                           |
 | `bring_back` | `id`                                                                                                                                            | the widget back from the shelf (or from waiting for room), full screen             |
 | `list`       | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
 | `guide`      | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
@@ -1508,14 +1508,21 @@ sizes. The screen tools:
 9): one tool, whatever the user called it ("clear the screen", "hide this", "get rid of it").
 The hub decides per widget through the OS (`putAwayAs` in `packages/os`): a finished one (a
 notice, quiet or not; an app's preview) is **dismissed** for good; one that is alive (calm,
-working) is **hidden**: it goes to the shelf, its job runs on, its owner hears nothing, and it
-comes back by itself when it wants the user more than when it went (it finishes, fails or asks);
-an open question is **spared**. Putting away never stops a job. `bring_back` puts it on screen
-again, full screen. `dismiss`, the tool's old name, is still answered for a client holding an
-older tool list (as `put_away` of that one id). The device's own `dismiss` event (a hold of
-left, a flick to the side) goes the same way: a dismissal is logged and its owner hears
-`dismiss`; a hide is logged as "put on the shelf"; a question answers `invalid`. What is hidden
-lives in the OS state (one scene for every device today) and not across a hub restart.
+working; an owner's `alive` widget such as the agents' grid) is **hidden**: its owner hears
+`hidden` just before (apps ignore it; the grid lets its finished agents go), it goes to the
+shelf, its job runs on, and it comes back by itself when it rings, asks, finishes or fails, or
+has news that wants attention (never for starting work again: the shelf never holds a finished
+widget); an open question is **spared**, unless the caller names its own question's id (then it
+is **withdrawn**; a sweep with `all` never withdraws). Putting away never stops a job. The
+selection goes by the same rules: `only` by what putting away would do (`putAwayOf`), `kind` by
+the catalog's default (`app`). `bring_back` puts it on screen again, full screen; when the
+screen holds only questions and news (which never give up their place), it waits for room and
+the answer says so. `show`'s description sends a hidden widget there instead of a second `show`.
+`dismiss`, the tool's old name, is still answered for a client holding an older tool list (as
+`put_away` of that one id, named). The device's own `dismiss` event (a hold of left, a flick to
+the side) goes the same way: a dismissal is logged and its owner hears `dismiss`; a hide is
+logged as "put on the shelf"; a question answers `invalid`. What is hidden lives in the OS state
+(one scene for every device today) and not across a hub restart.
 
 `show`'s description carries a **brief** generated from the catalog (`widgetBrief()` in
 `packages/schema/src/prompt.ts`): the format by a small example, the rules that matter most (flat,
@@ -1559,7 +1566,8 @@ Before #54 `show` alone was 24,754 bytes (7,367 tokens): its input schema spelle
 catalog and its description was the design prompt, and an assistant session came to about 9,550
 tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows past 9,800 bytes
 (9,500 until #250: `put_away` with its selection and `bring_back` took `dismiss`'s place, about
-690 bytes more; `update` to `guide` measure 3,435 bytes now, tokens not measured again).
+690 bytes more; `update` to `guide` measure 3,435 bytes now, tokens not measured again). After
+#257's review (a withdrawn question, `bring_back` named in `show`) the list is 9,770 bytes.
 
 For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
 `OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by
@@ -1786,9 +1794,16 @@ stay the same; only what goes on the screen changes (`render` in `agents.ts`):
 - **One agent** is a grid of one item. The grid comes with the first agent and goes with the
   last. A finished agent leaves on time even while the grid is full screen (only its item goes),
   unless it is the last: that one waits until the user moves on, as a widget does.
-- **Dismissing the grid** (a notice flicked away, an assistant's `dismiss`) takes its agents off
-  the screen until they report again; the finished ones stay away for another `done`. An agent
-  with an open ask keeps its ask widget and its item, so the grid comes back with it.
+- **Putting the grid away** (ADR 0017: an assistant's `put_away`, "clear the screen", the
+  device's flick): while an agent in it is not finished the grid is alive (`show`'s `alive`), so
+  it is **hidden**, never dismissed. The hub tells the agents first (`hidden`): the finished
+  agents (and answered asks) leave for good, and the grid goes to the shelf with the rest, as
+  `working`, where `bring_back` reaches it. It comes back by itself when one of them finishes,
+  fails or asks (an ask also brings its own widget, as always); an agent starting a turn keeps
+  it on the shelf. A grid of only finished agents is **dismissed**: its agents leave the screen
+  until they report again, the finished ones until another `done` (as the hub's own `dismiss`
+  does); an agent with an open ask keeps its ask widget and its item, so the grid comes back
+  with it.
 - **On the device:** the pointer, its steps and opening the pointed agent full screen with the
   middle button (#222) are the device's own; the hub sees none of these presses and sends nothing
   new (ADR 0002, amendment 3: an item is the root's vocabulary, so the device opens it without a

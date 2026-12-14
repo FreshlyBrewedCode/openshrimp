@@ -1269,6 +1269,8 @@ export class AppRuntime {
     if (!app || app.hiding) return;
     const shown = app.showing.get(e.id);
     if (!shown) return;
+    // Put on the shelf (ADR 0017): its job runs on; an app hears nothing of it.
+    if (e.kind === "hidden") return;
     if (e.kind === "gone") {
       app.showing.delete(e.id);
       this.drawn.delete(e.id);

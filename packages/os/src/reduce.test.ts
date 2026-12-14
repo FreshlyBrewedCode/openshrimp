@@ -1127,7 +1127,7 @@ describe("the shelf: put away and bring back (ADR 0017)", () => {
     expect(o.scene.panes.map((p) => p.widget)).toEqual(["b", "news"]);
   });
 
-  test("it comes back by itself when it wants you more than when it went", () => {
+  test("it comes back by itself when it finishes", () => {
     const o = os().add("a").add("agent", "working");
     putAway(o, "agent");
     o.status("agent", "working");
@@ -1157,6 +1157,35 @@ describe("the shelf: put away and bring back (ADR 0017)", () => {
     expect(o.scene.shelf).toBe(1);
     o.do({ type: "update", widget: "mail", status: "notice", news: true });
     expect(o.scene.shelf).toBeUndefined();
+  });
+
+  test("starting work again keeps it on the shelf (calm to working is not news)", () => {
+    const o = os().add("a").add("app", "calm");
+    putAway(o, "app");
+    o.status("app", "working");
+    expect(o.scene.shelf).toBe(1);
+    o.do({ type: "update", widget: "app", status: "working", news: true });
+    expect(o.scene.shelf).toBe(1);
+    o.status("app", "calm");
+    expect(o.scene.shelf).toBe(1);
+    // It fails (a notice with a cross): back.
+    o.status("app", "notice");
+    expect(o.scene.shelf).toBeUndefined();
+  });
+
+  test("the shelf never holds a finished widget: a settled ending comes back, quiet", () => {
+    const o = os().add("a").add("job", "working");
+    putAway(o, "job");
+    o.do({ type: "update", widget: "job", status: "notice", quiet: true });
+    expect(o.scene.shelf).toBeUndefined();
+    expect(o.state.widgets.find((w) => w.id === "job")).toMatchObject({ quiet: true });
+    expect(o.state.widgets.find((w) => w.id === "job")?.hidden).toBeUndefined();
+    // Quiet: no peek, it takes its place.
+    expect(o.scene.peek).toBeUndefined();
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["a", "job"]);
+    // Neither a notice nor a question can be hidden in the first place.
+    putAway(o, "job");
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["a"]);
   });
 
   test("a hidden widget the owner ends is gone from the shelf", () => {
@@ -1196,6 +1225,40 @@ describe("the shelf: put away and bring back (ADR 0017)", () => {
     expect(o.state.widgets.find((w) => w.id === "b")?.parked).toBe(true);
     expect(o.scene.overflow).toBe(1);
     expect(o.scene.dots?.statuses).toHaveLength(6);
+  });
+
+  test("bringing back never sends a question or news away; with only those, it waits", () => {
+    const o = os().add("timer", "working");
+    putAway(o, "timer");
+    for (const id of ["q1", "q2", "q3", "q4", "q5", "q6"]) o.add(id, "needs-you");
+    o.tick(PEEK_MS);
+    bringBack(o, "timer");
+    expect(o.scene.shelf).toBeUndefined();
+    expect(o.state.widgets.find((w) => w.id === "timer")?.parked).toBe(true);
+    expect(o.state.widgets.filter((w) => w.parked).map((w) => w.id)).toEqual(["timer"]);
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.panes.map((p) => p.widget)).not.toContain("timer");
+    // With a calm widget among them, that one waits instead.
+    const p = os().add("timer", "working");
+    putAway(p, "timer");
+    for (const id of ["q1", "q2", "q3", "q4", "q5"]) p.add(id, "needs-you");
+    p.add("calm", "calm").tick(PEEK_MS);
+    bringBack(p, "timer");
+    expect(p.state.widgets.filter((w) => w.parked).map((w) => w.id)).toEqual(["calm"]);
+    expect(p.scene.panes.map((x) => x.widget)).toEqual(["timer"]);
+  });
+
+  test("an owner's order (ADR 0011) keeps a hidden widget's place; brought back, it is there", () => {
+    const o = many(4);
+    putAway(o, "w2");
+    o.do({ type: "arrange", widgets: ["w4", "w2", "w1"] });
+    expect(o.state.widgets.map((w) => w.id)).toEqual(["w4", "w2", "w3", "w1"]);
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w4", "w3", "w1"]);
+    expect(o.scene.shelf).toBe(1);
+    bringBack(o, "w2");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w2"]);
+    o.press("middle");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w4", "w2", "w3", "w1"]);
   });
 
   test("bringing back a widget waiting for room, or one on screen, focuses it", () => {

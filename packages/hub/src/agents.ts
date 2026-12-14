@@ -105,6 +105,12 @@ import { TooLargeError, type DocStore } from "./store.ts";
  *   unless it is the last one: that waits until the user moves on, as a widget does. Dismissing the grid takes its agents off the screen until they report again (the
  *   finished ones stay away for another done), as dismissing each widget did; an agent with an
  *   open ask keeps it and its item.
+ * - **Put away** (ADR 0017): the grid is alive while an agent in it is not finished, so putting
+ *   it away ("clear the screen") hides it, never dismisses it: its finished agents leave for
+ *   good (`gridHidden`) and the rest go to the shelf with it, where `bring_back` reaches them.
+ *   It comes back by itself when one finishes, fails or asks (an ask brings its own widget, as
+ *   always); an agent starting a turn keeps it on the shelf. A grid of only finished agents is
+ *   dismissed (`gridGone`).
  */
 
 /**
@@ -629,6 +635,9 @@ export class Agents {
       // Its own dismissals (an ask that closed, the grid's last agent left) change nothing.
       if (e.kind === "gone" && this.dropping.delete(e.id)) return;
       if (e.id === GRID_ID && e.kind === "gone") return this.gridGone();
+      if (e.id === GRID_ID && e.kind === "hidden") return this.gridHidden();
+      // An agent's own widget on the shelf (ADR 0017): it stays live, nothing changes here.
+      if (e.kind === "hidden") return;
       if (!e.id.startsWith("agent-")) return;
       const id = e.id.slice("agent-".length);
       const a = this.known.get(id);
@@ -912,6 +921,9 @@ export class Agents {
       id: GRID_ID,
       owner: AGENTS_OWNER,
       news,
+      // Alive while an agent in it is not finished: put away, it is hidden, never dismissed
+      // (ADR 0017); a grid of only finished agents is dismissed as any finished widget.
+      alive: ordered.some((e) => !settled(e.a)),
       ...(!current && finishes.length ? { since: Math.min(latest, now) } : {}),
     });
     if (shownGrid.ok) this.newsShown = new Set(newsKeys);
@@ -944,6 +956,24 @@ export class Agents {
     }
     const shown = this.render();
     if (!shown.ok) this.log(`agents: the grid not shown again: ${shown.error}`);
+  }
+
+  /**
+   * The grid goes to the shelf (ADR 0017: put away while an agent in it is not finished; told
+   * before it goes): its finished agents (and answered asks) leave for good, as dismissing the
+   * grid lets them go, and the grid is drawn again without them, so the shelf holds only agents
+   * at work or quiet. The grid comes back by itself when one of them finishes, fails or asks.
+   */
+  private gridHidden() {
+    for (const id of this.inGrid) {
+      const a = this.known.get(id);
+      if (!a || a.hidden || !settled(a)) continue;
+      a.hidden = true;
+      a.left = true;
+      this.save(id);
+    }
+    const shown = this.render();
+    if (!shown.ok) this.log(`agents: the grid not drawn again: ${shown.error}`);
   }
 
   /**

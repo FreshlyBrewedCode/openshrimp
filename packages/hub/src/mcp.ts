@@ -214,7 +214,7 @@ export function toolList(compose = true, apps?: AppTools | null, opts: ToolListO
 }
 
 const SHOW_INTRO =
-  "Show a widget on the user's desk screen; returns its id. Errors say what to change: fix and show again.";
+  "Show a widget on the user's desk screen; returns its id. Errors say what to change: fix and show again. Hidden (see list)? Use bring_back, not show.";
 
 /**
  * `show`: by default a loosely typed `widget` and a brief generated from the catalog (the format
@@ -283,7 +283,7 @@ function composeTools(apps: boolean, opts: ToolListOptions) {
     {
       name: "put_away",
       description:
-        "Clear widgets off the screen, whatever the user calls it (clear, hide, get rid of). A finished one (notice) is dismissed; a living one is hidden on the shelf, runs on, comes back when it wants the user; a question stays. Never stops a job. ids, or all: true narrowed by only and kind.",
+        "Clear widgets off the screen (clear, hide, get rid of). Finished (notice): dismissed. Alive: hidden on the shelf, runs on, back when it wants the user. Questions stay unless you name your own. Never stops a job. ids, or all: true narrowed by only and kind.",
       inputSchema: { ...argsSchema(PutAwayArgs), type: "object" as const },
     },
     {
@@ -366,13 +366,15 @@ function putAwayAnswer(r: PutAwayResult): CallToolResult {
   const q = (ids: string[]) => ids.map((id) => `"${id}"`).join(", ");
   const lines = [
     r.dismissed.length ? `Dismissed (finished, gone): ${q(r.dismissed)}.` : "",
+    r.withdrawn.length ? `Withdrawn (your open questions, unanswered): ${q(r.withdrawn)}.` : "",
     r.hidden.length ? `Hidden (alive, on the shelf; they run on): ${q(r.hidden)}.` : "",
     r.spared.length ? `Spared (open questions wait for an answer): ${q(r.spared)}.` : "",
     // Already gone is not an error for the caller: the screen is as it wanted.
     r.missing.length ? `Not live (already gone?): ${q(r.missing)}.` : "",
     ...r.refused.map((x) => x.error),
   ].filter(Boolean);
-  const done = r.dismissed.length + r.hidden.length + r.spared.length + r.missing.length;
+  const done =
+    r.dismissed.length + r.withdrawn.length + r.hidden.length + r.spared.length + r.missing.length;
   return text(
     lines.length ? lines.join("\n") : "Nothing to put away.",
     !done && r.refused.length > 0,
@@ -445,7 +447,7 @@ export async function callTool(
       const r = hub.show(a.data.widget, by);
       if (!r.ok) return widgetErrors(hub, ctx.owner, "The widget was not shown.", r.error);
       return text(
-        `Shown as "${r.id}". Pass this id to update or dismiss.${r.warnings ? `\n${r.warnings}` : ""}`,
+        `Shown as "${r.id}". Pass this id to update, put_away or bring_back.${r.warnings ? `\n${r.warnings}` : ""}`,
       );
     }
     case "update": {
@@ -506,34 +508,38 @@ export async function callTool(
       // The old name of put_away (a client holding an older tool list): one widget, put away.
       const a = DismissArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
-      return putAwayAnswer(hub.putAway([a.data.id], by));
+      return putAwayAnswer(hub.putAway([a.data.id], by, { named: true }));
     }
     case "put_away": {
       const a = PutAwayArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
       const { ids, only, kind } = a.data;
+      // A sweep (all) goes by the hub's own rules: the catalog's kind (default app) and what
+      // putting away would do (`putAwayOf`: finished is dismissed, alive is hidden).
       const chosen =
         ids ??
         hub
           .snapshot()
           .widgets.filter((w) => {
-            const root = w.spec.elements[w.spec.root]?.props as
-              | { status?: string; kind?: string }
-              | undefined;
-            if (kind && root?.kind !== kind) return false;
-            const finished = root?.status === "notice";
-            if (only === "finished" && !finished) return false;
-            if (only === "alive" && (finished || root?.status === "needs-you")) return false;
+            const root = w.spec.elements[w.spec.root]?.props as { kind?: string } | undefined;
+            if (kind && (root?.kind ?? "app") !== kind) return false;
+            const as = hub.putAwayOf(w.id);
+            if (only === "finished" && as !== "dismiss") return false;
+            if (only === "alive" && as !== "hide") return false;
             return true;
           })
           .map((w) => w.id);
-      return putAwayAnswer(hub.putAway(chosen, by));
+      return putAwayAnswer(hub.putAway(chosen, by, { named: ids !== undefined }));
     }
     case "bring_back": {
       const a = BringBackArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
       const r = hub.bringBack(a.data.id, by);
       if (!r.ok) return text(r.error, true);
+      if (r.now === "waiting")
+        return text(
+          `"${a.data.id}" waits for room: the screen holds only questions and news, which keep their place.`,
+        );
       return text(
         r.was === "screen"
           ? `"${a.data.id}" was on screen; it is full screen now.`

@@ -30,8 +30,9 @@ export interface WidgetEntry {
   /** Live but off screen: more widgets than panes (see `place`). */
   parked: boolean;
   /**
-   * On the shelf (ADR 0017): put away while alive, off screen until it wants you more than when
-   * it went (its rank then, kept here) or until it is brought back. Never also `parked`.
+   * On the shelf (ADR 0017): put away while alive (when it went, ms), off screen until it rings,
+   * asks, finishes or fails, or until it is brought back. Never also `parked`; never a notice or
+   * a question.
    */
   hidden?: number;
   /** A notice that has been on screen long enough to go calm (`NOTICE_CALM_MS`). */

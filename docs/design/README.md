@@ -180,8 +180,8 @@ draw and time them alike.
 Design round 9 ([round-9-widgets.md](rounds/round-9-widgets.md), "What the user decided"; epic
 #249, [ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md)). **Put away** is the act:
 it **dismisses** what is finished (a notice: gone for good) and **hides** what is alive (to the
-shelf, below the screen; its job runs on and it comes back by itself when it wants you more
-than when you hid it). An open question is never put away. Built so far (#250): the scene
+shelf, below the screen; its job runs on and it comes back by itself when it rings, asks,
+finishes or fails). An open question is never put away. Built so far (#250): the scene
 policy, the assistant's one tool (`put_away`, `bring_back`) and the hint. Holding left to hide,
 the shelf screen and the ways to it follow in #251 and #252.
 

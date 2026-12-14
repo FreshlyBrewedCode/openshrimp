@@ -232,9 +232,11 @@ matching panes by widget id. No panes is the empty screen.
   `put_away`) dismisses what is finished (a notice, quiet or not), hides what is alive (calm,
   working) and spares an open question. A hidden widget frees its place (a waiting one takes it)
   and nothing points at it (focus, the open pane, a peek, the dots, stepping). It comes back by
-  itself when its rank rises above the one it had when it went, or with news while it wants
-  attention, and arrives as any widget does. **Bringing back** (`bring-back`) puts it on screen
-  full screen; with six on screen the lowest-ranked one nobody looks at waits instead. The scene
+  itself when it rings, asks, finishes or fails, or with news that wants attention (never for
+  starting work again; the shelf never holds a finished widget), and arrives as any widget does.
+  **Bringing back** (`bring-back`) puts it on screen full screen; with six on screen the
+  lowest-ranked one nobody looks at waits instead, never a question or news (then the widget
+  brought back waits for room). The scene
   counts the shelf (`shelf`), and the device draws a small handle on the left edge while
   anything is below the screen (`shelf` or `overflow`). One scene for every device today, so
   hiding is per hub until scenes are per device; not kept across a hub restart.

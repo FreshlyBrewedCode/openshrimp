@@ -46,10 +46,10 @@ describe("the CLI's options", () => {
   });
 
   test("an option the CLI does not have is a positional in a device command (so the usage shows)", () => {
-    const { positionals } = parseCli(["device", "update", "desk", "a.bin", "--key", "ab"]);
-    expect(positionals).toEqual(["device", "update", "desk", "a.bin", "--key", "ab"]);
+    const { positionals } = parseCli(["device", "update", "desk", "a.bin", "--signing-key", "ab"]);
+    expect(positionals).toEqual(["device", "update", "desk", "a.bin", "--signing-key", "ab"]);
     // Elsewhere it is an error, as before.
-    expect(() => parseCli(["firmware", "sign", "a.bin", "--key", "ab"])).toThrow();
+    expect(() => parseCli(["firmware", "sign", "a.bin", "--signing-key", "ab"])).toThrow();
   });
 
   test("firmware sign and verify", () => {

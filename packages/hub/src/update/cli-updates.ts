@@ -1,0 +1,415 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { ReleaseChannel, ReleaseKey, UpdatesState } from "@openshrimp/protocol";
+import { SAY_KEY_FILE } from "../server.ts";
+import type { HubVersion } from "../version.ts";
+import {
+  available,
+  CHANNEL_WORDS,
+  ReleaseChecks,
+  runningHubPid,
+  SettingsError,
+  type CheckResult,
+} from "./checks.ts";
+import type { FetchPolicy } from "./fetch-verify.ts";
+import { BUILT_IN_RELEASE_KEYS, trustedKeys } from "./release-keys.ts";
+import { dirSource, findRelease, urlSource, verifyReleaseDir } from "./releases.ts";
+import type { SettingsPatch } from "./settings.ts";
+import { readPatch, UPDATES_PATH } from "./updates-api.ts";
+
+/**
+ * `openshrimp update …` (epic #227, task H; docs/agents/hub.md, "Updates"):
+ *
+ *   update status                      what this hub runs, the channel, the daily check, what was found
+ *   update check                       look for a release now
+ *   update channel [stable|prerelease] the channel (without one: which, and what each means)
+ *   update settings [--check on|off] [--at hh:mm|default] [--automatic on|off]
+ *   update verify-dir <dir> [--key <public key>]…
+ *                                      check a folder holding a release's files, as a hub would
+ *   update check --dev --from <dir|url> --key <public key> [--channel stable|prerelease]
+ *                                      development: try a release from a folder or an address
+ *
+ * With a hub running on this data dir the commands go to it over loopback with its local key
+ * (as `device update` does): the hub that keeps the state is the one that checks and changes
+ * it. Without one, they read and write the same files themselves: `status`, and `channel` or
+ * `settings` without a change, only read (a broken file is left as it is); a change writes the
+ * settings file only; `check` writes the state. **One writer:** a hub that runs on this state dir
+ * (`updates/hub.pid`, a live process) but does not answer on the port asked is never written
+ * beside: `check` and the changes refuse, and say how to reach it. Times are local.
+ *
+ * **`--dev --from … --key …` never touches the hub's settings or state:** it runs `findRelease`
+ * alone, in memory, with the one key given and nothing seen before; it reads no settings, writes
+ * no state, reaches no running hub, and refuses `--config-dir` and `--data-dir`. Every other
+ * `update` command refuses `--from` and `--key` (but `verify-dir`, which only reads the folder it
+ * is given), and so does every command that is not `update`, `serve` first (cli.ts). So a key given on the command line never reaches the
+ * checks a hub runs.
+ */
+
+export const UPDATE_HELP = `  update status                  This hub's version, its channel, the daily check and what it
+                                 found last
+  update check                   Look for a release now (once a minute at most). A checkout or a
+                                 Nix build is told "update it your way"; nothing is installed
+  update channel [stable|prerelease]
+                                 Which releases this hub follows (stable, the default; prerelease:
+                                 what the main branch ships, checked only to come from this
+                                 repository's CI). Without one: the channel and what each means
+  update settings [--check on|off] [--at <hh:mm>|default] [--automatic on|off]
+                                 The daily check (on by default: one call to GitHub's public API a
+                                 day, no account) and its time; automatic updates (off; stored)
+  update verify-dir <dir> [--key <public key hex>]
+                                 Check a folder holding a release's files as a hub would: the
+                                 index's signature, every file's size and SHA-256, the firmware
+                                 manifests (the release workflow's dry run)
+  update check --dev --from <dir|url> --key <public key hex> [--channel stable|prerelease]
+                                 Development: check a release in a folder or at an address with
+                                 a key of your own, in memory: no setting or state is read or kept
+`;
+
+export const UPDATE_USAGE =
+  "usage: openshrimp update status | check | channel [stable|prerelease] | settings [--check on|off] [--at <hh:mm>|default] [--automatic on|off] | verify-dir <dir> [--key <hex>] | check --dev --from <dir|url> --key <hex>";
+
+type Out = (line: string) => void;
+
+/** One call to the running hub's update API (status 0: no hub answered). */
+export type UpdatesCaller = (
+  path: string,
+  init: RequestInit,
+) => Promise<{ status: number; body: Record<string, unknown> }>;
+
+/** The running hub on this data dir, or null when none runs there (its local key is missing). */
+export function runningHub(port: number, dataDir: string): UpdatesCaller | null {
+  const keyFile = join(dataDir, "brain", SAY_KEY_FILE);
+  if (!existsSync(keyFile)) return null;
+  const key = readFileSync(keyFile, "utf8").trim();
+  return async (path, init) => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}${UPDATES_PATH}${path}`, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+          ...(init.headers ?? {}),
+        },
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    } catch (e) {
+      return { status: 0, body: { error: (e as Error).message } };
+    }
+  };
+}
+
+export interface UpdateCommandOptions {
+  configDir: string;
+  stateDir: string;
+  hubId: () => Uint8Array;
+  version: HubVersion;
+  /** The running hub, if one runs on this data dir. */
+  hub: UpdatesCaller | null;
+  flags: {
+    dev?: boolean;
+    from?: string;
+    key?: string[];
+    check?: string;
+    at?: string;
+    automatic?: string;
+    channel?: string;
+    /** `--config-dir` or `--data-dir` was given (refused with `--dev --from`). */
+    dirsGiven?: boolean;
+  };
+  /** Tests: the fetch for the dev check from an address. */
+  fetch?: FetchPolicy["fetch"];
+  out?: Out;
+  err?: Out;
+}
+
+/** A time as this machine's local time, said so (the daily check's time is local too). */
+const when = (ms: number) => {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} local time`;
+};
+
+/** A public key in hex (64 characters), or null. */
+export function parseKey(hex: string): Uint8Array | null {
+  const t = hex.trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(t) ? new Uint8Array(Buffer.from(t, "hex")) : null;
+}
+
+/** `update status` in lines. */
+export function statusLines(s: UpdatesState): string[] {
+  const kind = s.current.kind;
+  const channel = s.settings.channel === "stable" ? "stable" : "pre-release";
+  const lines = [`openshrimp ${s.current.version} (${kind}), on the ${channel} channel`];
+  lines.push(
+    s.settings.check
+      ? `Daily check: on, at ${s.settings.at} local time${s.settings.atDefault ? " (the default: 04:00 and this hub's own minutes)" : ""}${s.next !== null ? `; next ${when(s.next)}` : ""}`
+      : "Daily check: off (openshrimp update settings --check on)",
+  );
+  lines.push(
+    `Automatic updates: ${s.settings.automatic ? "on (stored; this hub does not install updates by itself yet)" : "off"}`,
+  );
+  if (s.last) lines.push(`Last check: ${when(s.last.at)}: ${s.last.text}`);
+  else lines.push("Last check: none yet");
+  if (s.available) lines.push(`Available: ${s.available.version} (${s.available.channel})`);
+  lines.push(s.summary);
+  return lines;
+}
+
+export async function updateCommand(
+  action: string | undefined,
+  args: string[],
+  o: UpdateCommandOptions,
+): Promise<number | null> {
+  const out = o.out ?? console.log;
+  const err = o.err ?? console.error;
+  const f = o.flags;
+  const devCheck = action === "check" && f.dev === true;
+  const keyAllowed = devCheck || action === "verify-dir";
+  if (!keyAllowed && (f.from !== undefined || (f.key ?? []).length > 0)) {
+    err(
+      "--from and --key are for update check --dev (a release of your own, tried in memory) and --key for update verify-dir: never for the hub's own checks",
+    );
+    return 2;
+  }
+  if (action === "verify-dir" && args.length === 1)
+    return verifyDir(args[0]!, f.key ?? [], out, err);
+  if (devCheck && args.length === 0) {
+    if (f.dirsGiven) {
+      err(
+        "update check --dev reads no settings and keeps no state: leave out --config-dir and --data-dir",
+      );
+      return 2;
+    }
+    return devCheckCommand(o, out, err);
+  }
+  if (f.dev) {
+    err("--dev is for update check --dev --from <dir|url> --key <public key>");
+    return 2;
+  }
+  /** These files, read here (`all`: only read; `state`: the settings may be written). */
+  const local = (readOnly?: "all" | "state") =>
+    new ReleaseChecks({
+      configDir: o.configDir,
+      stateDir: o.stateDir,
+      hubId: o.hubId(),
+      version: o.version,
+      clock: { now: () => Date.now(), later: () => () => {} },
+      log: () => {},
+      scheduler: null,
+      ...(readOnly ? { readOnly } : {}),
+    });
+
+  if (action === "status" && args.length === 0) {
+    let state: UpdatesState;
+    const r = o.hub ? await o.hub("", { method: "GET" }) : null;
+    if (r?.status === 200) state = r.body as unknown as UpdatesState;
+    else {
+      state = local("all").state();
+      if (r)
+        err(`(the hub did not answer: ${String(r.body.error ?? r.status)}; read from the files)`);
+    }
+    for (const l of statusLines(state)) out(l);
+    return 0;
+  }
+
+  if (action === "check" && args.length === 0) {
+    let res: CheckResult;
+    const r = o.hub ? await o.hub("/check", { method: "POST" }) : null;
+    if (r?.status === 200) res = r.body as unknown as CheckResult;
+    else {
+      if (notHere(r, o, err)) return 1;
+      res = await local().check("openshrimp update check");
+    }
+    (res.ok ? out : err)(res.text);
+    return res.ok ? 0 : 1;
+  }
+
+  if (action === "channel" && args.length <= 1) {
+    if (args.length === 0) {
+      const s = local("all").settings();
+      out(`This hub follows the ${s.channel === "stable" ? "stable" : "pre-release"} channel.`);
+      for (const c of ["stable", "prerelease"] as const) out(`  ${c}: ${CHANNEL_WORDS[c]}`);
+      return 0;
+    }
+    const channel = args[0]!;
+    if (channel !== "stable" && channel !== "prerelease") {
+      err(`"${channel}" is not stable or prerelease`);
+      return 2;
+    }
+    return change({ channel: channel as ReleaseChannel }, o, local, out, err);
+  }
+
+  if (action === "settings" && args.length === 0) {
+    const onOff = (flag: string, v: string | undefined): boolean | undefined | string => {
+      if (v === undefined) return undefined;
+      if (v === "on" || v === "off") return v === "on";
+      return `${flag} is on or off, not "${v}"`;
+    };
+    const check = onOff("--check", f.check);
+    const automatic = onOff("--automatic", f.automatic);
+    for (const v of [check, automatic])
+      if (typeof v === "string") {
+        err(v);
+        return 2;
+      }
+    const body: Record<string, unknown> = {};
+    if (check !== undefined) body.check = check;
+    if (automatic !== undefined) body.automatic = automatic;
+    if (f.at !== undefined) body.at = f.at === "default" ? null : f.at;
+    if (f.channel !== undefined) body.channel = f.channel;
+    if (Object.keys(body).length === 0) {
+      const s = local("all").state().settings;
+      out(
+        `check ${s.check ? "on" : "off"}, at ${s.at}${s.atDefault ? " (default)" : ""}, channel ${s.channel}, automatic ${s.automatic ? "on" : "off"}`,
+      );
+      return 0;
+    }
+    const patch = readPatch(body);
+    if (typeof patch === "string") {
+      err(patch);
+      return 2;
+    }
+    return change(patch, o, local, out, err);
+  }
+  return null;
+}
+
+/**
+ * Whether the update state belongs to a hub that is not answering here (it answered with an
+ * error, or one runs on this state dir but not on the port asked): then this command refuses,
+ * and says how to reach it. One writer of `state.json`, never two.
+ */
+function notHere(
+  r: { status: number; body: Record<string, unknown> } | null,
+  o: UpdateCommandOptions,
+  err: Out,
+): boolean {
+  if (r && r.status !== 0) {
+    err(`The hub answered: ${String(r.body.error ?? r.status)}. Nothing was done here.`);
+    return true;
+  }
+  const pid = runningHubPid(o.stateDir);
+  if (pid !== null) {
+    err(
+      `A hub runs on this machine (process ${pid}) and keeps the update state, but it did not answer${r ? ` (${String(r.body.error)})` : ""}: give its --port, or stop it first. Nothing was done here.`,
+    );
+    return true;
+  }
+  return false;
+}
+
+async function change(
+  patch: SettingsPatch,
+  o: UpdateCommandOptions,
+  local: (readOnly?: "all" | "state") => ReleaseChecks,
+  out: Out,
+  err: Out,
+): Promise<number> {
+  const r = o.hub
+    ? await o.hub("/settings", { method: "POST", body: JSON.stringify(patch) })
+    : null;
+  if (r?.status === 200) {
+    out(String(r.body.said));
+    return 0;
+  }
+  if (notHere(r, o, err)) return 1;
+  try {
+    // The settings file only: the state is the hub's, and left as it is.
+    out(local("state").change(patch, "openshrimp update").said);
+  } catch (e) {
+    if (!(e instanceof SettingsError)) throw e;
+    err(e.message);
+    return 1;
+  }
+  if (r) err("(no hub answered: written to the settings file, read at its next start)");
+  return 0;
+}
+
+async function verifyDir(dir: string, keyHex: string[], out: Out, err: Out): Promise<number> {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    err(`no such folder: ${dir}`);
+    return 1;
+  }
+  let keys: ReleaseKey[];
+  if (keyHex.length) {
+    const parsed = keyHex.map(parseKey);
+    if (parsed.some((k) => k === null)) {
+      err("--key is a public key in hex (64 characters), as keygen.ts and sign.ts key print it");
+      return 2;
+    }
+    // A key given here is trusted for either channel: the index says which it is for.
+    keys = parsed.map((k) => ({ public: k!, channels: ["stable", "prerelease"] }));
+  } else keys = trustedKeys("prerelease", BUILT_IN_RELEASE_KEYS);
+  const r = await verifyReleaseDir(dir, keys);
+  for (const l of r.lines) out(l);
+  for (const p of r.problems) err(p);
+  out(r.ok ? `The release in ${dir} checks out.` : `The release in ${dir} does not check out.`);
+  return r.ok ? 0 : 1;
+}
+
+async function devCheckCommand(o: UpdateCommandOptions, out: Out, err: Out): Promise<number> {
+  const f = o.flags;
+  if (!f.from || (f.key ?? []).length !== 1) {
+    err("update check --dev needs --from <dir|url> and one --key <public key hex>");
+    return 2;
+  }
+  const key = parseKey(f.key![0]!);
+  if (!key) {
+    err("--key is a public key in hex (64 characters)");
+    return 2;
+  }
+  const channel = f.channel ?? "prerelease";
+  if (channel !== "stable" && channel !== "prerelease") {
+    err(`--channel is stable or prerelease, not "${channel}"`);
+    return 2;
+  }
+  let source;
+  if (/^https?:\/\//.test(f.from)) {
+    try {
+      source = urlSource(f.from, o.fetch ? { fetch: o.fetch } : {});
+    } catch {
+      err(`"${f.from}" is not an address`);
+      return 2;
+    }
+  } else if (existsSync(f.from) && statSync(f.from).isDirectory()) source = dirSource(f.from);
+  else {
+    err(`--from is a folder or an http(s) address; "${f.from}" is neither`);
+    return 2;
+  }
+  out(
+    `Development check (in memory: no setting read, no state kept), ${channel} channel, from ${source.name}:`,
+  );
+  const found = await findRelease({
+    source,
+    channel,
+    keys: [{ public: key, channels: ["stable", "prerelease"] }],
+    seen: {},
+  });
+  if (found.kind !== "found") {
+    err(found.text);
+    return 1;
+  }
+  out(found.text);
+  const i = found.index;
+  const a = available(
+    {
+      [i.channel]: {
+        version: i.version,
+        order: i.order,
+        commit: i.commit,
+        at: 0,
+      },
+    },
+    channel,
+    o.version,
+  );
+  const hub = `This hub (${o.version.version}, order ${o.version.order})`;
+  out(
+    !a
+      ? `${hub} is as new or newer: no update.`
+      : a.comparable
+        ? `${hub} would see it as an update.`
+        : `${hub} has no release tag behind it: it would say that a release exists.`,
+  );
+  return 0;
+}

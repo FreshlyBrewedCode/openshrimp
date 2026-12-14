@@ -15,6 +15,7 @@ export {
   ANSWERED_MS,
   createState,
   NOTICE_CALM_MS,
+  osSurface,
   ORDER_CALM_MS,
   PEEK_MS,
   PRIORITY,

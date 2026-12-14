@@ -6,10 +6,11 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::tokens::{Status, Step, Surface};
-use crate::widget::{text_of, Badge, Element, Widget, WidgetKind};
+use crate::widget::{json_error, text_of, Badge, Element, PatchSet, Widget, WidgetKind, WireProps};
 
 /// The protocol version this core speaks (`PROTOCOL_VERSION`).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -122,7 +123,17 @@ pub struct Scene {
 
 impl Scene {
     pub fn parse(json: &str) -> Result<Scene, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+        serde_json::from_str(json).map_err(json_error)
+    }
+
+    /// The widget the screen shows alone, full screen, with nothing rising over it: where a
+    /// grid's pointer takes left and right (#215). A focus shows one pane; so does a widget
+    /// alone.
+    pub fn alone_full(&self) -> Option<&str> {
+        match self.panes.as_slice() {
+            [p] if p.size == Step::Full && self.peek.is_none() => Some(&p.widget),
+            _ => None,
+        }
     }
 }
 
@@ -130,12 +141,48 @@ impl Scene {
 // Hub → device
 
 #[derive(Deserialize)]
-struct RawElement {
+struct RawElement<'a> {
     key: String,
     #[serde(rename = "type")]
     ty: String,
+    /// JSON text until the type says how to read it ([`Element::from_wire`]), borrowed from the
+    /// message (no copy).
+    #[serde(default, borrow)]
+    props: Option<&'a RawValue>,
+}
+
+/// A `define` as the wire has it. `define` and `patch` (the large messages) are read as plain
+/// structs: through the tagged [`Raw`] serde would first copy the whole message into a buffer
+/// of its own (the device's heap, #215).
+#[derive(Deserialize)]
+struct RawDefine<'a> {
+    id: String,
+    rev: u32,
+    status: Status,
     #[serde(default)]
-    props: Map<String, Value>,
+    surface: Option<Surface>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    mark: Option<String>,
+    #[serde(default)]
+    since: Option<Value>,
+    #[serde(borrow)]
+    elements: Vec<RawElement<'a>>,
+}
+
+#[derive(Deserialize)]
+struct RawPatch {
+    id: String,
+    rev: u32,
+    set: PatchSet,
+}
+
+/// Only the message's type, read first (nothing else is kept).
+#[derive(Deserialize)]
+struct Tag<'a> {
+    #[serde(borrow)]
+    t: alloc::borrow::Cow<'a, str>,
 }
 
 #[derive(Deserialize)]
@@ -157,25 +204,6 @@ enum Raw {
         name: Option<String>,
         #[serde(default, deserialize_with = "lenient_talk")]
         talk: Option<Talk>,
-    },
-    Define {
-        id: String,
-        rev: u32,
-        status: Status,
-        #[serde(default)]
-        surface: Option<Surface>,
-        #[serde(default)]
-        kind: Option<String>,
-        #[serde(default)]
-        mark: Option<String>,
-        #[serde(default)]
-        since: Option<Value>,
-        elements: Vec<RawElement>,
-    },
-    Patch {
-        id: String,
-        rev: u32,
-        set: Map<String, Value>,
     },
     Scene {
         scene: Scene,
@@ -455,7 +483,7 @@ pub enum HubMessage {
     Patch {
         id: String,
         rev: u32,
-        set: Map<String, Value>,
+        set: PatchSet,
     },
     Scene(Scene),
     Forget {
@@ -500,9 +528,61 @@ pub enum HubMessage {
 }
 
 impl HubMessage {
+    /// A `define` from the wire: each element read for its type ([`Element::from_wire`]).
+    fn define(d: RawDefine<'_>) -> Result<HubMessage, String> {
+        let RawDefine {
+            id,
+            rev,
+            status,
+            surface,
+            kind,
+            mark,
+            since,
+            elements,
+        } = d;
+        let empty = WireProps::from_json("{}")?;
+        let mut els = Vec::with_capacity(elements.len());
+        for e in elements {
+            els.push(Element::from_wire(
+                e.key,
+                &e.ty,
+                e.props.unwrap_or(&empty.0),
+            )?);
+        }
+        Ok(HubMessage::Define(Widget {
+            id,
+            rev,
+            status,
+            surface,
+            // A kind or mark this core does not know (a newer catalog) draws as the default.
+            kind: kind
+                .as_deref()
+                .and_then(WidgetKind::from_name)
+                .unwrap_or_default(),
+            mark: mark.as_deref().and_then(Badge::from_mark),
+            since: since
+                .as_ref()
+                .map(|v| text_of(Some(v)).ok_or("since is not a text"))
+                .transpose()?,
+            elements: els,
+        }))
+    }
+
     /// Parses one frame from the hub.
     pub fn parse(json: &str) -> Result<HubMessage, String> {
-        let raw: Raw = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let tag: Tag = serde_json::from_str(json).map_err(json_error)?;
+        match &*tag.t {
+            "define" => {
+                let d: RawDefine = serde_json::from_str(json).map_err(json_error)?;
+                return HubMessage::define(d);
+            }
+            "patch" => {
+                let RawPatch { id, rev, set } = serde_json::from_str(json).map_err(json_error)?;
+                return Ok(HubMessage::Patch { id, rev, set });
+            }
+            _ => {}
+        }
+        let raw: Raw = serde_json::from_str(json).map_err(json_error)?;
         Ok(match raw {
             Raw::Challenge { v, hub_id, nonce } => HubMessage::Challenge { v, hub_id, nonce },
             Raw::Welcome {
@@ -522,36 +602,6 @@ impl HubMessage {
                 name: name.filter(|n| !n.trim().is_empty() && n.chars().count() <= 64),
                 talk,
             },
-            Raw::Define {
-                id,
-                rev,
-                status,
-                surface,
-                kind,
-                mark,
-                since,
-                elements,
-            } => HubMessage::Define(Widget {
-                id,
-                rev,
-                status,
-                surface,
-                // A kind or mark this core does not know (a newer catalog) draws as the default.
-                kind: kind
-                    .as_deref()
-                    .and_then(WidgetKind::from_name)
-                    .unwrap_or_default(),
-                mark: mark.as_deref().and_then(Badge::from_mark),
-                since: since
-                    .as_ref()
-                    .map(|v| text_of(Some(v)).ok_or("since is not a text"))
-                    .transpose()?,
-                elements: elements
-                    .into_iter()
-                    .map(|e| Element::new(&e.key, &e.ty, e.props))
-                    .collect::<Result<_, _>>()?,
-            }),
-            Raw::Patch { id, rev, set } => HubMessage::Patch { id, rev, set },
             Raw::Scene { scene } => HubMessage::Scene(scene),
             Raw::Forget { id } => HubMessage::Forget { id },
             Raw::Ack { n } => HubMessage::Ack { n },
@@ -920,7 +970,7 @@ pub enum PairHubMessage {
 
 impl PairHubMessage {
     pub fn parse(json: &str) -> Result<PairHubMessage, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+        serde_json::from_str(json).map_err(json_error)
     }
 }
 
@@ -1195,7 +1245,7 @@ mod tests {
 
     #[test]
     fn parses_entities_and_drops_an_item_it_cannot_read() {
-        let HubMessage::Define(w) = HubMessage::parse(
+        let HubMessage::Define(mut w) = HubMessage::parse(
             r#"{"t":"define","id":"agents","rev":1,"status":"working","kind":"agent","elements":[{"key":"agents","type":"Entities","props":{"items":[
               {"id":"s-1","name":"docs","headline":"Delete the dist folder?","status":"needs-you","since":"40s"},
               {"id":"s-2","name":"infra","headline":"Deploy stopped at migrate","status":"notice","mark":"cross","kind":"device","since":{"$elapsed":"2026-12-04T17:56:48Z"}},
@@ -1205,7 +1255,7 @@ mod tests {
         .unwrap() else {
             panic!("not a define")
         };
-        let Kind::Entities { items } = &w.elements[0].kind else {
+        let Kind::Entities { items, pointer } = &w.elements[0].kind else {
             panic!("not Entities")
         };
         assert_eq!(w.elements[0].kind.type_name(), "Entities");
@@ -1220,7 +1270,18 @@ mod tests {
             items[1].since,
             Some(Text::Time(TimeText::Elapsed { .. }))
         ));
-        assert!(w.next_change(0).is_some(), "an item's time ticks");
+        assert_eq!(*pointer, 0, "a first version points at the first item");
+        assert!(
+            w.next_change(0).is_none(),
+            "only the pointed item's time is on screen"
+        );
+        if let Kind::Entities { pointer, .. } = &mut w.elements[0].kind {
+            *pointer = 1;
+        }
+        assert!(
+            w.next_change(0).is_none(),
+            "two items are text rows: no time is drawn (`Widget::next_change_in`)"
+        );
         assert!(HubMessage::parse(
             r#"{"t":"define","id":"a","rev":1,"status":"calm","elements":[{"key":"a","type":"Entities","props":{"items":[]}}]}"#
         )
@@ -1249,7 +1310,10 @@ mod tests {
             }
         );
         let mut other = set.clone();
-        other.insert("v".into(), serde_json::json!({"text": "old"}));
+        other.insert(
+            "v".into(),
+            WireProps::from_json(r#"{"text":"old"}"#).unwrap(),
+        );
         w.patch(0, &other).unwrap();
         assert_eq!(w.elements[0].kind.type_name(), "Value");
         assert!(
@@ -1376,9 +1440,9 @@ mod tests {
         let h = Hello::new("desk", "0.0.0").to_json();
         assert!(h.starts_with(r#"{"t":"hello","v":2,"device":"desk","profile":"square-240""#));
         assert!(h.contains(r#""catalog":2"#));
-        assert!(
-            h.contains(r#""elements":["Label","Headline","Value","Detail","Bar","List","Choice"]"#)
-        );
+        assert!(h.contains(
+            r#""elements":["Label","Headline","Value","Detail","Bar","List","Choice","Entities"]"#
+        ));
         assert!(
             !h.contains("key") && !h.contains("sig"),
             "unsigned: no key, no sig"

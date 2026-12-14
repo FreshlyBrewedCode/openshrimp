@@ -4,6 +4,7 @@ import {
   createState,
   nextDeadline,
   orderHold,
+  osSurface,
   reduce,
   sceneOf,
   type OsInput,
@@ -666,7 +667,7 @@ export class Hub {
           type: "add",
           widget: id,
           status: root.status,
-          surface: root.surface,
+          surface: osSurface(checked.spec),
           ...(quiet ? { quiet } : {}),
         });
       }
@@ -691,7 +692,7 @@ export class Hub {
       type: "add",
       widget: id,
       status: root.status,
-      surface: root.surface,
+      surface: osSurface(spec),
       ...(opts.since !== undefined ? { since: opts.since } : {}),
       ...(opts.quiet ? { quiet: true } : {}),
     });
@@ -826,7 +827,7 @@ export class Hub {
       type: "update",
       widget: w.id,
       status: root.status,
-      surface: root.surface,
+      surface: osSurface(spec),
       news,
       ...(quiet ? { quiet } : {}),
     });

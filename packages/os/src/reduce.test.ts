@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Status } from "@openshrimp/schema";
+import type { Status, WidgetSpec } from "@openshrimp/schema";
 import {
   ANSWERED_MS,
   createState,
@@ -7,6 +7,7 @@ import {
   NOTICE_CALM_MS,
   ORDER_CALM_MS,
   orderHold,
+  osSurface,
   PEEK_MS,
   reduce,
   Scene,
@@ -317,6 +318,37 @@ describe("surfaces", () => {
       "web:quarter:grey",
       "living:quarter:black",
     ]);
+  });
+
+  test("the grid's pane is calm whatever its status, and alternates as calm panes do (#215)", () => {
+    const o = os()
+      .add("pasta")
+      .do({ type: "add", widget: "agents", status: "working", surface: "calm" })
+      .add("web", "working");
+    expect(o.panes).toEqual(["pasta:third:black", "agents:third:calm2", "web:third:grey"]);
+    o.do({ type: "update", widget: "agents", status: "notice", surface: "calm" });
+    expect(o.panes[1]).toBe("agents:third:calm2");
+  });
+
+  test("osSurface: the root's own surface, calm for a grid, else none", () => {
+    const spec = (child: object, surface?: string) =>
+      ({
+        schemaVersion: 2,
+        root: "w",
+        elements: {
+          w: {
+            type: "Widget",
+            props: { status: "working", ...(surface ? { surface } : {}) },
+            children: ["c"],
+          },
+          c: child,
+        },
+      }) as unknown as WidgetSpec;
+    const grid = { type: "Entities", props: { items: [] } };
+    const head = { type: "Headline", props: { text: "Hi" } };
+    expect(osSurface(spec(grid))).toBe("calm");
+    expect(osSurface(spec(head))).toBeUndefined();
+    expect(osSurface(spec(head, "black"))).toBe("black");
   });
 
   test("white and orange are only for notice and needs-you", () => {

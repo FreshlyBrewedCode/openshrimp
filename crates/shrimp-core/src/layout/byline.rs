@@ -21,7 +21,7 @@ pub(crate) fn glyph_colors(g: GlyphId, by_role: &[(&str, Color)]) -> [Color; 3] 
 }
 
 /// The glyph of a kind icon at a size: the shrimp takes its heavier cut below `heavyBelow`.
-fn kind_glyph(kind: WidgetKind, size: f32) -> GlyphId {
+pub(crate) fn kind_glyph(kind: WidgetKind, size: f32) -> GlyphId {
     match kind {
         WidgetKind::Agent if size < metrics::ICON.heavy_below => GlyphId::KindAgent,
         WidgetKind::Agent => GlyphId::KindAgentLarge,
@@ -34,7 +34,7 @@ fn kind_glyph(kind: WidgetKind, size: f32) -> GlyphId {
     }
 }
 
-fn badge_glyph(b: Badge) -> GlyphId {
+pub(crate) fn badge_glyph(b: Badge) -> GlyphId {
     match b {
         Badge::Check => GlyphId::BadgeCheck,
         Badge::Cross => GlyphId::BadgeCross,

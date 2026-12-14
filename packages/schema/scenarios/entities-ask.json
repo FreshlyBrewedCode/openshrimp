@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "entities-ask",
   "title": "An agent of the grid asks: the grid beside the ask",
-  "description": "Twelve agents at full screen; docs asks: its icon turns orange and moves to the front of the roster, and its question arrives as an ask widget of its own, beside the grid in a split. The grid grows to 25 meanwhile (\"+N\" in the twelfth place of a half). Delete is tapped: the ask goes, docs is back at work. The layout follows in #215.",
+  "description": "Twelve agents at full screen; docs asks: its icon turns orange and moves to the front of the roster, and its question arrives as an ask widget of its own, beside the grid in a split. The grid grows to 25 meanwhile (\"+N\" in the twelfth place of a half). Delete is tapped: the ask goes, docs is back at work.",
   "profile": "square-240",
   "start": "2026-12-13T09:00:00Z",
   "sceneHint": {

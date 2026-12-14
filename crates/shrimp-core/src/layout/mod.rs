@@ -21,6 +21,7 @@
 mod ask;
 mod byline;
 mod column;
+pub(crate) mod entities;
 mod parts;
 mod row;
 mod text;
@@ -114,6 +115,8 @@ pub enum Arrangement {
     Ask,
     /// A column of a horizontal stack: value over label, centred.
     Narrow,
+    /// The multi-entity grid (#215): text rows, the hero and the roster, or the count.
+    Entities,
 }
 
 /// The element index of the byline's own draws (the kind icon, its badge, the time): they
@@ -140,6 +143,20 @@ pub enum Part {
     /// A list row's dot and its text, by the row's index in the List.
     RowDot(u8),
     RowText(u8),
+    /// The grid's (#215): an item's icon, its badge, the state shrimp's eye, its name and its
+    /// headline's lines (the text rows), by the item's place; "+N", the pointer bar, the hero's
+    /// name; the count, and its badges and numbers.
+    ItemIcon(u8),
+    ItemBadge(u8),
+    ItemEye(u8),
+    ItemName(u8),
+    ItemText(u8, u8),
+    More,
+    Pointer,
+    Name,
+    Count,
+    CountBadge(u8),
+    CountNumber(u8),
 }
 
 /// The element (index in the widget's keep-order, or [`BYLINE`]) and the part.
@@ -348,8 +365,7 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
         .elements
         .iter()
         .enumerate()
-        // Entities is parsed but not laid out yet (the roster, #215).
-        .filter(|(_, e)| !matches!(e.kind, Kind::Other(_) | Kind::Entities { .. }))
+        .filter(|(_, e)| !matches!(e.kind, Kind::Other(_)))
         .filter_map(|(i, e)| {
             let form = crate::tokens::drop_form(e.kind.type_name(), step)?;
             Some(El {
@@ -364,7 +380,13 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
     let has = |t: &str| els.iter().any(|e| e.kind.type_name() == t);
     let hero = has("Headline") || has("Value");
     let choice = els.iter().find(|e| matches!(e.kind, Kind::Choice { .. }));
-    let a = if narrow {
+    let grid = els.iter().find_map(|e| match e.kind {
+        Kind::Entities { items, pointer } => Some((e, items, *pointer)),
+        _ => None,
+    });
+    let a = if let Some((e, items, pointer)) = grid {
+        entities::entities(&ctx, e, items, pointer)
+    } else if narrow {
         row::narrow(&ctx, &els)
     } else if let (Some(c), true) = (choice, hero || step == Step::Third) {
         ask::ask(&ctx, &els, c)

@@ -1,0 +1,341 @@
+//! What the device's heap pays for a widget (#215, the reviews of layer 2): the bytes the hub
+//! state keeps for a widget, and the extra bytes at the peak of a `patch` and of a `define`,
+//! counted by a counting allocator around the same calls the firmware's main loop makes
+//! (`HubMessage::parse`, `Hub::apply`, then `Hub::take_kept` and the content morph prepared
+//! from the version kept). Parsing and applying are measured apart, so a copy `apply` makes
+//! does not hide under the parse's peak.
+//!
+//! The message's text is in the baseline (the link already holds it). The host is 64-bit, so
+//! every pointer, `String` and `Vec` counts twice what it costs on the C6 (32-bit): the budgets
+//! below are host bytes and hold the device with room. ESP-IDF's own per-allocation overhead
+//! (about 8 bytes an allocation) is not counted.
+//!
+//! `cargo test -p shrimp-core --test memory -- --nocapture` prints the table.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use std::collections::BTreeMap;
+
+use shrimp_core::font::FontMeasure;
+use shrimp_core::hub::Hub;
+use shrimp_core::layout::Answer;
+use shrimp_core::morph::{Content, Morph, Options};
+use shrimp_core::protocol::HubMessage;
+use shrimp_core::tokens::motion;
+use shrimp_core::widget::Widget;
+
+struct Counting;
+
+thread_local! {
+    static NOW: Cell<isize> = const { Cell::new(0) };
+    static PEAK: Cell<isize> = const { Cell::new(0) };
+}
+
+fn add(d: isize) {
+    // `try_with`: the thread's counters may be gone while it ends.
+    let _ = NOW.try_with(|n| {
+        let v = n.get() + d;
+        n.set(v);
+        let _ = PEAK.try_with(|p| p.set(p.get().max(v)));
+    });
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        add(l.size() as isize);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        add(-(l.size() as isize));
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        add(size as isize - l.size() as isize);
+        unsafe { System.realloc(p, l, size) }
+    }
+}
+
+#[global_allocator]
+static A: Counting = Counting;
+
+fn now() -> isize {
+    NOW.with(Cell::get)
+}
+
+/// Runs `f` and gives the extra bytes at its peak over the bytes held when it started.
+fn peak_of<T>(f: impl FnOnce() -> T) -> (T, isize) {
+    let base = now();
+    PEAK.with(|p| p.set(base));
+    let out = f();
+    (out, PEAK.with(Cell::get) - base)
+}
+
+/// A UUID-like id (36 characters), as the hub's sessions have.
+fn uuid(i: usize) -> String {
+    format!(
+        "{:08x}-4b1e-4c2d-9e3f-{:012x}",
+        0x5e55_0000 + i,
+        0xa9e0_0000_0000u64 + i as u64
+    )
+}
+
+/// An item as the hub sends it: a 40-character headline, a name, a status (the attention
+/// order), an `$elapsed` since. `cjk`: the name and the headline at the catalog's limits (24
+/// and 40 characters) in CJK, three bytes a character.
+fn item(i: usize, salt: usize, cjk: bool) -> String {
+    let (status, mark) = match i {
+        0 => ("needs-you", ""),
+        1 => ("notice", r#","mark":"cross""#),
+        2..=4 => ("notice", r#","mark":"check""#),
+        _ if i % 5 == 4 => ("calm", ""),
+        _ => ("working", ""),
+    };
+    let (name, headline) = if cjk {
+        let c = char::from_u32(0x4e00 + ((i * 7 + salt) % 2000) as u32).unwrap();
+        (c.to_string().repeat(24), c.to_string().repeat(40))
+    } else {
+        (
+            format!("session-{i:02}"),
+            format!(
+                "Running the integration tests, step {:>4}",
+                (i * 7 + salt) % 10_000
+            ),
+        )
+    };
+    assert_eq!(headline.chars().count(), 40);
+    format!(
+        r#"{{"id":"{}","name":"{name}","headline":"{headline}","status":"{status}"{mark},"since":{{"$elapsed":"2026-12-13T08:{:02}:00Z"}}}}"#,
+        uuid(i),
+        i % 60
+    )
+}
+
+fn items(n: usize, salt: usize, cjk: bool) -> String {
+    (0..n)
+        .map(|i| item(i, salt, cjk))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn grid_define(n: usize, rev: u32, status: &str, cjk: bool) -> String {
+    format!(
+        r#"{{"t":"define","id":"agents","rev":{rev},"status":"{status}","kind":"agent","elements":[{{"key":"widget","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+        items(n, 0, cjk)
+    )
+}
+
+fn grid_patch(n: usize, rev: u32, salt: usize, cjk: bool) -> String {
+    format!(
+        r#"{{"t":"patch","id":"agents","rev":{rev},"set":{{"widget":{{"items":[{}]}}}}}}"#,
+        items(n, salt, cjk)
+    )
+}
+
+const AGENT_DEFINE: &str = r#"{"t":"define","id":"api","rev":REV,"status":"working","kind":"agent","since":{"$elapsed":"2026-12-13T08:56:00Z"},"elements":[{"key":"headline","type":"Headline","props":{"text":"Fixing the login redirect in the router"}},{"key":"name","type":"Label","props":{"text":"api"}},{"key":"detail","type":"Detail","props":{"text":["cargo test",{"$elapsed":"2026-12-13T08:56:00Z"}]}}]}"#;
+const AGENT_PATCH: &str = r#"{"t":"patch","id":"api","rev":1,"set":{"headline":{"text":"Running the integration tests, step 0042"}}}"#;
+const ASK_DEFINE: &str = r#"{"t":"define","id":"ask","rev":REV,"status":"needs-you","kind":"agent","since":{"$elapsed":"2026-12-13T08:56:00Z"},"elements":[{"key":"headline","type":"Headline","props":{"text":"Delete the dist folder?"}},{"key":"name","type":"Label","props":{"text":"docs"}},{"key":"choice","type":"Choice","props":{"options":[{"label":"Keep","value":"keep"},{"label":"Delete","value":"delete"}],"primary":1}}]}"#;
+const ASK_PATCH: &str =
+    r#"{"t":"patch","id":"ask","rev":1,"set":{"headline":{"text":"Delete the build folder?"}}}"#;
+
+fn apply(hub: &mut Hub, text: &str) {
+    let msg = HubMessage::parse(text).expect("a message");
+    hub.apply(msg);
+}
+
+/// The widget's id in its define.
+fn id_of(define: &str) -> String {
+    match HubMessage::parse(define).expect("a define") {
+        HubMessage::Define(w) => w.id,
+        other => panic!("not a define: {other:?}"),
+    }
+}
+
+/// The content morph's two ends, as the firmware's main loop gives them: the kept versions
+/// before, the hub's widgets after.
+struct Ends<'a> {
+    kept: Option<&'a BTreeMap<String, (Widget, Option<Answer>)>>,
+    hub: &'a Hub,
+}
+
+impl Content for Ends<'_> {
+    fn widget(&self, id: &str) -> Option<&Widget> {
+        self.kept
+            .and_then(|k| k.get(id).map(|(w, _)| w))
+            .or_else(|| self.hub.widget(id))
+    }
+    fn answer(&self, id: &str) -> Option<Answer> {
+        self.hub.answer(id)
+    }
+}
+
+/// One widget's numbers, the message's text and its parse outside every peak but the first:
+/// - `kept`: what the hub state holds after the first define;
+/// - `patch`: the extra at the peak of `Hub::apply` for a patch (the version before included);
+/// - `before`: the version before the patch the hub keeps for the morph;
+/// - `morph`: the extra at the peak of preparing the content morph from it (the kept version
+///   held, as in the firmware's main loop);
+/// - `define`: the extra at the peak of `Hub::apply` for a define of a new rev while the old
+///   one is held, and `define_before` the version before it keeps;
+/// - `parse`: the extra at the peak of parsing the patch (the message's own cost).
+struct Row {
+    name: String,
+    kept: isize,
+    patch: isize,
+    before: isize,
+    morph: isize,
+    define: isize,
+    define_before: isize,
+    parse: isize,
+}
+
+fn measure(name: &str, define: &dyn Fn(u32) -> String, patch: &str) -> Row {
+    let first = define(1);
+    let second = define(2);
+    let id = id_of(&first);
+    let mut hub = Hub::default();
+    apply(
+        &mut hub,
+        &format!(
+            r#"{{"t":"scene","scene":{{"profile":"square-240","layout":"focus","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"black"}}]}}}}"#
+        ),
+    );
+    let base = now();
+    apply(&mut hub, &first);
+    drop(hub.take_kept());
+    let kept = now() - base;
+
+    let (msg, parse) = peak_of(|| HubMessage::parse(patch).expect("a patch"));
+    let (_, patch_peak) = peak_of(|| hub.apply(msg));
+    let held = now();
+    let before_map = hub.take_kept();
+    assert!(
+        before_map.contains_key(&id),
+        "{name}: the patch changed the widget"
+    );
+    let frame = hub.frame.clone().expect("a frame");
+    let (morph, morph_peak) = peak_of(|| {
+        let ends = Ends {
+            kept: Some(&before_map),
+            hub: &hub,
+        };
+        Morph::new(
+            frame.clone(),
+            frame.clone(),
+            motion::CONTENT_MS,
+            &ends,
+            &Ends {
+                kept: None,
+                hub: &hub,
+            },
+            0,
+            &FontMeasure,
+            Options::default(),
+            None,
+        )
+    });
+    assert!(morph.morphs(&id), "{name}: the change morphs");
+    drop(morph);
+    drop(before_map);
+    let before = held - now();
+
+    let msg = HubMessage::parse(&second).expect("a define");
+    let (_, define_peak) = peak_of(|| hub.apply(msg));
+    let held = now();
+    drop(hub.take_kept());
+    let define_before = held - now();
+    drop(hub);
+    Row {
+        name: name.to_string(),
+        kept,
+        patch: patch_peak,
+        before,
+        morph: morph_peak,
+        define: define_peak,
+        define_before,
+        parse,
+    }
+}
+
+#[test]
+fn a_widget_costs_the_heap_little() {
+    let mut rows = Vec::new();
+    rows.push(measure(
+        "agent widget",
+        &|rev| AGENT_DEFINE.replace("REV", &rev.to_string()),
+        AGENT_PATCH,
+    ));
+    rows.push(measure(
+        "ask",
+        &|rev| ASK_DEFINE.replace("REV", &rev.to_string()),
+        ASK_PATCH,
+    ));
+    for (n, cjk) in [
+        (12, false),
+        (18, false),
+        (24, false),
+        (32, false),
+        (32, true),
+    ] {
+        let patch = grid_patch(n, 1, 1, cjk);
+        let status = |rev| if rev == 1 { "working" } else { "needs-you" };
+        rows.push(measure(
+            &format!(
+                "grid of {n}{}",
+                if cjk { ", CJK at the limits" } else { "" }
+            ),
+            &move |rev| grid_define(n, rev, status(rev), cjk),
+            &patch,
+        ));
+    }
+    let kb = |b: isize| format!("{:.1} KB", b as f64 / 1024.0);
+    println!(
+        "| widget | kept | patch: parse | patch: apply | its before | morph | define: apply | its before |"
+    );
+    println!("|---|---|---|---|---|---|---|---|");
+    for r in &rows {
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            r.name,
+            kb(r.kept),
+            kb(r.parse),
+            kb(r.patch),
+            kb(r.before),
+            kb(r.morph),
+            kb(r.define),
+            kb(r.define_before)
+        );
+    }
+    // The budgets, host bytes (64-bit; the C6 pays less). Before #215's review a grid of 32
+    // kept 53 KB and its patch peaked 189 KB over that here; an agent widget kept 4.3 KB. The
+    // version a change keeps for the morph is what the move needs: for a grid of more items
+    // than text rows hold, every item's state and the pointed item's words, a fraction of the
+    // grid (a whole copy is caught here: `before` would be about what `kept` is).
+    const KB: isize = 1024;
+    for r in &rows {
+        let grid = r.name.starts_with("grid");
+        let (kept, peak, morph) = if grid {
+            (14 * KB, 28 * KB, 40 * KB)
+        } else {
+            (3 * KB, 5 * KB, 24 * KB)
+        };
+        let check = |what: &str, v: isize, max: isize| {
+            assert!(v <= max, "{}: {what} is {v} bytes, over {max}", r.name);
+        };
+        check("kept", r.kept, kept);
+        check("the patch's parse", r.parse, peak);
+        check("the patch's apply", r.patch, peak);
+        check("the define's apply", r.define, peak);
+        check("the morph", r.morph, morph);
+        if grid {
+            // The kept version is lean: every item's state is about 0.6 of the grid, a whole
+            // copy about 1.0. A define's apply holds little but that (its parse is outside); a
+            // patch's holds that and the new items (about the grid again).
+            let part = |x: f64| (r.kept as f64 * x) as isize;
+            check("the patch's before", r.before, part(0.7));
+            check("the define's before", r.define_before, part(0.7));
+            check("the define's apply", r.define, part(0.7));
+            check("the patch's apply", r.patch, part(1.5));
+        }
+    }
+}

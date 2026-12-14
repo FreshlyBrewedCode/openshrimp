@@ -1,0 +1,128 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph kindAgent 60,70 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 85,93 30x30 #000000/#FF6A3D/#000000
+    text 122,73 lh38 w71 30@600 #F4EFE8 "docs"
+    text 379+1/16,74 lh36 w40+15/16 28@500 #8A8580 "3m"
+    text 60,124 lh58 w262+8/16 56@700 #F4EFE8 "Delete the"
+    text 60,182 lh58 w294+4/16 56@700 #F4EFE8 "dist folder?"
+    glyph kindAgent 68,276 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 93,299 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 128,276 44x44 #8A8580/#000000
+    glyph badgeCross 153,299 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 188,276 44x44 #F4EFE8/#000000
+    glyph badgeCheck 213,299 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 248,276 44x44 #F4EFE8/#000000
+    glyph badgeCheck 273,299 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 308,276 44x44 #F4EFE8/#000000
+    glyph badgeCheck 333,299 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 368,276 44x44 #F4EFE8/#000000
+    glyph kindAgent 68,348 44x44 #F4EFE8/#000000
+    glyph kindAgent 128,348 44x44 #F4EFE8/#000000
+    glyph kindAgent 188,348 44x44 #F4EFE8/#000000
+    glyph kindAgent 248,348 44x44 #F4EFE8/#000000
+    glyph kindAgent 308,348 44x44 #5A5652/#000000
+    glyph kindAgent 368,348 44x44 #5A5652/#000000
+    fill 74,332 32x6 r3 #F4EFE8
+  unclip
+unclip
+== scene 1 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 238,0 4x480 #000000
+  clip 0,0 238x480 r92/0/0/92
+    fill 0,0 238x480 r92/0/0/92 #000000
+    glyph kindAgent 67,68 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 92,91 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 127,68 44x44 #8A8580/#000000
+    glyph badgeCross 152,91 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 67,128 44x44 #F4EFE8/#000000
+    glyph badgeCheck 92,151 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 127,128 44x44 #F4EFE8/#000000
+    glyph badgeCheck 152,151 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 67,188 44x44 #F4EFE8/#000000
+    glyph badgeCheck 92,211 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 127,188 44x44 #F4EFE8/#000000
+    glyph kindAgent 67,248 44x44 #F4EFE8/#000000
+    glyph kindAgent 127,248 44x44 #F4EFE8/#000000
+    glyph kindAgent 67,308 44x44 #F4EFE8/#000000
+    glyph kindAgent 127,308 44x44 #F4EFE8/#000000
+    glyph kindAgent 67,368 44x44 #5A5652/#000000
+    glyph kindAgent 127,368 44x44 #5A5652/#000000
+  unclip
+  clip 242,0 238x480 r0/92/92/0
+    fill 242,0 238x480 r0/92/92/0 #1A1816
+    glyph kindTimer 302,192 44x44 #F4EFE8/#1A1816
+    text 364,195 lh38 w38+2/16 30@600 #F4EFE8 "P…"
+    text 302,242 lh46 w115+2/16 44@700 #F4EFE8 "19:5…"
+  unclip
+unclip
+== scene 2 at 6000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 238,0 4x480 #000000
+  clip 0,0 238x480 r92/0/0/92
+    fill 0,0 238x480 r92/0/0/92 #000000
+    glyph kindAgent 67,38 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 92,61 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 127,38 44x44 #8A8580/#000000
+    glyph badgeCross 152,61 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 67,98 44x44 #F4EFE8/#000000
+    glyph badgeCheck 92,121 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 127,98 44x44 #F4EFE8/#000000
+    glyph badgeCheck 152,121 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 67,158 44x44 #F4EFE8/#000000
+    glyph badgeCheck 92,181 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 127,158 44x44 #F4EFE8/#000000
+    glyph badgeCheck 152,181 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 67,218 44x44 #F4EFE8/#000000
+    glyph kindAgent 127,218 44x44 #F4EFE8/#000000
+    glyph kindAgent 67,278 44x44 #F4EFE8/#000000
+    glyph kindAgent 127,278 44x44 #F4EFE8/#000000
+    glyph kindAgent 67,338 44x44 #F4EFE8/#000000
+    glyph kindAgent 127,338 44x44 #F4EFE8/#000000
+    glyph kindAgent 67,398 44x44 #F4EFE8/#000000
+    text 126+10/16,402 lh36 w44+13/16 28@600 #8A8580 "+12"
+  unclip
+  clip 242,0 238x480 r0/92/92/0
+    fill 242,0 238x480 r0/92/92/0 #1A1816
+    glyph kindTimer 302,192 44x44 #F4EFE8/#1A1816
+    text 364,195 lh38 w38+2/16 30@600 #F4EFE8 "P…"
+    text 302,242 lh46 w115+2/16 44@700 #F4EFE8 "19:5…"
+  unclip
+unclip
+== scene 3 at 9000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 158,0 4x480 #000000
+  fill 320,0 4x480 #000000
+  clip 0,0 158x480 r92/0/0/92
+    fill 0,0 158x480 r92/0/0/92 #000000
+    glyph kindAgent 57,38 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 82,57 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 57,98 44x44 #8A8580/#000000
+    glyph badgeCross 82,117 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 57,158 44x44 #F4EFE8/#000000
+    glyph badgeCheck 82,177 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 57,218 44x44 #F4EFE8/#000000
+    glyph badgeCheck 82,237 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 57,278 44x44 #F4EFE8/#000000
+    glyph badgeCheck 82,297 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 57,338 44x44 #F4EFE8/#000000
+    glyph badgeCheck 82,357 30x30 #000000/#F4EFE8/#000000
+    text 56+5/16,402 lh36 w45+6/16 28@600 #8A8580 "+19"
+  unclip
+  clip 162,0 158x480
+    fill 162,0 158x480 #1A1816
+    text 191+7/16,197 lh46 w99+1/16 44@700 #F4EFE8 "19:51"
+    text 203,247 lh36 w76 28@600 #8A8580 "Pasta"
+  unclip
+  clip 324,0 156x480 r0/92/92/0
+    fill 324,0 156x480 r0/92/92/0 #000000
+    text 387,193 lh54 w30+1/16 52@700 #F4EFE8 "3"
+    text 374+5/16,251 lh36 w55+6/16 28@600 #8A8580 "Mail"
+  unclip
+unclip

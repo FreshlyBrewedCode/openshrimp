@@ -116,8 +116,10 @@ function surfacesOf(vis: WidgetEntry[]): Map<string, SurfaceName> {
   let previous: SurfaceName | null = null;
   for (const w of vis) {
     const status = w.status === "notice" && w.quiet ? "calm" : w.status;
-    let surface: SurfaceName = w.surface ?? tokens.statusSurfaces[status]!;
-    if (!w.surface && status === "calm") surface = previous === first ? second : first;
+    const calm = w.surface === "calm" || (!w.surface && status === "calm");
+    let surface: SurfaceName =
+      w.surface && w.surface !== "calm" ? w.surface : tokens.statusSurfaces[status]!;
+    if (calm) surface = previous === first ? second : first;
     out.set(w.id, surface);
     previous = surface;
   }

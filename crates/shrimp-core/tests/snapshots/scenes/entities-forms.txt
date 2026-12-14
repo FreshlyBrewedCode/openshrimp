@@ -1,0 +1,152 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph shrimp 60,55 208x208 #F4EFE8
+    glyph shrimpEyeOpen 60,55 208x208 #000000
+    text 60,275 lh62 w79+10/16 56@700 #F4EFE8 "api"
+    text 60,341 lh42 w253+3/16 34@500 #8A8580 "Fixing the login"
+    text 60,383 lh42 w130+6/16 34@500 #8A8580 "redirect"
+  unclip
+unclip
+== scene 1 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #000000
+    glyph shrimp 60,67 128x128 #F4EFE8
+    glyph shrimpEyeOpen 60,67 128x128 #000000
+    text 208,71 lh44 w56+14/16 40@700 #F4EFE8 "api"
+    text 208,115 lh38 w144+4/16 30@500 #8A8580 "Fixing the"
+    text 208,153 lh38 w194+3/16 30@500 #8A8580 "login redirect"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #1A1816
+    glyph kindTimer 60,274 44x44 #F4EFE8/#1A1816
+    text 122,277 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,324 lh100 w226+9/16 96@700 #F4EFE8 "19:57"
+  unclip
+unclip
+== scene 2 at 6000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #000000
+    glyph shrimp 60,47 76x76 #8A8580
+    glyph shrimpEyeOpen 60,47 76x76 #000000
+    glyph badgeCross 97+12/16,84+12/16 42+8/16x42+8/16 #000000/#FF6A3D/#000000
+    text 156,50 lh34 w65 30@700 #F4EFE8 "infra"
+    text 156,84 lh36 w259+12/16 28@500 #8A8580 "Deploy stopped a…"
+    glyph shrimp 60,139 76x76 #F4EFE8
+    glyph shrimpEyeHappy 60,139 76x76 #000000
+    glyph badgeCheck 97+12/16,176+12/16 42+8/16x42+8/16 #000000/#F4EFE8/#000000
+    text 156,142 lh34 w42+11/16 30@700 #F4EFE8 "api"
+    text 156,176 lh36 w142+9/16 28@500 #8A8580 "Tests pass"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #1A1816
+    glyph kindTimer 60,274 44x44 #F4EFE8/#1A1816
+    text 122,277 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,324 lh100 w235+9/16 96@700 #F4EFE8 "19:54"
+  unclip
+unclip
+== scene 3 at 9000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #000000
+    glyph kindAgent 60,33 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 85,56 30x30 #000000/#FF6A3D/#000000
+    text 122,36 lh38 w71 30@600 #F4EFE8 "docs"
+    text 379+1/16,37 lh36 w40+15/16 28@500 #8A8580 "3m"
+    text 60,83 lh46 w351+13/16 44@700 #F4EFE8 "Delete the dist f…"
+    glyph kindAgent 68,167 44x44 #FF6A3D/#000000
+    glyph badgeQuestion 93,190 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 128,167 44x44 #8A8580/#000000
+    glyph badgeCross 153,190 30x30 #000000/#FF6A3D/#000000
+    glyph kindAgent 188,167 44x44 #F4EFE8/#000000
+    glyph badgeCheck 213,190 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 248,167 44x44 #F4EFE8/#000000
+    glyph badgeCheck 273,190 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 308,167 44x44 #F4EFE8/#000000
+    glyph badgeCheck 333,190 30x30 #000000/#F4EFE8/#000000
+    glyph kindAgent 368,167 44x44 #F4EFE8/#000000
+    glyph badgeCheck 393,190 30x30 #000000/#F4EFE8/#000000
+    fill 74,223 32x6 r3 #F4EFE8
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #1A1816
+    glyph kindTimer 60,274 44x44 #F4EFE8/#1A1816
+    text 122,277 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 60,324 lh100 w216+3/16 96@700 #F4EFE8 "19:51"
+  unclip
+unclip
+== scene 4 at 12000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #000000
+    glyph kindAgent 60,69 44x44 #F4EFE8/#000000
+    glyph badgeQuestion 246+11/16,73+8/16 35x35 #000000/#FF6A3D/#000000
+    text 283+11/16,75 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    glyph badgeCross 305+7/16,73+8/16 35x35 #000000/#FF6A3D/#000000
+    text 342+7/16,75 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    glyph badgeCheck 364+4/16,73+8/16 35x35 #000000/#F4EFE8/#000000
+    text 401+4/16,75 lh32 w18+12/16 30@700 #F4EFE8 "4"
+    text 122,72 lh38 w18+8/16 30@600 #F4EFE8 "6"
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #1A1816
+    glyph kindTimer 60,219 44x44 #F4EFE8/#1A1816
+    text 122,222 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 282+9/16,212 lh58 w137+7/16 56@700 #F4EFE8 "19:48"
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #000000
+    glyph kindMail 60,368 44x44 #F4EFE8/#000000
+    text 122,371 lh38 w59+5/16 30@600 #F4EFE8 "Mail"
+    text 387+10/16,361 lh58 w32+6/16 56@700 #F4EFE8 "3"
+  unclip
+unclip
+== scene 5 at 15000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #000000
+    glyph kindAgent 60,49 44x44 #F4EFE8/#000000
+    glyph badgeQuestion 246+11/16,53+8/16 35x35 #000000/#FF6A3D/#000000
+    text 283+11/16,55 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    glyph badgeCross 305+7/16,53+8/16 35x35 #000000/#FF6A3D/#000000
+    text 342+7/16,55 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    glyph badgeCheck 364+4/16,53+8/16 35x35 #000000/#F4EFE8/#000000
+    text 401+4/16,55 lh32 w18+12/16 30@700 #F4EFE8 "4"
+    text 122,52 lh38 w18+8/16 30@600 #F4EFE8 "6"
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #1A1816
+    glyph kindTimer 60,159 44x44 #F4EFE8/#1A1816
+    text 122,162 lh38 w81+7/16 30@600 #F4EFE8 "Pasta"
+    text 302+3/16,156 lh50 w117+13/16 48@700 #F4EFE8 "19:45"
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #000000
+    glyph kindMail 60,280 44x44 #F4EFE8/#000000
+    text 122,283 lh38 w59+5/16 30@600 #F4EFE8 "Mail"
+    text 392+4/16,277 lh50 w27+12/16 48@700 #F4EFE8 "3"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #1A1816
+    glyph kindBattery 60,388 44x44 #F4EFE8/#1A1816
+    text 122,391 lh38 w90+13/16 30@600 #F4EFE8 "Phone"
+    text 328+1/16,385 lh50 w91+15/16 48@700 #F4EFE8 "80%"
+  unclip
+unclip

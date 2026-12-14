@@ -1,0 +1,270 @@
+{
+  "schemaVersion": 2,
+  "id": "entities-forms",
+  "title": "The agents grid in every form a pane gives it",
+  "description": "The forms entities-counts and entities-ask do not reach (#215): one agent alone (the state shrimp, its name and its headline in a column); beside a timer in a half, one agent (the two-row size) and two (the half's own rows); six in a half (the hero as a third's and one roster row); then below a half, as a third and a quarter of a stack, the count: the kind icon, \"6 agents\", and a badge with a number per state that matters.",
+  "profile": "square-240",
+  "start": "2026-12-13T09:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "agents-1": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Fixing the login redirect",
+                "status": "working",
+                "since": {
+                  "$elapsed": "2026-12-13T08:56:00Z"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-2": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "agents-6": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "session-02",
+                "name": "docs",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "3m"
+              },
+              {
+                "id": "session-03",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "session-19",
+                "name": "notes",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "42m"
+              },
+              {
+                "id": "session-12",
+                "name": "cli",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "26m"
+              },
+              {
+                "id": "session-05",
+                "name": "bench",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "10m"
+              },
+              {
+                "id": "session-01",
+                "name": "api",
+                "headline": "Tests pass",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "pasta": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "timer"
+          },
+          "children": ["value", "label"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": {
+              "$countdown": "2026-12-13T09:20:00Z"
+            }
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Pasta"
+          }
+        }
+      }
+    },
+    "mail": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "mail"
+          },
+          "children": ["value", "label"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": "3"
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Mail"
+          }
+        }
+      }
+    },
+    "phone": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "calm",
+            "kind": "battery"
+          },
+          "children": ["value", "label"]
+        },
+        "value": {
+          "type": "Value",
+          "props": {
+            "text": "80%"
+          }
+        },
+        "label": {
+          "type": "Label",
+          "props": {
+            "text": "Phone"
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "agents",
+      "spec": "agents-1",
+      "note": "one agent alone: the column"
+    },
+    {
+      "at": 3000,
+      "type": "add",
+      "widget": "pasta",
+      "note": "a timer beside it: one agent in a half"
+    },
+    {
+      "at": 6000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-2",
+      "note": "two in a half: the half's own rows"
+    },
+    {
+      "at": 9000,
+      "type": "update",
+      "widget": "agents",
+      "spec": "agents-6",
+      "note": "six in a half: the hero as a third's and one roster row"
+    },
+    {
+      "at": 12000,
+      "type": "add",
+      "widget": "mail",
+      "note": "a third: the count"
+    },
+    {
+      "at": 15000,
+      "type": "add",
+      "widget": "phone",
+      "note": "a quarter: the count"
+    }
+  ]
+}

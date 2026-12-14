@@ -142,6 +142,27 @@ impl End {
                         Thing::Text(alloc::vec![t.clone()]),
                     ));
                 }
+                // A grid item's headline lines are one block too (#215).
+                (Draw::Text(t), Part::ItemText(n, i)) => {
+                    if i > 0 {
+                        if let Some(Item {
+                            key,
+                            thing: Thing::Text(lines),
+                            ..
+                        }) = items.last_mut()
+                        {
+                            if key.element == element && key.part == Part::ItemText(n, 0) {
+                                lines.push(t.clone());
+                                continue;
+                            }
+                        }
+                    }
+                    items.push(item(
+                        element,
+                        Part::ItemText(n, 0),
+                        Thing::Text(alloc::vec![t.clone()]),
+                    ));
+                }
                 (Draw::Text(t), part) => {
                     items.push(item(element, part, Thing::Text(alloc::vec![t.clone()])))
                 }

@@ -191,6 +191,7 @@ fn stack_peak(f: &dyn Fn()) -> usize {
 
 fn main() {
     c6_estimate();
+    c6_grid();
     c6_dots();
     if std::env::args().any(|a| a == "c6") {
         return;
@@ -198,8 +199,10 @@ fn main() {
     let agents = scenario("agents-and-timer");
     let ladder = scenario("ladder-agent");
     let accordion = six();
+    let grid = scenario("entities-counts");
     let scenes = [
         ("full-screen agent", by_panes(&ladder, 1)),
+        ("the grid of 25 (17 icons and +8)", grid.last().unwrap()),
         ("two panes", by_panes(&agents, 2)),
         ("four panes", by_panes(&agents, 4)),
         ("accordion of six", &accordion),
@@ -236,7 +239,7 @@ fn main() {
     }
     // Where the time goes: the four-pane scene and the accordion of six at rest, one kind of
     // command at a time.
-    for (what, i) in [("Four panes", 2), ("The accordion of six", 3)] {
+    for (what, i) in [("Four panes", 3), ("The accordion of six", 4)] {
         let full = scenes[i].1.list();
         let only = |f: &dyn Fn(&Cmd) -> bool| DisplayList {
             cmds: full
@@ -270,7 +273,7 @@ fn main() {
     morph_bench(&mut heap);
 
     // Stack: in a thread of its own, so the painted region is fresh.
-    let four = in_motion(&scenes[2].1.list());
+    let four = in_motion(&scenes[3].1.list());
     let peak = std::thread::Builder::new()
         .stack_size(2 * 1024 * 1024)
         .spawn(move || {
@@ -654,6 +657,57 @@ fn c6_estimate() {
         }
     }
     println!();
+}
+
+/// The multi-entity grid (#215) on the C6, next to the board's full-screen move: a full-screen
+/// move to the grid of 25 (17 icons, "+8"), the pointer stepping right (a content morph in
+/// place: the hero changes, the bar slides), and the roster re-sorting as it grows (18 to 25:
+/// every place changes, a cut by place).
+fn c6_grid() {
+    use shrimp_core::widget::Kind;
+    use shrimp_render::c6::{self, Run, Weights};
+    let w = Weights::C6;
+    let board = c6::board_moves();
+    let steps = scenario("entities-counts");
+    let g25 = steps.last().unwrap();
+    let g18 = &steps[steps.len() - 2];
+    let mut stepped = g25.clone();
+    for wd in stepped.widgets.values_mut() {
+        for e in &mut wd.elements {
+            if let Kind::Entities { pointer, .. } = &mut e.kind {
+                *pointer = 1;
+            }
+        }
+    }
+    let to_grid = c6::board_moves().swap_remove(0).1;
+    let moves: [(&str, &Step, &Step); 4] = [
+        (
+            "full-screen move, widget to widget (the board's)",
+            &board[0].1,
+            &board[0].2,
+        ),
+        ("full-screen move to the grid of 25", &to_grid, g25),
+        ("the pointer steps right (25)", g25, &stepped),
+        ("the roster grows and re-sorts (18 → 25)", g18, g25),
+    ];
+    println!("C6 estimate, the grid (#215): frames a second, busy ms p50 / max, as the firmware draws it now (`budget=55`)\n");
+    println!("| Move | Frames | fps | busy p50 / max |");
+    println!("|---|---|---|---|");
+    for (name, a, b) in moves {
+        let f = c6::move_frames(a, b, Run::BOARD, &w);
+        let (p50, max) = c6::busy_p50_max(&f);
+        println!(
+            "| {name} | {} | {:.1} | {p50:.1} / {max:.1} |",
+            f.len(),
+            c6::fps(&f)
+        );
+    }
+    let rest = c6::whole(&g25.list(), &Options::default(), &w);
+    println!(
+        "\nThe grid of 25 at rest, a whole frame: {:.1} ms busy ({} commands)\n",
+        rest.busy_ms,
+        g25.list().cmds.len()
+    );
 }
 
 /// The position dots (#81) on the C6, after the board's full-screen agent (grey, five dots, the

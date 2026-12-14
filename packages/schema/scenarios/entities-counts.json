@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "entities-counts",
   "title": "The agents grid from 2 to 25 agents",
-  "description": "One Entities widget at full screen growing from 2 to 25 agents (round 5, G2 · Hero and roster): rows with text up to three, the hero and the roster from four, three roster rows at 13 to 18, \"+N\" in the eighteenth place past 18. In each, docs asks, infra failed, the rest done, at work or quiet; the items come sorted by attention. The layout follows in #215.",
+  "description": "One Entities widget at full screen growing from 2 to 25 agents (round 5, G2 · Hero and roster): rows with text up to three, the hero and the roster from four, three roster rows at 13 to 18, \"+N\" in the eighteenth place past 18. In each, docs asks, infra failed, the rest done, at work or quiet; the items come sorted by attention.",
   "profile": "square-240",
   "start": "2026-12-13T09:00:00Z",
   "sceneHint": {

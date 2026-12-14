@@ -8,7 +8,7 @@ import {
 import { nextDeadline, reduce, type OsInput } from "./reduce.ts";
 import type { Scene } from "@openshrimp/protocol";
 import { sceneOf } from "./scene-of.ts";
-import { createState, type OsState, type WidgetSurface } from "./state.ts";
+import { createState, osSurface, type OsState } from "./state.ts";
 
 export interface PlayedScene {
   /** Milliseconds after the scenario's start. */
@@ -50,12 +50,13 @@ export function toInput(step: ScenarioStep, live: LiveWidgets): OsInput {
     case "add":
     case "update": {
       const spec = live[step.widget]!;
-      const props = spec.elements[spec.root]!.props as { status: Status; surface?: WidgetSurface };
+      const props = spec.elements[spec.root]!.props as { status: Status };
+      const surface = osSurface(spec);
       return {
         type: step.type,
         widget: step.widget,
         status: props.status,
-        ...(props.surface ? { surface: props.surface } : {}),
+        ...(surface ? { surface } : {}),
         // A new spec is news (new content); `set` only changes values.
         ...(step.type === "update" && step.spec ? { news: true } : {}),
       };

@@ -58,7 +58,6 @@ mod boot;
 mod buttons;
 mod clock;
 mod console;
-mod hub;
 mod keys;
 mod link;
 mod motion;
@@ -117,7 +116,7 @@ use shrimp_core::update::outgoing::{self, Outgoing};
 use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
-use hub::{Effect, Hub};
+use shrimp_core::hub::{Effect, Hub};
 use motion::{Before, Move, Start};
 use screens::{Ctx, Local, Moment, Why};
 
@@ -3675,6 +3674,11 @@ fn main() -> anyhow::Result<()> {
                         if capture.sink().is_none() && capture.start(audio::Sink::Null, Some(2)) {
                             log::info!("NUM|capture|warm|first_press");
                         }
+                    } else if matches!(showing, Showing::Hub(_)) && hub.press(b) {
+                        // A grid alone full screen: left and right step its pointer here; at
+                        // its ends the press goes to the hub (the next branch), #215.
+                        log::info!("input: {} steps the grid's pointer", b.name());
+                        dirty = true;
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
                     } else if matches!(showing, Showing::NoHub(Why::PairCode(..)))

@@ -53,6 +53,7 @@ pub fn scenario_ids() -> Vec<String> {
 }
 
 /// One step of a scenario at rest.
+#[derive(Clone)]
 pub struct Step {
     /// Scenario time, ms (the lab's `seek`).
     pub at: i64,

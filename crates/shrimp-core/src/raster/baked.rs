@@ -211,18 +211,21 @@ mod tests {
         assert_eq!(at(GlyphId::KindAgent), [icon, 72]);
         assert_eq!(at(GlyphId::KindAgentLarge), [large]);
         assert!(at(GlyphId::Handoff).is_empty() && at(GlyphId::Phone).is_empty());
-        for g in [
-            GlyphId::Shrimp,
-            GlyphId::Moon,
-            GlyphId::Disc,
-            GlyphId::HoldApp,
-        ] {
+        for g in [GlyphId::Moon, GlyphId::Disc, GlyphId::HoldApp] {
             let rungs = at(g);
             assert_eq!(
                 (rungs.first(), rungs.last()),
                 (Some(&17), Some(&192)),
                 "{g:?}"
             );
+        }
+        // The shrimp also at the grid's text sizes (#215: 104, 64, 48 and 38 units), and its
+        // eyes there.
+        let shrimp = at(GlyphId::Shrimp);
+        assert_eq!((shrimp.first(), shrimp.last()), (Some(&17), Some(&208)));
+        for px in [76, 96, 128, 208] {
+            assert!(shrimp.contains(&px), "{px}");
+            assert!(at(GlyphId::ShrimpEyeHappy).contains(&px), "{px}");
         }
         let check = icons_of(GlyphId::MarkCheck, 0).last().unwrap();
         assert!(check.mask.w > check.px / 2 && !check.bytes().is_empty());

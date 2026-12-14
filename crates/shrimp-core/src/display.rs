@@ -608,7 +608,7 @@ pub(crate) fn pane_layout<'c>(
         corners: [corners.tl, corners.tr, corners.br, corners.bl].map(f32::to_bits),
         surface: p.surface,
         answer: answered,
-        tick: wd.next_change(now),
+        tick: wd.next_change_in(now, size),
     };
     let pane = Pane {
         size,
@@ -638,7 +638,7 @@ pub(crate) fn rest_content(
     let dy = y + (h - size.h) / 2.0;
     let content = p.opacity * p.content;
     let corners = p.content_corners();
-    let tick = wd.next_change(now);
+    let tick = wd.next_change_in(now, size);
     let mut lay = |surface: Surface, o: f32| {
         let key = LayoutKey {
             widget: p.widget.clone(),

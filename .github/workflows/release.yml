@@ -227,6 +227,7 @@ jobs:
           nix develop -c bun scripts/release/keygen.ts "$keys/dry-run.seed" > "$keys/made.txt"
           public=$(sed -n 's/^public //p' "$keys/made.txt")
           keyid=$(sed -n 's/^key id //p' "$keys/made.txt")
+          echo "Dry run: a throwaway key, key id $keyid, public $public (no hub trusts it)"
           nix develop -c bun scripts/release/assemble.ts sign "$RUNNER_TEMP/release" --dry-run --seed-stdin < "$keys/dry-run.seed"
           rm -rf "$keys"
           nix develop -c bun scripts/release/assemble.ts verify "$RUNNER_TEMP/release" --key "$public" --dry-run

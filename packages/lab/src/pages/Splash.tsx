@@ -19,6 +19,17 @@ import {
 } from "../sim/splash.ts";
 import { widget } from "./common.tsx";
 import { stripWords, told as toldOf, type Ended } from "../device/after.ts";
+import {
+  goBackDefine,
+  olderDetail,
+  olderOf,
+  olderVersions,
+  olderWord,
+  refusedOlder,
+  type OlderView,
+} from "../device/lifeline.ts";
+import { renderable } from "../device/renderable.ts";
+import type { LifelineImage } from "@openshrimp/protocol";
 
 /**
  * The device's own moments (#147) as the simulator draws them (`sim/Splash.tsx`): the title
@@ -87,6 +98,39 @@ function updatedStrip(back: boolean, version: string) {
         />
       </div>
     </>
+  );
+}
+
+/** "Older hub" (#267) for a hub at `v` (this shrimp speaks 5), as `shrimp-render --bin splash`
+ * makes it. */
+const HUB_IMAGE: LifelineImage = {
+  board: "c6-amoled-2.16",
+  version: "0.2.0",
+  order: 4,
+  image: "01".repeat(32),
+};
+const olderView = (v: number, firmware: LifelineImage[], release: string | null, floor = 0) =>
+  olderOf({ t: "lifeline", v, oldest: v - 1, hub: "0.2.0", firmware }, 5, {
+    board: "c6-amoled-2.16",
+    image: "5c".repeat(32),
+    release,
+    floor,
+  });
+const olderCard = (o: OlderView) =>
+  update({
+    kind: "older",
+    older: {
+      word: olderWord(o),
+      line: olderDetail(o),
+      versions: olderVersions(o),
+      pill: o.back !== null,
+    },
+  });
+/** "Downgrade to 0.2.0?", the ask in place of the card (`control::go_back_widget`). */
+function goBack() {
+  const d = goBackDefine(olderView(3, [HUB_IMAGE], "0.3.0"))!;
+  return () => (
+    <WidgetPane widget={renderable(d)} now={T0} size={{ w: 240, h: 240 }} corners={46} />
   );
 }
 
@@ -252,6 +296,36 @@ function cases(): Case[] {
       name: "u8-stopped-hub-away",
       caption: "Stopped: the hub went away",
       draw: told("failed", "idle", "0.3.0", "5c25cc2"),
+    },
+    {
+      name: "cc-hub-older",
+      caption: "H1 · Older hub, the pill",
+      draw: olderCard(olderView(3, [HUB_IMAGE], "0.3.0")),
+    },
+    {
+      name: "cc-hub-older-go-back",
+      caption: "Downgrade to 0.2.0?",
+      draw: goBack(),
+    },
+    {
+      name: "cc-hub-older-cable-image",
+      caption: "Older hub, a cable image",
+      draw: olderCard(olderView(3, [HUB_IMAGE], null)),
+    },
+    {
+      name: "cc-hub-older-below-floor",
+      caption: "Below the floor",
+      draw: olderCard(olderView(3, [HUB_IMAGE], "0.3.0", 5)),
+    },
+    {
+      name: "cc-shrimp-older",
+      caption: "Older shrimp",
+      draw: olderCard(olderView(9, [], "0.1.0")),
+    },
+    {
+      name: "cc-hub-older-refused",
+      caption: "The hub turned it down",
+      draw: olderCard(refusedOlder(olderView(3, [], "0.3.0"), "Hub's key not trusted")),
     },
     {
       name: "pair-code",

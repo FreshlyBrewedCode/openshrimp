@@ -8,6 +8,7 @@ import {
   ARROW,
   CHECK,
   CHECK_GAP,
+  GO_BACK,
   LATER,
   PILL_BORDER,
   PILL_H,
@@ -860,6 +861,71 @@ export function UpdateCardView({ card }: { card: UpdateCard }) {
           </Text>
         </div>
       );
+    case "older": {
+      // "Older hub" (#267, round 10's H1): black, the orange shrimp with the warning badge, the
+      // outlined pill "Go back" under the right button when there is a way back.
+      const o = card.older;
+      const b = 49;
+      const fits = (t: string, size: number, weight: number) =>
+        width(t, size, weight) <= LINE_WIDTH ? t : "";
+      const [px, pw] = pillBox(1, width(GO_BACK, 17, 600), false);
+      return (
+        <div style={{ ...screen, background: K }} data-splash="older">
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimp" colors={{ body: O }} width={MARK} height={MARK} />
+          </At>
+          <At x={mx} y={MARK_TOP}>
+            <Glyph name="shrimpEyeOpen" colors={{ eye: K }} width={MARK} height={MARK} />
+          </At>
+          <At x={mx + MARK + 19 - b} y={MARK_TOP + MARK + 3 - b}>
+            <Glyph
+              name="badgeWarning"
+              colors={{ ring: K, badge: W, ink: K }}
+              width={b}
+              height={b}
+            />
+          </At>
+          <Text y={126} size={36} lh={38} weight={700} fill={W} align="center">
+            {o.word}
+          </Text>
+          <Text y={168} size={17} lh={22} weight={600} fill={W} align="center">
+            {fits(o.line, 17, 600)}
+          </Text>
+          <Text y={190} size={14} lh={18} weight={500} fill={DIM} align="center">
+            {fits(o.versions, 14, 500)}
+          </Text>
+          {o.pill && (
+            <div
+              style={{
+                position: "absolute",
+                left: px,
+                top: PILL_TOP,
+                width: pw,
+                height: PILL_H,
+                borderRadius: PILL_H / 2,
+                boxSizing: "border-box",
+                border: `${PILL_BORDER}px solid ${W}`,
+              }}
+            >
+              <div
+                style={{
+                  position: "absolute",
+                  left: -PILL_BORDER,
+                  right: -PILL_BORDER,
+                  top: (PILL_H - 21) / 2 - PILL_BORDER,
+                  textAlign: "center",
+                  font: font(17, 21, 600),
+                  color: W,
+                  whiteSpace: "pre",
+                }}
+              >
+                {GO_BACK}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
     case "told": {
       // "Went back" / "Stopped" (#266): black, the orange shrimp with the warning badge.
       const t = card.told;

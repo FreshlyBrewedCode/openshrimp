@@ -39,15 +39,49 @@
       "says": [],
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
-        "detail": "Update the hub",
+        "detail": "Update your hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
-        "page": "older"
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
       }
     },
     {
-      "at": 900,
+      "at": 800,
       "began": 100,
       "by": "hold",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+        "detail": "Update your hub",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
+      },
+      "yes": false
+    },
+    {
+      "at": 850,
+      "began": 850,
+      "by": "press",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
+        "detail": "Update your hub",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
+      },
+      "yes": false
+    },
+    {
+      "at": 900,
+      "began": 900,
+      "by": "press",
       "do": "input",
       "says": [],
       "screen": {
@@ -196,9 +230,11 @@
       "says": [],
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
-        "detail": "Update the hub",
+        "detail": "Update your hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
-        "page": "older"
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
       }
     },
     {
@@ -212,7 +248,7 @@
         "page": "go-back",
         "question": "Downgrade to 0.2.0?"
       },
-      "yes": false
+      "yes": true
     },
     {
       "at": 11600,
@@ -236,7 +272,9 @@
         "back": null,
         "detail": "Hub's key not trusted",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
-        "page": "older"
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
       },
       "words": "Hub's key not trusted"
     },
@@ -246,8 +284,15 @@
       "by": "tap",
       "do": "input",
       "says": [],
-      "screen": null,
-      "yes": false
+      "screen": {
+        "back": null,
+        "detail": "Hub's key not trusted",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
+      },
+      "yes": true
     },
     {
       "at": 20000,
@@ -262,9 +307,11 @@
       "says": [],
       "screen": {
         "back": null,
-        "detail": "Update the hub",
+        "detail": "Update your hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
-        "page": "older"
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
       }
     },
     {
@@ -293,9 +340,11 @@
       "says": [],
       "screen": {
         "back": "be4ab1e33bdadd1612f5e4935f68896700e20f45b6128f0ac2c2de0028a77ae6",
-        "detail": "Update the hub",
+        "detail": "Update your hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
-        "page": "older"
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
       }
     },
     {
@@ -309,7 +358,7 @@
         "page": "go-back",
         "question": "Downgrade to 0.2.0?"
       },
-      "yes": false
+      "yes": true
     },
     {
       "at": 21200,
@@ -361,15 +410,17 @@
       "says": [],
       "screen": {
         "back": "3333333333333333333333333333333333333333333333333333333333333333",
-        "detail": "Update the hub",
+        "detail": "Update your hub",
         "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
-        "page": "older"
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
       }
     },
     {
       "at": 21900,
-      "began": 21000,
-      "by": "hold",
+      "began": 21900,
+      "by": "press",
       "do": "input",
       "says": [],
       "screen": {
@@ -395,6 +446,35 @@
     {
       "at": 23200,
       "began": 22400,
+      "by": "hold",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "3333333333333333333333333333333333333333333333333333333333333333",
+        "detail": "Update your hub",
+        "headline": "Your hub is older (0.2.0) than this shrimp (0.3.0)",
+        "page": "older",
+        "versions": "hub 0.2.0 · shrimp 0.3.0",
+        "word": "Older hub"
+      },
+      "yes": false
+    },
+    {
+      "at": 23400,
+      "began": 23400,
+      "by": "press",
+      "do": "input",
+      "says": [],
+      "screen": {
+        "back": "3333333333333333333333333333333333333333333333333333333333333333",
+        "page": "go-back",
+        "question": "Downgrade to 0.2.1?"
+      },
+      "yes": true
+    },
+    {
+      "at": 24700,
+      "began": 23900,
       "by": "hold",
       "do": "input",
       "says": [

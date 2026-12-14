@@ -153,7 +153,14 @@ describe("the fake receiver and the core", () => {
         o === null
           ? null
           : o.page === "older"
-            ? { page: "older", headline: o.headline, detail: o.detail, back: o.back?.image ?? null }
+            ? {
+                page: "older",
+                headline: o.headline,
+                detail: o.detail,
+                word: o.word,
+                versions: o.versions,
+                back: o.back?.image ?? null,
+              }
             : { page: "go-back", question: o.question, back: o.back?.image ?? null };
       expect({ step: step.do, at: step.at, screen, says: said }).toEqual({
         step: step.do,

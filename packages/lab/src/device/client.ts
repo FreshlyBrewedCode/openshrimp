@@ -32,6 +32,7 @@ import {
 import type { Pin, PinStore } from "./secure.ts";
 import {
   answerOlder,
+  lapseOlder,
   helloVersion,
   olderOf,
   outgoing,
@@ -685,6 +686,13 @@ export class DeviceClient {
    * on the question, begun a guard after it appeared, sends `update-request`. False when it did
    * nothing.
    */
+  /** "Downgrade to <version>?" unanswered for 20 s: the "Older hub" card again
+   * (`Control::lapse`, lifeline.ts `lapseOlder`). */
+  olderLapse(now: number) {
+    const next = lapseOlder(this.state.older, now);
+    if (next) this.set({ ...this.state, older: next });
+  }
+
   answerOlder(yes: boolean, began: number, by: OlderInput["by"]): boolean {
     const r = answerOlder(this.state.older, { yes, began, by }, performance.now());
     if (!r.took) return false;

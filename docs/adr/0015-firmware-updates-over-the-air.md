@@ -616,7 +616,7 @@ field, a requirement or a constant changes. A decision changes that one place. D
   check runs (a second or two of flash reads), then "Restarting". (Drawn first means a main-loop
   round first: while the progress card still fades into "Checking", the check may come before
   the card is on the glass, and it shows a moment late.)
-- **Not here yet:** "Downgrade to <version>?" as H1 (#267), the version page and Check (#268), the system update's scope and "Hub first" (#269:
+- **Not here yet:** the version page and Check (#268), the system update's scope and "Hub first" (#269:
   they need a message outside the frozen set, for the system update), the phone app's Updates
   (#270).
 
@@ -664,6 +664,48 @@ field, a requirement or a constant changes. A decision changes that one place. D
   on the splash page.
 - **What only the board shows:** the real proof's 60 s before the strip, a real rollback's card at
   the next boot, and how the card and the strip meet a dark panel and the overlay on the glass.
+
+### Built: "Older hub" and "Downgrade to <version>?" (#267, round 10's moment 5, H1)
+
+- **No new message.** Drawing and input only: `update-request` and the hub's turn-down in words
+  (`error` `update`) are exactly as before. `lifeline::Older` gains what the card says (`word`,
+  `versions`, and `below`, the version the floor forbids), all from the `lifeline` message.
+- **The card stands.** Black, the orange shrimp with the warning badge, "Older hub · Update your
+  hub · hub 0.2.0 · shrimp 0.3.0" (`splash::Card::Older`, drawn in place of the control
+  centre's `Page::Older`). No press dismisses it, so a press can no longer make it go
+  unread. A middle hold opens the tiles over it, and it shows again once they close; it never
+  opens over them. When the hub is updated the next link is welcomed and the card goes without
+  a word.
+- **Its pill.** "Go back", outlined, under the right button, only when there is a way back. A
+  short right press or a tap on it (the right half of the top band, as on "Update?") opens the
+  question in place; a hold of right on the card is a press on its release. Nothing else on the
+  card does anything.
+- **The question** keeps its ask form (orange, "ShrimpOS", the headline), now with Cancel and
+  Go back (`control::go_back_widget`). Only the whole hold of right says Go back
+  (`QUESTION_YES_BY_TAP`), begun 0.5 s after it was seen. Cancel is the left hold, a tap on
+  Cancel, a short middle or leaving it (a middle hold, a flick up). Cancel and 20 s without a
+  press (`control::GO_BACK_MS`, `Control::lapse`) bring the card back, never an answer.
+- **"After a No the shrimp does not ask again until it restarts"** holds by construction: the
+  shrimp never opens the question by itself any more; only the person's own press on the pill
+  does.
+- **Below the floor** no pill, and the dim line says "no way back to <version>": the hub's
+  image for this board that the floor forbids. A shrimp older than its hub says "Older shrimp ·
+  Your hub updates it", with no pill. An image flashed by cable has no release: "hub 0.2.0"
+  alone. After the hub turned a Yes down, its words take the line ("Hub's key not trusted"),
+  with no pill.
+- **After the Yes** the shrimp asks for the image (`update-request`), the hub offers it as the
+  owner's command, and the progress card runs from this firmware to the hub's ("0.3.0 → 0.2.0").
+  Then "Restarting", and once the older image proved itself the strip says "Back on 0.2.0"
+  (#266, by the orders of the two kept manifests).
+- **Nothing `auto` may downgrade** (section 2): an `auto` offer of an older image, and the Yes on
+  "Update?" (`approved`) for one, are refused `downgrade` before anything asks. Only the owner's
+  command goes back, and the panel gives it only by the whole hold on the question
+  (`update::tests::nothing_auto_may_downgrade_only_the_owners_whole_hold_goes_back`).
+- **Not built:** the board's "got it" for a second after Go back. The question closes at once,
+  and the progress card follows when the hub offers.
+- **The lab** draws the card (`UpdateCardView` `older`) and the question in its lifeline flow,
+  with the core's rules (`device/lifeline.ts`, the recorded `lifeline-exchange.json`, which the
+  hub's test double plays too); `#/splash` has every case side by side with `shrimp-render`.
 
 ## Verified, and to test later
 

@@ -996,9 +996,9 @@ fn a_widget_that_changed_in_place_is_not_live_for_a_while() {
     assert!(live(9000, false, 1000, Some(9000 - LIVE_MS)));
 }
 
-/// Review of #197: a double tap on "Your hub is older": the first tap dismisses it, the second
-/// lands on the question that replaced it under the finger 50 ms later and says Yes (a
-/// downgrade) though the person never saw the question. #194's review fixed exactly this for
+/// Review of #197: a double tap on the "Older hub" card's pill: the first tap opens the question,
+/// the second lands on it under the finger 50 ms later and would say Yes (a downgrade) though the
+/// person never saw the question. #194's review fixed exactly this for
 /// the trust question (an input that began before the question appeared, plus 500 ms, never
 /// answers it).
 #[test]
@@ -1027,8 +1027,12 @@ fn review_197_a_double_tap_on_the_older_screen_does_not_say_yes_to_going_back() 
     let (x, y) = (yes.x + 10.0, yes.y + 10.0);
     let mut c = Control::default();
     c.ask_older(o, 0);
-    // First tap (at 10 000 ms) dismisses "Your hub is older"; the question appears.
-    rules::control(&mut c, &tap(x, y), 10_000, 10_000, &st, &M);
+    // A tap off the pill does nothing: the card stands.
+    rules::control(&mut c, &tap(60.0, 120.0), 9_000, 9_000, &st, &M);
+    rules::control(&mut c, &tap(60.0, 20.0), 9_100, 9_100, &st, &M);
+    assert_eq!(c.page, Page::Older);
+    // First tap (at 10 000 ms) on the pill; the question appears.
+    rules::control(&mut c, &tap(180.0, 20.0), 10_000, 10_000, &st, &M);
     assert_eq!(c.page, Page::GoBack);
     // The second tap of the double tap, 50 ms later, on the same spot.
     assert_eq!(

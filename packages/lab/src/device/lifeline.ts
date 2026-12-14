@@ -35,9 +35,12 @@ import { QUESTION_GUARD_MS, QUESTION_YES_BY_TAP } from "./trust.ts";
 /** The board the simulator stands in for when it picks the hub's image to go back to. */
 export const SIM_BOARD = BOARD_C6;
 
-/** The screens' ids (`shrimp_core::control::OLDER`, `GO_BACK`). */
-export const OLDER_ID = "~older";
+/** The question's id (`shrimp_core::control::GO_BACK`; the "Older hub" card before it is a card). */
 export const GO_BACK_ID = "~go-back";
+
+/** "Downgrade to <version>?" goes back to the card after this long without a press
+ * (`control::GO_BACK_MS`). */
+export const GO_BACK_MS = 20_000;
 
 /** The version the simulator says in `hello` to a hub whose `hub` message said `hub`. */
 export function helloVersion(hub: number, own: number = PROTOCOL_VERSION): number {
@@ -52,12 +55,15 @@ export interface OlderView {
   shrimp: string | null;
   /** The hub's image to go back to, if any. */
   back: LifelineImage | null;
+  /** The hub's image for this board that the floor forbids (its version), when there is no way
+   * back: "no way back to 0.2.0" (`Older::below`). */
+  below: string | null;
   /** The hub's words when it turned the Yes down (`Older::said`, {@link refusedOlder}). */
   said: string | null;
 }
 
-/** On screen: the statement, then (with a way back) the question; `shown`: when the page
- * appeared (on the input's clock: the question's guard counts from there). */
+/** On screen: the "Older hub" card, or (opened from its pill) the question; `shown`: when the
+ * page appeared (on the input's clock: the question's guard and its 20 s count from there). */
 export interface OlderShown {
   view: OlderView;
   page: "older" | "go-back";
@@ -92,7 +98,7 @@ export function plainWords(w: string): string {
 /** The screen again after the hub turned the Yes down (`Older::refused`): its words, and no
  * way back (a new `lifeline` brings it again). */
 export function refusedOlder(o: OlderView, words: string): OlderView {
-  return { ...o, back: null, said: plainWords(words) };
+  return { ...o, back: null, below: null, said: plainWords(words) };
 }
 
 /** What runs and what may run (`lifeline::older`'s arguments). */
@@ -108,16 +114,21 @@ export interface Running {
  * board, at or above the floor, that is not the one running. */
 export function olderOf(l: Lifeline, spoken: number, r: Running): OlderView {
   const behind = l.v < spoken ? "hub" : "shrimp";
+  const back =
+    behind === "hub"
+      ? (l.firmware.find((i) => i.board === r.board && i.order >= r.floor && i.image !== r.image) ??
+        null)
+      : null;
+  const below =
+    behind === "hub" && !back
+      ? l.firmware.find((i) => i.board === r.board && i.order < r.floor && i.image !== r.image)
+      : undefined;
   return {
     behind,
     hub: plainVersion(l.hub),
     shrimp: r.release ? plainVersion(r.release) : null,
-    back:
-      behind === "hub"
-        ? (l.firmware.find(
-            (i) => i.board === r.board && i.order >= r.floor && i.image !== r.image,
-          ) ?? null)
-        : null,
+    back,
+    below: below ? plainVersion(below.version) : null,
     said: null,
   };
 }
@@ -133,7 +144,18 @@ export function olderHeadline(o: OlderView): string {
 /** The line under it (`Older::detail`). */
 export function olderDetail(o: OlderView): string {
   if (o.said !== null) return o.said;
-  return o.behind === "hub" ? "Update the hub" : "Your hub updates it";
+  return o.behind === "hub" ? "Update your hub" : "Your hub updates it";
+}
+
+/** The card's word (`Older::word`). */
+export function olderWord(o: OlderView): string {
+  return o.behind === "hub" ? "Older hub" : "Older shrimp";
+}
+
+/** The card's dim line (`Older::versions`). */
+export function olderVersions(o: OlderView): string {
+  if (o.below !== null) return `no way back to ${o.below}`;
+  return o.shrimp ? `hub ${o.hub} · shrimp ${o.shrimp}` : `hub ${o.hub}`;
 }
 
 /** The question after it (`Older::question`); null without a way back. */
@@ -141,9 +163,10 @@ export function olderQuestion(o: OlderView): string | null {
   return o.back ? `Downgrade to ${plainVersion(o.back.version)}?` : null;
 }
 
-/** An input on the screen: a short `press` (the middle button), a whole `hold` (left: No,
- * right: Yes), a `tap` on an option (or anywhere on the statement), or `leave` (the middle hold,
- * a flick up); `began` when it began, on the clock of {@link OlderShown.shown}. */
+/** An input on the screen: a short `press` (`yes`: the right button, else the middle), a whole
+ * `hold` (left: Cancel, right: the pill or Yes), a `tap` (`yes`: on the card's pill or on Go
+ * back, else on Cancel), or `leave` (the middle hold, a flick up); `began` when it began, on the
+ * clock of {@link OlderShown.shown}. */
 export interface OlderInput {
   by: "press" | "hold" | "tap" | "leave";
   yes: boolean;
@@ -159,23 +182,33 @@ export function answerOlder(
 ): { next: OlderShown | null; request: UpdateRequest | null; took: boolean } {
   const nothing = { next: s, request: null, took: false };
   if (!s) return nothing;
+  const card = { next: { ...s, page: "older" as const, shown: now }, request: null, took: true };
   if (s.page === "older") {
-    // The statement: anything on purpose dismisses it; the question follows, not seen yet.
+    // The card stands: only the right (a short press, its hold's release, a tap on the pill)
+    // opens the question, when there is a way back. (A middle hold opens the tiles over it on
+    // the board; the simulator has none.)
+    if (input.by === "leave" || !input.yes || !s.view.back) return nothing;
+    return { next: { ...s, page: "go-back", shown: now }, request: null, took: true };
+  }
+  // The question: a short middle is Cancel; a short left or right does nothing.
+  if (input.by === "press") return input.yes ? nothing : card;
+  if (input.began < s.shown + QUESTION_GUARD_MS) return nothing;
+  if (input.by === "tap" && input.yes && !QUESTION_YES_BY_TAP) return nothing;
+  if (input.by !== "leave" && input.yes && s.view.back)
     return {
-      next: s.view.back ? { ...s, page: "go-back", shown: now } : null,
-      request: null,
+      next: null,
+      request: { t: "update-request", image: s.view.back.image },
       took: true,
     };
-  }
-  if (input.began < s.shown + QUESTION_GUARD_MS) return nothing;
-  if (input.by === "press") return nothing;
-  if (input.by === "tap" && input.yes && !QUESTION_YES_BY_TAP) return nothing;
-  const yes = input.by !== "leave" && input.yes;
-  return {
-    next: null,
-    request: yes && s.view.back ? { t: "update-request", image: s.view.back.image } : null,
-    took: true,
-  };
+  return card;
+}
+
+/** The question unanswered for {@link GO_BACK_MS} since it opened (`Control::lapse`): the card
+ * again; null when nothing changes. */
+export function lapseOlder(s: OlderShown | null, now: number): OlderShown | null {
+  return s?.page === "go-back" && now - s.shown >= GO_BACK_MS
+    ? { ...s, page: "older", shown: now }
+    : null;
 }
 
 /** Where the link to the hub stands (`outgoing::LinkState`). */
@@ -221,14 +254,6 @@ const define = (id: string, elements: unknown[]): Define =>
     elements: [{ key: "name", type: "Label", props: { text: "ShrimpOS" } }, ...elements],
   }) as Define;
 
-/** "Your hub is older …" (`control::older_widget`). */
-export function olderDefine(o: OlderView): Define {
-  return define(OLDER_ID, [
-    { key: "state", type: "Headline", props: { text: olderHeadline(o) } },
-    { key: "why", type: "Detail", props: { text: olderDetail(o) } },
-  ]);
-}
-
 /** "Downgrade to <version>?" (`control::go_back_widget`); null without a way back. */
 export function goBackDefine(o: OlderView): Define | null {
   const question = olderQuestion(o);
@@ -240,8 +265,8 @@ export function goBackDefine(o: OlderView): Define | null {
       type: "Choice",
       props: {
         options: [
-          { label: "No", value: "no" },
-          { label: "Yes", value: "yes" },
+          { label: "Cancel", value: "no" },
+          { label: "Go back", value: "yes" },
         ],
       },
     },

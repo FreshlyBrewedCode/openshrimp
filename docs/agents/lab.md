@@ -252,13 +252,16 @@ overrides it. `?bare` shows just the screen.
 - **Another protocol version (`?protocol=5`):** the simulator says that message version in its
   `hello` (default: this build's), to stand in for a shrimp newer or older than the hub. A hub
   that does not serve it fully keeps it on the lifeline (ADR 0015, section 5;
-  `device/lifeline.ts`, the core's rules and widgets). The simulator then shows the device's own
-  "Your hub is older (x) than this shrimp" full screen. A short middle press or a tap dismisses
-  it. With an image in the hub's `<data dir>/firmware/` that the simulator will take (signed
-  by the hub's key only after its Yes to that key), "Downgrade to <version>?"
-  follows. The question is guarded like the trust question: nothing begun before it appeared
-  plus 500 ms counts. A long press of the right button (the whole hold) sends `update-request`.
-  A tap may say No but never Yes. The long middle press or a flick up says No. An overlay approval
+  `device/lifeline.ts`, the core's rules). The simulator then shows the device's own "Older hub"
+  card (round 10's H1, `UpdateCardView` `older`); it stands. With an image in the hub's
+  `<data dir>/firmware/` that the simulator will take (signed by the hub's key only after its Yes
+  to that key), the card has the pill "Go back": a short right press or a tap on it opens
+  "Downgrade to <version>?" in place. The question is guarded like the trust question: nothing
+  begun before it appeared plus 500 ms counts. A long press of the right button (the whole hold)
+  sends `update-request`. A tap may say Cancel but never Go back. The long middle press, a flick
+  up, a short middle, the left hold, a tap on Cancel and 20 s without a press (`olderLapse`)
+  bring the card back. `#/splash` draws the card and the question (`cc-hub-older…`,
+  `cc-shrimp-older`, the names of `shrimp-render --bin splash`). An overlay approval
   and the trust question come first: the core's one order (`LAYERS` in `sim/screen.ts`, from
   `shrimp_core::screen::Layer`); the simulator's tick closes an outranked screen unanswered and
   opens one only while the overlay is closed, its guard restarted (`olderSeen`, `trustSeen`). When the hub turns the Yes

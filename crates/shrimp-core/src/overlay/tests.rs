@@ -2976,7 +2976,7 @@ fn overlay_vectors() {
         to: String::new(),
         under: crate::splash::Under::Plugged,
     };
-    let cards: [(&str, Card); 16] = [
+    let cards: [(&str, Card); 17] = [
         ("boot", Card::Boot),
         ("wifi", Card::Wifi),
         ("connecting", Card::Connecting(None)),
@@ -3019,6 +3019,15 @@ fn overlay_vectors() {
                 line: String::new(),
                 short: String::new(),
                 still: String::new(),
+            }),
+        ),
+        (
+            "older",
+            Card::Older(crate::splash::HubOlder {
+                word: String::new(),
+                line: String::new(),
+                versions: String::new(),
+                pill: false,
             }),
         ),
     ];

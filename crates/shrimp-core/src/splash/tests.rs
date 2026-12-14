@@ -832,3 +832,69 @@ fn went_back_and_stopped_say_the_word_the_reason_and_where_it_stands() {
     assert!(t.iter().any(|t| t.0 == "Stopped"));
     assert!(t.iter().any(|t| t.0 == "Still on 5c25cc2"));
 }
+
+/// "Older hub" (design round 10, H1, `R10Hub`): the word, the way out, the versions, and the
+/// outlined pill "Go back" under the right button only when there is a way back.
+#[test]
+fn the_older_hub_card_says_the_way_out_and_has_its_pill_only_with_a_way_back() {
+    use crate::update::lifeline::{older, HubImage, Lifeline};
+    let m = FontMeasure;
+    let l = |images: Vec<HubImage>| Lifeline {
+        v: 1,
+        oldest: 0,
+        hub: "0.2.0".into(),
+        images,
+    };
+    let img = vec![HubImage {
+        board: "c6".into(),
+        version: "0.2.0".into(),
+        order: 4,
+        image: [1; 32],
+    }];
+    let running = crate::update::Running {
+        order: 9,
+        sha256: [0x5c; 32],
+    };
+    let drawn = |floor: u32| {
+        let o = older(&l(img.clone()), 3, "c6", &running, Some("0.3.0"), floor);
+        card(&Card::Older(HubOlder::of(&o)), &m)
+    };
+    let with = drawn(0);
+    let t = texts(&with);
+    let at = |s: &str| {
+        t.iter()
+            .find(|t| t.0 == s)
+            .unwrap_or_else(|| panic!("{s} in {t:?}"))
+    };
+    assert_eq!(
+        (at("Older hub").2, at("Older hub").3),
+        (u(126.0), color::WARM_WHITE)
+    );
+    assert_eq!(at("Update your hub").2, u(168.0));
+    assert_eq!(
+        (
+            at("hub 0.2.0 · shrimp 0.3.0").2,
+            at("hub 0.2.0 · shrimp 0.3.0").3
+        ),
+        (u(190.0), color::DIM)
+    );
+    assert_eq!(at(GO_BACK).2, u(6.0 + (28.0 - 21.0) / 2.0));
+    let strokes = |l: &DisplayList| {
+        l.cmds
+            .iter()
+            .filter(|c| matches!(c, Cmd::Stroke { .. }))
+            .count()
+    };
+    assert_eq!(strokes(&with), 1);
+    // Black, not orange: the card stands for days.
+    assert!(!with
+        .cmds
+        .iter()
+        .any(|c| matches!(c, Cmd::Fill { color, .. } if *color == color::ORANGE)));
+    // Below the floor: no pill, and the line says there is no way back.
+    let below = drawn(5);
+    let t = texts(&below);
+    assert!(t.iter().any(|t| t.0 == "no way back to 0.2.0"), "{t:?}");
+    assert!(!t.iter().any(|t| t.0 == GO_BACK));
+    assert_eq!(strokes(&below), 0);
+}

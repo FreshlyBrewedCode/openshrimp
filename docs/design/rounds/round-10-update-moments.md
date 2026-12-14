@@ -127,6 +127,21 @@ restart":
   version shortens the line to "It lost the hub" / "It did not start". "Stopped" only for an
   update the person saw (its progress showed, or they said Update).
 
+### What the build settled (#267)
+
+Recorded in [ADR 0015](../../adr/0015-firmware-updates-over-the-air.md), "Built: Older hub":
+
+- **The card stands:** no press dismisses it; a middle hold opens the tiles over it, and it
+  returns when they close.
+- **The pill** answers from the right half of the top band, as on "Update?"; a hold of right on
+  the card is a press. Cancel, a short middle, leaving the question and 20 s without a press
+  bring the card back; the shrimp never opens the question by itself.
+- **The other cases:** a shrimp older than its hub says "Older shrimp · Your hub updates it";
+  a cable image says "hub 0.2.0" alone; after a turn-down the hub's words take the first line.
+  None of them has a pill.
+- **Not built:** the "got it" for a second after Go back: the progress follows when the hub
+  offers.
+
 ### Boards not yet redrawn
 
 Redrawn for the decisions (text in `r10-boards.cjs` only): **`R10Question`** (the card wakes a
@@ -137,9 +152,6 @@ trust card, the idle time). Still as drawn, where the decisions win:
 - **`R10Trust`:** the "Trust?" card and its key-changed form say nothing of the key's
   fingerprint, and the builders' sheet's "tap a pill: answers" read for it too; the build asks
   `Trust firmware key <fingerprint> from <hub>?` and takes a tap only as No (above).
-- **`R10Hub`, the standing card:** drawn as "Older hub" with the pill; the build shows "Your hub
-  is older (x) than this shrimp (y)" in the control centre, and its question's buttons are No and
-  Yes, not Cancel and Go back.
 - **`R10Phone`:** Settings → Updates has no automatic updates and no check time yet.
 - **This document's sections 1 to 8** below keep the round's text as it was put to the user
   ("Back to 0.2.0?", "a hold or a tap on Go back", "it does not light a dark screen").

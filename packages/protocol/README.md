@@ -946,21 +946,24 @@ ADR 0015, section 5; epic #174's task 5; `src/lifeline.ts`, `crates/shrimp-core/
   the shrimp trusts that key as the hub knows it (`firmware-trust`); release-signed images
   always. When its trust changes on the lifeline, the hub sends `lifeline` again with the new
   list. A list the shrimp would refuse would make its Yes do nothing.
-- **On the shrimp: "Your hub is older (0.2.0) than this shrimp (0.3.0)"**, full screen. The way
-  out is in words: "Update the hub". A short middle press or a tap dismisses it. When the hub
-  lists an image for this board that is at or above the floor and is not the one running, a
-  question follows: "Downgrade to 0.2.0?", No and Yes. That question matters
+- **On the shrimp: the "Older hub" card** (design round 10's H1): "Older hub · Update your hub ·
+  hub 0.2.0 · shrimp 0.3.0", full screen, standing while the hub keeps it on the lifeline. When
+  the hub lists an image for this board that is at or above the floor and is not the one
+  running, the card has a pill, "Go back", under the right button (below the floor none, and "no
+  way back to 0.2.0"); a short right press or a tap on it opens the question in place:
+  "Downgrade to 0.2.0?", Cancel and Go back. Cancel and 20 s without a press bring the card back.
+  That question matters
   as the trust question does (the core's `Page::matters`). Nothing begun before it appeared plus
-  500 ms answers it, and a short press does nothing. Only the right button's whole hold says Yes
-  and sends `update-request`. A tap may say No but never Yes (`QUESTION_YES_BY_TAP`, the
+  500 ms answers it. Only the right button's whole hold says Yes and sends `update-request`. A
+  tap may say Cancel but never Yes (`QUESTION_YES_BY_TAP`, the
   driver's choice, **awaiting the user's**). A second button cancels a hold, and the screen
   going off is no answer. It opens only while no button is down and no finger is on the glass,
   and only when nothing earlier in the core's one order wants the screen: safe mode, an update
   under way, an overlay approval, the trust question, then this one (`shrimp_core::screen::Layer`);
   an approval that arrives while it is up takes the screen, and it comes back unanswered. Every check
   of the offer that follows runs as ever. When the hub turns the Yes down, the screen shows
-  again with the hub's words. A shrimp older than its hub says "This shrimp is older … than your
-  hub", and its hub updates it.
+  again with the hub's words. A shrimp older than its hub says "Older shrimp · Your hub updates
+  it", and its hub updates it.
 - **The frozen set** (ADR 0015's open point 4, as the ADR recommends; **awaiting the user's
   decision**). These may change only additively:
   - the `hub` message;

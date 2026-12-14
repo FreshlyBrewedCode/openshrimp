@@ -594,8 +594,8 @@ struct Locals {
     /// "Trust firmware key <fingerprint> from <hub>?" (or "… new firmware key …") for the hub
     /// and the page (its key) it names.
     trust: (String, Page, Widget),
-    /// "Your hub is older …" or "Downgrade to <version>?", as the control centre
-    /// last asked it ([`Control::question`]).
+    /// "Downgrade to <version>?", as the control centre last asked it ([`Control::question`];
+    /// the "Older hub" card before it is a card, `splash::Card::Older`).
     older: Option<Widget>,
     /// What [`Locals::older`] was made from: the page and the screen it says (a new `lifeline`
     /// or the hub's refusal changes the words under the same id).
@@ -640,14 +640,9 @@ impl Locals {
         match cc.page {
             Page::Forget => self.forget(hub),
             Page::Trust { .. } => self.trust(hub, cc.page),
-            Page::Older | Page::GoBack => {
-                let id = if cc.page == Page::Older {
-                    control::OLDER
-                } else {
-                    control::GO_BACK
-                };
+            Page::GoBack => {
                 let of = (cc.page, cc.older.clone());
-                if self.older.as_ref().is_none_or(|w| w.id != id)
+                if self.older.as_ref().is_none_or(|w| w.id != control::GO_BACK)
                     || self.older_of.as_ref() != Some(&of)
                 {
                     self.older = cc.question(None);
@@ -673,7 +668,7 @@ impl Locals {
         match page {
             Page::Forget => &self.forget.1,
             Page::Trust { .. } => &self.trust.2,
-            Page::Older | Page::GoBack => self.older.as_ref().unwrap_or(&self.confirm),
+            Page::GoBack => self.older.as_ref().unwrap_or(&self.confirm),
             _ => &self.confirm,
         }
     }
@@ -1719,22 +1714,18 @@ fn main() -> anyhow::Result<()> {
                     deferred = Some(CcEffect::Pair);
                 }
                 // "Downgrade to <version>?" answered on the device: Yes asks the hub for it
-                // (sent once the presses are handled); No changes nothing.
-                // The answer is about the screen it was given on (`cc.older`), not a newer one.
+                // (sent once the presses are handled); Cancel changes nothing and the "Older
+                // hub" card stands again. The answer is about the screen it was given on
+                // (`cc.older`), not a newer one.
                 CcEffect::GoBack(yes) => {
-                    log::info!("lifeline: go back: {}", if yes { "Yes" } else { "No" });
-                    older_shown = false;
+                    log::info!("lifeline: go back: {}", if yes { "Yes" } else { "Cancel" });
                     if yes {
+                        older_shown = false;
                         go_back = olders.yes(cc.older.as_ref());
                         deferred = Some(CcEffect::GoBack(true));
                     } else {
-                        olders.done(cc.older.as_ref());
+                        olders.cancelled(cc.older.as_ref());
                     }
-                }
-                CcEffect::OlderSeen => {
-                    log::info!("lifeline: \"Your hub is older\" dismissed");
-                    older_shown = false;
-                    olders.done(cc.older.as_ref());
                 }
                 // Only the person on the device answers (a hold, a tap on No, or leaving on
                 // purpose): keep the key for the hub that asked, if it is still the pinned one.
@@ -3884,7 +3875,9 @@ fn main() -> anyhow::Result<()> {
                 && !talk.open()
                 && !presses.busy()
                 && touch_t0.is_none_or(|t| now - t > 5_000_000)
-                && !matches!(cc.page, Page::Confirm | Page::Forget)
+                // Never over the tiles (a middle hold opens them over the card; it shows again
+                // once they close) nor another page of theirs.
+                && !cc.open
             {
                 if olders.at_question {
                     log::info!(
@@ -3986,6 +3979,12 @@ fn main() -> anyhow::Result<()> {
         if cc.expired(now_ms) && !presses.busy() {
             log::info!("control: closes (20 s without a press)");
             leave!(now_ms);
+        }
+        // "Downgrade to <version>?" unanswered for 20 s: the "Older hub" card again.
+        if !presses.busy() && touch_t0.is_none() && cc.lapse(now_ms) {
+            log::info!("lifeline: the question lapsed (20 s without a press); the card again");
+            olders.cancelled(cc.older.as_ref());
+            dirty = true;
         }
         for a in std::mem::take(&mut acts) {
             let ms = now_ms;
@@ -4203,6 +4202,11 @@ fn main() -> anyhow::Result<()> {
                             CcEffect::Close => {
                                 log::info!("control: closes (hold)");
                                 leave!(ms);
+                            }
+                            // A middle hold on the "Older hub" card: the tiles over it.
+                            CcEffect::None if cc.page == Page::Tiles => {
+                                log::info!("control: the tiles open over Older hub");
+                                dirty = true;
                             }
                             CcEffect::None => log::info!(
                                 "control: a hold begun before the trust question was seen; nothing"
@@ -4873,6 +4877,12 @@ fn main() -> anyhow::Result<()> {
                     "keep",
                     control::finish(control::keep_holding(p, &FontMeasure)),
                 )
+            } else if let Some(o) = cc.older.as_ref().filter(|_| cc.page == Page::Older) {
+                // "Older hub" (design round 10, H1): a card, the pill under the right button.
+                (
+                    "older",
+                    splash::card(&Card::Older(splash::HubOlder::of(o)), &FontMeasure),
+                )
             } else if cc.page.asks() || cc.older_open() {
                 let confirm_frame = if cc.page == Page::Confirm {
                     confirm_frame.clone()
@@ -4928,7 +4938,7 @@ fn main() -> anyhow::Result<()> {
                 );
                 ("tiles", l)
             };
-            if let Some(v) = view.filter(|_| kind == "tiles" || kind == "confirm") {
+            if let Some(v) = view.filter(|_| matches!(kind, "tiles" | "confirm" | "older")) {
                 if let Some(m) = v.mark {
                     control::push_mark(&mut list, v.button, m, hold_in_tiles);
                 }

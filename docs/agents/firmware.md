@@ -1537,15 +1537,22 @@ loop in `main.rs`):
   own (`hello_version` of the `hub` message's `v`). To a hub whose `hub` message said `lifeline`,
   it adds `image` and `order`: the running image (`IMAGE`, set at boot from `ota.running()`).
 - **The `lifeline` message**, heard only from the pinned hub over `NK`:
-  - it shows "Your hub is older (x) than this shrimp (y)" (or "This shrimp is older …") as the
-    control centre's `Page::Older`, once nothing else of the OS's is asking;
+  - it shows the "Older hub" card (design round 10's H1, #267: "Older hub · Update your hub ·
+    hub x · shrimp y", or "Older shrimp · Your hub updates it"; `splash::Card::Older`, drawn in
+    place of the control centre's `Page::Older`) once nothing else of the OS's is asking, and it
+    stands: no press dismisses it. A middle hold opens the tiles over it (it shows again once they
+    close; it never opens over them);
   - the link status says `refused: version`;
-  - a short middle press or a tap dismisses it;
   - when the hub lists an image for `BOARD_C6` at or above the floor that is not the one running,
-    `Page::GoBack` follows: "Downgrade to <version>?". It matters like the trust
-    question (`Page::matters`, `Control::guarded`). It is seen when drawn (`question_seen`), and
-    only input begun 500 ms after that counts. A short press does nothing. A tap may say No,
-    never Yes. A second button cancels a hold. Closed by itself, it shows again at that step.
+    the card has the outlined pill "Go back" under the right button (below the floor no pill and
+    "no way back to x"). A short right press or a tap on the pill (the right half of the top
+    band) opens `Page::GoBack` in place: "Downgrade to <version>?", Cancel and Go back. It
+    matters like the trust question (`Page::matters`, `Control::guarded`). It is seen when drawn
+    (`question_seen`), and only input begun 500 ms after that counts. Only the whole hold of right
+    says Go back; a tap may say Cancel, never Go back. Cancel (the left hold, a tap on Cancel, a
+    short middle, leaving it) and 20 s without a press (`Control::lapse`) bring the card back
+    (`OlderState::cancelled`). A second button cancels a hold. Closed by itself, it shows again
+    at that step.
   - it opens only when it is first in the core's one order (`shrimp_core::screen::first` over
     `Layer::ORDER`): safe mode's card, an update under way, an overlay approval, the trust
     question, then this one; and only while the overlay is closed. One that is outranked closes
@@ -1554,7 +1561,8 @@ loop in `main.rs`):
 - **A new `lifeline` while the screen is open** (`lifeline::OlderState`): when what the hub
   says changes, the open screen closes unanswered and the new one shows, with the guard
   restarted. The Yes asks for exactly the image the question showed (`OlderState::yes`), and
-  dismissing a screen that is no longer the newest keeps the newer news (`OlderState::done`).
+  a Cancel on a screen that is no longer the newest leaves the newer news as it is
+  (`OlderState::cancelled`).
 - **What may go out** (`shrimp_core::update::outgoing::gate`, called through `may_send` in
   `main.rs`): trust answers and `update-report` wait until the pinned hub has answered (`welcome`
   or `lifeline`); `update-state` is dropped before that; `update-request` goes out only on the
@@ -1562,8 +1570,11 @@ loop in `main.rs`):
   it lists an image signed by its own key.
 - **Its Yes** sends `update-request`, and the hub's offer runs through every check as ever.
   When the hub turns it down (a non-fatal `error` `update`, `Effect::UpdateRefused`), the
-  statement shows again with the hub's words in place of "Update the hub"
-  (`Older::refused`), with no question.
+  card shows again with the hub's words in place of "Update your hub"
+  (`Older::refused`), with no pill. After the Yes the progress card runs from this firmware to
+  the hub's, then "Restarting", and once the old image proved itself the strip says "Back on
+  <version>" (#266). When the hub is updated, the next link gets its `welcome` and the card is
+  gone without a word.
 - **An image on the lifeline never gets a `welcome`**, so it never proves itself and goes back
   by itself.
 - "This shrimp" shows **OpenShrimp** (the release) and **Firmware** (the short hash) from

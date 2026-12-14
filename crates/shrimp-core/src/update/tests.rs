@@ -1363,8 +1363,10 @@ fn a_transfer_whose_try_could_not_be_kept_fails_write_and_the_slot_is_never_chos
 }
 
 /// One scripted lifeline exchange (`lifeline-exchange.json`), recorded from the device core: the
-/// hub's `lifeline`, the panel's inputs on "Your hub is older" and the question after it (with the
-/// question's guard: inputs begun before it, a tap's Yes), the Yes that sends `update-request`,
+/// hub's `lifeline`, the panel's inputs on the "Older hub" card (which stands; its pill opens the
+/// question: `press` with `yes` is a short right, without it a short middle; a `tap` with `yes` is
+/// on the pill or Go back, without it on Cancel) and on the question (with the question's guard:
+/// inputs begun before it, a tap's Yes; Cancel brings the card back), the Yes that sends `update-request`,
 /// the hub's offer of its firmware (as the owner's command, a downgrade) and its chunks up to the
 /// install, then a second Yes the hub turns down in words. After each step: what is on the screen
 /// and what the device says. The lab's simulator (`packages/lab/src/device/lifeline.ts`) and the
@@ -1420,32 +1422,36 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
     let chunk = |at: u32| json!({ "do": "chunk", "id": 7, "at": at });
     let mut steps = vec![
         lifeline(0),
-        input("hold", true, 100, 900), // on the statement: anything dismisses it
-        input("tap", true, 1_000, 1_100), // the question, just seen: a tap never says Yes
+        input("hold", false, 100, 800), // the left on the card: nothing, the card stands
+        input("press", false, 850, 850), // a short middle on the card: nothing
+        input("press", true, 900, 900), // a short right (the pill): the question, seen at 900
+        input("tap", true, 1_000, 1_100), // a tap never says Yes
         input("hold", true, 500, 1_700), // begun before it appeared (+ the guard): nothing
-        input("press", true, 1_500, 1_600), // a short press: nothing
-        input("leave", false, 1_200, 1_900), // begun too early: not even a No
+        input("press", true, 1_500, 1_600), // a short right on the question: nothing
+        input("leave", false, 1_200, 1_900), // begun too early: not even a Cancel
         input("hold", true, 1_400, 2_200), // a whole hold, begun after the guard: Yes
         json!({ "do": "offer", "id": 7, "origin": "owner" }),
         chunk(0),
         chunk(4096),
         chunk(2 * 4096),
-        // Later, on another link: the hub turns a second Yes down, and the screen says why.
+        // Later, on another link: the hub turns a second Yes down, and the card says why.
         lifeline(10_000),
-        input("tap", false, 10_100, 10_200),
+        input("tap", true, 10_100, 10_200), // a tap on the pill: the question
         input("hold", true, 10_800, 11_600),
         json!({ "do": "refused", "at": 11_700, "words": "Hub's key not trusted" }),
-        input("tap", false, 12_000, 12_100), // the statement again: dismissed, nothing to ask
-        // A new `lifeline` while the screen shows (#197's re-check): first nothing to go back to
+        input("tap", true, 12_000, 12_100), // the card again, no pill: nothing to ask
+        // A new `lifeline` while the card shows (#197's re-check): first nothing to go back to
         // (before the shrimp trusted the hub's key), then the hub's image arrives meanwhile.
         lifeline_of(20_000, json!([])),
-        lifeline(20_500),                    // replaces the statement on screen
-        input("tap", false, 21_000, 21_000), // dismissed: the question, seen at 21 000
-        lifeline(21_200),                    // the same again: nothing changes, the guard runs on
-        lifeline_of(21_400, other.clone()),  // another image: from the statement again
-        input("hold", true, 21_000, 21_900), // on the statement: dismissed; guard from 21 900
-        input("hold", true, 21_500, 22_300), // begun before that: nothing
-        input("hold", true, 22_400, 23_200), // Yes: the image the question names (0.2.1)
+        lifeline(20_500),                     // replaces the card on screen
+        input("tap", true, 21_000, 21_000),   // the pill: the question, seen at 21 000
+        lifeline(21_200),                     // the same again: nothing changes, the guard runs on
+        lifeline_of(21_400, other.clone()),   // another image: the card again
+        input("press", true, 21_900, 21_900), // the pill: the question, seen at 21 900
+        input("hold", true, 21_500, 22_300),  // begun before that: nothing
+        input("hold", false, 22_400, 23_200), // Cancel: the card again
+        input("press", true, 23_400, 23_400), // the pill again: the question, seen at 23 400
+        input("hold", true, 23_900, 24_700),  // Yes: the image the question names (0.2.1)
     ];
     let mut cc = Control::default();
     let mut state = OlderState::default();
@@ -1470,9 +1476,9 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
             "input" => {
                 let yes = step["yes"].as_bool().unwrap();
                 let e = match step["by"].as_str().unwrap() {
+                    "press" if yes => cc.press(Button::Bottom, now, &st),
                     "press" => cc.press(Button::Middle, now, &st),
                     "hold" => cc.answer_from(yes as u8, began, now, &st),
-                    "tap" if cc.page == Page::Older => cc.tap(0, began, now, &st),
                     "tap" => cc.tap(yes as u8, began, now, &st),
                     "leave" => cc.leave(began, now),
                     other => panic!("{other}"),
@@ -1483,7 +1489,7 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
                         let image = state.yes(shown.as_ref()).expect("a way back");
                         says.push(request_json(&image.image));
                     }
-                    Effect::GoBack(false) | Effect::OlderSeen => state.done(shown.as_ref()),
+                    Effect::GoBack(false) => state.cancelled(shown.as_ref()),
                     _ => {}
                 }
                 if cc.older_open() && cc.page == Page::GoBack {
@@ -1530,6 +1536,7 @@ fn the_scripted_lifeline_exchange_is_what_the_device_does() {
         step["screen"] = match (&cc.older, cc.older_open()) {
             (Some(o), true) if cc.page == Page::Older => json!({
                 "page": "older", "headline": o.headline(), "detail": o.detail(),
+                "word": o.word(), "versions": o.versions(),
                 "back": o.back.as_ref().map(|b| hex(&b.image)),
             }),
             (Some(o), true) => json!({
@@ -1593,4 +1600,78 @@ fn a_transfer_that_runs_out_of_memory_ends_failed_memory_and_the_slot_is_never_c
         "the slot is aborted, never chosen"
     );
     assert_eq!(Reason::from_name("memory"), Some(Reason::Memory));
+}
+
+/// Design round 10's moment 5 (#267, ADR 0015 section 2): nothing `auto` may downgrade. An `auto`
+/// offer of an older image is refused `downgrade` before anything asks ("Update?" never shows for
+/// it), and so is the Yes on "Update?" (`approved`) for one; the only way back is the owner's
+/// command, which the panel gives only as the whole hold of right on "Downgrade to <version>?"
+/// (a tap, a short press or a hold begun before it was seen never does).
+#[test]
+fn nothing_auto_may_downgrade_only_the_owners_whole_hold_goes_back() {
+    use crate::buttons::Button;
+    use crate::control::{Control, Effect, Link, Status};
+    use crate::update::ask::{Offered, Question};
+    use crate::update::lifeline::{older, HubImage, Lifeline};
+    let k = keys();
+    let c = ctx(&k);
+    let older_offer = |origin: Origin| Offer {
+        origin,
+        ..offer(manifest(
+            &image_of(1, 6 * 4096, CHIP_C6),
+            M { order: 25, ..m() },
+            Some(&hub_key()),
+        ))
+    };
+    // `auto` (the hub's own rhythm) and `approved` (the Yes on "Update?"): refused, never asked.
+    for origin in [Origin::Auto, Origin::Approved] {
+        let o = older_offer(origin);
+        let assessed = assess(&o, &c, 0x700000);
+        assert_eq!(
+            assessed.as_ref().err(),
+            Some(&Reason::Downgrade),
+            "{origin:?}"
+        );
+        let mut q = Question::default();
+        assert_eq!(q.offered(&o, &assessed, 0, None), Offered::NotMine);
+        assert_eq!(refused(&o, &c), Some(Reason::Downgrade));
+    }
+    // The owner's command (what the hub sends after `update-request`): accepted.
+    assert_eq!(refused(&older_offer(Origin::Owner), &c), None);
+    // And the panel says `update-request` only for the whole hold of right on the question.
+    let st = Status {
+        percent: Some(80),
+        charging: false,
+        bright: 3,
+        speed: 2,
+        link: Link::Hub,
+        bars: 3,
+        key: "0000-0000-0000".into(),
+        version: "0.3.0".into(),
+        time: None,
+        name: None,
+        hub: None,
+    };
+    let l = Lifeline {
+        v: 1,
+        oldest: 0,
+        hub: "0.2.0".into(),
+        images: vec![HubImage {
+            board: BOARD_C6.into(),
+            version: "0.2.0".into(),
+            order: 25,
+            image: [1; 32],
+        }],
+    };
+    let mut cc = Control::default();
+    cc.ask_older(
+        older(&l, 3, BOARD_C6, &c.running, Some("0.3.0"), c.floor),
+        0,
+    );
+    assert_eq!(cc.press(Button::Bottom, 100, &st), Effect::None);
+    cc.question_seen(100);
+    assert_eq!(cc.tap(1, 700, 800, &st), Effect::None);
+    assert_eq!(cc.press(Button::Bottom, 900, &st), Effect::None);
+    assert_eq!(cc.answer_from(1, 99, 900, &st), Effect::None);
+    assert_eq!(cc.answer_from(1, 600, 1400, &st), Effect::GoBack(true));
 }

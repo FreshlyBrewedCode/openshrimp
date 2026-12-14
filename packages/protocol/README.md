@@ -1090,16 +1090,16 @@ and link key.
 
 **Connecting.** `linkUrl(origin)` (`wss://<name>/device?v=3`), `NK` to the pinned key, then:
 
-| Message         | Direction   | Fields                                                                                                        |
-| --------------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
-| `owner-hello`   | phone → hub | `v` (3), `owner` (1), `app`, `key`, `sig` over the version 3 sign-in payload with `h` (as a shrimp's `hello`) |
-| `owner-welcome` | hub → phone | `owner`, `hub {id, name, version}`, `phone {name, fingerprint}`, `now`, `ops` (the requests it knows)         |
-| `owner-error`   | hub → phone | `code`: `not-paired`, `not-a-phone`, `sign-in`, `version`, `invalid`; then the link closes                    |
-| `req`           | phone → hub | `id`, `op`, the op's fields                                                                                   |
-| `res`           | hub → phone | `id`, `ok: true, result` or `ok: false, error {code, message, fix}`                                           |
-| `snapshot`      | hub → phone | `topic`, `data`: after `subscribe` (and again after a reconnect)                                              |
-| `change`        | hub → phone | `topic`; list topics `set` (items), `del` (ids), `order` (ids, when it moved); others `data`                  |
-| `event`         | hub → phone | `event`: `{kind: "sign-in", attempt, connection, ok, text}` or `{kind: "pairing", session, step, …}`          |
+| Message         | Direction   | Fields                                                                                                                          |
+| --------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `owner-hello`   | phone → hub | `v` (3), `owner` (1), `app`, `key`, `sig` over the version 3 sign-in payload with `h` (as a shrimp's `hello`)                   |
+| `owner-welcome` | hub → phone | `owner`, `hub {id, name, version}`, `phone {name, fingerprint}`, `now`, `ops` (the requests it knows)                           |
+| `owner-error`   | hub → phone | `code`: `not-paired`, `not-a-phone`, `sign-in`, `version`, `invalid`; then the link closes                                      |
+| `req`           | phone → hub | `id`, `op`, the op's fields                                                                                                     |
+| `res`           | hub → phone | `id`, `ok: true, result` or `ok: false, error {code, message, fix}`                                                             |
+| `snapshot`      | hub → phone | `topic`, `data`: after `subscribe` (and again after a reconnect)                                                                |
+| `change`        | hub → phone | `topic`; list topics `set` (items), `del` (ids), `order` (ids, when it moved); others `data`                                    |
+| `event`         | hub → phone | `event`: `{kind: "sign-in", attempt, connection, ok, text}`, `{kind: "pairing", session, step, …}` or `{kind: "update", event}` |
 
 Only a key whose record is of kind `phone` gets the role; a phone's key is refused in the device
 role. Error codes of a request: `unknown` (the hub does not know the op: hide the feature),
@@ -1124,7 +1124,12 @@ the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp
 reaches the internet; within it, the last result), `updates-settings {check?, at?, channel?,
 automatic?}` → `{settings, said}` (only the fields given change; `at` is `hh:mm` or null for
 the hub's default; `said` is what the change means, in words: the pre-release channel's
-sentence, for one). Asks are `talk:<id>` (the talk flow's approval) and
+sentence, for one), `updates-start {version}` → `{run, text}` (the system update's Yes, for the
+version the phone was shown; refused to a phone set to not trusted and while a run holds the
+hub or a shrimp), `updates-later {version}` → `{until, text}` (asked again after local
+midnight), `updates-cancel` → `{text}`. The `updates` topic's `system` is the system update:
+the question, Later, the run (its phase, the hub's step, each shrimp's) and whether this hub
+can run one; its moments come as `event` `{kind: "update", event: {step, …}}`. Asks are `talk:<id>` (the talk flow's approval) and
 `widget:<id>` (an app's or an agent's question on the screen).
 
 **An ask's question as the hub composed it** (#171): `question` is the shrimp's bubble (the

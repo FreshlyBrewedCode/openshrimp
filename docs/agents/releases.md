@@ -472,8 +472,8 @@ Code: `packages/hub/src/update/` (`releases.ts` finds and checks, `checks.ts` ru
 and keeps the state, `settings.ts` the files, `fetch-verify.ts` every download, `verified.ts` what
 only a verified index can vouch for, `release-keys.ts` the keys, `cli-updates.ts` the commands).
 Commands, settings and files: [hub.md](hub.md#updates-openshrimp-update). It **finds and checks**
-releases; it installs nothing by itself (`openshrimp hub install` installs, [below](#installing-a-release);
-deciding when a hub updates itself and staging the firmware are later tasks of the epic).
+releases; a release install installs them with the [system update](#the-system-update) (one Yes:
+the hub, then every shrimp), and `openshrimp hub install` installs the hub alone ([below](#installing-a-release)).
 
 - **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` and `PRERELEASE_KEYS`,
   **both empty** until the owner makes a key. With no key for its channel a hub trusts no
@@ -506,8 +506,8 @@ deciding when a hub updates itself and staging the firmware are later tasks of t
   release tag it is based on (its version, `0.4.0-pre.12+3.abc1234-dev`, names it): a release
   newer than that tag is "update available: …, update it your way" (ADR 0015, open point 8);
   with no release tag behind it (`0.0.0-dev`), the hub says that a release exists and that how
-  old this checkout is cannot be told. A release install is told that it does not install it
-  by itself yet, and that `openshrimp hub install` does.
+  old this checkout is cannot be told. A release install is told that one Yes updates the hub,
+  then every shrimp (`openshrimp update install`, or Update in the phone app).
 - **The daily check** is on by default (ADR 0015, open point 12) and runs in the hub's scheduler
   (`schedules/hub.updates.json` in the data dir) at `04:00` plus a number of minutes from the
   hub's id (the same every day, different per hub, so hubs do not all call at once), or at the
@@ -527,8 +527,9 @@ deciding when a hub updates itself and staging the firmware are later tasks of t
 - **A phone set to not trusted** (`device trust <name> off`) may tighten the update settings
   but not loosen them (ADR 0014): it cannot switch to pre-release or turn automatic updates
   on.
-- **Automatic updates** (`automatic`, off): stored and shown; acting on them comes with the
-  system update.
+- **Automatic updates** (`automatic`, off): after the daily check, at its time, the
+  [system update](#the-system-update) runs without a question. A phone set to not trusted
+  cannot turn them on.
 - **`openshrimp update verify-dir <dir> --key <public key>`** checks a folder holding a
   release's files as a hub would (the index's signature; the tarball and every image by name,
   size and SHA-256; each firmware manifest signed by the key, for its image, with the index's
@@ -792,6 +793,47 @@ against the release before; only the agents' documents are checked by code today
 If one does, its reader ships in this release and its writer in the next. Until the snapshot of
 [#274](https://github.com/FreshlyBrewedCode/openshrimp/issues/274) exists, this rule is all that
 keeps a going back from meeting files it cannot read.
+
+## The system update
+
+Code: `packages/hub/src/update/system.ts` (the run), `stage.ts` (the firmware), `updates.ts`
+(each shrimp's update, unchanged, with a hook for the run). Commands:
+[hub.md](hub.md#the-system-update). Decisions: ADR 0015, "Built: the system update".
+
+1. **The Yes:** `openshrimp update install [version]`, the phone's `updates-start {version}` (a
+   trusted phone; the version it was shown), or automatic updates after the daily check. Only a
+   `release` install under its launcher runs it; any other kind refuses in words, and nothing
+   runs for its shrimps either.
+2. **The index** the check verified (or a check now). Never backwards: a release older than the
+   running hub is refused.
+3. **The firmware, staged** (`<data dir>/firmware/staged/<version>/`): each board's image named
+   by the verified index, downloaded as a `VerifiedAsset`; its manifest must be signed by a key
+   of the index's channel (a stable index: a stable key; a pre-release: a pre-release key; a
+   TEST key never), for exactly that image, board, order and first release, in a protocol this
+   hub serves. **A pre-release's manifest is signed again with the hub's firmware key** (no
+   shrimp trusts or contains the pre-release key); a stable one goes out as the release key
+   signed it. A failure here changes nothing.
+4. **The hub:** installed beside the running release, `current` switched, the run written
+   (`restarting`), exit 75. The launcher starts the new release on trial.
+5. **The new hub** finds the run in `updates/state.json`, says it runs on trial, and waits for its
+   own health mark (polled every 5 s). Then the staged firmware becomes the hub's own
+   (`<data dir>/firmware/`) and the shrimps' turn begins. **If the launcher went back**, the
+   release before finds the run, reads `launch.json` for why, drops the staged firmware and ends
+   the run `went-back`: no shrimp was touched.
+6. **The shrimps, one after another** (pairing order), each offered the image with `origin`
+   `owner`. Proven: updated. Rolled back: **the run stops** there. Away, below the power rule,
+   busy: it waits at the back (offered again when it signs in, and every 15 minutes while
+   connected); the run is `waiting` when only those are left, for as long as it takes.
+
+**Stored data:** the run is the `system` field of `updates/state.json`, with its own `v` (1),
+read field by field (a run that does not read is no run, logged once); the release before keeps
+the field when it writes the file (it keeps unknown fields).
+
+**Tests:** `system-e2e.test.ts` (the launcher with fake hubs on a temp install root, the fake
+GitHub, the fake receiver's shrimps: one Yes from N to N+1 then two shrimps; a shrimp that goes
+back stops the rest; a hub that goes back touches no shrimp; automatic at its time),
+`system.test.ts` (waiting shrimps, one run at a time, a restart at every step, the stored
+field, Later, Cancel, the install kinds), `stage.test.ts` (the keys and the re-signing).
 
 ## On NixOS (the trial, 2026-12-14)
 

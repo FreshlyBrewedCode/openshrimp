@@ -1232,6 +1232,84 @@ describe("the owner role: updates (the hub's release check, #235)", () => {
     ).toBe("prerelease");
   });
 
+  test("Update (the system update): a phone set to not trusted cannot say Yes; a trusted one can, for what it was shown", async () => {
+    const key = fixtureKey();
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.2",
+      prerelease: true,
+      files: makeRelease({ version: "0.4.0-pre.2", order: 2, key }),
+    });
+    const installs: string[] = [];
+    let restarts = 0;
+    const h = await hub({
+      updates: {
+        stateDir: temp("state"),
+        version: { version: "0.4.0-pre.1", order: 1, kind: "release" },
+        keys: { stable: [], prerelease: [key.public] },
+        fetch: github.fetch,
+        installRoot: temp("root"),
+        install: async (ix) => {
+          installs.push(ix.version);
+          return { ok: true, version: ix.version, from: "0.4.0-pre.1", trial: true, removed: [] };
+        },
+        restart: () => restarts++,
+      },
+    });
+    const p = await phone(h);
+    const heard: string[] = [];
+    cleanups.push(
+      p.link.on((e) => {
+        if (e.kind === "update") heard.push(e.event.step);
+      }),
+    );
+    await p.link.request("updates-settings", { channel: "prerelease" });
+    await p.link.request("updates-check", {});
+    const live = await topic<UpdatesState>(
+      p.link,
+      "updates",
+      (v) => v.system?.question?.version === "0.4.0-pre.2",
+    );
+    expect(live.get()!.system!.question!.text).toBe(
+      "Update to 0.4.0-pre.2? The hub first, then no shrimp.",
+    );
+    // Not trusted: installing is loosening (ADR 0014). Refused, and nothing starts.
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const e = await p.link
+      .request("updates-start", { version: "0.4.0-pre.2" })
+      .catch((x: OwnerRequestError) => x);
+    expect((e as OwnerRequestError).code).toBe("refused");
+    expect((e as OwnerRequestError).fix).toContain("cannot start an update");
+    expect(h.serving.system!.state().run).toBeNull();
+    // Later is not loosening: allowed. The question waits until tomorrow; a Yes still runs.
+    const later = await p.link.request("updates-later", { version: "0.4.0-pre.2" });
+    expect(later.text).toBe("Later: 0.4.0-pre.2 is asked about again tomorrow.");
+    await until(() => live.get()?.system?.later?.version === "0.4.0-pre.2");
+    expect(live.get()!.system!.question).toBeNull();
+    expect(deviceCommand(h.store, "trust", "pixel", ["on"], () => {})).toBe(0);
+    // Trusted: a Yes for what the phone was not shown is a conflict; for what it was, it runs.
+    const stale = await p.link
+      .request("updates-start", { version: "0.4.0-pre.9" })
+      .catch((x: OwnerRequestError) => x);
+    expect((stale as OwnerRequestError).code).toBe("conflict");
+    const yes = await p.link.request("updates-start", { version: "0.4.0-pre.2" });
+    expect(yes.run).toMatch(/^[0-9a-f]{12}$/);
+    await until(() => restarts === 1);
+    expect(installs).toEqual(["0.4.0-pre.2"]);
+    expect(h.serving.system!.state().run).toMatchObject({
+      phase: "restarting",
+      by: "owner",
+      who: "phone pixel",
+    });
+    await until(() => heard.includes("hub-restarting"));
+    expect(heard).toEqual(["question", "later", "started", "hub", "hub-restarting"]);
+    // A second Yes while it runs: refused.
+    const again = await p.link
+      .request("updates-start", { version: "0.4.0-pre.2" })
+      .catch((x: OwnerRequestError) => x);
+    expect((again as OwnerRequestError).code).toBe("refused");
+  });
+
   test("the updates topic follows the daily check, not only requests", async () => {
     const clock = new ManualClock(Date.now());
     const key = fixtureKey();

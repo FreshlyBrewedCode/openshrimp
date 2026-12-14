@@ -24,7 +24,9 @@ import {
 import { FETCH_TIMEOUT_MS } from "./fetch-verify.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./fake-github.ts";
 import { HUB_PID_FILE, hubPidState, processStart } from "./checks.ts";
+import { MemorySecretStore } from "../secrets/memory.ts";
 import { STATE_DIR, STATE_FILE, UPDATES_FILE } from "./settings.ts";
+import { waitFor } from "./system-kit.ts";
 
 // `openshrimp update …`: through a running hub (its loopback API with the local key), and
 // without one (the files themselves); the development check and what fences it off; verify-dir.
@@ -171,6 +173,98 @@ describe("with a hub running on this data dir", () => {
       expect(serving.updates!.startLine()).toContain("the daily check could not be set up");
     },
   );
+
+  test("install, later and cancel: the system update, in the running hub (a release install only)", async () => {
+    const d = dirs();
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.3",
+      prerelease: true,
+      files: makeRelease({ version: "0.4.0-pre.3", order: 3, key }),
+    });
+    const installs: string[] = [];
+    let restarts = 0;
+    const release: HubVersion = { version: "0.4.0-pre.2", order: 2, kind: "release" };
+    const serving = serve({
+      port: 0,
+      tokens: new TokenStore(d.config),
+      dataDir: d.data,
+      builtins: false,
+      log: () => {},
+      secrets: new MemorySecretStore(),
+      updates: {
+        stateDir: d.state,
+        version: release,
+        keys: { stable: [], prerelease: [key.public] },
+        fetch: github.fetch,
+        installRoot: temp("root"),
+        install: async (ix) => {
+          installs.push(ix.version);
+          return { ok: true, version: ix.version, from: release.version, trial: true, removed: [] };
+        },
+        restart: () => restarts++,
+      },
+    });
+    cleanups.push(() => serving.stop());
+    const o = { ...d, hub: runningHub(serving.port, d.data), version: release };
+    await run("channel", ["prerelease"], o);
+    expect((await run("check", [], o)).out).toEqual([
+      "Update available: 0.4.0-pre.3. One Yes updates the hub, then every shrimp: openshrimp update install, or Update in the phone app.",
+    ]);
+    expect((await run("status", [], o)).out).toContain(
+      "Update to 0.4.0-pre.3? The hub first, then no shrimp. (openshrimp update install)",
+    );
+    expect(await run("cancel", [], o)).toMatchObject({ code: 1, err: ["No update runs."] });
+    expect(await run("later", [], o)).toMatchObject({
+      code: 0,
+      out: ["Later: 0.4.0-pre.3 is asked about again tomorrow."],
+    });
+    expect((await run("install", ["0.4.0-pre.9"], o)).code).toBe(0);
+    // The version given is the one installed, or the run fails in words (here: not found).
+    const ended = () => serving.system!.state().run;
+    await waitFor(() => !!ended()?.ended, "the run ends");
+    expect(ended()).toMatchObject({ phase: "failed" });
+    expect(ended()!.text).toContain("The newest release is 0.4.0-pre.3, not 0.4.0-pre.9");
+    const yes = await run("install", [], o);
+    expect(yes.code).toBe(0);
+    expect(yes.out[0]).toBe(
+      "Update to 0.4.0-pre.3 (openshrimp update install): the hub first, then 0 shrimp(s).",
+    );
+    await waitFor(() => restarts === 1 || !!ended()?.ended, "the restart");
+    expect(ended()!.text).toBe(
+      "The hub restarts into 0.4.0-pre.3; once it proved itself healthy, the shrimps follow.",
+    );
+    expect(installs).toEqual(["0.4.0-pre.3"]);
+    // One at a time; the hub's own step is never stopped half-way.
+    const again = await run("install", [], o);
+    expect(again.code).toBe(1);
+    expect(again.err[0]).toContain("runs already");
+    expect((await run("cancel", [], o)).err[0]).toContain("never stopped half-way");
+    const status = await run("status", [], o);
+    expect(status.out).toContain(
+      "System update: 0.4.0-pre.3 (openshrimp update install), restarting: The hub restarts into 0.4.0-pre.3; once it proved itself healthy, the shrimps follow.",
+    );
+  });
+
+  test("install on a hub that does not update itself: refused in words; without a hub: said", async () => {
+    const d = dirs();
+    const serving = serve({
+      port: 0,
+      tokens: new TokenStore(d.config),
+      dataDir: d.data,
+      builtins: false,
+      log: () => {},
+      updates: { stateDir: d.state, version: CHECKOUT },
+    });
+    cleanups.push(() => serving.stop());
+    const r = await run("install", [], { ...d, hub: runningHub(serving.port, d.data) });
+    expect(r.code).toBe(1);
+    expect(r.err[0]).toContain(
+      "This hub runs from a git checkout: it does not install releases itself",
+    );
+    await serving.stop();
+    expect((await run("install", [], d)).err[0]).toContain("No hub runs on this data dir");
+  });
 
   test("the loopback API takes only the local key, from this machine", async () => {
     const d = dirs();

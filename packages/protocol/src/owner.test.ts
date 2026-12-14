@@ -127,6 +127,9 @@ describe("owner messages", () => {
       { op: "set-role", role: "assistant", provider: "claude-code", model: "opus" },
       { op: "updates-check" },
       { op: "updates-settings", channel: "prerelease", at: null, check: true, automatic: false },
+      { op: "updates-start", version: "0.4.0-pre.2" },
+      { op: "updates-later", version: "0.4.0-pre.2" },
+      { op: "updates-cancel" },
     ];
     for (const r of ok)
       expect(parseOwnerMessage(JSON.stringify({ t: "req", id: 1, ...r })).ok).toBe(true);
@@ -140,6 +143,9 @@ describe("owner messages", () => {
       { op: "pair-submit", session: "p", proof: { kind: "code", code: "12345" } },
       { op: "connection-add", url: "https://x" },
       { op: "set-approval", connection: "mail", tool: "send", mode: "always" },
+      // The Yes names the release it was given for.
+      { op: "updates-start" },
+      { op: "updates-cancel", version: "0.4.0" },
     ])
       expect(parseOwnerMessage(JSON.stringify({ t: "req", id: 1, ...bad })).ok).toBe(false);
     expect(parseOwnerMessage("x".repeat(17 * 1024)).ok).toBe(false);

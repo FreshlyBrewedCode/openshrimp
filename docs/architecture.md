@@ -784,9 +784,11 @@ for each board ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), amended 2
   side in an install root under a POSIX-sh launcher that puts each new release on trial and
   goes back when it is not healthy. A checkout, a Nix build or another install is updated the
   owner's way.
-- **The system update** (to be built, #237): one approval, the hub first, then each shrimp over
-  the lifeline; automatic updates are an opt-in. A shrimp trusts only the stable release keys
-  and its own hub's key: a pre-release's firmware reaches it signed again by the hub.
+- **The system update** (#237, `update/system.ts`): one approval, the hub first (it restarts into
+  the new release and must prove itself), then each shrimp, one after another, as the owner's
+  update command; automatic updates are an opt-in, and only a release install runs it. A shrimp
+  trusts only the stable release keys and its own hub's key: a pre-release's firmware reaches
+  it signed again by the hub (`update/stage.ts`).
 
 ## Not decided yet
 

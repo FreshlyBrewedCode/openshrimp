@@ -11,6 +11,7 @@ import {
   type Version,
 } from "../version.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
+import type { VerifiedIndex } from "./verified.ts";
 import { failedWords, launchWords, readLaunch, readTrial } from "./install-root.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import {
@@ -88,7 +89,7 @@ export function availableWords(
   if (!a.comparable)
     return `A release exists: ${a.version}. This hub runs from ${KIND_WORDS[hub.kind]} with no release tag behind it, so whether it is older cannot be told: update it your way if it is.`;
   return hub.kind === "release"
-    ? `Update available: ${a.version}. This hub does not install it by itself yet: \`openshrimp hub install\` does.`
+    ? `Update available: ${a.version}. One Yes updates the hub, then every shrimp: openshrimp update install, or Update in the phone app.`
     : `Update available: ${a.version}, update it your way (this hub runs from ${KIND_WORDS[hub.kind]}).`;
 }
 
@@ -143,6 +144,18 @@ export interface CheckResult {
   text: string;
 }
 
+/** What the system update (system.ts) adds to the checks: its part of the state, and the daily
+ * check's end (automatic updates run then). */
+export interface SystemPart {
+  state(): NonNullable<UpdatesState["system"]>;
+  /** This hub installs an update itself (a release install under its launcher). */
+  installs(): boolean;
+  /** The daily check ended (automatic updates start from here). */
+  afterDailyCheck(): void;
+  /** Any check ended (a new question is said once). */
+  checked(): void;
+}
+
 export class ReleaseChecks {
   readonly file: StateFile;
   private readonly settingsFile: SettingsFile;
@@ -153,6 +166,10 @@ export class ReleaseChecks {
   private broken: string | null = null;
   /** This hub wrote `updates/hub.pid` (`claimPid`). */
   private claimed = false;
+  /** The newest release found and verified by this process (the system update installs it). */
+  private found: VerifiedIndex | null = null;
+  /** The system update, once it is attached (system.ts). */
+  private system: SystemPart | null = null;
 
   constructor(private readonly o: ReleaseChecksOptions) {
     this.keys = o.keys ?? BUILT_IN_RELEASE_KEYS;
@@ -163,6 +180,55 @@ export class ReleaseChecks {
   /** The settings, read again when the file changed (the CLI may have changed them). */
   settings(): UpdateSettings {
     return this.settingsFile.get().settings;
+  }
+
+  /** The release keys this hub checks with (the system update checks firmware with the same). */
+  get releaseKeys(): ReleaseKeyLists {
+    return this.keys;
+  }
+
+  /** Whether the protocol's test keys count (tests only). */
+  get acceptsTestKeys(): boolean {
+    return this.o.testKeys === true;
+  }
+
+  /** The system update's part of the state, and its hook after the daily check. */
+  attach(system: SystemPart): void {
+    this.system = system;
+  }
+
+  /**
+   * The verified index of the newest release this hub can update to, from this process's last
+   * check (null: none found since the hub started, or no longer the newest seen). The system
+   * update asks for a check of its own when there is none ({@link indexFor}).
+   */
+  latestIndex(): VerifiedIndex | null {
+    const f = this.found;
+    if (!f) return null;
+    const avail = available(this.file.state.seen, this.settings().channel, this.o.version);
+    return avail && avail.order === f.order && avail.version === f.version ? f : null;
+  }
+
+  /**
+   * A verified index for `version` (the newest found): from memory, else from a check now (it
+   * counts as one of the owner's, but is not held back by the minute between them: an update
+   * the owner just approved needs the index it approved). Null with the reason in words.
+   */
+  async indexFor(
+    version: string | null,
+    by: string,
+  ): Promise<{ index: VerifiedIndex } | { text: string }> {
+    const now = this.found;
+    if (now && (version === null || now.version === version)) return { index: now };
+    const r = await this.check(by, { daily: true });
+    const f = this.found as VerifiedIndex | null;
+    if (f && (version === null || f.version === version)) return { index: f };
+    if (!r.ok) return { text: r.text };
+    return {
+      text: f
+        ? `The newest release is ${f.version}, not ${version}: look again before you update.`
+        : `No release to install: ${r.text}`,
+    };
   }
 
   /** Whether this hub has a key it could trust a release on `channel` with. */
@@ -183,6 +249,12 @@ export class ReleaseChecks {
       if (!s) return;
       this.unhandle = s.handle(UPDATES_OWNER, async () => {
         await this.check("the daily check", { daily: true });
+        // Automatic updates run at the daily check's time (system.ts): after it, never instead.
+        try {
+          this.system?.afterDailyCheck();
+        } catch (e) {
+          this.o.log(`updates: after the daily check: ${(e as Error).message}`);
+        }
         // Always settled: a failed check waits for the next day (no retries from the scheduler).
         return { ok: true };
       });
@@ -339,6 +411,7 @@ export class ReleaseChecks {
     const now = this.o.clock.now();
     const seen = { ...st.seen };
     if (found.kind === "found") {
+      this.found = found.index;
       const before = seen[found.index.channel];
       if (!before || found.index.order > before.order)
         seen[found.index.channel] = {
@@ -363,6 +436,11 @@ export class ReleaseChecks {
     next.last = { at: now, ok, text, channel };
     this.file.save(next);
     this.o.log(`updates: ${by}: ${text}`);
+    try {
+      this.system?.checked();
+    } catch (e) {
+      this.o.log(`updates: after the check: ${(e as Error).message}`);
+    }
     return { ok, text };
   }
 
@@ -455,9 +533,11 @@ export class ReleaseChecks {
     else if (settings.check && this.broken)
       summary = `Not checked yet. The daily check could not be set up (${this.broken}); Check now still works.`;
     else summary = "Not checked yet. The daily check is off.";
+    const system = this.system?.state() ?? null;
+    if (system?.run && !system.run.ended) summary = system.run.text;
     return {
       current: { version: this.o.version.version, kind: this.o.version.kind },
-      installs: false,
+      installs: this.system?.installs() ?? false,
       settings: {
         check: settings.check,
         at: checkTime(settings, this.o.hubId),
@@ -472,6 +552,7 @@ export class ReleaseChecks {
       available: availItem,
       summary,
       hubUpdate: this.hubUpdate(),
+      system,
     };
   }
 
@@ -629,9 +710,11 @@ export function changeWords(
   if (before.automatic !== after.automatic)
     out.push(
       after.automatic
-        ? "Automatic updates are on. This version of the hub does not install updates by itself yet; it keeps the choice for when it does."
+        ? `Automatic updates are on: at the daily check's time (${at}), a newer release is installed without asking, the hub first, then every shrimp (each when it is plugged in or above 50 %). Only a release install of the hub updates itself.`
         : "Automatic updates are off: an update waits for your yes.",
     );
+  if (after.automatic && !after.check && (!before.automatic || before.check))
+    out.push("The daily check is off, so nothing runs by itself until it is on again.");
   if (out.length && !hasKey)
     out.push("No release key is built into this hub yet, so it cannot check for releases.");
   return out.join(" ");

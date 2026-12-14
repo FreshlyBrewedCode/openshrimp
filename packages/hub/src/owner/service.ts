@@ -31,6 +31,7 @@ import type { SecretStore } from "../secrets/index.ts";
 import type { OwnerHandle, OwnerLinkIo, OwnerRole } from "../secure-link.ts";
 import type { TalkFlow } from "../talk.ts";
 import { SettingsError, type ReleaseChecks } from "../update/checks.ts";
+import type { SystemUpdate } from "../update/system.ts";
 import { OwnerAsks } from "./asks.ts";
 import { OwnerPairFlow } from "./pair-flow.ts";
 import { setRole } from "./roles.ts";
@@ -91,6 +92,8 @@ export interface OwnerServiceOptions {
   redirectBase: () => string;
   /** The release check (the `updates` topic and requests); null: this hub does not check. */
   updates?: ReleaseChecks | null;
+  /** The system update (#237: `updates-start`, `-later`, `-cancel`); null: none here. */
+  system?: () => SystemUpdate | null;
   clock: Clock;
   log: Log;
   /** How long a failed sign-in waits before its answer (the hub's `signInFailDelayMs`). */
@@ -150,6 +153,12 @@ export class OwnerService implements OwnerRole {
       for (const s of this.sessions) if (s.push()) any = true;
       if (any) this.arm();
     });
+  }
+
+  /** An event for every signed-in phone (the system update's, #237). */
+  broadcast(e: OwnerEvent) {
+    for (const s of this.sessions) s.notify(e);
+    this.arm();
   }
 
   /** `devices.json` changed: phones no longer paired are closed (`not-paired`). */
@@ -496,6 +505,12 @@ class OwnerSession {
     this.send({ t: "event", event: e });
   }
 
+  /** @internal An event from the hub (`OwnerService.broadcast`): only once signed in. */
+  notify(e: OwnerEvent) {
+    if (this.ended || !this.phone) return;
+    this.event(e);
+  }
+
   private async handle(m: OwnerRequest): Promise<Res> {
     const o = this.o;
     const phone = this.phone!;
@@ -699,6 +714,54 @@ class OwnerSession {
           if (e instanceof SettingsError) return fail("unavailable", e.message, e.message);
           throw e;
         }
+      }
+      case "updates-start": {
+        const sys = o.system?.() ?? null;
+        if (!sys)
+          return fail("unavailable", "no system update", "This hub does not update itself.");
+        // Installing is loosening (ADR 0014): a phone set to not trusted may not say Yes.
+        if (!this.trusted)
+          return fail(
+            "refused",
+            `${phone.name} is not trusted for loosening`,
+            `This phone is set to not trusted for loosening, so it cannot start an update (openshrimp device trust ${phone.name} on).`,
+          );
+        const st = sys.state();
+        const q = st.question;
+        // A run under way answers for itself (refused, in words); else the Yes must be for what
+        // the phone showed: the question, or the one held until tomorrow by Later (an install
+        // stays possible at any time).
+        const shown = q?.version === m.version || st.later?.version === m.version;
+        if (!sys.busy() && !shown)
+          return fail(
+            "conflict",
+            `not on offer: ${m.version}`,
+            q
+              ? `The update on offer is ${q.version}, not ${m.version}: look again.`
+              : "No update is on offer now.",
+          );
+        const r = sys.approve({ version: m.version, by: "owner", who: `phone ${phone.name}` });
+        if (!r.ok) return fail(r.code, r.text, r.text);
+        this.say(`said Yes to the update to ${m.version}`);
+        return ok({ run: r.run ?? "", text: r.text });
+      }
+      case "updates-later": {
+        const sys = o.system?.() ?? null;
+        if (!sys)
+          return fail("unavailable", "no system update", "This hub does not update itself.");
+        const r = sys.later({ version: m.version, who: `phone ${phone.name}` });
+        if (!r.ok) return fail(r.code, r.text, r.text);
+        this.say(`said Later to the update to ${m.version}`);
+        return ok({ until: r.until ?? 0, text: r.text });
+      }
+      case "updates-cancel": {
+        const sys = o.system?.() ?? null;
+        if (!sys)
+          return fail("unavailable", "no system update", "This hub does not update itself.");
+        const r = sys.cancel(`phone ${phone.name}`);
+        if (!r.ok) return fail(r.code, r.text, r.text);
+        this.say("cancelled the update");
+        return ok({ text: r.text });
       }
       case "set-role": {
         const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);

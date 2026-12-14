@@ -44,7 +44,13 @@ import {
 import { HUB_HELP, HUB_USAGE, hubCommand, userUnitDir } from "./update/cli-hub.ts";
 import { fromCaller } from "./update/caller.ts";
 import { watchHealth } from "./update/health.ts";
-import { CURRENT, installRoot, launchedFrom, readTrial } from "./update/install-root.ts";
+import {
+  CURRENT,
+  EXIT_RESTART,
+  installRoot,
+  launchedFrom,
+  readTrial,
+} from "./update/install-root.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
@@ -680,6 +686,8 @@ async function main(argv: string[]): Promise<number> {
     // A release install under its launcher (#236): it writes its health mark once healthy.
     const launched = launchedFrom();
     const releaseRoot = launched && hubVersion().kind === "release" ? launched : null;
+    /** The system update put a new release in place (#237): stop, and exit 75 for the launcher. */
+    let restart: () => void = () => {};
     const serving = serve({
       port,
       tokens,
@@ -705,18 +713,28 @@ async function main(argv: string[]): Promise<number> {
       updates: {
         stateDir: stateDir(),
         version: hubVersion(),
-        ...(releaseRoot ? { installRoot: releaseRoot } : {}),
+        ...(releaseRoot ? { installRoot: releaseRoot, restart: () => restart() } : {}),
       },
     });
     let stopHealth = () => {};
     // Handlers first: a SIGTERM right after the banner (a test, a supervisor) stops it cleanly.
     const stopped = new Promise<number>((resolve) => {
-      const stop = () => {
+      let stopping = false;
+      const stop = (code: number) => {
+        if (stopping) return;
+        stopping = true;
         stopHealth();
-        void serving.stop().then(() => resolve(0));
+        void serving.stop().then(() => resolve(code));
       };
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
+      process.once("SIGINT", () => stop(0));
+      process.once("SIGTERM", () => stop(0));
+      // The launcher starts the new `current` on 75 (and only when it changed since this start).
+      restart = () => {
+        console.log(
+          `${new Date().toISOString()} system update: the new release is in place; restarting into it (exit ${EXIT_RESTART})`,
+        );
+        stop(EXIT_RESTART);
+      };
     });
     console.log(`openshrimp hub ${hubVersion().version} on ${serving.url}`);
     console.log(

@@ -1,6 +1,7 @@
 import { RELEASE_CHANNELS } from "@openshrimp/protocol";
 import { SettingsError, type ReleaseChecks } from "./checks.ts";
 import { HHMM, type SettingsPatch } from "./settings.ts";
+import type { SystemAnswer, SystemUpdate } from "./system.ts";
 
 /**
  * `openshrimp update …` over loopback, like `device update`: the CLI reaches the running hub with
@@ -10,6 +11,12 @@ import { HHMM, type SettingsPatch } from "./settings.ts";
  *   GET  /api/updates            the state (`UpdatesState`)
  *   POST /api/updates/check      look now                        → {ok, text}
  *   POST /api/updates/settings   {check?, at?, channel?, automatic?} → {settings, said}
+ *   POST /api/updates/install    {version?}: the system update's Yes  → {run, text}
+ *   POST /api/updates/later      {version?}: Later                    → {until, text}
+ *   POST /api/updates/cancel     stop the system update               → {text}
+ *
+ * The system update's refusals answer 409 (refused, conflict) or 503 (this hub does not update
+ * itself), with `{error}` in words.
  */
 
 export const UPDATES_PATH = "/api/updates";
@@ -45,12 +52,52 @@ export function readPatch(body: unknown): SettingsPatch | string {
   return patch;
 }
 
+/** `{version?}` from a body (empty: the newest found). */
+async function versionOf(req: Request): Promise<string | null | { error: string }> {
+  const text = await req.text();
+  if (!text.trim()) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return { error: "not JSON" };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "a JSON object" };
+  const v = (body as Record<string, unknown>).version;
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string" || v.length === 0 || v.length > 32)
+    return { error: "version is a release's version" };
+  return v;
+}
+
+const answer = (r: SystemAnswer) =>
+  r.ok
+    ? json({
+        text: r.text,
+        ...(r.run ? { run: r.run } : {}),
+        ...(r.until ? { until: r.until } : {}),
+      })
+    : json({ error: r.text, code: r.code }, r.code === "unavailable" ? 503 : 409);
+
 export async function handleUpdates(
   req: Request,
   path: string,
   checks: ReleaseChecks | null,
+  system: SystemUpdate | null = null,
 ): Promise<Response> {
   if (!checks) return json({ error: "this hub keeps no update state (no data dir)" }, 409);
+  const sys = ["/install", "/later", "/cancel"].find((p) => path === `${UPDATES_PATH}${p}`);
+  if (sys && req.method === "POST") {
+    if (!system) return json({ error: "this hub runs no system update", code: "unavailable" }, 503);
+    if (sys === "/cancel") return answer(system.cancel("openshrimp update cancel"));
+    const v = await versionOf(req);
+    if (v && typeof v === "object") return json({ error: v.error }, 400);
+    return answer(
+      sys === "/install"
+        ? system.approve({ version: v, by: "owner", who: "openshrimp update install" })
+        : system.later({ version: v, who: "openshrimp update later" }),
+    );
+  }
   if (path === UPDATES_PATH && req.method === "GET") return json(checks.state());
   if (path === `${UPDATES_PATH}/check` && req.method === "POST")
     return json(await checks.check("openshrimp update check"));

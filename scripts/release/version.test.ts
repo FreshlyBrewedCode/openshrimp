@@ -325,6 +325,17 @@ describe("the CLI on a repository", () => {
     );
   });
 
+  test("a dry run (--even-if-unchanged): the next version even when nothing ships changed", () => {
+    const r = run("--previous-order", "1", "--even-if-unchanged");
+    expect(r).toMatchObject({
+      code: 0,
+      out: "skip=false\nversion=0.4.0-pre.2\ntag=v0.4.0-pre.2\norder=2",
+    });
+    expect(r.err).toBe(
+      "Next release: 0.4.0-pre.2 (order 2); nothing that ships changed since v0.4.0-pre.1 (--even-if-unchanged, a dry run).",
+    );
+  });
+
   test("a squashed PR that changes the hub: the next pre-release", () => {
     write("packages/hub/src/cli.ts", "2\n");
     git("commit", "-q", "-am", "Hub: two (#3)");

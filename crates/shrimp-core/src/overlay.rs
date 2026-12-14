@@ -300,6 +300,12 @@ impl DoublePress {
         self.first.is_some()
     }
 
+    /// A tap that means middle (a grid's Open, #223) while a single press waits: the two are one
+    /// middle, so the waiting press is used up and only the tap acts. True when one waited.
+    pub fn join(&mut self) -> bool {
+        self.first.take().is_some()
+    }
+
     /// Forget a waiting single press.
     pub fn cancel(&mut self) {
         self.first = None;

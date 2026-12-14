@@ -37,6 +37,9 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   2026-12-07): left is up, right is down; from an even split, right opens the first pane and
   every further right press the next, left the last pane and then the previous (the user's rule,
   2026-12-11). The table is in `docs/design/README.md#buttons`.
+  **A grid alone full screen** (#222) takes left, right and middle itself, as the board does
+  (`sim/grid.ts`): left and right step its pointer, middle opens the pointed agent full screen
+  and goes back; at the ends the press goes on to the OS (or the hub).
   Space plays and pauses, `r` restarts.
 - **Touch (#145):** the screen is the device's glass, for the mouse and for fingers (pointer
   events; `TouchSurface` in `parts.tsx`): the samples go to the device's recogniser
@@ -45,7 +48,10 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   a tap on an option answers at once once the scene has been still 0.4 s, flick up / down are the
   right / left buttons, a flick to the side dismisses a notice, a flick down from the top band
   says it would open the tiles (the simulator has no control centre), and while the shrimp
-  overlay is up every touch is its (`overlay.ts` `touch`). The panel says what the last gesture
+  overlay is up every touch is its (`overlay.ts` `touch`). On a grid alone full screen (#223) a
+  tap on a roster icon or "+N" points at it, a tap on the pointed one opens it and a tap on the
+  opened item goes back, as on the board (`gridTouch`, `gridPoint`); flicks step it as the
+  buttons do. The panel says what the last gesture
   did. Hold a press on the glass 0.5 s: nothing (a grip); two fingers: nothing.
   An answered choice shows confirmed (the chosen button filled with a check, the other
   dimmed) while the OS holds the widget 1 s before it goes (the "got it"). A pane you opened or
@@ -101,9 +107,21 @@ How it is built (`src/sim/`):
   eased progress); `SceneView` draws `content.ts`'s items in Cross-fade and Morph, and
   `WidgetPane` at rest. Panes sit at whole units plus a sub-unit `translate`, so at the slow ends
   of a move they creep smoothly instead of stepping a unit at a time.
+- `grid.ts`: a grid's device state (#222), the twin of `shrimp_core::hub::Hub`'s: each grid's
+  pointer (held by item id, else the first) and an opened item. `gridPress` takes a short press
+  as the board does on a grid alone full screen with a pointer (left and right step, middle opens
+  the pointed item as an ordinary widget, `openedSpec`, and goes back; at the ends nothing is
+  taken), `gridFollow` closes the opened item when the grid is not alone full screen any more,
+  the item left or the grid fell to text rows, and `drawnSpecs` gives the specs as drawn (the
+  pointer as the Entities element's device-only `~pointer` prop, which `layoutEntities` reads,
+  or the opened item in the grid's place). Both simulators run presses through it before the OS
+  or the hub (`playback.ts` `send`; Hub mode's `gridTakes`); touch and the OS see the specs as
+  sent (`sentSpecs`). Not yet the board's carry rule (the pointer to the item that changed
+  last, #226). Tested (`grid.test.ts`).
 - `touch.ts`: touch as the device does it (#145): the recogniser (`Recogniser`: a tap, a flick
   in four directions, the top edge, the grip and palm rules), the hit areas (`optionAreas`,
-  `targetAt`) and the rule set on the scene (`sceneAction`), on `metrics.Touch`. Tests
+  `targetAt`, the grid's roster: `rosterAt`) and the rule set on the scene (`sceneAction`; its
+  `grid` is the grid whose roster takes taps), on `metrics.Touch`. Tests
   (`touch.test.ts`) play the shared gesture traces (`packages/schema/touch-gestures.json`) that
   the core's tests play too.
 - `dots.ts`: the position dots (#81) as the device draws them (`shrimp_core::dots`, the same

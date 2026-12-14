@@ -12,6 +12,7 @@ import {
 } from "../version.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
 import type { VerifiedIndex } from "./verified.ts";
+import { channelAllows } from "./channel.ts";
 import { failedWords, launchWords, readLaunch, readTrial } from "./install-root.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import {
@@ -154,6 +155,8 @@ export interface SystemPart {
   afterDailyCheck(): void;
   /** Any check ended (a new question is said once). */
   checked(): void;
+  /** The channel changed: a Later for the other channel's release is dropped. */
+  channelChanged(): void;
 }
 
 export class ReleaseChecks {
@@ -218,10 +221,17 @@ export class ReleaseChecks {
     version: string | null,
     by: string,
   ): Promise<{ index: VerifiedIndex } | { text: string }> {
-    const now = this.found;
+    // The channel rule (channel.ts): what was found on the pre-release channel is not used once
+    // the hub follows stable again (`change` forgets it too; this holds if the settings file
+    // was changed by hand).
+    const usable = () => {
+      const f = this.found;
+      return f && channelAllows(this.settings().channel, f.channel) ? f : null;
+    };
+    const now = usable();
     if (now && (version === null || now.version === version)) return { index: now };
     const r = await this.check(by, { daily: true });
-    const f = this.found as VerifiedIndex | null;
+    const f = usable();
     if (f && (version === null || f.version === version)) return { index: f };
     if (!r.ok) return { text: r.text };
     return {
@@ -410,8 +420,11 @@ export class ReleaseChecks {
     });
     const now = this.o.clock.now();
     const seen = { ...st.seen };
+    // Only what this check found counts: a check that found nothing newer (or failed) forgets
+    // the last one, so nothing found on another channel or before a release was taken back is
+    // installed from memory.
+    this.found = found.kind === "found" ? found.index : null;
     if (found.kind === "found") {
-      this.found = found.index;
       const before = seen[found.index.channel];
       if (!before || found.index.order > before.order)
         seen[found.index.channel] = {
@@ -462,6 +475,15 @@ export class ReleaseChecks {
       checkTime(settings, this.o.hubId),
       this.hasKey(settings.channel),
     );
+    if (before.channel !== settings.channel) {
+      // What was found, and a Later, were for the other channel.
+      this.found = null;
+      try {
+        this.system?.channelChanged();
+      } catch (e) {
+        this.o.log(`updates: after the channel change: ${(e as Error).message}`);
+      }
+    }
     if (!this.reschedule(settings))
       said = `${said || "Saved."} The daily check could not be scheduled (${this.broken}): it follows the settings at the hub's next start.`;
     this.o.log(`updates: ${by}: ${said || "nothing changed"}`);

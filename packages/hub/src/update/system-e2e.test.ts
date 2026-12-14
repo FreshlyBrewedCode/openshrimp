@@ -197,10 +197,10 @@ test("one Yes: the hub from N to N+1 under its launcher, then two shrimps, one a
   });
 
   // The one Yes.
-  const yes = hubN.system.approve({ version: N1.version, by: "owner", who: "test" });
+  const yes = await hubN.system.approve({ version: N1.version, by: "owner", who: "test" });
   expect(yes.ok).toBe(true);
   // A second Yes while it runs: refused, in words.
-  const again = hubN.system.approve({ version: N1.version, by: "owner", who: "test" });
+  const again = await hubN.system.approve({ version: N1.version, by: "owner", who: "test" });
   expect(again).toMatchObject({ ok: false, code: "refused" });
   await waitFor(() => w.restarted.length === 1, "the hub's restart");
   // Hub first: switched, the firmware staged (re-signed by the hub), no shrimp touched yet.
@@ -259,7 +259,9 @@ test("a hub that goes back touches no shrimp", async () => {
   const hubN = await w.start(N);
   await trustAll(hubN, [desk, kitchen]);
   await hubN.checks.check("test");
-  expect(hubN.system.approve({ version: N1.version, by: "owner", who: "test" }).ok).toBe(true);
+  expect((await hubN.system.approve({ version: N1.version, by: "owner", who: "test" })).ok).toBe(
+    true,
+  );
   await waitFor(() => w.restarted.length === 1, "the hub's restart");
   await hubN.stop();
   // N+1 crashes twice; the launcher goes back to N, which starts again.
@@ -297,7 +299,9 @@ test("a shrimp that goes back stops the rest", async () => {
   const hubN = await w.start(N);
   await trustAll(hubN, [desk, kitchen, hall]);
   await hubN.checks.check("test");
-  expect(hubN.system.approve({ version: N1.version, by: "owner", who: "test" }).ok).toBe(true);
+  expect((await hubN.system.approve({ version: N1.version, by: "owner", who: "test" })).ok).toBe(
+    true,
+  );
   await waitFor(() => w.restarted.length === 1, "the hub's restart");
   await hubN.stop();
   await until(
@@ -314,7 +318,7 @@ test("a shrimp that goes back stops the rest", async () => {
     ["hall", "not-started"],
   ]);
   expect(run.text).toBe(
-    `Stopped: desk went back from ${N1.version} (the new firmware did not reach this hub within two minutes); the other shrimps were not updated. The hub runs ${N1.version}.`,
+    `Stopped: desk went back from ${N1.version} (the new firmware did not reach this hub within two minutes); the other shrimps were not updated. The hub runs ${N1.version}; openshrimp update install ${N1.version} updates the others (firmware only, not desk).`,
   );
   expect(kitchen.offers.length + hall.offers.length).toBe(0);
   expect(kitchen.image).toBe(w.nSha);

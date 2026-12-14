@@ -731,7 +731,12 @@ class OwnerSession {
         // A run under way answers for itself (refused, in words); else the Yes must be for what
         // the phone showed: the question, or the one held until tomorrow by Later (an install
         // stays possible at any time).
-        const shown = q?.version === m.version || st.later?.version === m.version;
+        // ... or exactly the hub's own version, when the last run left shrimps behind on it
+        // (firmware only).
+        const shown =
+          q?.version === m.version ||
+          st.later?.version === m.version ||
+          st.rest?.version === m.version;
         if (!sys.busy() && !shown)
           return fail(
             "conflict",
@@ -740,7 +745,11 @@ class OwnerSession {
               ? `The update on offer is ${q.version}, not ${m.version}: look again.`
               : "No update is on offer now.",
           );
-        const r = sys.approve({ version: m.version, by: "owner", who: `phone ${phone.name}` });
+        const r = await sys.approve({
+          version: m.version,
+          by: "owner",
+          who: `phone ${phone.name}`,
+        });
         if (!r.ok) return fail(r.code, r.text, r.text);
         this.say(`said Yes to the update to ${m.version}`);
         return ok({ run: r.run ?? "", text: r.text });

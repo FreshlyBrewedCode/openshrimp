@@ -39,6 +39,8 @@ export class Shrimp {
   hub: Hub | null = null;
   /** Switched off: it does not connect. */
   off = false;
+  /** Its `hello` says its image and order (false: firmware that says neither). */
+  saysOrder = true;
   readonly key: DeviceKey = deviceKey();
   /** Every `update` offer it heard (its `origin` included). */
   readonly offers: { id: number; origin: string }[] = [];
@@ -84,8 +86,9 @@ export class Shrimp {
         signedHelloV3(this.key, hub.hubId, hash, {
           device: "board",
           firmware: `${rel}+${this.rx.running.sha256.slice(0, 7)}`,
-          image: this.rx.running.sha256,
-          order: this.rx.running.order,
+          ...(this.saysOrder
+            ? { image: this.rx.running.sha256, order: this.rx.running.order }
+            : {}),
         }),
       ),
     );
@@ -145,6 +148,8 @@ export interface HubRigOptions {
   scheduler?: Scheduler | null;
   log: string[];
   events: SystemUpdateEvent[];
+  /** The hub's firmware key is read from the secret store only once this resolves. */
+  keyRead?: Promise<void>;
 }
 
 export interface HubRig {
@@ -159,6 +164,10 @@ export interface HubRig {
 /** A hub (one start of it): its core, its updates, its checks and its system update. */
 export async function hubRig(o: HubRigOptions): Promise<HubRig> {
   const key = (await firmwareKey(o.store, { create: true }))!.key;
+  let keyLoaded = !o.keyRead;
+  void o.keyRead?.then(() => {
+    keyLoaded = true;
+  });
   const log = (l: string) => o.log.push(`${o.version.version}: ${l}`);
   const hub = new Hub({
     clock: o.clock,
@@ -167,7 +176,7 @@ export async function hubRig(o: HubRigOptions): Promise<HubRig> {
   });
   const hubFirmware = new HubFirmware(
     join(o.dirs.data, "firmware"),
-    () => ({ release: o.keys.stable, hub: key.public }),
+    () => ({ release: o.keys.stable, hub: keyLoaded ? key.public : null }),
     log,
   );
   const updates = new Updates(
@@ -177,7 +186,7 @@ export async function hubRig(o: HubRigOptions): Promise<HubRig> {
     undefined,
     fileTrust(join(o.dirs.data, "firmware-trust.json")),
     hubFirmware,
-    () => key.id,
+    () => (keyLoaded ? key.id : null),
   );
   hub.onUpdates(updates);
   const checks = new ReleaseChecks({
@@ -202,7 +211,8 @@ export async function hubRig(o: HubRigOptions): Promise<HubRig> {
     hubFirmware,
     shrimps: () => o.shrimps.map((s) => ({ name: s.name, key: s.key.key })),
     hubKey: async () => key,
-    hubKeyId: () => key.id,
+    hubKeyId: () => (keyLoaded ? key.id : null),
+    ...(o.keyRead ? { ready: o.keyRead } : {}),
     clock: o.clock,
     log,
     restart: o.restart ?? (() => {}),

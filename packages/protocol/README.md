@@ -1128,8 +1128,10 @@ sentence, for one), `updates-start {version}` → `{run, text}` (the system upda
 version the phone was shown; refused to a phone set to not trusted and while a run holds the
 hub or a shrimp), `updates-later {version}` → `{until, text}` (asked again after local
 midnight), `updates-cancel` → `{text}`. The `updates` topic's `system` is the system update:
-the question, Later, the run (its phase, the hub's step, each shrimp's) and whether this hub
-can run one; its moments come as `event` `{kind: "update", event: {step, …}}`. Asks are `talk:<id>` (the talk flow's approval) and
+the question, Later, the run (its phase, the hub's step, each shrimp's), whether this hub
+can run one, `held` (the newest release, held back because it went back or failed here) and
+`rest` (shrimps the last run left behind on the hub's own version: a Yes for exactly that
+version updates them); its moments come as `event` `{kind: "update", event: {step, …}}`. Asks are `talk:<id>` (the talk flow's approval) and
 `widget:<id>` (an app's or an agent's question on the screen).
 
 **An ask's question as the hub composed it** (#171): `question` is the shrimp's bubble (the

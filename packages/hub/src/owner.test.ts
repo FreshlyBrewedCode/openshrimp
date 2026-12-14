@@ -1310,6 +1310,77 @@ describe("the owner role: updates (the hub's release check, #235)", () => {
     expect((again as OwnerRequestError).code).toBe("refused");
   });
 
+  test("Update after a switch back to stable: the pre-release held by Later is not installed", async () => {
+    const key = fixtureKey();
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.2",
+      prerelease: true,
+      files: makeRelease({ version: "0.4.0-pre.2", order: 2, key }),
+    });
+    const installs: string[] = [];
+    const h = await hub({
+      updates: {
+        stateDir: temp("state"),
+        version: { version: "0.4.0-pre.1", order: 1, kind: "release" },
+        keys: { stable: [], prerelease: [key.public] },
+        fetch: github.fetch,
+        installRoot: temp("root"),
+        install: async (ix) => {
+          installs.push(ix.version);
+          return { ok: true, version: ix.version, from: "0.4.0-pre.1", trial: true, removed: [] };
+        },
+        restart: () => {},
+      },
+    });
+    const p = await phone(h);
+    await p.link.request("updates-settings", { channel: "prerelease" });
+    await p.link.request("updates-check", {});
+    await until(() => h.serving.system!.state().question?.version === "0.4.0-pre.2");
+    await p.link.request("updates-later", { version: "0.4.0-pre.2" });
+    await p.link.request("updates-settings", { channel: "stable" });
+    const e = await p.link
+      .request("updates-start", { version: "0.4.0-pre.2" })
+      .catch((x: OwnerRequestError) => x);
+    expect(e instanceof Error).toBe(true);
+    const run = h.serving.system!.state().run;
+    if (run) await until(() => h.serving.system!.state().run?.ended !== null);
+    expect(installs).toEqual([]);
+  });
+
+  test("Update for the hub's own version: allowed exactly when the last run left shrimps behind on it", async () => {
+    const h = await hub({
+      updates: {
+        stateDir: temp("state"),
+        version: { version: "0.4.0-pre.2", order: 2, kind: "release" },
+        installRoot: temp("root"),
+        restart: () => {},
+      },
+    });
+    const p = await phone(h);
+    const sys = h.serving.system!;
+    const asked: (string | null)[] = [];
+    sys.approve = async (o) => {
+      asked.push(o.version);
+      return { ok: true, run: "r", text: "started" };
+    };
+    const start = (version: string) =>
+      p.link.request("updates-start", { version }).catch((x: OwnerRequestError) => x);
+    expect(((await start("0.4.0-pre.2")) as OwnerRequestError).code).toBe("conflict");
+    const real = sys.state.bind(sys);
+    sys.state = () => ({
+      ...real(),
+      rest: {
+        version: "0.4.0-pre.2",
+        shrimps: ["hall"],
+        text: "hall does not run 0.4.0-pre.2 yet",
+      },
+    });
+    expect(await start("0.4.0-pre.2")).toEqual({ run: "r", text: "started" });
+    expect(((await start("0.4.0-pre.1")) as OwnerRequestError).code).toBe("conflict");
+    expect(asked).toEqual(["0.4.0-pre.2"]);
+  });
+
   test("the updates topic follows the daily check, not only requests", async () => {
     const clock = new ManualClock(Date.now());
     const key = fixtureKey();

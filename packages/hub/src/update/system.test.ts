@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,9 +21,9 @@ import { ManualClock } from "../test-kit.ts";
 import type { HubVersion } from "../version.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./fake-github.ts";
 import type { InstallResult } from "./install.ts";
-import { LAUNCH_FILE, writeHealthMark } from "./install-root.ts";
+import { LAUNCH_FILE, RELEASES, writeHealthMark } from "./install-root.ts";
 import { saveSettings, STATE_DIR, STATE_FILE, StateFile } from "./settings.ts";
-import { promoteFirmware } from "./stage.ts";
+import { promoteFirmware, stagedDir } from "./stage.ts";
 import {
   hubRig,
   settle,
@@ -25,7 +33,7 @@ import {
   type HubRig,
   type Shrimp,
 } from "./system-kit.ts";
-import { nextLocalDay, PROOF_POLL_MS, RETRY_MS } from "./system.ts";
+import { nextLocalDay, PROOF_LIMIT_MS, PROOF_POLL_MS, RETRY_MS, retryDelay } from "./system.ts";
 
 // The system update's rules (#237), without the launcher: the install is a stand-in (its own
 // steps are install.test.ts's and the e2e's), the shrimps run the fake receiver against a real
@@ -83,7 +91,10 @@ function world(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
     trial: true,
     removed: [],
   });
-  const start = async (version: HubVersion, o2: { root?: string | null } = {}) => {
+  const start = async (
+    version: HubVersion,
+    o2: { root?: string | null; keyRead?: Promise<void> } = {},
+  ) => {
     const r: HubRig = await hubRig({
       version,
       dirs,
@@ -100,6 +111,7 @@ function world(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
       restart: () => restarted.push(version.version),
       log,
       events,
+      ...(o2.keyRead ? { keyRead: o2.keyRead } : {}),
     });
     cleanups.push(() => r.stop());
     for (const s of shrimps) s.connect(r.hub);
@@ -119,6 +131,7 @@ function world(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
     restarted,
     start,
     stateFile,
+    files,
     setInstaller: (f: typeof installer) => {
       installer = f;
     },
@@ -146,7 +159,7 @@ describe("the shrimps, one at a time", () => {
     await trustAll(hub, [low, away, fine]);
     away.off = true;
     away.drop();
-    const yes = hub.system.approve({ version: N1.version, by: "owner", who: "test" });
+    const yes = await hub.system.approve({ version: N1.version, by: "owner", who: "test" });
     expect(yes.ok).toBe(true);
     await waitFor(() => hub.system.state().run?.phase === "waiting", "waiting");
     expect(w.installs).toEqual([]);
@@ -179,7 +192,7 @@ describe("the shrimps, one at a time", () => {
     const w = world([wary, fine]);
     const hub = await w.start(release(N1));
     await trustAll(hub, [fine]);
-    hub.system.approve({ version: N1.version, by: "owner", who: "test" });
+    await hub.system.approve({ version: N1.version, by: "owner", who: "test" });
     await waitFor(() => hub.system.state().run?.phase === "done", "done");
     expect(steps(hub)).toEqual(["wary failed", "fine updated"]);
     expect(hub.system.state().run?.shrimps[0]?.text).toContain(
@@ -204,9 +217,11 @@ describe("one run at a time", () => {
     );
     const hub = await w.start(release(N));
     await hub.checks.check("test");
-    expect(hub.system.approve({ version: N1.version, by: "owner", who: "a" }).ok).toBe(true);
+    expect((await hub.system.approve({ version: N1.version, by: "owner", who: "a" })).ok).toBe(
+      true,
+    );
     // During the hub's step, from anyone (automatic updates included).
-    const second = hub.system.approve({ version: N1.version, by: "automatic", who: "b" });
+    const second = await hub.system.approve({ version: N1.version, by: "automatic", who: "b" });
     expect(second).toMatchObject({ ok: false, code: "refused" });
     expect(second.ok ? "" : second.text).toContain("runs already");
     expect(hub.system.cancel("c")).toMatchObject({ ok: false, code: "refused" });
@@ -219,10 +234,12 @@ describe("one run at a time", () => {
     writeHealthMark(w.root, N1.version, Date.now());
     const hub1 = await w.start(release(N1));
     await waitFor(() => hub1.system.state().run?.phase === "waiting", "waiting");
-    expect(hub1.system.approve({ version: N1.version, by: "owner", who: "d" })).toMatchObject({
-      ok: false,
-      code: "refused",
-    });
+    expect(await hub1.system.approve({ version: N1.version, by: "owner", who: "d" })).toMatchObject(
+      {
+        ok: false,
+        code: "refused",
+      },
+    );
     // A newer release: its Yes replaces the waiting run.
     w.publish(N2);
     w.clock.advance(60_000);
@@ -235,7 +252,9 @@ describe("one run at a time", () => {
       trial: true,
       removed: [],
     }));
-    expect(hub1.system.approve({ version: N2.version, by: "owner", who: "e" }).ok).toBe(true);
+    expect((await hub1.system.approve({ version: N2.version, by: "owner", who: "e" })).ok).toBe(
+      true,
+    );
     expect(
       w.events.filter((e) => e.step === "ended").map((e) => (e as { phase: string }).phase),
     ).toEqual(["replaced"]);
@@ -258,7 +277,7 @@ describe("only a release install updates itself", () => {
       expect(s.can.ok).toBe(false);
       expect(s.question).toBeNull();
       expect(hub.checks.state().installs).toBe(false);
-      const r = hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+      const r = await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
       expect(r).toMatchObject({ ok: false, code: "unavailable" });
       expect(r.ok ? "" : r.text).toContain("update it your way");
       hub.system.afterDailyCheck();
@@ -275,26 +294,39 @@ describe("only a release install updates itself", () => {
     const w = world([]);
     const hub = await w.start(release(N), { root: null });
     await hub.checks.check("test");
-    expect(hub.system.approve({ version: N1.version, by: "owner", who: "t" })).toMatchObject({
+    expect(await hub.system.approve({ version: N1.version, by: "owner", who: "t" })).toMatchObject({
       ok: false,
       code: "unavailable",
     });
   });
 });
 
-describe("a restart at every step resumes the run or ends it in words", () => {
-  /** A run that reached the hub's restart (N → N+1), its state written; the hub stopped. */
-  async function toRestart(shrimps: Shrimp[]) {
-    const w = world(shrimps);
-    const hub = await w.start(release(N));
-    await trustAll(hub, shrimps);
-    await hub.checks.check("test");
-    hub.system.approve({ version: N1.version, by: "owner", who: "t" });
-    await waitFor(() => w.restarted.length === 1, "the restart");
-    await hub.stop();
-    return w;
-  }
+/** A run that reached the hub's restart (N → N+1), its state written; the hub stopped. */
+async function toRestart(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
+  const w = world(shrimps, o);
+  const hub = await w.start(release(N));
+  await trustAll(hub, shrimps);
+  await hub.checks.check("test");
+  await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+  await waitFor(() => w.restarted.length === 1, "the restart");
+  await hub.stop();
+  return w;
+}
 
+/** A hub that runs N+1 already, its shrimps trusting its key: a firmware-only run. */
+async function onN1(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
+  const w = world(shrimps, o);
+  const hub = await w.start(release(N1));
+  await trustAll(
+    hub,
+    shrimps.filter((s) => s.handle),
+  );
+  return { w, hub };
+}
+
+const ended = (r: HubRig) => !!r.system.state().run?.ended;
+
+describe("a restart at every step resumes the run or ends it in words", () => {
   test("before the switch (the old hub again): failed, nothing changed, the staged firmware gone", async () => {
     const w = await toRestart([]);
     w.editRun((r) => {
@@ -417,7 +449,7 @@ describe("its part of updates/state.json", () => {
     const w = world([]);
     const hub = await w.start(release(N));
     await hub.checks.check("test");
-    hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
     await waitFor(() => w.restarted.length === 1, "the restart");
     await hub.stop();
     const written = JSON.parse(readFileSync(w.stateFile, "utf8")) as Record<string, unknown>;
@@ -471,7 +503,7 @@ describe("Later, cancel", () => {
     const w = world([away]);
     const hub = await w.start(release(N1));
     expect(hub.system.cancel("t")).toMatchObject({ ok: false, text: "No update runs." });
-    hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
     await waitFor(() => hub.system.state().run?.phase === "waiting", "waiting");
     const r = hub.system.cancel("t");
     expect(r.ok).toBe(true);
@@ -481,5 +513,325 @@ describe("Later, cancel", () => {
     away.connect(hub.hub);
     await settle();
     expect(away.offers).toEqual([]);
+  });
+});
+
+describe("the channel rule: a pre-release only while the hub follows the pre-release channel", () => {
+  test("found on pre-release, then switched to stable: a Yes for the pre-release installs nothing", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    hub.checks.change({ channel: "stable" }, "t");
+    expect((await hub.system.approve({ version: N1.version, by: "owner", who: "t" })).ok).toBe(
+      true,
+    );
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run).toMatchObject({ phase: "failed" });
+    expect(w.installs).toEqual([]);
+    expect(existsSync(stagedDir(join(w.dirs.data, "firmware"), N1.version))).toBe(false);
+  });
+
+  test("the settings file changed by hand: what was found is not used (firmware only)", async () => {
+    const desk = shrimp("desk");
+    const { w, hub } = await onN1([desk]);
+    await hub.checks.check("t");
+    saveSettings(w.dirs.config, { channel: "stable" });
+    expect("index" in (await hub.checks.indexFor(N1.version, "t"))).toBe(false);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run?.phase).toBe("failed");
+    expect(desk.offers).toEqual([]);
+    expect(existsSync(join(w.dirs.data, "firmware", `${BOARD_C6}.manifest`))).toBe(false);
+  });
+
+  test("switched to stable while the firmware downloads: nothing is installed", async () => {
+    const w = world([]);
+    const fetch = w.github.fetch;
+    w.github.fetch = async (input, init) => {
+      if (String(input).endsWith(".bin")) saveSettings(w.dirs.config, { channel: "stable" });
+      return fetch(input, init);
+    };
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run?.text).toContain(
+      "is a pre-release, and this hub follows the stable channel now",
+    );
+    expect(w.installs).toEqual([]);
+  });
+
+  test("a switch of channel forgets what was found, and a Later", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    expect(hub.system.later({ version: N1.version, who: "t" }).ok).toBe(true);
+    hub.checks.change({ channel: "stable" }, "t");
+    hub.checks.change({ channel: "prerelease" }, "t");
+    expect(hub.system.state().later).toBeNull();
+    const before = w.github.requests.length;
+    expect("index" in (await hub.checks.indexFor(N1.version, "t"))).toBe(true);
+    expect(w.github.requests.length).toBeGreaterThan(before);
+  });
+
+  test("a check that finds nothing newer forgets the last find", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N));
+    await hub.checks.check("t");
+    w.github.releases.splice(0, w.github.releases.length);
+    w.clock.advance(60_000);
+    await hub.checks.check("t");
+    expect("index" in (await hub.checks.indexFor(N1.version, "t"))).toBe(false);
+  });
+});
+
+describe("a release that went back or failed here is remembered", () => {
+  test("not asked about again, nor installed automatically, until a newer release; by hand it may be", async () => {
+    const w = await toRestart([], { automatic: true });
+    const hub = await w.start(release(N));
+    expect(hub.system.state().run?.phase).toBe("went-back");
+    await hub.checks.check("t");
+    const st = hub.system.state();
+    expect(st.question).toBeNull();
+    expect(st.held).toMatchObject({ version: N1.version });
+    expect(st.held!.text).toContain(`openshrimp update install ${N1.version} tries it once more`);
+    hub.system.afterDailyCheck();
+    await settle();
+    expect(hub.system.state().run?.phase).toBe("went-back");
+    expect(w.installs).toEqual([N1.version]);
+    // Its folder is still there (the installer never installs over it): said before fetching.
+    mkdirSync(join(w.root, RELEASES, N1.version), { recursive: true });
+    const before = w.github.requests.length;
+    const r = await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    expect(r.ok ? r.text : "").toContain("went back here before: trying it once more");
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run?.text).toContain("it is not installed again");
+    expect(w.github.requests.slice(before).filter((u) => u.endsWith(".bin"))).toEqual([]);
+    expect(w.installs).toEqual([N1.version]);
+    // A newer release is asked about.
+    w.publish(N2);
+    w.clock.advance(60_000);
+    await hub.checks.check("t");
+    expect(hub.system.state().question?.version).toBe(N2.version);
+  });
+});
+
+describe("only up", () => {
+  function shrimps() {
+    const same = shrimp("same");
+    const quiet = shrimp("quiet");
+    const newer = shrimp("newer");
+    const older = shrimp("older");
+    quiet.saysOrder = false;
+    return { same, quiet, newer, older, all: [same, quiet, newer, older] };
+  }
+  /** After world(): same runs another image of N+1's order, newer one of a later order. */
+  function place(s: ReturnType<typeof shrimps>) {
+    s.same.rx.running = { order: N1.order, sha256: "ab".repeat(32) };
+    s.newer.rx.running = { order: 5, sha256: "cd".repeat(32) };
+  }
+
+  test("automatic: never sideways, never down, and not a shrimp that does not say its order", async () => {
+    const s = shrimps();
+    const w = world(s.all);
+    place(s);
+    const hub = await w.start(release(N1));
+    await trustAll(hub, s.all);
+    await hub.system.approve({ version: N1.version, by: "automatic", who: "automatic updates" });
+    await waitFor(() => ended(hub), "the run ends");
+    const run = hub.system.state().run!;
+    expect(run.shrimps.map((x) => `${x.name} ${x.step}`)).toEqual([
+      "same skipped",
+      "quiet skipped",
+      "newer skipped",
+      "older updated",
+    ]);
+    expect(run.shrimps[0]!.text).toContain("never replaces it sideways");
+    expect(run.shrimps[1]!.text).toContain("automatic updates leave it as it is");
+    expect(run.shrimps[2]!.text).toContain("not taken back");
+    expect([s.same, s.quiet, s.newer].map((x) => x.offers.length)).toEqual([0, 0, 0]);
+    expect(run.text).toContain("same was left as it is");
+  });
+
+  test("the owner's Yes: the shrimp that does not say its order is updated; sideways and down still not", async () => {
+    const s = shrimps();
+    const w = world(s.all);
+    place(s);
+    const hub = await w.start(release(N1));
+    await trustAll(hub, s.all);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run!.shrimps.map((x) => `${x.name} ${x.step}`)).toEqual([
+      "same skipped",
+      "quiet updated",
+      "newer skipped",
+      "older updated",
+    ]);
+  });
+});
+
+describe("a run that cannot go on is not left hanging", () => {
+  test("the new release, not under its launcher: ended in words", async () => {
+    const w = await toRestart([]);
+    const hub = await w.start(release(N1), { root: null });
+    expect(hub.system.state().run).toMatchObject({ phase: "failed" });
+    expect(hub.system.state().run!.text).toContain("cannot prove itself here");
+  });
+
+  test("on trial: cancel ends it before any shrimp; no proof within the limit ends it too", async () => {
+    const desk = shrimp("desk");
+    const w = await toRestart([desk]);
+    const hub = await w.start(release(N1));
+    expect(hub.system.state().run?.hub).toBe("on-trial");
+    const r = hub.system.cancel("t");
+    expect(r.ok).toBe(true);
+    expect(hub.system.state().run!.phase).toBe("cancelled");
+    expect(desk.offers).toEqual([]);
+    await hub.stop();
+
+    const w2 = await toRestart([desk]);
+    const again = await w2.start(release(N1));
+    w2.clock.advance(PROOF_LIMIT_MS - PROOF_POLL_MS);
+    expect(again.system.state().run?.phase).toBe("restarting");
+    w2.clock.advance(PROOF_POLL_MS);
+    expect(again.system.state().run).toMatchObject({ phase: "failed" });
+    expect(again.system.state().run!.text).toContain(
+      "did not prove itself healthy within 7 minutes",
+    );
+    await settle();
+    expect(desk.offers).toEqual([]);
+  });
+});
+
+describe("a shrimp went back: the others are left behind, with a way on", () => {
+  test("Stopped says it; a Yes for the hub's own version updates the others, not the one that went back", async () => {
+    const desk = shrimp("desk", { next: "timeout" });
+    const hall = shrimp("hall");
+    const { w, hub } = await onN1([desk, hall]);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    const run = hub.system.state().run!;
+    expect(run.phase).toBe("stopped");
+    expect(run.text).toContain(
+      `openshrimp update install ${N1.version} updates the others (firmware only, not desk)`,
+    );
+    expect(hub.system.state().rest).toMatchObject({ version: N1.version, shrimps: ["hall"] });
+    const offers = desk.offers.length;
+    expect((await hub.system.approve({ version: N1.version, by: "owner", who: "t" })).ok).toBe(
+      true,
+    );
+    await waitFor(() => ended(hub), "the second run ends");
+    expect(hub.system.state().run!.shrimps.map((x) => `${x.name} ${x.step}`)).toEqual([
+      "desk skipped",
+      "hall updated",
+    ]);
+    expect(desk.offers.length).toBe(offers);
+    expect(hall.image).toBe(w.sha(N1.version));
+    expect(hub.system.state().rest).toBeNull();
+  }, 30_000);
+});
+
+describe("its part of updates/state.json, written by a newer release", () => {
+  test("another format: no run, said once, and left as it is until the owner starts one", async () => {
+    const w = await toRestart([]);
+    const written = JSON.parse(readFileSync(w.stateFile, "utf8")) as Record<string, unknown>;
+    const newer = { ...(written.system as object), v: 2, more: "a newer field" };
+    writeFileSync(w.stateFile, JSON.stringify({ ...written, system: newer }));
+    const hub = await w.start(release(N1));
+    expect(hub.system.state().run).toBeNull();
+    await hub.checks.check("t");
+    hub.system.state();
+    expect(JSON.parse(readFileSync(w.stateFile, "utf8")).system).toEqual(newer);
+    expect(w.log.filter((l) => l.includes("format 2, newer than this hub reads"))).toHaveLength(1);
+  });
+});
+
+describe("putting the firmware in place, cut short", () => {
+  test("its image moved, its manifest not yet: finished at the next start", async () => {
+    const w = await toRestart([]);
+    const fw = join(w.dirs.data, "firmware");
+    const staged = stagedDir(fw, N1.version);
+    const manifest = readFileSync(join(staged, `${BOARD_C6}.manifest`));
+    renameSync(join(staged, `${BOARD_C6}.bin`), join(fw, `${BOARD_C6}.bin`));
+    await w.start(release(N1));
+    expect(readFileSync(join(fw, `${BOARD_C6}.manifest`))).toEqual(manifest);
+    expect(existsSync(staged)).toBe(false);
+  });
+});
+
+describe("a Yes that cannot run does not end the run that waits", () => {
+  test("a release that is not there: refused, the waiting run goes on", async () => {
+    const away = shrimp("away");
+    away.off = true;
+    const { hub } = await onN1([away]);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => hub.system.state().run?.phase === "waiting", "waiting");
+    const r = await hub.system.approve({ version: "0.4.0-pre.9", by: "owner", who: "t" });
+    expect(r).toMatchObject({ ok: false, code: "refused" });
+    expect(r.ok ? "" : r.text).toContain(`The update to ${N1.version} goes on waiting for away`);
+    expect(hub.system.state().run).toMatchObject({ phase: "waiting", version: N1.version });
+  });
+});
+
+describe("never older", () => {
+  test("a hub newer than the release it is asked to install: nothing installed, in words", async () => {
+    const w = world([]);
+    const hub = await w.start(release(N2));
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run!.text).toBe(
+      `Not updated: this hub runs ${N2.version}, newer than ${N1.version}: nothing to install.`,
+    );
+    expect(w.installs).toEqual([]);
+  });
+});
+
+describe("a shrimp that waits is not news every 15 minutes", () => {
+  test("offered again after 15 minutes, 30, 60, then hourly; its wait said once", async () => {
+    const low = shrimp("low", { usb: false, battery: 30 });
+    const { w, hub } = await onN1([low]);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => hub.system.state().run?.phase === "waiting", "waiting");
+    expect(low.offers).toHaveLength(1);
+    const waiting = () => hub.system.state().run?.shrimps[0]?.step === "waiting";
+    // Three hours, a quarter at a time: offers at 15, 45, 105 and 165 minutes.
+    for (let i = 0; i < 12; i++) {
+      w.clock.advance(RETRY_MS);
+      await waitFor(waiting, "low waits again");
+    }
+    expect(low.offers).toHaveLength(5);
+    expect(w.log.filter((l) => l.includes("system update: low waits"))).toHaveLength(1);
+    expect(w.log.filter((l) => l.includes("low's turn"))).toHaveLength(1);
+    expect([1, 2, 3, 4, 9].map(retryDelay)).toEqual([
+      15 * 60_000,
+      30 * 60_000,
+      60 * 60_000,
+      60 * 60_000,
+      60 * 60_000,
+    ]);
+  }, 30_000);
+});
+
+describe("the hub's firmware key is read at start in the background", () => {
+  test("no shrimp is offered firmware before it was read; then it is", async () => {
+    const desk = shrimp("desk");
+    let read: () => void = () => {};
+    const keyRead = new Promise<void>((r) => {
+      read = r;
+    });
+    const w = world([desk]);
+    // Trusted with a hub whose key was read; then a start that reads it late.
+    const first = await w.start(release(N1));
+    await trustAll(first, [desk]);
+    await first.stop();
+    const hub = await w.start(release(N1), { keyRead });
+    await hub.system.approve({ version: N1.version, by: "owner", who: "t" });
+    await waitFor(() => hub.system.state().run?.phase === "shrimps", "the shrimps' turn");
+    await settle();
+    expect(desk.offers).toEqual([]);
+    expect(hub.system.state().run!.shrimps[0]!.step).toBe("queued");
+    read();
+    await waitFor(() => ended(hub), "the run ends");
+    expect(hub.system.state().run!.shrimps[0]!.step).toBe("updated");
   });
 });

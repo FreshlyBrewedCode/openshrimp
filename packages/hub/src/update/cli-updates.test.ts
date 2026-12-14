@@ -246,6 +246,48 @@ describe("with a hub running on this data dir", () => {
     );
   });
 
+  test("install after a switch back to stable: a pre-release found before is not installed", async () => {
+    const d = dirs();
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.3",
+      prerelease: true,
+      files: makeRelease({ version: "0.4.0-pre.3", order: 3, key }),
+    });
+    const installs: string[] = [];
+    const release: HubVersion = { version: "0.4.0-pre.2", order: 2, kind: "release" };
+    const serving = serve({
+      port: 0,
+      tokens: new TokenStore(d.config),
+      dataDir: d.data,
+      builtins: false,
+      log: () => {},
+      secrets: new MemorySecretStore(),
+      updates: {
+        stateDir: d.state,
+        version: release,
+        keys: { stable: [], prerelease: [key.public] },
+        fetch: github.fetch,
+        installRoot: temp("root"),
+        install: async (ix) => {
+          installs.push(ix.version);
+          return { ok: true, version: ix.version, from: release.version, trial: true, removed: [] };
+        },
+        restart: () => {},
+      },
+    });
+    cleanups.push(() => serving.stop());
+    const o = { ...d, hub: runningHub(serving.port, d.data), version: release };
+    await run("channel", ["prerelease"], o);
+    await run("check", [], o);
+    await run("channel", ["stable"], o);
+    await run("install", ["0.4.0-pre.3"], o);
+    await waitFor(() => !!serving.system!.state().run?.ended, "the run ends");
+    expect(serving.system!.state().run!.phase).toBe("failed");
+    expect(installs).toEqual([]);
+    expect(existsSync(join(d.data, "firmware"))).toBe(false);
+  });
+
   test("install on a hub that does not update itself: refused in words; without a hub: said", async () => {
     const d = dirs();
     const serving = serve({

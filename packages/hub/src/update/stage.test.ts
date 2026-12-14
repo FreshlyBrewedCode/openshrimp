@@ -57,6 +57,8 @@ async function setup(o: {
   manifestBy?: FixtureKey;
   manifestOf?: string;
   served?: Record<string, Uint8Array>;
+  /** The channel the hub follows (default: the release's). */
+  following?: ReleaseChannel;
 }) {
   const files = makeRelease({ version: o.version, order: 2, channel: o.channel, key: o.key });
   if (o.manifestBy || o.manifestOf) {
@@ -83,6 +85,7 @@ async function setup(o: {
       index: v.index,
       firmwareDir,
       keys: o.keys,
+      channel: o.following ?? o.channel,
       hubKey: async () => {
         asked++;
         return hub;
@@ -135,6 +138,23 @@ describe("staging a release's firmware", () => {
     const dir = stagedDir(s.firmwareDir, "0.4.0");
     expect(hex(readFileSync(join(dir, `${BOARD_C6}.manifest`)))).toBe(hex(s.files[fw.manifest]!));
     expect(s.asked()).toBe(0);
+  });
+
+  test("a pre-release on a hub that follows the stable channel: refused before anything is fetched", async () => {
+    const pre = fixtureKey();
+    const s = await setup({
+      version: "0.4.0-pre.2",
+      channel: "prerelease",
+      key: pre,
+      keys: { stable: [], prerelease: [pre.public] },
+      following: "stable",
+    });
+    const r = await s.stage();
+    expect(r.ok ? "" : r.message).toContain(
+      "is a pre-release and this hub follows the stable channel",
+    );
+    expect(s.asked()).toBe(0);
+    expect(existsSync(stagedDir(s.firmwareDir, "0.4.0-pre.2"))).toBe(false);
   });
 
   test("a stable index with firmware signed by the pre-release key: refused, nothing staged", async () => {

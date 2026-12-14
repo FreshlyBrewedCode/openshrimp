@@ -94,7 +94,7 @@ export async function handleUpdates(
     if (v && typeof v === "object") return json({ error: v.error }, 400);
     return answer(
       sys === "/install"
-        ? system.approve({ version: v, by: "owner", who: "openshrimp update install" })
+        ? await system.approve({ version: v, by: "owner", who: "openshrimp update install" })
         : system.later({ version: v, who: "openshrimp update later" }),
     );
   }

@@ -15,7 +15,9 @@ import {
   releaseTag,
   TEST_KEY_IDS,
   type FirmwareManifest,
+  type ReleaseChannel,
 } from "@openshrimp/protocol";
+import { channelAllows } from "./channel.ts";
 import { downloadVerified, fetchCapped, type FetchPolicy } from "./fetch-verify.ts";
 import type { FirmwareKey } from "./firmware-key.ts";
 import { understood } from "./hub-firmware.ts";
@@ -61,7 +63,10 @@ export interface StagedBoard {
   signer: "release" | "hub";
 }
 
-export type StageResult = { ok: true; boards: StagedBoard[] } | { ok: false; message: string };
+/** `transient`: it did not download (try again later); else the release's files were refused. */
+export type StageResult =
+  | { ok: true; boards: StagedBoard[] }
+  | { ok: false; message: string; transient?: boolean };
 
 export interface StageOptions {
   index: VerifiedIndex;
@@ -69,6 +74,8 @@ export interface StageOptions {
   firmwareDir: string;
   /** The release keys (the same lists the hub checks indexes with). */
   keys: ReleaseKeyLists;
+  /** The channel the hub follows now: a pre-release's firmware only on `prerelease`. */
+  channel: ReleaseChannel;
   /** This hub's firmware key (made when there is none): needed for a pre-release only. */
   hubKey: () => Promise<FirmwareKey>;
   policy?: FetchPolicy;
@@ -92,10 +99,14 @@ export async function stageFirmware(o: StageOptions): Promise<StageResult> {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const boards: StagedBoard[] = [];
-  const fail = (message: string): StageResult => {
+  const fail = (message: string, transient = false): StageResult => {
     rmSync(dir, { recursive: true, force: true });
-    return { ok: false, message };
+    return transient ? { ok: false, message, transient } : { ok: false, message };
   };
+  if (!channelAllows(o.channel, index.channel))
+    return fail(
+      `${index.version} is a pre-release and this hub follows the stable channel: its firmware is not taken`,
+    );
   // A stable index's firmware is signed by a stable key; a pre-release's by a pre-release key.
   const signers = index.channel === "stable" ? o.keys.stable : o.keys.prerelease;
   for (const [board, f] of Object.entries(index.firmware)) {
@@ -112,7 +123,7 @@ export async function stageFirmware(o: StageOptions): Promise<StageResult> {
         policy,
       );
     } catch (e) {
-      return fail(`the firmware for ${board} did not download: ${(e as Error).message}`);
+      return fail(`the firmware for ${board} did not download: ${(e as Error).message}`, true);
     }
     const checked = checkManifest(manifestBytes, { release: signers });
     if (!checked.ok)
@@ -160,9 +171,13 @@ function manifestProblem(
 }
 
 /**
- * The staged firmware of `version` becomes the hub's own (`<data dir>/firmware/<board>.*`), each
- * board's image first, then its manifest (a manifest without its image is never offered, and
- * both are renames). Returns the boards moved; the staged folder goes.
+ * The staged firmware of `version` becomes the hub's own (`<data dir>/firmware/<board>.*`):
+ * for each board its image first, then its manifest, both renames. **The manifest is the commit
+ * point:** until it moved, the old manifest names the old image, which the new image no longer
+ * matches, so `HubFirmware` offers nothing for that board (never a wrong pair). A promotion cut
+ * short (a crash between the two renames) leaves the manifest in the staged folder without its
+ * image; calling this again (at start: {@link finishPromotions}) moves it. Returns the boards
+ * moved; the staged folder goes.
  */
 export function promoteFirmware(firmwareDir: string, version: string): string[] {
   const dir = stagedDir(firmwareDir, version);
@@ -172,15 +187,44 @@ export function promoteFirmware(firmwareDir: string, version: string): string[] 
     if (!file.endsWith(".manifest")) continue;
     const board = file.slice(0, -".manifest".length);
     const bin = join(dir, `${board}.bin`);
-    if (!existsSync(bin) || lstatSync(bin).isSymbolicLink()) continue;
-    // The manifest goes first out of the way: an old manifest never names the new image.
-    rmSync(join(firmwareDir, file), { force: true });
-    renameSync(bin, join(firmwareDir, `${board}.bin`));
+    const there = join(firmwareDir, `${board}.bin`);
+    if (existsSync(bin)) {
+      if (lstatSync(bin).isSymbolicLink()) continue;
+      renameSync(bin, there);
+    } else if (!existsSync(there)) continue;
     renameSync(join(dir, file), join(firmwareDir, file));
     moved.push(board);
   }
   dropStaged(firmwareDir, version);
   return moved;
+}
+
+/**
+ * At start: finishes a promotion a crash cut short (a staged manifest whose image already
+ * moved). Staged folders with both files are left to the run that staged them. Returns the
+ * versions finished.
+ */
+export function finishPromotions(firmwareDir: string): string[] {
+  const root = join(firmwareDir, STAGED_DIR);
+  if (!existsSync(root)) return [];
+  const done: string[] = [];
+  for (const version of readdirSync(root)) {
+    const dir = join(root, version);
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    const half = names.some(
+      (f) => f.endsWith(".manifest") && !names.includes(`${f.slice(0, -".manifest".length)}.bin`),
+    );
+    if (half) {
+      promoteFirmware(firmwareDir, version);
+      done.push(version);
+    }
+  }
+  return done;
 }
 
 /** Removes a release's staged firmware (a run that ended before the shrimps). */

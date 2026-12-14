@@ -585,6 +585,18 @@ export interface SystemUpdateState {
   } | null;
   /** This hub can run a system update (a release install under its launcher); else why not. */
   can: { ok: boolean; text: string };
+  /**
+   * The newest release is held back: it went back or failed here, so it is not asked about (nor
+   * installed automatically) until a newer release appears. `openshrimp update install
+   * <version>` may still try it. Absent from a hub before this field.
+   */
+  held?: { version: string; text: string } | null;
+  /**
+   * The last run stopped (a shrimp went back) or ended with shrimps not updated, and the hub runs
+   * its version: a Yes for exactly `version` updates those shrimps (firmware only). Absent from
+   * a hub before this field.
+   */
+  rest?: { version: string; shrimps: string[]; text: string } | null;
 }
 
 /** What a system update says as it goes (the moments hang on these; #269, #270). */

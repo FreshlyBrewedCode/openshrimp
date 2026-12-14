@@ -205,6 +205,8 @@ export function statusLines(s: UpdatesState): string[] {
   if (sys?.later)
     lines.push(`Later: ${sys.later.version} is asked about again after ${when(sys.later.until)}`);
   if (sys?.question) lines.push(`${sys.question.text} (openshrimp update install)`);
+  if (sys?.held) lines.push(`Held back: ${sys.held.text}`);
+  if (sys?.rest) lines.push(sys.rest.text);
   lines.push(s.summary);
   return lines;
 }

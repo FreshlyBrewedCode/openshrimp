@@ -407,7 +407,9 @@ export function serve(opts: ServeOptions): Serving {
       log(`firmware key: not available (${(e as Error).message})`);
     }
   };
-  void loadFirmwareKey(false);
+  // The system update offers no shrimp firmware before this read ended (a hub-signed image
+  // cannot be checked without the key).
+  const firmwareKeyRead = loadFirmwareKey(false);
   // The pairing core (#125): the window, the session, the limits; the CLI's flow reaches it
   // over loopback (pair-api.ts), a shrimp over the version 3 link (secure-link.ts).
   const pairing = new Pairing({
@@ -680,6 +682,7 @@ export function serve(opts: ServeOptions): Serving {
         },
         hubKeyId: () =>
           hubFirmwareKey ? Buffer.from(keyIdOf(hubFirmwareKey)).toString("hex") : null,
+        ready: firmwareKeyRead,
         clock,
         log,
         restart:

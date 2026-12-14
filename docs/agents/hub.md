@@ -590,18 +590,38 @@ check's time) takes this hub and every paired shrimp to the newest release found
   and for USB power or above 50 %). It needs the hub's firmware key (made when there is none,
   for a pre-release) and each shrimp's Yes to it (`device trust-firmware <name>`): a shrimp
   that does not trust it is said, and the rest go on.
+- **Only up, only the hub's channel:** a shrimp is offered the image only when its firmware is
+  older (a lower order). A shrimp on another build of the same order (one you installed with
+  `device update`) or on newer firmware is left as it is, in words; with automatic updates, so
+  is one whose firmware does not say its order. A pre-release is installed only while the hub
+  follows the pre-release channel at that moment: after `update channel stable`, nothing found
+  or held on the pre-release channel is installed, by hand or automatically.
 - **What `status` says** while it runs and after: "System update: 0.4.0-pre.3 (openshrimp update
   install), restarting: …", a line per shrimp (`queued`, `updating`, `waiting`, `updated`,
   `current`, `failed`, `rolled-back`, `not-started`, `skipped`), and at the end one sentence:
   "Updated to 0.4.0-pre.3: the hub and 2 shrimps.", "Stopped: desk went back from 0.4.0-pre.3
-  (…); the other shrimps were not updated. The hub runs 0.4.0-pre.3.", "Went back from
-  0.4.0-pre.3 to 0.4.0-pre.2: it stopped twice before it was healthy. No shrimp was touched."
+  (…); the other shrimps were not updated. The hub runs 0.4.0-pre.3; openshrimp update install
+  0.4.0-pre.3 updates the others (firmware only, not desk).", "Went back from 0.4.0-pre.3 to
+  0.4.0-pre.2: it stopped twice before it was healthy. No shrimp was touched." After a stop,
+  `status` names the shrimps left behind, and `openshrimp update install <the hub's version>`
+  (or the phone's Update for it) updates them, firmware only; the shrimp that went back is not
+  offered that firmware again (`device update` by hand).
+- **A release that went back or failed here is held back:** `status` says "Held back: …"; it is
+  not asked about again and automatic updates do not install it, until a newer release appears.
+  `openshrimp update install <version>` tries it once more (a release whose folder is still in
+  the install root is refused before anything is fetched: delete the folder to try again).
+- **A new release that does not prove itself** within 7 minutes (no health mark) ends the run in
+  words, no shrimp touched; cancel works once the new release runs on trial.
 - **A shrimp that is away, below its power rule or busy waits:** the others go on; it is
-  offered again when it signs in, and every 15 minutes while it is connected. A run where only
+  offered again when it signs in, and while it is connected after 15 minutes, 30, 60, then
+  hourly (its wait is logged once, not at every try). A run where only
   such shrimps are left says "The update to 0.4.0-pre.3 waits for desk (away)." and holds
-  nothing: a newer release's Yes replaces it; Cancel ends it.
+  nothing: a newer release's Yes replaces it (checked first: a Yes that cannot run leaves it
+  waiting); Cancel ends it.
 - **One at a time:** a second Yes while the hub or a shrimp is being updated is refused. Cancel
-  is refused during the hub's own step (never stopped half-way).
+  is refused during the hub's own step before its restart (never stopped half-way).
+- **After a restart** the run goes on or ends in words; one that ended before the switch is not
+  started again by itself (your next Yes, or the next daily check with automatic updates on).
 - **Later** keeps the question away until the next local midnight (automatic updates wait
   too); `update install` still works meanwhile.
 - **Automatic updates** (`--automatic on`, off by default): after the daily check, at its time,
@@ -618,7 +638,9 @@ check's time) takes this hub and every paired shrimp to the newest release found
                                      channel (version, order, commit: never goes down), GitHub's
                                      ETag per address and the releases it stood for, and
                                      the system update (`system`: its own `v`, Later, the run
-                                     and each shrimp's step; a hub that starts resumes it)
+                                     and each shrimp's step, the releases that failed here; a
+                                     hub that starts resumes it; one in another format is left
+                                     as it is)
 <state dir>/updates/hub.pid          the running hub's process id and start time (removed at
                                      stop): one writer
 <data dir>/schedules/hub.updates.json  the daily check's entry in the scheduler

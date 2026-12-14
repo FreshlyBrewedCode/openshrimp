@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   RELEASE_CHANNELS,
@@ -12,13 +13,20 @@ import {
 import { printable } from "../device-auth.ts";
 import type { Clock, Log } from "../hub.ts";
 import type { HubVersion } from "../version.ts";
+import { channelAllows } from "./channel.ts";
 import { available, type ReleaseChecks } from "./checks.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
 import type { FirmwareKey } from "./firmware-key.ts";
 import type { HubFirmware } from "./hub-firmware.ts";
 import { installRelease, type InstallResult } from "./install.ts";
-import { isProven, launchWords, readLaunch } from "./install-root.ts";
-import { dropStaged, promoteFirmware, stageFirmware, type StagedBoard } from "./stage.ts";
+import { isProven, launchWords, readLaunch, RELEASES } from "./install-root.ts";
+import {
+  dropStaged,
+  finishPromotions,
+  promoteFirmware,
+  stageFirmware,
+  type StagedBoard,
+} from "./stage.ts";
 import { reasonText, shortHash, type UpdateEnd, type UpdatePeer, type Updates } from "./updates.ts";
 import type { VerifiedIndex } from "./verified.ts";
 
@@ -31,19 +39,27 @@ import type { VerifiedIndex } from "./verified.ts";
  *    standing Yes, off by default). Only a `release` install of the hub, under its launcher,
  *    updates itself: a checkout, a Nix build or an install the hub cannot place is refused in
  *    words (ADR 0015, open point 8: update it your way), and nothing runs for its shrimps either.
+ *    **The channel rule** (channel.ts) holds at every step: a pre-release only while the hub
+ *    follows the pre-release channel.
  * 2. **Hub first:** the release's verified index; its firmware staged (stage.ts: a pre-release's
  *    re-signed with this hub's key); the hub installed beside this one (install.ts); `current`
  *    switched; the hub exits 75 and its launcher starts the new release on trial.
  * 3. **The new hub resumes the run** from `updates/state.json` once it proved itself (its health
- *    mark): the staged firmware becomes the hub's own (`<data dir>/firmware/`), then **the shrimps,
- *    one at a time**, each offered the image as the owner's command (`origin` `owner`: the Yes was
- *    given; the shrimp asks nothing, and still waits for idle and its power rule).
+ *    mark, within {@link PROOF_LIMIT_MS}): the staged firmware becomes the hub's own
+ *    (`<data dir>/firmware/`), then **the shrimps, one at a time**, each offered the image as the
+ *    owner's command (`origin` `owner`: the Yes was given; the shrimp asks nothing, and still
+ *    waits for idle and its power rule). **Only up:** a shrimp whose firmware is as new as the
+ *    image (another build of the same order) or newer is left as it is, in words; with automatic
+ *    updates, so is one that does not say its order.
  * 4. **The ends:** a shrimp that **rolls back stops the rest** (`stopped`); a hub that **goes back**
  *    (the launcher's trial) **touches no shrimp** (`went-back`); a failure before the switch
  *    changes nothing (`failed`). A shrimp that is **away, below the power rule or busy waits**: it
- *    goes to the back, the others go on, and it is offered again when it signs in (and every
- *    {@link RETRY_MS} while it is connected); a run where only such shrimps are left is `waiting`,
- *    for as long as it takes, and a newer release's Yes replaces it.
+ *    goes to the back, the others go on, and it is offered again when it signs in (and, while it
+ *    is connected, after {@link RETRY_STEPS_MS}); a run where only such shrimps are left is
+ *    `waiting`, for as long as it takes, and a newer release's Yes replaces it.
+ * 5. **A release that went back, failed here or stopped the shrimps is remembered** (`failed`):
+ *    it is not asked about again, nor installed automatically, until a newer release appears; a
+ *    shrimp that went back from it is not offered it again by a system update.
  *
  * **Restarts:** the run is written before every step that can end the process; a hub that starts
  * finds it and resumes it, or ends it in words (`resume`).
@@ -51,12 +67,25 @@ import type { VerifiedIndex } from "./verified.ts";
  * **Later** holds the question until the next local midnight (automatic updates wait too).
  */
 
-/** A shrimp that waits (below the power rule, busy) is offered again this often while connected. */
-export const RETRY_MS = 15 * 60_000;
+/** A shrimp that waits (below the power rule, busy) is offered again after these, while connected: then hourly. */
+export const RETRY_STEPS_MS = [15 * 60_000, 30 * 60_000, 60 * 60_000] as const;
+/** The first wait of {@link RETRY_STEPS_MS}. */
+export const RETRY_MS = RETRY_STEPS_MS[0];
 /** How often the new hub looks for its health mark before the shrimps' turn. */
 export const PROOF_POLL_MS = 5_000;
+/**
+ * How long the new hub waits for its health mark: the launcher's trial (5 minutes) and a margin.
+ * A hub still running without it after that ends the run in words.
+ */
+export const PROOF_LIMIT_MS = 7 * 60_000;
 /** The format of the system update's part of `updates/state.json`. */
 export const SYSTEM_FORMAT = 1;
+/** How many releases that failed here are remembered. */
+const FAILED_KEPT = 8;
+
+/** The wait before the `tries`-th offer again (1: the first). */
+export const retryDelay = (tries: number): number =>
+  RETRY_STEPS_MS[Math.min(Math.max(tries, 1), RETRY_STEPS_MS.length) - 1]!;
 
 interface ShrimpRec {
   name: string;
@@ -67,6 +96,8 @@ interface ShrimpRec {
   update?: number;
   /** Waiting: offered again from then (0: when it signs in). */
   retryAt?: number;
+  /** Offers again so far while it waits (for the back-off). */
+  tries?: number;
   /** The board image tried (an index into the run's boards). */
   board?: number;
 }
@@ -89,9 +120,21 @@ interface Run {
   text: string;
 }
 
+/** A release that went back, failed here, or stopped the shrimps (a shrimp went back from it). */
+interface Failed {
+  version: string;
+  order: number;
+  why: "went-back" | "failed" | "stopped";
+  text: string;
+  at: number;
+  /** The shrimps (keys) that went back from its firmware. */
+  shrimps: string[];
+}
+
 interface Stored {
   later: { version: string; until: number } | null;
   run: Run | null;
+  failed: Failed[];
 }
 
 const ENDS: readonly SystemPhase[] = [
@@ -162,35 +205,71 @@ function readShrimp(v: unknown): ShrimpRec | null {
   if (!str(v.name, 64) || !str(v.key, 128) || !SHRIMP_STEPS.includes(v.step as string)) return null;
   if (!str(v.text, 500)) return null;
   const s: ShrimpRec = { name: v.name, key: v.key, step: v.step as SystemShrimpStep, text: v.text };
-  if (v.update !== undefined) {
-    if (!u32(v.update)) return null;
-    s.update = v.update;
-  }
+  for (const f of ["update", "tries", "board"] as const)
+    if (v[f] !== undefined) {
+      if (!u32(v[f])) return null;
+      s[f] = v[f];
+    }
   if (v.retryAt !== undefined) {
     if (!time(v.retryAt)) return null;
     s.retryAt = v.retryAt;
   }
-  if (v.board !== undefined) {
-    if (!u32(v.board)) return null;
-    s.board = v.board;
-  }
   return s;
+}
+
+function readFailed(v: unknown): Failed | null {
+  if (!obj(v)) return null;
+  if (
+    !str(v.version, 32) ||
+    !u32(v.order) ||
+    (v.why !== "went-back" && v.why !== "failed" && v.why !== "stopped") ||
+    !str(v.text, 1000) ||
+    !time(v.at) ||
+    !Array.isArray(v.shrimps) ||
+    v.shrimps.length > 256 ||
+    !v.shrimps.every((k) => str(k, 128))
+  )
+    return null;
+  return {
+    version: v.version,
+    order: v.order,
+    why: v.why,
+    text: v.text,
+    at: v.at,
+    shrimps: v.shrimps as string[],
+  };
 }
 
 /**
  * The system update's part of `updates/state.json`, read field by field: what does not read is
- * no run (never a guess at one), said once in the log. `later` reads on its own.
+ * no run (never a guess at one), said once in the log. A format other than
+ * {@link SYSTEM_FORMAT} (a newer release wrote it, and the launcher went back to this one) is
+ * foreign: no run, and the hub leaves it as it is until the owner starts or holds an update.
  */
 export function readStored(v: unknown): { stored: Stored; bad: string[] } {
-  const stored: Stored = { later: null, run: null };
+  const stored: Stored = { later: null, run: null, failed: [] };
   const bad: string[] = [];
   if (v === undefined || v === null) return { stored, bad };
-  if (!obj(v) || !u32(v.v) || v.v < 1) return { stored, bad: ["system"] };
+  if (!obj(v)) return { stored, bad: ["system"] };
+  if (v.v !== SYSTEM_FORMAT)
+    return {
+      stored,
+      bad: [
+        u32(v.v) && v.v > SYSTEM_FORMAT
+          ? `system (format ${v.v}, newer than this hub reads: ${SYSTEM_FORMAT})`
+          : "system",
+      ],
+    };
   if (v.later !== undefined && v.later !== null) {
     const l = v.later;
     if (obj(l) && str(l.version, 32) && time(l.until))
       stored.later = { version: l.version, until: l.until };
     else bad.push("system.later");
+  }
+  if (v.failed !== undefined) {
+    const f = Array.isArray(v.failed) && v.failed.length <= 64 ? v.failed.map(readFailed) : null;
+    if (f && f.every((x) => x)) stored.failed = (f as Failed[]).slice(0, FAILED_KEPT);
+    else bad.push("system.failed");
   }
   if (v.run !== undefined && v.run !== null) {
     const r = v.run;
@@ -264,6 +343,12 @@ export interface SystemUpdateOptions {
   hubKey: () => Promise<FirmwareKey>;
   /** Its key id (hex), when it has one. */
   hubKeyId: () => string | null;
+  /**
+   * Resolves once the hub's firmware key was read at start (the server reads it from the secret
+   * store in the background): no shrimp is offered firmware before, since a hub-signed manifest
+   * cannot be checked without it.
+   */
+  ready?: Promise<unknown>;
   clock: Clock;
   log: Log;
   /** Exit 75: the launcher starts the new `current`. */
@@ -282,16 +367,27 @@ export type SystemAnswer =
   | { ok: false; code: "refused" | "conflict" | "unavailable"; text: string };
 
 export class SystemUpdate {
-  private stored: Stored = { later: null, run: null };
+  private stored: Stored = { later: null, run: null, failed: [] };
   private unhook: () => void = () => {};
   private proofTimer: () => void = () => {};
   private retryTimer: () => void = () => {};
   /** The question last said as an event (its version), so it is said once. */
   private asked: string | null = null;
-  /** The hub step runs in this process (a second Yes meanwhile is refused). */
+  /** The hub step (or a replacing Yes's check) runs in this process: a second Yes is refused. */
   private stepping = false;
   private stopped = false;
   private warnedAutomatic: string | null = null;
+  /**
+   * The stored part did not read (garbage, or a newer format): nothing is written until the
+   * owner starts or holds an update, so a newer release can still read what it wrote.
+   */
+  private untouched = false;
+  /** The hub's firmware key was read (see `ready`). */
+  private keyRead = true;
+  /** When this process began to wait for its own health mark. */
+  private proofSince = 0;
+  /** Why each shrimp waits, as last said (a wait is said once, not at every offer again). */
+  private readonly waitSaid = new Map<string, string>();
 
   constructor(private readonly o: SystemUpdateOptions) {}
 
@@ -302,11 +398,24 @@ export class SystemUpdate {
   /** Reads the run, hooks into the shrimps' updates, and resumes (or ends) what it finds. */
   start(): void {
     const { stored, bad } = readStored(this.o.checks.file.system);
-    if (bad.length)
+    if (bad.length) {
+      this.untouched = true;
       this.o.log(
-        `system update: ${this.o.checks.file.file}: ${bad.join(", ")} did not read; no run is resumed (it is written anew by the next one)`,
+        `system update: ${this.o.checks.file.file}: ${bad.join(", ")} did not read; no run is resumed, and it is left as it is until an update is started or held`,
       );
-    this.stored = stored;
+    }
+    this.stored = bad.length ? { later: null, run: null, failed: [] } : stored;
+    if (this.o.dataDir)
+      for (const v of finishPromotions(this.firmwareDir))
+        this.o.log(`system update: finished putting ${v}'s firmware in place (cut short before)`);
+    if (this.o.ready) {
+      this.keyRead = false;
+      const go = () => {
+        this.keyRead = true;
+        this.next();
+      };
+      this.o.ready.then(go, go);
+    }
     this.unhook = this.o.updates.hook({
       ended: (e) => queueMicrotask(() => this.ended(e)),
       connected: (p) => queueMicrotask(() => this.connected(p)),
@@ -351,10 +460,38 @@ export class SystemUpdate {
     return this.can().ok;
   }
 
+  /**
+   * Why `index` may not be installed now, or null: **the channel rule** (a pre-release only
+   * while the hub follows the pre-release channel, at the moment of use) and **never older**.
+   */
+  private indexProblem(index: VerifiedIndex): string | null {
+    if (!channelAllows(this.o.checks.settings().channel, index.channel))
+      return `${index.version} is a pre-release, and this hub follows the stable channel now: it installs no pre-release (openshrimp update channel prerelease switches back)`;
+    const hub = this.o.version;
+    if (index.order < hub.order || (index.order === hub.order && index.version !== hub.version))
+      return `this hub runs ${hub.version}, newer than ${index.version}: nothing to install`;
+    return null;
+  }
+
   // ---------- the state ----------
 
   private get run(): Run | null {
     return this.stored.run;
+  }
+
+  /** The release `version`, when it went back, failed here or stopped the shrimps. */
+  private failedRelease(version: string): Failed | null {
+    return this.stored.failed.find((f) => f.version === version) ?? null;
+  }
+
+  /** The newest release on the hub's channel that is newer than the hub, or null. */
+  private newest() {
+    const a = available(
+      this.o.checks.file.state.seen,
+      this.o.checks.settings().channel,
+      this.o.version,
+    );
+    return a && a.comparable ? a : null;
   }
 
   /** The question ("Update to 0.4.0? · hub + 2 shrimps"), or null. */
@@ -362,9 +499,10 @@ export class SystemUpdate {
     if (!this.can().ok) return null;
     const run = this.run;
     if (isActive(run) || this.stepping) return null;
-    const channel = this.o.checks.settings().channel;
-    const a = available(this.o.checks.file.state.seen, channel, this.o.version);
-    if (!a || !a.comparable) return null;
+    const a = this.newest();
+    if (!a) return null;
+    // A release that went back or failed here is not asked about again (until a newer one).
+    if (this.failedRelease(a.version)) return null;
     // A run that waits for a shrimp holds its own version; a newer one may replace it.
     if (run?.phase === "waiting" && run.version === a.version) return null;
     const l = this.stored.later;
@@ -376,6 +514,34 @@ export class SystemUpdate {
       channel: a.channel,
       scope: { hub: true, shrimps },
       text: `Update to ${a.version}? The hub first, then ${n === 0 ? "no shrimp" : n === 1 ? `${shrimps[0]}` : `${n} shrimps, one after another`}.`,
+    };
+  }
+
+  /** The newest release, held back because it went back or failed here. */
+  private held(): SystemUpdateState["held"] {
+    if (!this.can().ok) return null;
+    const a = this.newest();
+    const f = a ? this.failedRelease(a.version) : null;
+    if (!a || !f) return null;
+    return {
+      version: a.version,
+      text: `${f.text} It is not asked about again until a newer release; openshrimp update install ${a.version} tries it once more.`,
+    };
+  }
+
+  /** The shrimps the last run left behind on the hub's own version (firmware only). */
+  rest(): SystemUpdateState["rest"] {
+    const run = this.run;
+    if (!run || !isEnd(run.phase) || this.stepping || !this.can().ok) return null;
+    if (run.version !== this.o.version.version || run.phase === "replaced") return null;
+    const paired = new Set(this.o.shrimps().map((s) => s.key));
+    const behind = run.shrimps.filter((s) => s.step === "not-started" && paired.has(s.key));
+    if (!behind.length) return null;
+    const names = behind.map((s) => printable(s.name));
+    return {
+      version: run.version,
+      shrimps: names,
+      text: `${names.join(", ")} ${names.length === 1 ? "does" : "do"} not run ${run.version} yet: openshrimp update install ${run.version} updates ${names.length === 1 ? "it" : "them"} (firmware only).`,
     };
   }
 
@@ -401,11 +567,23 @@ export class SystemUpdate {
           }
         : null,
       can: this.can(),
+      held: this.held(),
+      rest: this.rest(),
     };
   }
 
   private save(): void {
+    if (this.untouched) return;
     this.o.checks.file.saveSystem({ v: SYSTEM_FORMAT, ...this.stored });
+  }
+
+  /** The owner starts or holds an update: what did not read is replaced from now on. */
+  private claim(who: string): void {
+    if (!this.untouched) return;
+    this.untouched = false;
+    this.o.log(
+      `system update: ${this.o.checks.file.file}: the part that did not read is replaced (${who})`,
+    );
   }
 
   private emit(e: SystemUpdateEvent): void {
@@ -416,11 +594,21 @@ export class SystemUpdate {
     }
   }
 
-  /** The run's sentence, kept and logged. */
-  private say(text: string): void {
+  /** The run's sentence, kept and logged (not logged when `quiet`). */
+  private say(text: string, quiet = false): void {
     const r = this.run;
     if (r) r.text = text;
-    this.o.log(`system update: ${text}`);
+    if (!quiet) this.o.log(`system update: ${text}`);
+  }
+
+  /** Remembers `run`'s release as one that went back, failed here or stopped the shrimps. */
+  private remember(run: Run, why: Failed["why"], text: string, shrimp?: string): void {
+    const before = this.failedRelease(run.version);
+    const shrimps = [...new Set([...(before?.shrimps ?? []), ...(shrimp ? [shrimp] : [])])];
+    this.stored.failed = [
+      { version: run.version, order: run.order, why, text, at: this.o.clock.now(), shrimps },
+      ...this.stored.failed.filter((f) => f.version !== run.version),
+    ].slice(0, FAILED_KEPT);
   }
 
   // ---------- the owner's operations ----------
@@ -428,9 +616,14 @@ export class SystemUpdate {
   /**
    * The Yes: `version` the release the owner saw (null: the newest found). Refused while a run
    * holds the hub or a shrimp, and on a hub that does not install itself. Answers once the run
-   * started; it goes on in the background (`state`, the events).
+   * started; it goes on in the background (`state`, the events). A Yes that would replace a
+   * waiting run checks the new release first: a Yes that cannot run leaves the waiting run be.
    */
-  approve(o: { version: string | null; by: "owner" | "automatic"; who: string }): SystemAnswer {
+  async approve(o: {
+    version: string | null;
+    by: "owner" | "automatic";
+    who: string;
+  }): Promise<SystemAnswer> {
     const can = this.can();
     if (!can.ok) return { ok: false, code: "unavailable", text: can.text };
     const run = this.run;
@@ -438,19 +631,21 @@ export class SystemUpdate {
       return {
         ok: false,
         code: "refused",
-        text: `An update to ${run?.version ?? "a release"} runs already (${run?.text ?? "the hub's step"}). One at a time: it ends, or openshrimp update cancel stops it.`,
+        text: `An update to ${run?.version ?? "a release"} runs already (${run?.text || "the hub's step"}). One at a time: it ends, or openshrimp update cancel stops it.`,
       };
-    const a = available(
-      this.o.checks.file.state.seen,
-      this.o.checks.settings().channel,
-      this.o.version,
-    );
-    const version = o.version ?? a?.version ?? null;
+    const version = o.version ?? this.newest()?.version ?? null;
     if (!version)
       return {
         ok: false,
         code: "refused",
         text: `Nothing newer than this hub (${this.o.version.version}) was found: openshrimp update check looks again.`,
+      };
+    const failed = this.failedRelease(version);
+    if (failed && o.by === "automatic")
+      return {
+        ok: false,
+        code: "refused",
+        text: `${failed.text} Automatic updates do not try it again.`,
       };
     if (run?.phase === "waiting") {
       if (run.version === version)
@@ -458,6 +653,30 @@ export class SystemUpdate {
           ok: false,
           code: "refused",
           text: `The update to ${version} runs already: it waits for ${waitingNames(run)}. openshrimp update cancel stops it.`,
+        };
+      // Checked before the waiting run is given up: a Yes that cannot run changes nothing.
+      this.stepping = true;
+      let found: Awaited<ReturnType<ReleaseChecks["indexFor"]>>;
+      try {
+        found = await this.o.checks.indexFor(version, o.who);
+      } catch (e) {
+        found = { text: (e as Error).message };
+      } finally {
+        this.stepping = false;
+      }
+      const why =
+        "index" in found ? this.indexProblem(found.index) : found.text.replace(/[.\s]+$/, "");
+      if (this.run !== run || run.phase !== "waiting" || this.stopped)
+        return {
+          ok: false,
+          code: "conflict",
+          text: `The update to ${run.version} changed meanwhile: look again.`,
+        };
+      if (why)
+        return {
+          ok: false,
+          code: "refused",
+          text: `Not started: ${why}. The update to ${run.version} goes on waiting for ${waitingNames(run)}.`,
         };
       run.phase = "replaced";
       run.ended = this.o.clock.now();
@@ -471,6 +690,8 @@ export class SystemUpdate {
       );
       this.emit({ step: "ended", phase: "replaced", text: run.text });
     }
+    this.claim(o.who);
+    this.waitSaid.clear();
     const now = this.o.clock.now();
     this.stored.run = {
       id: randomBytes(6).toString("hex"),
@@ -494,8 +715,9 @@ export class SystemUpdate {
       text: "",
     };
     this.stored.later = null;
+    const firmwareOnly = version === this.o.version.version;
     this.say(
-      `${o.by === "automatic" ? "Automatic update" : "Update"} to ${version} (${o.who}): the hub first, then ${this.stored.run.shrimps.length} shrimp(s).`,
+      `${o.by === "automatic" ? "Automatic update" : "Update"} to ${version} (${o.who}): ${firmwareOnly ? "the hub runs it already, so" : "the hub first, then"} ${this.stored.run.shrimps.length} shrimp(s).${failed ? ` ${version} ${failed.why === "went-back" ? "went back" : failed.why === "stopped" ? "stopped the shrimps" : "failed"} here before: trying it once more.` : ""}`,
     );
     this.save();
     this.emit({ step: "started", version, by: o.by });
@@ -525,6 +747,7 @@ export class SystemUpdate {
           ? `The update on offer is ${q.version}, not ${version}.`
           : "No update is on offer now.",
       };
+    this.claim(o.who);
     const until = nextLocalDay(this.o.clock.now());
     this.stored.later = { version, until };
     this.save();
@@ -533,20 +756,38 @@ export class SystemUpdate {
     return { ok: true, until, text: `Later: ${version} is asked about again tomorrow.` };
   }
 
+  /** The channel changed: a Later was for the other channel's release. */
+  channelChanged(): void {
+    if (!this.stored.later) return;
+    this.stored.later = null;
+    this.save();
+  }
+
   /**
    * Stops the run: the shrimps not started yet are not started; the update of the shrimp under
    * way is withdrawn (unless it restarts into it already). The hub's own step, once begun, runs
-   * to its restart: it is never stopped half-way.
+   * to its restart: it is never stopped half-way. Once the new release runs (on trial), cancel
+   * ends the run before any shrimp is touched.
    */
   cancel(who: string): SystemAnswer {
     const run = this.run;
     if (!run || isEnd(run.phase)) return { ok: false, code: "refused", text: "No update runs." };
-    if (run.phase === "hub" || run.phase === "restarting" || this.stepping)
+    const onTrial = run.phase === "restarting" && this.o.version.version === run.version;
+    if (this.stepping || run.phase === "hub" || (run.phase === "restarting" && !onTrial))
       return {
         ok: false,
         code: "refused",
         text: `The hub is being updated to ${run.version} now; that is never stopped half-way. Once it restarted, cancel stops the shrimps.`,
       };
+    if (onTrial) {
+      this.dropRest("cancelled");
+      if (this.o.dataDir) dropStaged(this.firmwareDir, run.version);
+      this.end(
+        "cancelled",
+        `Cancelled (${who}): the hub runs ${run.version} (on trial until it proved itself); no shrimp was touched, and its firmware stays as it was.`,
+      );
+      return { ok: true, text: run.text };
+    }
     for (const s of run.shrimps) {
       if (s.step === "updating" && s.update !== undefined) this.o.updates.cancel(s.update);
       if (s.step === "queued" || s.step === "waiting" || s.step === "updating") {
@@ -571,8 +812,11 @@ export class SystemUpdate {
     }
     const q = this.question();
     if (!q) return;
-    const r = this.approve({ version: q.version, by: "automatic", who: "automatic updates" });
-    if (!r.ok) this.o.log(`system update: automatic update not started: ${r.text}`);
+    void this.approve({ version: q.version, by: "automatic", who: "automatic updates" }).then(
+      (r) => {
+        if (!r.ok) this.o.log(`system update: automatic update not started: ${r.text}`);
+      },
+    );
   }
 
   /** A check ended: a new question is said once (the moments hang on it). */
@@ -638,16 +882,23 @@ export class SystemUpdate {
     run.order = index.order;
     run.channel = index.channel;
     const hub = this.o.version;
-    if (index.order < hub.order || (index.order === hub.order && index.version !== hub.version))
-      return this.failRun(
-        `This hub runs ${hub.version}, newer than ${index.version}: nothing to install.`,
-      );
+    const problem = this.indexProblem(index);
+    if (problem) return this.failRun(`Not updated: ${problem}.`);
+    // A release that went back here stays in its folder and is never installed over it
+    // (install.ts): said before anything is fetched, and remembered.
+    const there = this.o.installRoot ? join(this.o.installRoot, RELEASES, index.version) : null;
+    if (index.version !== hub.version && there && existsSync(there)) {
+      const text = `${index.version} is in ${there} already but is not the current release (it went back here, or an install of it was cut short): it is not installed again; to try it once more, delete that folder.`;
+      this.remember(run, "failed", text);
+      return this.failRun(`Not updated: ${text}`);
+    }
     this.say(`Hub first: fetching and checking ${index.version}'s firmware.`);
     this.save();
     const staged = await stageFirmware({
       index,
       firmwareDir: this.firmwareDir,
       keys: this.o.checks.releaseKeys,
+      channel: this.o.checks.settings().channel,
       hubKey: this.o.hubKey,
       ...(this.o.policy ? { policy: this.o.policy } : {}),
       ...(this.o.repo ? { repo: this.o.repo } : {}),
@@ -655,12 +906,18 @@ export class SystemUpdate {
     });
     run = this.current(id);
     if (!run) return;
-    if (!staged.ok)
-      return this.failRun(`Not updated: ${staged.message}. The hub and the shrimps run as before.`);
+    if (!staged.ok) {
+      const text = `Not updated: ${staged.message}. The hub and the shrimps run as before.`;
+      if (!staged.transient) this.remember(run, "failed", text);
+      return this.failRun(text);
+    }
     run.boards = staged.boards;
+    // The channel may have changed while the firmware was fetched: the rule holds at each use.
+    const after = this.indexProblem(index);
+    if (after) return this.failRun(`Not updated: ${after}.`);
     if (index.version === hub.version) {
-      // The hub runs this release already (installed by hand, or a run that waited was
-      // replaced): only the shrimps.
+      // The hub runs this release already (installed by hand, a run a shrimp stopped, or a
+      // run that waited was replaced): only the shrimps.
       run.hub = "skipped";
       promoteFirmware(this.firmwareDir, run.version);
       this.say(`The hub runs ${hub.version} already: the shrimps, one after another.`);
@@ -685,10 +942,13 @@ export class SystemUpdate {
     const r = await install(index);
     run = this.current(id);
     if (!run) return;
-    if (!r.ok)
-      return this.failRun(
-        `The hub was not updated (${r.step}): ${r.message}. The hub and the shrimps run as before.`,
-      );
+    if (!r.ok) {
+      const text = `The hub was not updated (${r.step}): ${r.message}. The hub and the shrimps run as before.`;
+      // A download that did not come (or the lock) is tried again another day; the rest is the
+      // release's own.
+      if (r.step !== "download" && r.step !== "lock") this.remember(run, "failed", text);
+      return this.failRun(text);
+    }
     run.phase = "restarting";
     run.hub = "restarting";
     this.say(
@@ -708,6 +968,14 @@ export class SystemUpdate {
     const running = this.o.version.version;
     if (run.phase === "hub" || run.phase === "restarting") {
       if (running === run.version) {
+        const can = this.can();
+        if (!can.ok) {
+          // Not under the launcher (or no data dir): nothing can prove it, nothing would end.
+          this.failRun(
+            `The hub runs ${running}, but ${can.text.replace(/^This hub /, "it ")} It cannot prove itself here, so the update ended; no shrimp was touched.`,
+          );
+          return;
+        }
         // The new release runs (on trial): the shrimps wait for its proof.
         run.phase = "restarting";
         run.hub = "on-trial";
@@ -715,6 +983,7 @@ export class SystemUpdate {
           `The hub runs ${running} on trial; the shrimps follow once it proved itself healthy.`,
         );
         this.save();
+        this.proofSince = this.o.clock.now();
         this.waitProof();
         return;
       }
@@ -734,6 +1003,7 @@ export class SystemUpdate {
             ? launchWords(l)
             : `The hub runs ${running} again, not ${run.version}.`;
         if (this.o.dataDir) dropStaged(this.firmwareDir, run.version);
+        this.remember(run, "went-back", why);
         this.emit({ step: "hub-went-back", version: run.version, text: why });
         this.end("went-back", `${why} No shrimp was touched.`);
         return;
@@ -772,7 +1042,10 @@ export class SystemUpdate {
       }
   }
 
-  /** The new hub waits for its own health mark before any shrimp is touched. */
+  /**
+   * The new hub waits for its own health mark before any shrimp is touched; for
+   * {@link PROOF_LIMIT_MS} at most (the launcher goes back long before, unless it cannot).
+   */
   private waitProof(): void {
     this.proofTimer();
     const run = this.run;
@@ -785,6 +1058,13 @@ export class SystemUpdate {
         `The hub runs ${run.version} and proved itself healthy${moved.length ? `; its firmware (${moved.join(", ")}) is in place` : ""}: the shrimps, one after another.`,
       );
       this.toShrimps();
+      return;
+    }
+    if (this.o.clock.now() - this.proofSince >= PROOF_LIMIT_MS) {
+      const text = `The hub runs ${run.version} but did not prove itself healthy within ${PROOF_LIMIT_MS / 60_000} minutes (no health mark), so the update ended: no shrimp was touched, and its firmware stays as it was.`;
+      this.remember(run, "failed", text);
+      this.dropRest("not started: the hub did not prove itself");
+      this.failRun(text);
       return;
     }
     this.proofTimer = this.o.clock.later(PROOF_POLL_MS, () => this.waitProof());
@@ -804,10 +1084,13 @@ export class SystemUpdate {
   private next(): void {
     const run = this.run;
     if (!run || this.stopped || (run.phase !== "shrimps" && run.phase !== "waiting")) return;
+    // No offer before the hub's firmware key was read: a hub-signed image would look missing.
+    if (!this.keyRead) return;
     if (run.shrimps.some((s) => s.step === "updating")) return;
     const now = this.o.clock.now();
     const paired = new Set(this.o.shrimps().map((s) => s.key));
     const peers = this.o.updates.connectedPeers();
+    const wentBack = new Set(this.failedRelease(run.version)?.shrimps ?? []);
     const due = (s: ShrimpRec) =>
       s.step === "queued" ||
       (s.step === "waiting" && peers.some((p) => p.key === s.key) && (s.retryAt ?? 0) <= now);
@@ -818,6 +1101,14 @@ export class SystemUpdate {
       if (!due(s)) continue;
       if (!paired.has(s.key)) {
         this.shrimpEnds(s, "skipped", "no longer paired");
+        continue;
+      }
+      if (wentBack.has(s.key)) {
+        this.shrimpEnds(
+          s,
+          "skipped",
+          `it went back from ${run.version}'s firmware before: a system update does not offer it again (openshrimp device update ${s.name} <image> does, by hand)`,
+        );
         continue;
       }
       const peer = peers.find((p) => p.key === s.key);
@@ -838,9 +1129,10 @@ export class SystemUpdate {
     if (run.shrimps.some((s) => s.step === "updating")) return;
     const waiting = run.shrimps.filter((s) => s.step === "waiting");
     if (waiting.length) {
-      if (run.phase !== "waiting") {
+      const text = `The update to ${run.version} waits for ${waitingNames(run)}.`;
+      if (run.phase !== "waiting" || run.text !== text) {
         run.phase = "waiting";
-        this.say(`The update to ${run.version} waits for ${waitingNames(run)}.`);
+        this.say(text);
         this.save();
       }
       this.scheduleRetry();
@@ -849,16 +1141,34 @@ export class SystemUpdate {
     this.finish();
   }
 
+  /**
+   * Whether the release's image may replace what `peer` runs, or why not. **Only up:** never
+   * sideways (another image of the same order: a build the owner installed by hand) nor down
+   * (newer firmware); a shrimp that does not say its order is updated by the owner's Yes only.
+   */
+  private notUp(run: Run, s: ShrimpRec, peer: UpdatePeer, image: StagedBoard): string | null {
+    const order = peer.order;
+    if (order === undefined)
+      return run.by === "automatic"
+        ? `its firmware does not say how new it is, so automatic updates leave it as it is (openshrimp update install ${run.version}, or openshrimp device update ${s.name} <image>)`
+        : null;
+    if (order > image.order)
+      return `it runs newer firmware (order ${order}) than ${run.version}'s (order ${image.order}): not taken back`;
+    if (order === image.order)
+      return `it runs other firmware of the same order (${order}; a build installed by hand?): a system update never replaces it sideways (openshrimp device update ${s.name} <image> does)`;
+    return null;
+  }
+
   /** Offers `s` the release's image; true when an update started. */
   private offer(run: Run, s: ShrimpRec, peer: UpdatePeer): boolean {
-    const images = run.boards.map((b) => this.o.hubFirmware.find(b.sha256));
     if (peer.image !== undefined && run.boards.some((b) => b.sha256 === peer.image)) {
       this.shrimpEnds(s, "current", `runs ${run.version}'s firmware already`);
       return false;
     }
     const at = s.board ?? 0;
-    const img = images[at];
-    if (!img) {
+    const board = run.boards[at];
+    const img = board ? this.o.hubFirmware.find(board.sha256) : null;
+    if (!board || !img) {
       this.shrimpEnds(
         s,
         "failed",
@@ -866,6 +1176,11 @@ export class SystemUpdate {
           ? `this hub no longer has ${run.version}'s firmware for it`
           : `${run.version} carries no firmware`,
       );
+      return false;
+    }
+    const notUp = this.notUp(run, s, peer, board);
+    if (notUp) {
+      this.shrimpEnds(s, "skipped", notUp);
       return false;
     }
     const loaded = img.load();
@@ -879,34 +1194,42 @@ export class SystemUpdate {
       hubKeyId: this.o.hubKeyId(),
     });
     if (r.ok) {
+      // A timed offer again (below the power rule, busy) is not news; a shrimp back from away is.
+      const again = (s.tries ?? 0) > 0;
       s.step = "updating";
       s.update = r.id;
       delete s.retryAt;
       s.text = `updating to ${run.version} (firmware ${shortHash(img.sha256)})`;
       run.phase = "shrimps";
-      this.say(`${s.name}'s turn: ${run.version}.`);
-      this.emit({ step: "shrimp", name: s.name, version: run.version });
+      this.say(`${s.name}'s turn: ${run.version}.`, again);
+      if (!again) this.emit({ step: "shrimp", name: s.name, version: run.version });
       return true;
     }
     if (/not connected/.test(r.error))
       this.wait(s, "away: it is offered the update when it is back", 0);
-    else if (/being updated already/.test(r.error))
-      this.wait(s, `busy: ${r.error}`, this.o.clock.now() + RETRY_MS);
+    else if (/being updated already/.test(r.error)) this.waitAgain(s, `busy: ${r.error}`);
     else if (/runs this image already/.test(r.error))
       this.shrimpEnds(s, "current", `runs ${run.version}'s firmware already`);
     else this.shrimpEnds(s, "failed", r.error);
     return false;
   }
 
+  /** `s` waits; a wait is said (log, event) when it begins or its reason changes, not again. */
   private wait(s: ShrimpRec, text: string, retryAt: number): void {
-    const was = s.step;
     s.step = "waiting";
     s.text = text;
     s.retryAt = retryAt;
     delete s.update;
-    if (was !== "waiting" || s.text !== text)
-      this.emit({ step: "shrimp-waiting", name: s.name, text });
+    if (this.waitSaid.get(s.key) === text) return;
+    this.waitSaid.set(s.key, text);
+    this.emit({ step: "shrimp-waiting", name: s.name, text });
     this.o.log(`system update: ${s.name} waits (${text})`);
+  }
+
+  /** `s` waits to be offered again while connected: 15 minutes, 30, 60, then hourly. */
+  private waitAgain(s: ShrimpRec, text: string): void {
+    s.tries = (s.tries ?? 0) + 1;
+    this.wait(s, text, this.o.clock.now() + retryDelay(s.tries));
   }
 
   private shrimpEnds(s: ShrimpRec, step: SystemShrimpStep, text: string): void {
@@ -914,6 +1237,8 @@ export class SystemUpdate {
     s.text = text;
     delete s.update;
     delete s.retryAt;
+    delete s.tries;
+    this.waitSaid.delete(s.key);
     this.o.log(`system update: ${s.name}: ${step} (${text})`);
     this.emit({ step: "shrimp-done", name: s.name, result: step, text });
   }
@@ -937,28 +1262,29 @@ export class SystemUpdate {
     const s = run.shrimps.find((x) => x.step === "updating" && x.update === e.id);
     if (!s) return;
     const ev = e.event;
-    const now = this.o.clock.now();
     if (ev.kind === "proven")
       this.shrimpEnds(s, "updated", `runs ${run.version} (firmware ${ev.image})`);
     else if (ev.kind === "rolled-back") {
-      this.shrimpEnds(
-        s,
-        "rolled-back",
-        `went back from ${run.version}${ev.reason ? `: ${reasonText(ev.reason)}` : ""}`,
-      );
-      // A rollback stops the rollout: the image did not prove itself on a shrimp.
+      const why = ev.reason ? ` (${reasonText(ev.reason)})` : "";
+      this.shrimpEnds(s, "rolled-back", `went back from ${run.version}${why}`);
+      // A rollback stops the rollout: the image did not prove itself on a shrimp. That shrimp
+      // is not offered it again by a system update (remembered with the release).
       this.dropRest(`not started: ${s.name} went back from ${run.version}`);
-      this.end(
+      const text = `Stopped: ${printable(s.name)} went back from ${run.version}${why}; the other shrimps were not updated. The hub runs ${run.version}; openshrimp update install ${run.version} updates the others (firmware only, not ${printable(s.name)}).`;
+      this.remember(
+        run,
         "stopped",
-        `Stopped: ${printable(s.name)} went back from ${run.version}${ev.reason ? ` (${reasonText(ev.reason)})` : ""}; the other shrimps were not updated. The hub runs ${run.version}.`,
+        `${printable(s.name)} went back from ${run.version}${why}.`,
+        s.key,
       );
+      this.end("stopped", text);
       return;
     } else if (ev.kind === "refused" || ev.kind === "failed") {
       const r = ev.reason;
       if (r === "battery")
-        this.wait(s, "below its power rule: it starts on USB power or above 50 %", now + RETRY_MS);
+        this.waitAgain(s, "below its power rule: it starts on USB power or above 50 %");
       else if (r === "busy" || r === "pending" || r === "memory" || r === "stalled")
-        this.wait(s, `not now: ${reasonText(r)}`, now + RETRY_MS);
+        this.waitAgain(s, `not now: ${reasonText(r)}`);
       else if (r === "gone") this.wait(s, "away: it is offered the update when it is back", 0);
       else if (r === "same")
         this.shrimpEnds(s, "current", `runs ${run.version}'s firmware already`);
@@ -1024,7 +1350,7 @@ function doneWords(run: Run, joined = false): string {
     );
   const failed = run.shrimps.filter((s) => s.step === "failed");
   for (const f of failed) parts.push(`; ${printable(f.name)} was not updated: ${f.text}`);
-  const skipped = by("skipped");
-  if (skipped.length) parts.push(`; ${skipped.join(", ")} skipped`);
+  const skipped = run.shrimps.filter((s) => s.step === "skipped");
+  for (const f of skipped) parts.push(`; ${printable(f.name)} was left as it is: ${f.text}`);
   return parts.join("");
 }

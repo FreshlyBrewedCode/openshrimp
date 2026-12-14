@@ -804,36 +804,52 @@ Code: `packages/hub/src/update/system.ts` (the run), `stage.ts` (the firmware), 
    trusted phone; the version it was shown), or automatic updates after the daily check. Only a
    `release` install under its launcher runs it; any other kind refuses in words, and nothing
    runs for its shrimps either.
-2. **The index** the check verified (or a check now). Never backwards: a release older than the
-   running hub is refused.
+2. **The index** the check verified (or a check now). **The channel rule** (`channel.ts`): a
+   pre-release only while the hub follows the pre-release channel at that moment, checked here,
+   in staging and again before the install or the shrimps; a channel switch forgets what was
+   found and a Later. Never backwards: a release older than the running hub is refused. A
+   release whose folder is already in the install root is refused here (the installer never
+   installs over it).
 3. **The firmware, staged** (`<data dir>/firmware/staged/<version>/`): each board's image named
    by the verified index, downloaded as a `VerifiedAsset`; its manifest must be signed by a key
    of the index's channel (a stable index: a stable key; a pre-release: a pre-release key; a
    TEST key never), for exactly that image, board, order and first release, in a protocol this
    hub serves. **A pre-release's manifest is signed again with the hub's firmware key** (no
    shrimp trusts or contains the pre-release key); a stable one goes out as the release key
-   signed it. A failure here changes nothing.
+   signed it. A failure here changes nothing. Putting it in place later moves the image, then
+   the manifest (the commit point); a start finishes a move a crash cut short.
 4. **The hub:** installed beside the running release, `current` switched, the run written
    (`restarting`), exit 75. The launcher starts the new release on trial.
 5. **The new hub** finds the run in `updates/state.json`, says it runs on trial, and waits for its
-   own health mark (polled every 5 s). Then the staged firmware becomes the hub's own
+   own health mark (polled every 5 s, for 7 minutes at most: then the run ends in words). Then
+   the staged firmware becomes the hub's own
    (`<data dir>/firmware/`) and the shrimps' turn begins. **If the launcher went back**, the
    release before finds the run, reads `launch.json` for why, drops the staged firmware and ends
    the run `went-back`: no shrimp was touched.
-6. **The shrimps, one after another** (pairing order), each offered the image with `origin`
-   `owner`. Proven: updated. Rolled back: **the run stops** there. Away, below the power rule,
-   busy: it waits at the back (offered again when it signs in, and every 15 minutes while
-   connected); the run is `waiting` when only those are left, for as long as it takes.
+6. **The shrimps, one after another** (pairing order, once the hub's firmware key was read),
+   each offered the image with `origin` `owner` when it runs older firmware (never sideways or
+   down; with automatic updates, not a shrimp that does not say its order). Proven: updated.
+   Rolled back: **the run stops** there, and says how to update the rest (firmware only). Away,
+   below the power rule, busy: it waits at the back (offered again when it signs in, and while
+   connected after 15, 30, 60 minutes, then hourly); the run is `waiting` when only those are
+   left, for as long as it takes.
+7. **Remembered:** a release that went back, did not prove itself, was refused or failed its
+   install here, or that a shrimp went back from, is held back (not asked about, not installed
+   automatically) until a newer release; by hand it may be tried once more.
 
 **Stored data:** the run is the `system` field of `updates/state.json`, with its own `v` (1),
 read field by field (a run that does not read is no run, logged once); the release before keeps
-the field when it writes the file (it keeps unknown fields).
+the field when it writes the file (it keeps unknown fields). A `system` in another format (a
+newer release wrote it) is no run and is left as it is until the owner starts or holds an
+update.
 
 **Tests:** `system-e2e.test.ts` (the launcher with fake hubs on a temp install root, the fake
 GitHub, the fake receiver's shrimps: one Yes from N to N+1 then two shrimps; a shrimp that goes
 back stops the rest; a hub that goes back touches no shrimp; automatic at its time),
-`system.test.ts` (waiting shrimps, one run at a time, a restart at every step, the stored
-field, Later, Cancel, the install kinds), `stage.test.ts` (the keys and the re-signing).
+`system.test.ts` (waiting shrimps and the back-off, one run at a time, a restart at every step,
+the stored field, Later, Cancel, the install kinds, the channel rule, only up, the memory of
+failed releases, the way on after a stop, the bounded proof), `stage.test.ts` (the keys, the
+re-signing, the channel rule).
 
 ## On NixOS (the trial, 2026-12-14)
 

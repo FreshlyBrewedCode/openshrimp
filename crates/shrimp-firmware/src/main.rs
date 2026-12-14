@@ -116,9 +116,9 @@ use shrimp_core::update::outgoing::{self, Outgoing};
 use shrimp_core::update::trust::{self as fw_trust, Bound, Trust, Via};
 use shrimp_core::widget::Widget;
 
-use shrimp_core::hub::{Effect, Hub};
 use motion::{Before, Move, Start};
 use screens::{Ctx, Local, Moment, Why};
+use shrimp_core::hub::{Effect, Hub};
 
 /// What the firmware says it is (`hello`, pairing, the tiles): the release its kept manifest
 /// names and its image's short hash, worked out at boot (`ota::Ota::firmware`). The image itself
@@ -3680,7 +3680,11 @@ fn main() -> anyhow::Result<()> {
                         // an item open, the neighbouring item opens), middle opens or closes
                         // the pointed item; at its ends the press goes to the hub (the next
                         // branch), #215, #222.
-                        log::info!("input: {} steps the grid's pointer", b.name());
+                        if b == Button::Middle {
+                            log::info!("input: middle opens/closes the grid's item");
+                        } else {
+                            log::info!("input: {} steps the grid's pointer", b.name());
+                        }
                         dirty = true;
                     } else if matches!(showing, Showing::Hub(_)) {
                         to_hub!(b, false, ms);
@@ -3831,7 +3835,11 @@ fn main() -> anyhow::Result<()> {
                 // grid (#222); the hub never sees it.
                 log::info!(
                     "input: middle {} the grid's item",
-                    if hub.opened().is_some() { "opens" } else { "closes" }
+                    if hub.opened().is_some() {
+                        "opens"
+                    } else {
+                        "closes"
+                    }
                 );
                 dirty = true;
             } else {

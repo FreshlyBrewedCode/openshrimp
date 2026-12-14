@@ -119,6 +119,18 @@ describe("the grid's device state (#222, the twin of `Hub::press`)", () => {
     expect(gridFollow(g, full(), { g: grid(five().slice(0, 3)) }).open).toBeNull();
   });
 
+  test("an item opened without a step stays open on the same agent after a re-sort", () => {
+    const items = five();
+    let specs: LiveWidgets = { g: grid(items) };
+    let g = gridPress(NO_GRID, full(), specs, "middle")!;
+    expect(g.pointers.g).toBe("s0");
+    // The hub moves s3 to the front: the device keeps s0 open (`Opened::item`).
+    specs = { g: grid([items[3]!, items[0]!, items[1]!, items[2]!, items[4]!]) };
+    g = gridFollow(g, full(), specs);
+    expect(g.open).toBe("g");
+    expect(shown(drawnSpecs(specs, g))).toEqual(["On it", "s0"]);
+  });
+
   test("an item that asks opens with the question badge; an outcome opens as one", () => {
     const items = five();
     items[0] = item("s0", "needs-you", "Delete the dist folder?");

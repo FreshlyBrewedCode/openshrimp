@@ -373,13 +373,20 @@ impl Hub {
     /// the grid"): opens its pointed item, or closes the one open. False when there is no such
     /// grid or it has no pointer (text rows): the press goes to the hub as before.
     pub fn toggle_open(&mut self) -> bool {
-        let Some(id) = self.alone_full_grid() else {
-            return false;
-        };
-        if self.opened.as_ref().is_some_and(|o| o.grid == id) {
+        // Open: middle goes back, also between `welcome` and the grid's next `define` (the grid
+        // only `stale` then, still drawn with its item open).
+        let alone = self.scene.as_ref().and_then(|s| s.alone_full());
+        if self
+            .opened
+            .as_ref()
+            .is_some_and(|o| alone == Some(o.grid.as_str()))
+        {
             self.close();
             return true;
         }
+        let Some(id) = self.alone_full_grid() else {
+            return false;
+        };
         let answer = self.answer(&id);
         let Some(w) = self.widgets.get(&id) else {
             return false;
@@ -763,6 +770,88 @@ mod tests {
         assert!(h.press(Button::Middle));
         h.apply(HubMessage::parse(&patch(&next[..3])).unwrap());
         assert_eq!(h.opened(), None);
+    }
+
+    /// A whole new version of the grid (a `define`, as the hub sends it after a re-sort).
+    fn define(items: &[String], rev: u32) -> String {
+        format!(
+            r#"{{"t":"define","id":"g","rev":{rev},"status":"working","kind":"agent","elements":[{{"key":"g","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+            items.join(",")
+        )
+    }
+
+    fn named(n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| item(&format!("s{i}"), "working", &format!("H{i}")))
+            .collect()
+    }
+
+    #[test]
+    fn a_define_while_open_keeps_the_same_item_open_or_closes_when_it_left() {
+        let items = named(5);
+        let mut h = hub(&[&define(&items, 1), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Bottom) && h.press(Button::Bottom) && h.press(Button::Middle));
+        assert_eq!(opened(&h).unwrap().1, "H2");
+        let _ = h.take_kept();
+        // A new rev, re-sorted: s4 to the front. The open item stays s2, now at 3.
+        let mut next = items.clone();
+        next.rotate_right(1);
+        h.apply(HubMessage::parse(&define(&next, 2)).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "H2");
+        assert_eq!(pointer(&h), 3);
+        // A define without s2: closed, the grid drawn again (and kept for the morph: the view).
+        next.retain(|i| !i.contains("\"s2\""));
+        h.apply(HubMessage::parse(&define(&next, 3)).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(h.drawn("g").unwrap().entities().is_some());
+        assert!(h.take_kept()["g"].0.entities().is_none());
+    }
+
+    #[test]
+    fn a_reconnect_while_open_keeps_it_drawn_and_middle_still_goes_back() {
+        const WELCOME: &str = r#"{"t":"welcome","v":1,"hub":"0.1","now":5}"#;
+        let items = named(5);
+        let mut h = hub(&[&define(&items, 1), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Bottom) && h.press(Button::Middle));
+        // The link drops and comes back: the grid is stale until its define; the item stays
+        // drawn open, and middle (on the device) closes it instead of going to the hub.
+        h.apply(HubMessage::parse(WELCOME).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "H1");
+        assert!(
+            h.press(Button::Middle),
+            "middle closes the stale grid's item"
+        );
+        assert_eq!(h.opened(), None);
+        assert!(h.drawn("g").unwrap().entities().is_some());
+        // Steps wait for the define (a stale grid is not this connection's): to the hub.
+        assert!(!h.press(Button::Bottom));
+        // Opened again across a whole reconnect (the resent define and scene): it stays open.
+        h.apply(HubMessage::parse(&define(&items, 1)).unwrap());
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert!(h.press(Button::Middle));
+        h.apply(HubMessage::parse(WELCOME).unwrap());
+        h.apply(HubMessage::parse(&define(&items, 1)).unwrap());
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert_eq!(opened(&h).unwrap().1, "H1");
+    }
+
+    #[test]
+    fn a_split_or_a_page_away_while_open_closes_it() {
+        let items = named(5);
+        // The scene splits (another widget arrives): closed, the move starts from the view.
+        let mut h = hub(&[&define(&items, 1), TIMER, &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Middle));
+        let _ = h.take_kept();
+        h.apply(HubMessage::parse(&scene(&[("g", "half"), ("t", "half")])).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(h.take_kept()["g"].0.entities().is_none());
+        // Back alone, opened, then a press past the end pages away to the timer: closed.
+        h.apply(HubMessage::parse(&scene(&[("g", "full")])).unwrap());
+        assert!(h.press(Button::Middle));
+        assert!(!h.press(Button::Top), "past the first item: to the hub");
+        h.apply(HubMessage::parse(&scene(&[("t", "full")])).unwrap());
+        assert_eq!(h.opened(), None);
+        assert!(!h.press(Button::Middle), "on the timer middle is the hub's");
     }
 
     #[test]

@@ -116,7 +116,12 @@ export function gridPress(
   if (!id) return null;
   const p = pointed(local, id, specs[id]);
   if (!p) return null;
-  if (button === "middle") return { ...local, open: local.open === id ? null : id };
+  // Opening holds the pointed item by id (`Hub`'s `Opened::item`): a re-sort while open keeps
+  // the same agent open.
+  if (button === "middle")
+    return local.open === id
+      ? { ...local, open: null }
+      : { pointers: { ...local.pointers, [id]: p.item.id }, open: id };
   const to = p.at + (button === "bottom" ? 1 : -1);
   if (to < 0 || to >= p.items.length) return null;
   return { ...local, pointers: { ...local.pointers, [id]: p.items[to]!.id } };

@@ -909,6 +909,27 @@ impl Widget {
         }
     }
 
+    /// Puts the grid's pointer on the item at `index` (a tap on the roster, #223): false when
+    /// the grid has no pointer (text rows), no such item, or the pointer is there already.
+    pub fn point_to(&mut self, index: usize) -> bool {
+        let up_to = full_text_rows();
+        let Some((items, pointer)) = self.pointer_mut() else {
+            return false;
+        };
+        if items.len() <= up_to || index >= items.len() || index == *pointer {
+            return false;
+        }
+        *pointer = index;
+        true
+    }
+
+    /// Whether [`Widget::point_to`] would move the pointer.
+    pub fn points_to(&self, index: usize) -> bool {
+        self.entities().is_some_and(|(items, pointer)| {
+            items.len() > full_text_rows() && index < items.len() && index != pointer
+        })
+    }
+
     /// The pointed item opened full screen (#222; round 5, G2: "the ordinary single-agent
     /// widget"; ADR 0002 amendment 3: an item is the root's vocabulary, so the device opens it
     /// without a round trip): a widget of this id and rev with the item's status, kind, mark and

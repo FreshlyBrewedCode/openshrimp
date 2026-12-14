@@ -8,13 +8,27 @@ import {
   aloneFull,
   drawnSpecs,
   gridFollow,
+  gridPoint,
   gridPress,
+  gridTouch,
   NO_GRID,
   OPENED_NAME,
   type GridLocal,
 } from "./grid.ts";
-import { advance, put, sceneNow, send, sentSpecs, specsNow, startPlayback } from "./playback.ts";
+import {
+  advance,
+  point,
+  put,
+  sceneNow,
+  send,
+  sentSpecs,
+  specsNow,
+  startPlayback,
+  touchGrid,
+} from "./playback.ts";
+import { cornersOf, frameOf } from "./frame.ts";
 import { SANDBOX } from "./sandbox.ts";
+import { sceneAction, type Gesture } from "./touch.ts";
 
 const item = (id: string, status: EntityItem["status"] = "working", headline = "On it") =>
   ({ id, name: id, headline, status }) as EntityItem;
@@ -157,5 +171,98 @@ describe("the grid's device state (#222, the twin of `Hub::press`)", () => {
     pb = put(pb, "t", { ...grid([item("x")]) });
     expect(aloneFull(sceneNow(pb))).toBeNull();
     expect(pb.grid.open).toBeNull();
+  });
+});
+
+// The same cases as the core's `touch/tests.rs` (`a_tap_on_a_roster_icon_…`, #223).
+describe("touch on the roster", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => item(`s${i}`));
+  const tap = (x: number, y: number): Gesture => ({ kind: "tap", x, y });
+  /** Where the roster draws each place: the icons, then "+N". */
+  function places(spec: WidgetSpec): [number, number][] {
+    const p = frameOf(full()).panes[0]!;
+    const l = layoutWidget(spec, p.layout ?? { w: p.rect.w, h: p.rect.h }, {
+      measure: estimateMeasure,
+      corners: p.corners ?? cornersOf(p.rect),
+      surface: p.surface,
+    });
+    const at: [number, number][] = [];
+    for (const d of l.draws)
+      if (d.kind === "glyph" && /\/item\d+\/icon$/.test(d.key ?? ""))
+        at.push([d.x + d.w / 2, d.y + d.h / 2]);
+    for (const d of l.draws)
+      if (d.kind === "text" && d.key?.endsWith("/more"))
+        at.push([d.x + d.w / 2, d.y + d.lineHeight / 2]);
+    return at;
+  }
+  const act = (local: GridLocal, specs: LiveWidgets, g: Gesture) =>
+    sceneAction(
+      g,
+      frameOf(full()),
+      specs,
+      true,
+      0,
+      estimateMeasure,
+      undefined,
+      gridTouch(local, full(), specs),
+    );
+
+  test("a tap on an icon points at it, the nearest icon wins, the pointed one opens", () => {
+    const specs = { g: grid(many(12)) };
+    const at = places(specs.g);
+    expect(at.length).toBe(12);
+    const [x, y] = at[3]!;
+    expect(act(NO_GRID, specs, tap(x, y))).toEqual({ kind: "point", index: 3 });
+    expect(act(NO_GRID, specs, tap(x + 12, y + 8))).toEqual({ kind: "point", index: 3 });
+    expect(act(NO_GRID, specs, tap(x + 16, y))).toEqual({ kind: "point", index: 4 });
+    const [x8, y8] = at[8]!;
+    expect(act(NO_GRID, specs, tap(x8, y8 + 16))).toEqual({ kind: "point", index: 8 });
+    const [x0, y0] = at[0]!;
+    expect(act(NO_GRID, specs, tap(x0, y0))).toEqual({ kind: "open" });
+    // The hero is the pane, as before.
+    expect(act(NO_GRID, specs, tap(120, 40))).toEqual({ kind: "tap", widget: "g" });
+  });
+
+  test('"+N" points at the first item without an icon, and opens it when pointed', () => {
+    const specs = { g: grid(many(24)) };
+    const at = places(specs.g);
+    expect(at.length).toBe(18);
+    const [x, y] = at[17]!;
+    expect(act(NO_GRID, specs, tap(x, y))).toEqual({ kind: "point", index: 17 });
+    const g = gridPoint(NO_GRID, full(), specs, 20)!;
+    expect(g.pointers.g).toBe("s20");
+    expect(act(g, specs, tap(x, y))).toEqual({ kind: "open" });
+    expect(act(g, specs, tap(...at[2]!))).toEqual({ kind: "point", index: 2 });
+  });
+
+  test("a tap on the opened item goes back; text rows and stacks are panes as before", () => {
+    const specs = { g: grid(many(12)) };
+    const open = gridPress(NO_GRID, full(), specs, "middle")!;
+    expect(gridTouch(open, full(), specs)).toEqual({ id: "g", open: true, pointer: 0 });
+    for (const [x, y] of [
+      [120, 40],
+      [60, 180],
+      [200, 220],
+    ] as const)
+      expect(act(open, specs, tap(x, y))).toEqual({ kind: "open" });
+    expect(gridPoint(open, full(), specs, 2)).toBeNull();
+    const three = { g: grid(many(3)) };
+    expect(gridTouch(NO_GRID, full(), three)).toBeNull();
+    expect(act(NO_GRID, three, tap(120, 120))).toEqual({ kind: "tap", widget: "g" });
+    // Flicks step as the buttons do (the simulators press left and right).
+    const [x, y] = places(specs.g)[4]!;
+    expect(act(NO_GRID, specs, { kind: "flick", dir: "up", x, y, edge: false })).toEqual({
+      kind: "step",
+      button: "bottom",
+    });
+  });
+
+  test("the scenario simulator: a tap points on the device, a tap on it opens", () => {
+    let pb = put(advance(startPlayback(SANDBOX), 0), "g", grid(many(8)));
+    expect(touchGrid(pb)).toEqual({ id: "g", open: false, pointer: 0 });
+    pb = point(pb, 5);
+    expect(pb.grid.pointers.g).toBe("s5");
+    expect(touchGrid(pb)?.pointer).toBe(5);
+    expect(point(pb, 5)).toBe(pb);
   });
 });

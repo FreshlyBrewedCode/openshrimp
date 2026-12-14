@@ -4,6 +4,12 @@
 //! opening the next, an ask and a finished agent opened, the ask rising (which closes it), and
 //! middle going back. One PNG per screen at rest (`<n>-<name>.png`), the opening's content morph
 //! at a quarter, half and three quarters (`open-t25.png` …), and `board.png` (four across).
+//!
+//! Touch on the roster (#223), through `shrimp_core::touch::rules::scene` as the firmware asks
+//! it: `touch.png`, four across: what a tap does at each point of the screen (each roster place
+//! in its own tint, the pointed place's "opens" in white, the hero untinted: a tap on the
+//! pane), then a tap on the eighth icon (points), a tap on it again (opens), a tap on the
+//! opened item (back to the grid).
 
 use std::collections::BTreeMap;
 
@@ -17,6 +23,8 @@ use shrimp_core::morph::{self, Content, Morph};
 use shrimp_core::protocol::HubMessage;
 use shrimp_core::raster::{Area, Options};
 use shrimp_core::tokens::motion::CONTENT_MS;
+use shrimp_core::touch::rules::{self, Action};
+use shrimp_core::touch::Gesture;
 use shrimp_core::widget::Widget;
 use shrimp_render::{fixtures_dir, render, rgb, write_png, Cut};
 
@@ -168,6 +176,7 @@ fn main() {
     shot(&mut shots, &mut hub, "ask-peeks", None);
 
     let draw = |l: &DisplayList| rgb(&render(l, Cut::Columns(48), &Options::default()));
+    let draw: &dyn Fn(&DisplayList) -> Vec<u8> = &draw;
     let mut all = Vec::new();
     for (i, (name, l)) in shots.iter().enumerate() {
         let path = out.join(format!("{i:02}-{name}.png"));
@@ -186,6 +195,97 @@ fn main() {
     }
     board(&out.join("board.png"), &all, 4);
     board(&out.join("open-morph.png"), &strip, 5);
+    touch(&out, &scenes, &draw);
+}
+
+/// What a tap at `(x, y)` does on the hub's screen now (the firmware's question).
+fn tap(hub: &Hub, now: i64, x: f32, y: f32) -> Action {
+    let frame = hub.frame.clone().unwrap();
+    rules::scene(
+        &Gesture::Tap { x, y },
+        &rules::Scene {
+            frame: &frame,
+            widget: &|id| hub.widget(id),
+            answered: &|_| false,
+            live: true,
+            now,
+            measure: &FontMeasure,
+            grid: hub.pointer_grid(),
+        },
+    )
+}
+
+/// The touch board (#223): the map of the roster's places, then three taps.
+fn touch(
+    out: &std::path::Path,
+    scenes: &[(i64, Vec<String>, String)],
+    draw: &dyn Fn(&DisplayList) -> Vec<u8>,
+) {
+    let mut hub = Hub::default();
+    let (now, defines, scene) = &scenes[1];
+    let now = *now;
+    for d in defines {
+        apply(&mut hub, d);
+    }
+    apply(&mut hub, scene);
+    let _ = hub.take_kept();
+    // The map: a tint per screen unit, each place's own (alternating, so neighbours differ).
+    let mut map = draw(&list(&hub, now));
+    let tints: [[u8; 3]; 4] = [
+        [0x3a, 0x86, 0xff],
+        [0x2e, 0xc4, 0x8a],
+        [0xff, 0xb0, 0x20],
+        [0xd0, 0x5c, 0xe3],
+    ];
+    let mut first = None;
+    for uy in 0..240usize {
+        for ux in 0..240usize {
+            let a = tap(&hub, now, ux as f32 + 0.5, uy as f32 + 0.5);
+            let tint = match a {
+                Action::Point(i) => {
+                    if i == 7 && first.is_none() {
+                        first = Some((ux as f32 + 0.5, uy as f32 + 0.5));
+                    }
+                    Some(tints[(i + i / 6) % 4])
+                }
+                Action::Open => Some([0xff, 0xff, 0xff]),
+                _ => None,
+            };
+            let Some(t) = tint else { continue };
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let at = ((uy * 2 + dy) * 480 + ux * 2 + dx) * 3;
+                for c in 0..3 {
+                    map[at + c] = ((map[at + c] as u16 * 3 + t[c] as u16 * 2) / 5) as u8;
+                }
+            }
+        }
+    }
+    let mut screens = vec![map];
+    // The eighth icon: its centre, found on the map's way (any point of its area will do).
+    let (x, y) = first.expect("the eighth place on the map");
+    let (x, y) = (x + 8.0, y + 8.0);
+    assert_eq!(tap(&hub, now, x, y), Action::Point(7));
+    assert!(hub.point(7));
+    let _ = hub.take_kept();
+    screens.push(draw(&list(&hub, now)));
+    assert_eq!(tap(&hub, now, x, y), Action::Open);
+    assert!(hub.press(Button::Middle));
+    let _ = hub.take_kept();
+    screens.push(draw(&list(&hub, now)));
+    assert_eq!(tap(&hub, now, 120.0, 120.0), Action::Open);
+    assert!(hub.press(Button::Middle));
+    let _ = hub.take_kept();
+    screens.push(draw(&list(&hub, now)));
+    for (i, (px, name)) in screens
+        .iter()
+        .zip(["touch-map", "touch-point", "touch-open", "touch-back"])
+        .enumerate()
+    {
+        let path = out.join(format!("{}{i}-{name}.png", "t"));
+        write_png(&path, px, 480, 480);
+        println!("{}", path.display());
+    }
+    board(&out.join("touch.png"), &screens, 4);
 }
 
 /// The screens `across` to a row on grey.

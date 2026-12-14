@@ -51,7 +51,15 @@ import {
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
-import { drawnSpecs, gridFollow, gridPress, NO_GRID, type GridLocal } from "../sim/grid.ts";
+import {
+  drawnSpecs,
+  gridFollow,
+  gridPoint,
+  gridPress,
+  gridTouch,
+  NO_GRID,
+  type GridLocal,
+} from "../sim/grid.ts";
 
 /**
  * The simulator as a real device: scenes and widgets come from the hub (`../device/`), the
@@ -452,7 +460,19 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     }
     const tr = motion.transition;
     const live = anim >= tr.start + tr.ms + LIVE_MS;
-    const a = sceneAction(t, frameAt(tr, anim), widgets, live, client.now(), canvasMeasure);
+    // The roster of a grid alone full screen takes taps here, as on the board (#223): only
+    // while the screen shows the scene the hub sent (as `gridTakes`).
+    const roster = shownScene === state.scene ? gridTouch(gridNow, state.scene, hubSpecs) : null;
+    const a = sceneAction(
+      t,
+      frameAt(tr, anim),
+      widgets,
+      live,
+      client.now(),
+      canvasMeasure,
+      undefined,
+      roster,
+    );
     switch (a.kind) {
       case "none":
         return setTouchNote(`${what}: nothing`);
@@ -472,6 +492,14 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return client.dismiss(a.widget);
       case "tiles":
         return setTouchNote(`${what} from the top edge: the tiles (on the device)`);
+      case "point": {
+        const g = gridPoint(gridNow, state.scene, hubSpecs, a.index);
+        if (g) setGrid(g);
+        return setTouchNote(`${what}: points at item ${a.index + 1} of the grid`);
+      }
+      case "open":
+        setTouchNote(`${what}: ${roster?.open ? "back to the grid" : "opens the pointed item"}`);
+        return void gridTakes("middle");
     }
   };
   const pressed = useButtonKeys(onButton, undefined, onButtonDown);

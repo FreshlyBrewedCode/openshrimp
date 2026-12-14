@@ -361,10 +361,12 @@ fn the_roster_picks_the_nearest_icon_inside_it() {
     let centres: Vec<(f32, f32)> = (0..12)
         .map(|i| (45.0 + (i % 6) as f32 * 30.0, 168.0 + (i / 6) as f32 * 36.0))
         .collect();
-    assert_eq!(target::roster(area, &centres, 46.0, 170.0), Roster::Icon(0));
-    assert_eq!(target::roster(area, &centres, 61.0, 200.0), Roster::Icon(7));
+    let c = || centres.iter().copied().enumerate();
+    assert_eq!(target::roster(area, c(), 46.0, 170.0), Roster::Icon(0));
+    assert_eq!(target::roster(area, c(), 61.0, 200.0), Roster::Icon(7));
+    assert_eq!(target::roster(area, c(), 120.0, 100.0), Roster::Outside);
     assert_eq!(
-        target::roster(area, &centres, 120.0, 100.0),
+        target::roster(area, core::iter::empty(), 46.0, 170.0),
         Roster::Outside
     );
     // (`ROSTER_STEPS_ON` is off: the fallback waits for the panel.)
@@ -382,8 +384,147 @@ fn act(f: &Frame, ws: &BTreeMap<String, Widget>, live: bool, g: Gesture) -> Acti
             live,
             now: NOW,
             measure: &M,
+            grid: None,
         },
     )
+}
+
+// ---------- the grid's roster (#223) ----------
+
+/// A grid of `n` agents shown alone full screen, on the device's hub state.
+fn grid_hub(n: usize) -> crate::hub::Hub {
+    let items: Vec<String> = (0..n)
+        .map(|i| format!(r#"{{"id":"s{i}","name":"s{i}","headline":"On it","status":"working"}}"#))
+        .collect();
+    let mut h = crate::hub::Hub::default();
+    for m in [
+        format!(
+            r#"{{"t":"define","id":"g","rev":1,"status":"working","kind":"agent","elements":[{{"key":"g","type":"Entities","props":{{"items":[{}]}}}}]}}"#,
+            items.join(",")
+        ),
+        r#"{"t":"scene","scene":{"profile":"square-240","layout":"focus","panes":[{"widget":"g","size":"full","length":240,"surface":"black"}]}}"#.to_string(),
+    ] {
+        h.apply(crate::protocol::HubMessage::parse(&m).unwrap());
+    }
+    h
+}
+
+/// A gesture on the grid the way the firmware asks: the widgets as sent, the hub's grid.
+fn grid_act(h: &crate::hub::Hub, g: Gesture) -> Action {
+    rules::scene(
+        &g,
+        &Scene {
+            frame: &focus("g", "black"),
+            widget: &|id| h.widget(id),
+            answered: &|_| false,
+            live: true,
+            now: NOW,
+            measure: &M,
+            grid: h.pointer_grid(),
+        },
+    )
+}
+
+/// Where the roster draws each place (screen units: the pane is the screen), from the layout.
+fn places(h: &crate::hub::Hub) -> Vec<(f32, f32)> {
+    use crate::layout::{layout, Draw, Pane, Part};
+    let f = focus("g", "black");
+    let p = &f.panes[0];
+    let l = layout(
+        h.widget("g").unwrap(),
+        &Pane {
+            size: p.layout_size(),
+            corners: p.content_corners(),
+            surface: Some(p.surface),
+            step: None,
+            answer: None,
+        },
+        NOW,
+        &M,
+    );
+    let mut out: Vec<(f32, f32)> = l
+        .draws
+        .iter()
+        .filter_map(|k| match (k.key.part, &k.draw) {
+            (Part::ItemIcon(_), Draw::Glyph { x, y, w, h, .. }) => Some((x + w / 2.0, y + h / 2.0)),
+            _ => None,
+        })
+        .collect();
+    out.extend(l.draws.iter().filter_map(|k| match (k.key.part, &k.draw) {
+        (Part::More, Draw::Text(t)) => Some((t.x + t.w / 2.0, t.y + t.line_height / 2.0)),
+        _ => None,
+    }));
+    out
+}
+
+#[test]
+fn a_tap_on_a_roster_icon_points_at_it_and_the_nearest_icon_wins() {
+    let h = grid_hub(12);
+    let at = places(&h);
+    assert_eq!(at.len(), 12);
+    // On an icon, and off it towards its neighbour but still nearer to it.
+    let (x, y) = at[3];
+    assert_eq!(grid_act(&h, tap(x, y)), Action::Point(3));
+    assert_eq!(grid_act(&h, tap(x + 12.0, y + 8.0)), Action::Point(3));
+    assert_eq!(grid_act(&h, tap(x + 16.0, y)), Action::Point(4));
+    // Under the second row's icons, on the pointer bar's line: still that icon.
+    let (x, y) = at[8];
+    assert_eq!(grid_act(&h, tap(x, y + 16.0)), Action::Point(8));
+    // The pointed icon (the first) opens.
+    let (x, y) = at[0];
+    assert_eq!(grid_act(&h, tap(x, y)), Action::Open);
+    // The hero is the pane, as before: at full screen the hub takes it back to the stack.
+    assert_eq!(grid_act(&h, tap(120.0, 40.0)), Action::Tap("g".into()));
+}
+
+#[test]
+fn a_tap_on_more_points_at_the_first_item_without_an_icon_and_opens_it_when_pointed() {
+    let mut h = grid_hub(24);
+    let at = places(&h);
+    assert_eq!(at.len(), 18, "17 icons and +7");
+    let (x, y) = at[17];
+    assert_eq!(grid_act(&h, tap(x, y)), Action::Point(17));
+    // The bar under "+N" (any item past the icons): a tap on it opens.
+    assert!(h.point(20));
+    assert_eq!(grid_act(&h, tap(x, y)), Action::Open);
+    let (x, y) = at[2];
+    assert_eq!(grid_act(&h, tap(x, y)), Action::Point(2));
+}
+
+#[test]
+fn a_tap_on_the_opened_item_goes_back_and_the_roster_is_only_alone_full_screen() {
+    let mut h = grid_hub(12);
+    assert!(h.press(Button::Middle), "opened");
+    assert_eq!(h.pointer_grid(), Some(("g", true)));
+    for (x, y) in [(120.0, 40.0), (60.0, 180.0), (200.0, 220.0)] {
+        assert_eq!(grid_act(&h, tap(x, y)), Action::Open, "back to the grid");
+    }
+    assert!(h.press(Button::Middle), "closed");
+    // Text rows have no pointer: the grid is a pane like any other.
+    let h3 = grid_hub(3);
+    assert_eq!(h3.pointer_grid(), None);
+    assert_eq!(grid_act(&h3, tap(120.0, 120.0)), Action::Tap("g".into()));
+    // In a split the roster is part of the pane, and a tap opens it.
+    let ws = widgets(&[h.widget("g").unwrap().clone(), agent("api", "working")]);
+    assert_eq!(
+        act(
+            &split("g", "black", "api", "grey"),
+            &ws,
+            true,
+            tap(60.0, 100.0)
+        ),
+        Action::Tap("g".into())
+    );
+    // Flicks step as the buttons do (the firmware asks `Hub::press` first).
+    let (x, y) = places(&h)[4];
+    assert_eq!(
+        grid_act(&h, flick(Dir::Up, x, y)),
+        Action::Step(Button::Bottom)
+    );
+    assert_eq!(
+        grid_act(&h, flick(Dir::Down, x, y)),
+        Action::Step(Button::Top)
+    );
 }
 
 fn tap(x: f32, y: f32) -> Gesture {

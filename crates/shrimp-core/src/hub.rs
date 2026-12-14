@@ -19,6 +19,8 @@
 //!   [`Hub::drawn`] then gives the item as an ordinary widget in the grid's place, until the
 //!   middle button again, a scene that does not show the grid alone full screen, or the item
 //!   leaving closes it. Everything but the drawing (holds, idle, touch) still sees the grid.
+//! - Touch on that grid's roster (#223) points at an item ([`Hub::point`]) or opens it as
+//!   middle does; flicks step it as left and right do ([`Hub::press`]).
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -413,6 +415,34 @@ impl Hub {
         }
     }
 
+    /// The grid the scene shows alone full screen with a pointer, and whether one of its items
+    /// is open: its roster takes taps (#223, [`crate::touch::rules::Scene::grid`]).
+    pub fn pointer_grid(&self) -> Option<(&str, bool)> {
+        let id = self.scene.as_ref()?.alone_full()?;
+        self.widgets.get(id)?.pointed()?;
+        Some((id, self.opened.as_ref().is_some_and(|o| o.grid == id)))
+    }
+
+    /// A tap on the roster of the grid alone full screen points at the item at `index` (#223):
+    /// the pointer moves as a step does (and morphs the same way). False with an item open, on
+    /// any other screen, or when the pointer is there already.
+    pub fn point(&mut self, index: usize) -> bool {
+        let Some(id) = self.alone_full_grid() else {
+            return false;
+        };
+        if self.opened.is_some() {
+            return false;
+        }
+        let answer = self.answer(&id);
+        let Some(w) = self.widgets.get_mut(&id).filter(|w| w.points_to(index)) else {
+            return false;
+        };
+        let before = w.before();
+        w.point_to(index);
+        self.keep(&id, before, answer);
+        true
+    }
+
     /// The id of the grid the scene shows alone full screen.
     fn alone_full_grid(&self) -> Option<String> {
         let id = self.scene.as_ref()?.alone_full()?;
@@ -611,6 +641,31 @@ mod tests {
         );
         assert!(h.press(Button::Top));
         assert_eq!(pointer(&h), 3);
+    }
+
+    #[test]
+    fn a_tap_points_at_an_item_as_a_step_would_and_only_on_a_grid_alone_full_screen() {
+        let mut h = hub(&[&grid(12), &scene(&[("g", "full")])]);
+        assert_eq!(h.pointer_grid(), Some(("g", false)));
+        assert!(h.point(7));
+        assert_eq!(pointer(&h), 7);
+        // Kept for the morph, as a step is.
+        let kept = h.take_kept();
+        assert_eq!(kept["g"].0.entities().unwrap().1, 0);
+        assert_eq!(h.take_changed(), ["g"]);
+        assert!(!h.point(7), "already there");
+        assert!(!h.point(12), "no such item");
+        assert!(!h.changed());
+        // Open, a tap on the opened item goes back (middle); pointing waits until then.
+        assert!(h.press(Button::Middle));
+        assert_eq!(h.pointer_grid(), Some(("g", true)));
+        assert!(!h.point(2));
+        assert!(h.press(Button::Middle));
+        assert!(h.point(2));
+        // In a stack: no grid for touch.
+        h.apply(HubMessage::parse(&scene(&[("g", "half"), ("t", "half")])).unwrap());
+        assert_eq!(h.pointer_grid(), None);
+        assert!(!h.point(3));
     }
 
     #[test]

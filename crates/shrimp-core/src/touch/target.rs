@@ -12,7 +12,7 @@
 //! | choice buttons, opened pane, half | 85 × 40          | into the padding below, to the pane's bottom; the two meet in the middle |
 //! | choice buttons, a third           | 86 × 34, 8 apart | the pane's lower 44 (or more), split in the middle   |
 //! | a pane, a strip, a peek           | 240 × 30 and up  | the pane                                              |
-//! | a roster icon (the grid)          | 22, cell 30 × 36 | the nearest icon wins ([`roster`]; the grid is not built yet) |
+//! | a roster icon, "+N" (the grid)    | 22, cell 30 × 36 | the nearest place in the roster wins ([`roster_at`])  |
 //!
 //! Never a target: the position dots, badges, pips, the hold mark, list rows and toggles (rows
 //! of 26 would need 44 to be ticked by touch: a later round).
@@ -24,7 +24,7 @@ use super::TARGET;
 use crate::font::Measure;
 use crate::frame::{Frame, FramePane, Rect};
 use crate::input::ButtonChoice;
-use crate::layout::{layout, Pane};
+use crate::layout::{layout, Draw, Keyed, Pane, Part};
 use crate::time::Ms;
 use crate::widget::Widget;
 
@@ -215,9 +215,10 @@ fn gap_to(r: &Rect, x: f32, y: f32) -> f32 {
     dx.max(dy)
 }
 
-/// What a tap on the grid's roster picks (G2 · Hero and roster; the grid is not built yet):
-/// the icon whose centre is nearest, if the point is inside the roster's `area` (the largest
-/// hit areas that fit: every point of the roster belongs to its nearest icon).
+/// What a tap on the grid's roster picks (G2 · Hero and roster, #223): the place whose centre
+/// is nearest, if the point is inside the roster's `area` (the largest hit areas that fit: every
+/// point of the roster belongs to its nearest icon). A place is an item's index: the icons are
+/// the first items, "+N" holds the place of the first item without one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roster {
     Icon(usize),
@@ -226,18 +227,110 @@ pub enum Roster {
     Outside,
 }
 
-pub fn roster(area: Rect, centres: &[(f32, f32)], x: f32, y: f32) -> Roster {
-    if !area.contains(x, y) || centres.is_empty() {
+/// The nearest of `centres` (each a place and its centre) to `(x, y)` inside `area`.
+pub fn roster(
+    area: Rect,
+    centres: impl Iterator<Item = (usize, (f32, f32))>,
+    x: f32,
+    y: f32,
+) -> Roster {
+    if !area.contains(x, y) {
         return Roster::Outside;
     }
+    let d = |c: (f32, f32)| (c.0 - x) * (c.0 - x) + (c.1 - y) * (c.1 - y);
+    let Some((i, _)) = centres.min_by(|a, b| d(a.1).total_cmp(&d(b.1))) else {
+        return Roster::Outside;
+    };
     if ROSTER_STEPS_ON {
         return Roster::StepOn;
     }
-    let d = |c: &(f32, f32)| (c.0 - x) * (c.0 - x) + (c.1 - y) * (c.1 - y);
-    let (i, _) = centres
-        .iter()
-        .enumerate()
-        .min_by(|a, b| d(a.1).total_cmp(&d(b.1)))
-        .expect("not empty");
     Roster::Icon(i)
+}
+
+/// The roster's places in a grid's laid-out draws (pane coordinates): each icon's centre (its
+/// glyph's box), and "+N"'s (its line's middle). Nothing collected: an iterator over the draws.
+fn roster_places(draws: &[Keyed]) -> impl Iterator<Item = (usize, (f32, f32))> + Clone + '_ {
+    let more = draws
+        .iter()
+        .filter(|k| matches!(k.key.part, Part::ItemIcon(_)))
+        .count();
+    draws
+        .iter()
+        .filter_map(move |k| match (k.key.part, &k.draw) {
+            (Part::ItemIcon(i), Draw::Glyph { x, y, w, h, .. }) => {
+                Some((i as usize, (x + w / 2.0, y + h / 2.0)))
+            }
+            (Part::More, Draw::Text(t)) => {
+                Some((more, (t.x + t.w / 2.0, t.y + t.line_height / 2.0)))
+            }
+            _ => None,
+        })
+}
+
+/// The roster's area around its places: each place's cell (a column wide, from half a row gap
+/// above the icon to half one below its pointer bar), together.
+fn roster_area(places: impl Iterator<Item = (usize, (f32, f32))>) -> Option<Rect> {
+    let m = crate::tokens::metrics::ENTITIES;
+    let (above, below) = (
+        m.icon / 2.0 + m.row_gap / 2.0,
+        m.icon / 2.0 + m.pointer_gap + m.pointer_height + m.row_gap / 2.0,
+    );
+    places.fold(None, |r: Option<Rect>, (_, (cx, cy))| {
+        let cell = Rect {
+            x: cx - m.column / 2.0,
+            y: cy - above,
+            w: m.column,
+            h: above + below,
+        };
+        Some(match r {
+            None => cell,
+            Some(r) => {
+                let (x0, y0) = (r.x.min(cell.x), r.y.min(cell.y));
+                let (x1, y1) = (
+                    (r.x + r.w).max(cell.x + cell.w),
+                    (r.y + r.h).max(cell.y + cell.h),
+                );
+                Rect {
+                    x: x0,
+                    y: y0,
+                    w: x1 - x0,
+                    h: y1 - y0,
+                }
+            }
+        })
+    })
+}
+
+/// What a tap at `(x, y)` (screen units) picks in the roster of grid `w` drawn in pane `p`: the
+/// grid laid out as it is drawn (the pointer in it), its places read off the draws.
+pub fn roster_at(
+    p: &FramePane,
+    w: &Widget,
+    now: Ms,
+    measure: &dyn Measure,
+    x: f32,
+    y: f32,
+) -> Roster {
+    let size = p.layout_size();
+    let l = layout(
+        w,
+        &Pane {
+            size,
+            corners: p.content_corners(),
+            surface: Some(p.surface),
+            step: None,
+            answer: None,
+        },
+        now,
+        measure,
+    );
+    let (dx, dy) = (
+        p.rect.x + (p.rect.w - size.w) / 2.0,
+        p.rect.y + (p.rect.h - size.h) / 2.0,
+    );
+    let places = roster_places(&l.draws);
+    let Some(area) = roster_area(places.clone()) else {
+        return Roster::Outside;
+    };
+    roster(area, places, x - dx, y - dy)
 }

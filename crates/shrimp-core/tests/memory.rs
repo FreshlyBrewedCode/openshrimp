@@ -381,3 +381,64 @@ fn an_opened_item_costs_one_small_widget() {
         "{peak} {step_peak}"
     );
 }
+
+/// A tap on the roster (#223): the hit test lays the grid out once and reads the places off its
+/// draws (nothing kept, no list of places); pointing then costs what a step costs.
+#[test]
+fn a_tap_on_the_roster_costs_one_layout_while_it_lasts() {
+    use shrimp_core::frame::frame_of;
+    use shrimp_core::protocol::Scene;
+    use shrimp_core::touch::rules::{self, Action};
+    use shrimp_core::touch::Gesture;
+    let mut hub = Hub::default();
+    apply(&mut hub, &grid_define(32, 1, "working", true));
+    let id = id_of(&grid_define(32, 1, "working", true));
+    let scene = format!(
+        r#"{{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{{"widget":"{id}","size":"full","length":240,"surface":"black"}}]}}"#
+    );
+    apply(&mut hub, &format!(r#"{{"t":"scene","scene":{scene}}}"#));
+    let _ = hub.take_kept();
+    let frame = frame_of(&Scene::parse(&scene).unwrap());
+    // Every place of the roster, as a finger would land on it (a column apart, a row apart).
+    let tap = |hub: &Hub, x: f32, y: f32| {
+        rules::scene(
+            &Gesture::Tap { x, y },
+            &rules::Scene {
+                frame: &frame,
+                widget: &|id| hub.widget(id),
+                answered: &|_| false,
+                live: true,
+                now: 0,
+                measure: &FontMeasure,
+                grid: hub.pointer_grid(),
+            },
+        )
+    };
+    let base = now();
+    let mut hit = None;
+    let mut peak = 0;
+    for y in (120..240).step_by(6) {
+        let (a, p) = peak_of(|| tap(&hub, 100.0, y as f32));
+        peak = peak.max(p);
+        if let Action::Point(i) = a {
+            hit.get_or_insert(i);
+        }
+    }
+    let held = now() - base;
+    let i = hit.expect("a place of the roster");
+    let (pointed, point_peak) = peak_of(|| hub.point(i));
+    assert!(pointed);
+    drop(hub.take_kept());
+    drop(hub.take_changed());
+    let after = now() - base;
+    println!(
+        "a tap on a roster of 32: peak {peak} B while it lasts, {held} B held; pointing: peak {point_peak} B, then {after} B"
+    );
+    assert_eq!(held, 0, "a tap keeps nothing");
+    assert_eq!(
+        after, 0,
+        "pointing keeps nothing once the morph took its before"
+    );
+    assert!(peak <= 24 * 1024, "{peak}");
+    assert!(point_peak <= 8 * 1024, "{point_peak}");
+}

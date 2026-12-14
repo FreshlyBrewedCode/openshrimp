@@ -3385,6 +3385,7 @@ fn main() -> anyhow::Result<()> {
                                 live,
                                 now: hub_now,
                                 measure: &FontMeasure,
+                                grid: hub.pointer_grid(),
                             },
                         );
                         // An option whose widget changed under the finger answers nothing.
@@ -3417,9 +3418,32 @@ fn main() -> anyhow::Result<()> {
                                 pending_rx.get_or_insert(now);
                                 "answer"
                             }
+                            // A flick steps the grid alone full screen first, as the buttons
+                            // do (#223); at its ends, or on anything else, it goes to the hub.
                             TouchAction::Step(b) => {
-                                to_hub!(b, false, ms);
-                                "step"
+                                if hub.press(b) {
+                                    dirty = true;
+                                    "step_grid"
+                                } else {
+                                    to_hub!(b, false, ms);
+                                    "step"
+                                }
+                            }
+                            // The grid's roster (#223): the device's own, like its steps.
+                            TouchAction::Point(i) => {
+                                if !hub.point(i) {
+                                    continue;
+                                }
+                                dirty = true;
+                                "point"
+                            }
+                            TouchAction::Open => {
+                                if !hub.press(Button::Middle) {
+                                    continue;
+                                }
+                                log::info!("input: a tap opens/closes the grid's item");
+                                dirty = true;
+                                "open_item"
                             }
                             TouchAction::Dismiss(widget) => {
                                 to_hub_event!(HubEvent::Dismiss { widget }, ms);

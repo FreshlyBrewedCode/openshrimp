@@ -389,6 +389,10 @@ impl Hub {
     /// the grid"): opens its pointed item, or closes the one open. False when there is no such
     /// grid or it has no pointer (text rows): the press goes to the hub as before.
     pub fn toggle_open(&mut self) -> bool {
+        // The shelf brings back instead (`Hub::shelf_choice`, #252).
+        if self.alone_full_grid().as_deref() == Some(crate::shelf::SHELF_WIDGET) {
+            return false;
+        }
         // Open: middle goes back, also between `welcome` and the grid's next `define` (the grid
         // only `stale` then, still drawn with its item open).
         let alone = self.scene.as_ref().and_then(|s| s.alone_full());
@@ -419,6 +423,25 @@ impl Hub {
             view,
         });
         true
+    }
+
+    /// The shelf alone full screen (#252): its Entities element's key and its pointed item's id,
+    /// for the `choose` that brings that widget back (middle, a tap on the hero or the pointed
+    /// icon). None on any other screen.
+    pub fn shelf_choice(&self) -> Option<(String, String)> {
+        let id = self.alone_full_grid()?;
+        if id != crate::shelf::SHELF_WIDGET {
+            return None;
+        }
+        let w = self.widgets.get(&id)?;
+        let item = w.pointed()?.id.clone();
+        let key = w
+            .elements
+            .iter()
+            .find(|e| matches!(e.kind, crate::widget::Kind::Entities { .. }))?
+            .key
+            .clone();
+        Some((key, item))
     }
 
     /// Closes the opened item, if any: the grid shows again (the view kept for the morph).

@@ -4,7 +4,8 @@ import type { Measure } from "../render/measure.ts";
 import { metric, P } from "../render/tokens.ts";
 import { cornersOf, type Frame, type FramePane, type Rect } from "./frame.ts";
 import { entitiesOf, type GridTouch } from "./grid.ts";
-import { HUB_HIDES, putAwayOf } from "./hold.ts";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
+import { HUB_OPENS, putAwayOf, shelfOpens } from "./hold.ts";
 
 /**
  * Touch (#145, design round 7's "B · direct, as flicks") as the simulator does it: the device's
@@ -24,6 +25,7 @@ type Num =
   | "straight"
   | "palmQuietMs"
   | "edgeBand"
+  | "shelfBand"
   | "liveMs"
   | "target"
   | "navigate"
@@ -37,6 +39,8 @@ export const FLICK_TRAVEL = T.flickTravel;
 export const FLICK_MS = T.flickMs;
 export const PALM_QUIET_MS = T.palmQuietMs;
 export const EDGE_BAND = T.edgeBand;
+/** A rightward flick that began this close to the left edge opens the shelf (#252). */
+export const SHELF_BAND = T.shelfBand;
 export const LIVE_MS = T.liveMs;
 export const TARGET = T.target;
 
@@ -303,7 +307,11 @@ export type Action =
   /** A tap on a roster place of the grid alone full screen: point at that item (#223). */
   | { kind: "point"; index: number }
   /** A tap on the pointed place, or on the opened item: the grid's middle press. */
-  | { kind: "open" };
+  | { kind: "open" }
+  /** A rightward flick from the left edge's band where the shelf opens (#252): `shelf`. */
+  | { kind: "shelf" }
+  /** A tap on the shelf's hero or pointed icon: that widget comes back (`choose`, #252). */
+  | { kind: "bring" };
 
 function statusOf(spec: WidgetSpec | undefined): Status | undefined {
   const root = spec?.elements[spec.root];
@@ -329,10 +337,13 @@ export function sceneAction(
   /** A widget's status (default: its spec's; the local simulator asks its OS). */
   status: (id: string) => Status | undefined = (id) => statusOf(widgets[id]),
   grid: GridTouch | null = null,
-  /** The hub's shelf level (`welcome`'s `shelf`); the local simulator's OS hides. */
-  shelf: number = HUB_HIDES,
+  /** The hub's shelf level (`welcome`'s `shelf`); the local simulator's OS hides and opens. */
+  shelf: number = HUB_OPENS,
 ): Action {
   if (g.kind === "flick" && g.dir === "down" && g.edge) return { kind: "tiles" };
+  // From the left edge's band a flick right is the shelf's, never a put-away (`rules::scene`).
+  if (g.kind === "flick" && g.dir === "right" && g.x < SHELF_BAND)
+    return shelfOpens(frame, shelf) ? { kind: "shelf" } : { kind: "none" };
   if (g.kind === "flick" && g.dir === "up") return { kind: "step", button: "bottom" };
   if (g.kind === "flick" && g.dir === "down") return { kind: "step", button: "top" };
   const hit = targetAt(frame, widgets, now, measure, g.x, g.y);
@@ -369,16 +380,18 @@ function rosterTap(
   y: number,
 ): Action | null {
   if (!grid || grid.id !== id) return null;
+  const shelf = id === SHELF_WIDGET;
   // As an option: only on a scene at rest (during a move the places are the old frame's).
   if (grid.open) return live ? { kind: "open" } : { kind: "none" };
   const spec = widgets[id];
   const pane = frame.panes.find((p) => p.widget === id);
   const n = entitiesOf(spec)?.items.length ?? 0;
   const i = spec && pane ? rosterAt(pane, spec, now, measure, x, y) : null;
-  if (i === null) return null;
+  // The shelf's hero (anywhere off the roster): bring the pointed widget back.
+  if (i === null) return shelf ? (live ? { kind: "bring" } : { kind: "none" }) : null;
   if (!live) return { kind: "none" };
   return i === Math.min(grid.pointer, rosterLast(n))
-    ? { kind: "open" }
+    ? { kind: shelf ? "bring" : "open" }
     : { kind: "point", index: i };
 }
 

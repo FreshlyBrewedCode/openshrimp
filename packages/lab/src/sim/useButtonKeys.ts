@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LONG_PRESS_MS, type DeviceButton, type Press } from "./Device.tsx";
-import { releaseOf, type HoldKind } from "./hold.ts";
+import { onRelease, releaseOf, type HoldKind } from "./hold.ts";
 
 /** Keyboard stand-ins for the three buttons; hold for a long press. */
 const KEYS: Record<string, DeviceButton> = {
@@ -44,7 +44,7 @@ export function useButtonKeys(
         kind: holdOf?.(b) ?? ("now" as HoldKind),
         timer: setTimeout(() => {
           h.fired = true;
-          if (h.kind !== "release") onButton(b, "long");
+          if (!onRelease(h.kind)) onButton(b, "long");
         }, LONG_PRESS_MS),
       };
       keys.set(e.key, h);
@@ -57,7 +57,7 @@ export function useButtonKeys(
       if (!b || !h) return;
       clearTimeout(h.timer);
       keys.delete(e.key);
-      if (h.kind === "release") {
+      if (onRelease(h.kind)) {
         const r = releaseOf({ button: b, at: h.at, kind: h.kind }, performance.now());
         if (r) onButton(b, r);
       } else if (!h.fired) onButton(b, "short");

@@ -79,6 +79,12 @@ export interface OsState {
    * nothing leaves it. Unset until then. Read by `orderHold` only (the calm period, ADR 0011).
    */
   touched?: number;
+  /**
+   * The shelf, open (ADR 0017, #252): the scene shows `SHELF_WIDGET` full screen over where the
+   * user was, which stays as it is (focus, open pane) and comes back when the shelf closes.
+   * `at`: when it opened or last saw a press; it closes by itself `ORDER_CALM_MS` after that.
+   */
+  shelf?: { at: number };
 }
 
 /** Policy timings (ms). */
@@ -98,6 +104,21 @@ export const PRIORITY: Record<Status, number> = { calm: 0, working: 1, notice: 2
 
 export function rank(w: WidgetEntry): number {
   return w.status === "notice" && w.quiet ? 0 : PRIORITY[w.status];
+}
+
+/**
+ * What peeks over the open shelf (#252): the widget rising over the screen underneath, else the
+ * most urgent open question on screen (round 9: nothing orange waits out of sight), whether it
+ * came before or after the shelf opened. An approval is a question here too.
+ */
+export function shelfPeek(s: OsState): WidgetEntry | undefined {
+  const vis = visible(s);
+  const rising = s.peek ? vis.find((w) => w.id === s.peek!.widget) : undefined;
+  if (rising) return rising;
+  let best: WidgetEntry | undefined;
+  for (const w of vis)
+    if (w.status === "needs-you" && !w.answered && (!best || rank(w) > rank(best))) best = w;
+  return best;
 }
 
 /** Notice or needs-you (and not yet quiet). */
@@ -138,6 +159,14 @@ export function visible(s: OsState): WidgetEntry[] {
 /** The widgets on the shelf (ADR 0017), in stack order. */
 export function shelved(s: OsState): WidgetEntry[] {
   return s.widgets.filter((w) => w.hidden !== undefined);
+}
+
+/**
+ * A shelf item's id for a hidden widget (`shelfSpec`, #252): short and stable, from its `seq`, so
+ * it fits the grid's item id and the `choose` value whatever the widget's own id.
+ */
+export function shelfItemId(w: Pick<WidgetEntry, "seq">): string {
+  return `w${w.seq}`;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Status, WidgetSpec } from "@openshrimp/schema";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
+import { SCHEMA_VERSION, validateWidget, type Status, type WidgetSpec } from "@openshrimp/schema";
 import {
   ANSWERED_MS,
   createState,
@@ -13,6 +14,8 @@ import {
   reduce,
   Scene,
   sceneOf,
+  shelfItemId,
+  shelfSpec,
   shelved,
   type OsInput,
   type OsState,
@@ -1278,5 +1281,255 @@ describe("the shelf: put away and bring back (ADR 0017)", () => {
       expect(Scene.safeParse(sceneOf(o.state)).success).toBe(true);
     }
     expect(o.scene.shelf).toBe(3);
+  });
+});
+
+describe("the shelf screen (#252)", () => {
+  const hide = (o: ReturnType<typeof os>, widget: string) => o.do({ type: "put-away", widget });
+  const open = (o: ReturnType<typeof os>) => o.do({ type: "shelf" });
+  const item = (o: ReturnType<typeof os>, widget: string) =>
+    shelfItemId(o.state.widgets.find((w) => w.id === widget)!);
+  const choose = (o: ReturnType<typeof os>, value: string) =>
+    o.do({ type: "input", widget: SHELF_WIDGET, element: "items", event: "choose", value });
+
+  test("opens only while something is on it, full screen on the calm surface, no hint", () => {
+    const o = many(2, "working");
+    const before = o.state;
+    open(o);
+    expect(o.state).toBe(before);
+    hide(o, "w2");
+    open(o);
+    expect(o.panes).toEqual([`${SHELF_WIDGET}:full:black`]);
+    expect(o.scene.layout).toBe("focus");
+    expect(o.scene.shelf).toBeUndefined();
+    expect(o.scene.dots).toBeUndefined();
+  });
+
+  test("left or right past the bar's ends closes it: back where the user was", () => {
+    for (const b of ["top", "bottom"] as const) {
+      const o = many(3, "working").press("bottom");
+      hide(o, "w3");
+      const was = o.panes;
+      open(o).press(b);
+      expect(o.state.shelf).toBeUndefined();
+      expect(o.panes).toEqual(was);
+    }
+  });
+
+  test("choosing an item brings its widget back full screen and closes the shelf", () => {
+    const o = many(3, "working");
+    hide(o, "w1");
+    hide(o, "w2");
+    open(o);
+    choose(o, item(o, "w2"));
+    expect(o.state.shelf).toBeUndefined();
+    expect(o.panes).toEqual(["w2:full:grey"]);
+    expect(shelved(o.state).map((w) => w.id)).toEqual(["w1"]);
+    // Middle again: the stack, with it in it.
+    o.press("middle");
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["w2", "w3"]);
+  });
+
+  test("an unknown item, or a choose while closed, changes nothing", () => {
+    const o = many(2, "working");
+    hide(o, "w1");
+    const closed = o.state;
+    choose(o, item(o, "w1"));
+    expect(o.state).toBe(closed);
+    open(o);
+    const opened = o.state;
+    choose(o, "w99");
+    expect(o.state).toBe(opened);
+  });
+
+  test("closes by itself after the calm period, and when the last widget leaves it", () => {
+    const o = many(2, "working");
+    hide(o, "w1");
+    open(o.at(1000));
+    expect(nextDeadline(o.state)).toBe(1000 + ORDER_CALM_MS);
+    o.tick(1000 + ORDER_CALM_MS - 1);
+    expect(o.state.shelf).toBeDefined();
+    o.tick(1000 + ORDER_CALM_MS);
+    expect(o.state.shelf).toBeUndefined();
+
+    open(o);
+    o.status("w1", "notice"); // it finished: off the shelf, which is empty now
+    expect(o.state.shelf).toBeUndefined();
+    o.do({ type: "bring-back", widget: "w1" });
+  });
+
+  test("in use (its bar stepped on the device): the calm time starts again; open false closes", () => {
+    const o = many(2, "working");
+    hide(o, "w1");
+    open(o.at(1000));
+    o.at(40_000).do({ type: "shelf" });
+    expect(o.state.shelf).toEqual({ at: 40_000 });
+    expect(nextDeadline(o.state)).toBe(40_000 + ORDER_CALM_MS);
+    o.tick(1000 + ORDER_CALM_MS);
+    expect(o.state.shelf).toBeDefined();
+    // The device covered it (the control centre): closed, the screen underneath as it was.
+    o.at(50_000).do({ type: "shelf", open: false });
+    expect(o.state.shelf).toBeUndefined();
+    expect(o.panes).toEqual(["w2:full:grey"]);
+    const closed = o.state;
+    o.do({ type: "shelf", open: false });
+    expect(o.state).toBe(closed);
+  });
+
+  test("an open question never waits behind it: it peeks, before or after the shelf opened", () => {
+    // Before: a split with a question, a widget hidden, the shelf opened over it.
+    const o = many(2, "working").add("ask", "needs-you");
+    hide(o, "w1");
+    open(o);
+    expect(o.panes).toEqual([`${SHELF_WIDGET}:full:black`]);
+    expect(o.scene.peek?.widget).toBe("ask");
+    expect(nextDeadline(o.state)).toBe(o.state.shelf!.at + ORDER_CALM_MS);
+    // After: it rises over the shelf and stays its peek while the shelf is open.
+    const p = many(2, "working");
+    hide(p, "w1");
+    open(p.at(0)).add("ask", "needs-you");
+    expect(p.scene.peek?.widget).toBe("ask");
+    p.tick(PEEK_MS);
+    expect(p.state.shelf).toBeDefined();
+    expect(p.panes).toEqual([`${SHELF_WIDGET}:full:black`]);
+    expect(p.scene.peek?.widget).toBe("ask");
+    // Answered (its "got it"): no longer a question that waits.
+    p.do({ type: "input", widget: "ask", element: "c", event: "choose", value: "yes" });
+    expect(p.scene.peek).toBeUndefined();
+  });
+
+  test("a tap on the question looks at it; leaving the shelf finds it on screen", () => {
+    const o = many(2, "working").add("ask", "needs-you");
+    hide(o, "w1");
+    open(o).tap("ask");
+    expect(o.state.shelf).toBeUndefined();
+    expect(o.panes).toEqual(["ask:full:orange"]);
+    const p = many(2, "working").add("ask", "needs-you");
+    hide(p, "w1");
+    open(p).press("top");
+    expect(p.state.shelf).toBeUndefined();
+    expect(p.scene.panes.map((x) => x.widget)).toContain("ask");
+  });
+
+  test("a notice rises over the shelf and settles underneath; the shelf stays", () => {
+    const o = many(2, "working");
+    hide(o, "w1");
+    open(o.at(0)).add("done", "notice");
+    expect(o.scene.peek?.widget).toBe("done");
+    o.tick(PEEK_MS);
+    expect(o.state.shelf).toBeDefined();
+    expect(o.scene.peek).toBeUndefined();
+  });
+
+  test("a tap on the shelf itself is the device's; any other tap closes it; a hold does nothing", () => {
+    const o = many(2, "working");
+    hide(o, "w1");
+    open(o);
+    const opened = o.state;
+    o.tap(SHELF_WIDGET).press("top", "long");
+    expect(o.state).toBe(opened);
+    o.tap("w2");
+    expect(o.state.shelf).toBeUndefined();
+  });
+});
+
+describe("the shelf's widget (#252)", () => {
+  const spec = (elements: WidgetSpec["elements"]): WidgetSpec =>
+    ({ schemaVersion: SCHEMA_VERSION, root: "w", elements }) as WidgetSpec;
+  const specs: Record<string, WidgetSpec> = {
+    api: spec({
+      w: { type: "Widget", props: { status: "working", kind: "agent" }, children: ["l", "h"] },
+      l: { type: "Label", props: { text: "api" } },
+      h: { type: "Headline", props: { text: "Fixing the login redirect" } },
+    }),
+    pasta: spec({
+      w: { type: "Widget", props: { status: "calm", kind: "timer" }, children: ["l", "v", "d"] },
+      l: { type: "Label", props: { text: "Pasta" } },
+      v: { type: "Value", props: { text: { $countdown: "2026-12-14T12:00:00Z" } } },
+      d: { type: "Detail", props: { text: "of 20 min" } },
+    }),
+    mail: spec({
+      w: { type: "Widget", props: { status: "calm", kind: "mail", mark: "info" }, children: ["v"] },
+      v: { type: "Value", props: { text: 3 } },
+    }),
+  };
+
+  test("the hidden widgets as a roster grid with the caption, by attention, valid", () => {
+    const o = os().add("pasta").add("api", "working").add("mail").add("here");
+    o.at(10).do({ type: "put-away", widget: "pasta" });
+    o.at(20).do({ type: "put-away", widget: "mail" });
+    o.at(30).do({ type: "put-away", widget: "api" });
+    const s = shelfSpec(o.state, (id) => specs[id], 0)!;
+    expect(validateWidget(s).ok).toBe(true);
+    const el = s.elements.items!.props as {
+      items: { id: string; name: string; headline: string; status: string }[];
+      roster: boolean;
+      title: string;
+    };
+    expect(el.roster).toBe(true);
+    expect(el.title).toBe("Shelf");
+    // At work first; among the calm ones the one put away last first.
+    expect(el.items.map((i) => [i.id, i.name, i.headline, i.status])).toEqual([
+      ["w1", "api", "Fixing the login redirect", "working"],
+      ["w2", "Mail", "3", "calm"],
+      // A countdown would stand still: when it ends, as a clock time (never its Detail).
+      ["w0", "Pasta", "until 12:00", "calm"],
+    ]);
+    expect((el.items[1] as { mark?: string }).mark).toBe("info");
+  });
+
+  test("a countdown says its end in the hub's time zone; an elapsed time runs in the byline", () => {
+    const more: Record<string, WidgetSpec> = {
+      ...specs,
+      run: spec({
+        w: {
+          type: "Widget",
+          props: { status: "working", kind: "timer" },
+          children: ["l", "v", "d"],
+        },
+        l: { type: "Label", props: { text: "Run" } },
+        v: { type: "Value", props: { text: { $elapsed: "2026-12-14T11:00:00Z" } } },
+        d: { type: "Detail", props: { text: "5 km" } },
+      }),
+      tea: {
+        ...spec({
+          w: { type: "Widget", props: { status: "calm", kind: "timer" }, children: ["l", "v"] },
+          l: { type: "Label", props: { text: "Tea" } },
+          v: { type: "Value", props: { text: { $countdown: { $state: "/end" } } } },
+        }),
+        state: { end: "2026-12-14T11:58:00Z" },
+      } as WidgetSpec,
+      cpu: {
+        ...spec({
+          w: { type: "Widget", props: { status: "calm" }, children: ["l", "v"] },
+          l: { type: "Label", props: { text: "CPU" } },
+          v: { type: "Value", props: { text: { $state: "/cpu" } } },
+        }),
+        state: { cpu: 21 },
+      } as WidgetSpec,
+    };
+    const o = os().add("pasta").add("run", "working").add("tea").add("cpu").add("here");
+    for (const id of ["pasta", "run", "tea", "cpu"]) o.do({ type: "put-away", widget: id });
+    // One hour east of UTC.
+    const s = shelfSpec(
+      o.state,
+      (id) => more[id],
+      0,
+      () => 60,
+    )!;
+    const items = (s.elements.items!.props as { items: Record<string, unknown>[] }).items;
+    const by = (name: string) => items.find((i) => i.name === name)!;
+    expect(by("Pasta").headline).toBe("until 13:00");
+    expect(by("Tea").headline).toBe("until 12:58");
+    expect(by("Run")).toMatchObject({
+      headline: "Run",
+      since: { $elapsed: "2026-12-14T11:00:00Z" },
+    });
+    expect(by("CPU").headline).toBe("21");
+    expect(validateWidget(s).ok).toBe(true);
+  });
+
+  test("nothing on the shelf: no widget", () => {
+    expect(shelfSpec(os().add("a").state, () => undefined, 0)).toBeNull();
   });
 });

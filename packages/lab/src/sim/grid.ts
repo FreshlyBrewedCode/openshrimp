@@ -1,4 +1,5 @@
 import type { Scene } from "@openshrimp/os";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 import type { EntityItem, LiveWidgets, WidgetSpec } from "@openshrimp/schema";
 import { metric } from "../render/tokens.ts";
 
@@ -44,20 +45,27 @@ export const POINTER_PROP = "~pointer";
 /** A grid shows text rows up to this many items at full screen; past it, it has a pointer. */
 const textRows = () => metric("Entities", "textUpTo", "full");
 
+/** How many items a grid shows as text rows at full screen: none for a `roster` grid (the shelf). */
+const rowsOf = (g: { roster: boolean }) => (g.roster ? 0 : textRows());
+
 /** The widget the scene shows alone full screen with nothing rising over it (`Scene::alone_full`). */
 export function aloneFull(scene: Scene): string | null {
   const [p, ...rest] = scene.panes;
-  return p && rest.length === 0 && p.size === "full" && !scene.peek ? p.widget : null;
+  // The open shelf keeps its bar and its choice under a peek (`Scene::alone_full`, #252).
+  const free = !scene.peek || p?.widget === SHELF_WIDGET;
+  return p && rest.length === 0 && p.size === "full" && free ? p.widget : null;
 }
 
 /** The spec's Entities element: its key and items. */
 export function entitiesOf(
   spec: WidgetSpec | undefined,
-): { key: string; items: EntityItem[] } | null {
+): { key: string; items: EntityItem[]; roster: boolean } | null {
   if (!spec) return null;
   for (const [key, el] of Object.entries(spec.elements))
-    if (el.type === "Entities")
-      return { key, items: ((el.props as { items?: EntityItem[] }).items ?? []) as EntityItem[] };
+    if (el.type === "Entities") {
+      const props = el.props as { items?: EntityItem[]; roster?: boolean };
+      return { key, items: (props.items ?? []) as EntityItem[], roster: props.roster === true };
+    }
   return null;
 }
 
@@ -70,7 +78,7 @@ export function pointerIn(local: GridLocal, id: string, items: readonly EntityIt
 /** The pointed item of a grid that has a pointer at full screen (more items than text rows). */
 function pointed(local: GridLocal, id: string, spec: WidgetSpec | undefined) {
   const g = entitiesOf(spec);
-  if (!g || g.items.length <= textRows()) return null;
+  if (!g || g.items.length <= rowsOf(g)) return null;
   const at = pointerIn(local, id, g.items);
   return { ...g, at, item: g.items[at]! };
 }
@@ -140,6 +148,20 @@ export function gridPoint(
 }
 
 /**
+ * The shelf alone full screen (#252, `Hub::shelf_choice`): its Entities element's key and its
+ * pointed item's id, for the `choose` that brings that widget back; else null.
+ */
+export function shelfChoice(
+  local: GridLocal,
+  scene: Scene,
+  specs: LiveWidgets,
+): { element: string; value: string } | null {
+  if (aloneFull(scene) !== SHELF_WIDGET) return null;
+  const p = pointed(local, SHELF_WIDGET, specs[SHELF_WIDGET]);
+  return p ? { element: p.key, value: p.item.id } : null;
+}
+
+/**
  * A short press on the scene: the new state when the grid took it, else null (the press goes on
  * to the OS or the hub, as `Hub::press` returns false).
  */
@@ -153,6 +175,8 @@ export function gridPress(
   if (!id) return null;
   const p = pointed(local, id, specs[id]);
   if (!p) return null;
+  // The shelf brings back instead (`shelfChoice`, #252): middle goes on.
+  if (button === "middle" && id === SHELF_WIDGET) return null;
   // Opening holds the pointed item by id (`Hub`'s `Opened::item`): a re-sort while open keeps
   // the same agent open.
   if (button === "middle")
@@ -185,7 +209,7 @@ export function gridFollow(local: GridLocal, scene: Scene, specs: LiveWidgets): 
     const stays =
       aloneFull(scene) === open &&
       g !== null &&
-      g.items.length > textRows() &&
+      g.items.length > rowsOf(g) &&
       (held === undefined ? g.items.length > 0 : g.items.some((i) => i.id === held));
     if (!stays) open = null;
   }
@@ -204,7 +228,7 @@ export function drawnSpecs(specs: LiveWidgets, local: GridLocal): LiveWidgets {
     if (!g) continue;
     const at = pointerIn(local, id, g.items);
     let drawn: WidgetSpec;
-    if (local.open === id && g.items.length > textRows())
+    if (local.open === id && g.items.length > rowsOf(g))
       drawn = openedSpec(spec, g.items[at]!, g.key);
     else if (at === 0) continue;
     else {

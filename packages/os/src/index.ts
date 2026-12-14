@@ -11,6 +11,7 @@ export {
   WidgetId,
 } from "@openshrimp/protocol";
 export { sceneOf } from "./scene-of.ts";
+export { SHELF_TITLE, shelfSpec } from "./shelf.ts";
 export {
   ANSWERED_MS,
   createState,
@@ -21,6 +22,8 @@ export {
   PEEK_MS,
   PRIORITY,
   putAwayAs,
+  shelfItemId,
+  shelfPeek,
   shelved,
   type FocusBy,
   type OpenBy,

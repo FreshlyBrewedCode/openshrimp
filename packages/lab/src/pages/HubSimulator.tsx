@@ -1,3 +1,4 @@
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { describeLink, hubUrl } from "../device/hub-url.ts";
 import { servedByHub } from "../device/served.ts";
@@ -7,7 +8,7 @@ import { useDevice } from "../device/useDevice.ts";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import { frameAt, layersAt } from "../sim/motion.ts";
 import { frameOf } from "../sim/frame.ts";
-import { lookedAt, putAwayOf } from "../sim/hold.ts";
+import { IN_USE_EVERY_MS, leftHold, lookedAt, putAwayOf } from "../sim/hold.ts";
 import { HoldMark, usePutAwayHold } from "../sim/HoldMark.tsx";
 import {
   ContentMotionPicker,
@@ -55,12 +56,14 @@ import { useButtonKeys } from "../sim/useButtonKeys.ts";
 import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 import {
+  aloneFull,
   drawnSpecs,
   gridFollow,
   gridPoint,
   gridPress,
   gridTouch,
   NO_GRID,
+  shelfChoice,
   type GridLocal,
 } from "../sim/grid.ts";
 
@@ -179,11 +182,22 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   if (gridNow !== grid) setGrid(gridNow);
   const drawn = useMemo(() => drawnSpecs(widgets, gridNow), [widgets, gridNow]);
   /** A short press the grid takes on the device (`Hub::press`): true when it took it. */
+  // When the hub last heard the open shelf was in use (#252, `shelf::InUse`).
+  const inUse = useRef(Number.NEGATIVE_INFINITY);
   const gridTakes = (button: DeviceButton) => {
     if (shownScene !== state.scene) return false;
     const g = gridPress(gridNow, state.scene, hubSpecs, button);
     if (g) setGrid(g);
-    return g !== null;
+    // A step on the open shelf: the hub hears it is in use, at most every 10 s (#252).
+    const now = performance.now();
+    if (g && aloneFull(state.scene) === SHELF_WIDGET && now - inUse.current >= IN_USE_EVERY_MS) {
+      inUse.current = now;
+      client.openShelf();
+    }
+    // The shelf (#252): middle brings the pointed widget back (`choose` on it).
+    const c = !g && button === "middle" ? shelfChoice(gridNow, state.scene, hubSpecs) : null;
+    if (c) client.choose(SHELF_WIDGET, c.element, c.value);
+    return g !== null || c !== null;
   };
   const motion = useMotion(shownScene, drawn, anim, reduced || shows(ov, wall));
   const [sentence, setSentenceState] = useState("");
@@ -334,17 +348,23 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     d.swallow = true;
     step((o) => listen(o, performance.now()));
   };
-  // The hold of left on the widget you look at (round 9, #251), as the board does it: as it goes
-  // down, on the hub's scene at rest and the widgets as sent (a grid, never its opened item),
-  // what it would put away for this hub (`welcome`'s `shelf`); only while the scene is what the
-  // screen shows and nothing covers it (the overlay, the device's own questions).
-  const holds = usePutAwayHold(() => {
-    if (shownScene !== state.scene || isOpen(ovRef.current) || older || trustUp) return null;
-    const id = lookedAt(frameOf(state.scene));
-    // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
-    const how = id && gridNow.open !== id ? putAwayOf(hubSpecs[id], state.shelf) : null;
-    return id && how ? { widget: id, how } : null;
-  });
+  // The hold of left on the widget you look at (round 9, #251, #252), as the board does it: as it
+  // goes down, on the hub's scene at rest and the widgets as sent (a grid, never its opened
+  // item), what it would put away for this hub (`welcome`'s `shelf`) and whether it is the
+  // ladder (the shelf at 1.6 s; at 0.8 s where nothing is looked at); only while the scene is
+  // what the screen shows and nothing covers it (the overlay, the device's own questions).
+  const holds = usePutAwayHold(
+    () => {
+      if (shownScene !== state.scene || isOpen(ovRef.current) || older || trustUp) return null;
+      const frame = frameOf(state.scene);
+      const id = lookedAt(frame);
+      // A grid with an item opened here (#244) puts nothing away (`Hub::put_away`).
+      const how = id && gridNow.open !== id ? putAwayOf(hubSpecs[id], state.shelf) : null;
+      const kind = leftHold(frame, how, state.shelf);
+      return id && how ? { widget: id, how, kind } : { kind };
+    },
+    () => client.openShelf(),
+  );
   const onButton = (button: DeviceButton, kind: Press) => {
     const d = double.current;
     if (button === "middle" && d.swallow) {
@@ -522,6 +542,13 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       case "open":
         setTouchNote(`${what}: ${roster?.open ? "back to the grid" : "opens the pointed item"}`);
         // A middle press waiting for its double-press window is this same middle (one toggle).
+        double.current.first = null;
+        return void gridTakes("middle");
+      case "shelf":
+        setTouchNote(`${what} from the left edge: the shelf opens`);
+        return client.openShelf();
+      case "bring":
+        setTouchNote(`${what}: brings the pointed widget back`);
         double.current.first = null;
         return void gridTakes("middle");
     }

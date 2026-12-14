@@ -125,7 +125,23 @@ clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   fill 12,216 8x48 r4 #8A8580
 unclip
-== scene 7 at 20000 ms
+== scene 7 at 18000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 202+8/16,60 lh38 w75+1/16 30@600 #8A8580 "Shelf"
+    glyph kindAgent 60,133 44x44 #F4EFE8/#000000
+    text 122,136 lh38 w60+2/16 30@600 #F4EFE8 "web"
+    text 371+4/16,137 lh36 w48+12/16 28@500 #8A8580 "38s"
+    text 60,187 lh46 w226+10/16 44@700 #F4EFE8 "Moving the"
+    text 60,233 lh46 w355+5/16 44@700 #F4EFE8 "header to the gr…"
+    glyph kindAgent 68,339 44x44 #F4EFE8/#000000
+    glyph kindTimer 128,339 44x44 #F4EFE8/#000000
+    fill 74,395 32x6 r3 #F4EFE8
+  unclip
+unclip
+== scene 8 at 20000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92
@@ -140,7 +156,7 @@ clip 0,0 480x480 r92
   unclip
   fill 12,216 8x48 r4 #8A8580
 unclip
-== scene 8 at 30000 ms
+== scene 9 at 30000 ms
 clip 0,0 480x480 r92
   fill 0,0 480x480 #000000
   clip 0,0 480x480 r92

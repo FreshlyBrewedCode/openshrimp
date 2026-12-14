@@ -131,10 +131,15 @@ impl Scene {
 
     /// The widget the screen shows alone, full screen, with nothing rising over it: where a
     /// grid's pointer takes left and right (#215). A focus shows one pane; so does a widget
-    /// alone.
+    /// alone. The open shelf (#252) stays the buttons' under a peek: a question waiting there
+    /// peeks over it for as long as it is open, and the shelf keeps its bar and its choice.
     pub fn alone_full(&self) -> Option<&str> {
         match self.panes.as_slice() {
-            [p] if p.size == Step::Full && self.peek.is_none() => Some(&p.widget),
+            [p] if p.size == Step::Full
+                && (self.peek.is_none() || p.widget == crate::shelf::SHELF_WIDGET) =>
+            {
+                Some(&p.widget)
+            }
             _ => None,
         }
     }
@@ -788,6 +793,14 @@ pub enum Event {
     Dismiss {
         widget: String,
     },
+    /// The shelf (#252), only to a hub whose `welcome` carried `shelf` 2 or more. `open`: open
+    /// it (the ladder's second step, the hold on an even split, the edge swipe), or, while it is
+    /// open, it is in use (its pointer stepped: the hub's calm time starts again; at most every
+    /// [`crate::shelf::IN_USE_EVERY_MS`]). Not `open`: the device covered it (the tiles opened),
+    /// the hub closes it. On the wire `open` is written only when false.
+    Shelf {
+        open: bool,
+    },
     /// A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched
     /// (it opens; the open pane goes full screen; full screen goes back to the stack).
     Tap {
@@ -869,6 +882,12 @@ impl Event {
             Event::Dismiss { widget } => {
                 put("kind", "dismiss".into());
                 put("widget", widget.as_str().into());
+            }
+            Event::Shelf { open } => {
+                put("kind", "shelf".into());
+                if !open {
+                    put("open", false.into());
+                }
             }
             Event::Tap { widget } => {
                 put("kind", "tap".into());
@@ -1180,6 +1199,18 @@ mod tests {
     }
 
     #[test]
+    fn writes_the_shelf_event() {
+        assert_eq!(
+            Event::Shelf { open: true }.to_json(Some(7)),
+            r#"{"kind":"shelf","n":7,"t":"event"}"#
+        );
+        assert_eq!(
+            Event::Shelf { open: false }.to_json(Some(8)),
+            r#"{"kind":"shelf","n":8,"open":false,"t":"event"}"#
+        );
+    }
+
+    #[test]
     fn writes_the_talk_events() {
         assert_eq!(
             Event::ListenStart { audio: None }.to_json(Some(3)),
@@ -1271,7 +1302,7 @@ mod tests {
         .unwrap() else {
             panic!("not a define")
         };
-        let Kind::Entities { items, pointer } = &w.elements[0].kind else {
+        let Kind::Entities { items, pointer, .. } = &w.elements[0].kind else {
             panic!("not Entities")
         };
         assert_eq!(w.elements[0].kind.type_name(), "Entities");

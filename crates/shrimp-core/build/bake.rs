@@ -322,6 +322,8 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
         "holdBack" => vec![up(num("Overlay", "pillMark"))],
         // The hold mark's arrow down for "Hide" (round 9, #251): only at the mark's 14 units.
         "holdHide" => vec![up(HOLD_MARK_GLYPH)],
+        // The hold mark's way to the shelf (#252): the left edge and an arrow out of it.
+        "holdShelf" => vec![up(HOLD_MARK_GLYPH)],
         _ => Vec::new(),
     };
     // The device's own screens draw these glyphs too (the hold's check at 14 units).

@@ -15,10 +15,14 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
 ```
 
 - `reduce(state, input, now)`: inputs are the scenario step kinds (`add`, `update`, `status`,
-  `dismiss`, `put-away`, `bring-back`, `button`, `input`) plus `tick`. `put-away` (ADR 0017)
+  `dismiss`, `put-away`, `bring-back`, `shelf`, `button`, `input`) plus `tick`. `put-away` (ADR 0017)
   dismisses a finished widget, hides one that is alive (the shelf: `hidden`, off screen, its
   place freed; back by itself when it rings, asks, finishes or fails) and spares a question
   (`putAwayAs`); `bring-back` puts it on screen, full screen; `shelved(state)` lists the shelf.
+  `shelf` (#252) opens the shelf screen over what is on screen (`state.shelf`): the scene shows
+  `os:shelf` (`SHELF_WIDGET`), the grid `shelfSpec(state, specOf, now)` composes (one item per
+  hidden widget, its id `shelfItemId`); a `choose` on it brings that widget back, any other press
+  or tap closes it, as do `ORDER_CALM_MS` and an empty shelf.
   `add` and `update` carry the widget's status and
   surface override after the change; that is all the OS takes from a widget, plus `news` on an
   `update` (the widget was replaced with a different one: a notice's five minutes restart).

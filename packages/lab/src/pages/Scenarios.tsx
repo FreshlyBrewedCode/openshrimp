@@ -139,6 +139,8 @@ export function describe(t: ScenarioStep): string {
       return `put away ${t.widget}`;
     case "bring-back":
       return `bring back ${t.widget}`;
+    case "shelf":
+      return "open the shelf";
     case "button":
       return `button ${t.button}${t.press ? ` (${t.press})` : ""}`;
     case "input":

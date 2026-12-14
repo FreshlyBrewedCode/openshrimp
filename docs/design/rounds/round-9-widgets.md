@@ -65,17 +65,30 @@ Open for the designer, in the rework:
 
 - **Holding left on a question:** the hold answers a question, so the ladder to the shelf needs
   another way there, or a rule.
+  _Decided in #252: a question keeps its holds; the way to the shelf from it is the edge swipe,
+  or the hold of left from the stack (an even split, below)._
 - **Holding left on the even split,** with no pane pointed at: presumably the hold opens the
   shelf at once.
+  _Decided in #252: it does, at 0.8 s (also on the empty screen), while something is on the
+  shelf._
 - **The edge swipe against a flick to the side:** a swipe from the left edge opens the shelf and
   a flick to the side hides or folds a pane; the two must be told apart reliably.
+  _Decided in #252: by where the flick starts. A flick right that starts in the left 24 units
+  (where the hint is) opens the shelf; any other sideways flick puts away._
 - **The hint for what you hid:** what it is and where it sits, so the screen stays calm.
   _Decided in #250 (epic #249): a short handle on the left edge, half-way down, in the pane's
   quiet ink, never a number; see the design README, "The shelf and its hint"._
 - **The ladder's second step:** how long, and what the screen shows between the first step and
   the shelf.
+  _Decided in #252: 1.6 s (twice the first). After 0.8 s the ring runs a second time, the mark
+  with the shelf's glyph (the left edge, an arrow out of it); the word stays "Hide", what letting
+  go does._
 - **Leaving the shelf and the roster strip:** the ways in changed, so the ways out and the tap on
   the roster strip need redrawing to match.
+  _Decided in #252: the shelf is a grid in the hero-and-roster form under the caption "Shelf".
+  Middle, or a tap on the hero or the pointed icon, brings that widget back; another icon points.
+  Any other press (past the roster's ends), holding middle, 60 s or an empty shelf leave it. See
+  the design README, "The shelf and its hint"._
 
 What follows is the round as drawn and recommended, kept as the record.
 

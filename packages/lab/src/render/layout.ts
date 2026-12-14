@@ -2047,10 +2047,10 @@ function layoutEntities(ctx: Ctx, el: El, pointer: number) {
   const cols = entityColumnCols(ctx);
   if (cols !== undefined) draws = entityColumnRoster(ctx, el.key, items, cols);
   else if (el.form === "roster") {
-    draws =
-      n <= E("textUpTo", ctx.step)
-        ? entityRows(ctx, el.key, items)
-        : entityRoster(ctx, el.key, items, p);
+    // A `roster` grid (the shelf, round 9 point 5): the hero and the roster from the first item.
+    const upTo = el.props.roster === true ? 0 : E("textUpTo", ctx.step);
+    const title = typeof el.props.title === "string" && el.props.title ? el.props.title : null;
+    draws = n <= upTo ? entityRows(ctx, el.key, items) : entityRoster(ctx, el.key, items, p, title);
   } else draws = entityCount(ctx, el.key, items);
   return { arrangement: "entities" as const, shown: [el], draws };
 }
@@ -2304,7 +2304,13 @@ function entityHero(
   ];
 }
 
-function entityRoster(ctx: Ctx, key: string, items: EntityItem[], pointer: number): Draw[] {
+function entityRoster(
+  ctx: Ctx,
+  key: string,
+  items: EntityItem[],
+  pointer: number,
+  title: string | null = null,
+): Draw[] {
   const n = items.length;
   const places = E("places", ctx.step);
   const perRow = E("perRow");
@@ -2350,7 +2356,33 @@ function entityRoster(ctx: Ctx, key: string, items: EntityItem[], pointer: numbe
     head = { h, above: 0, below: 0, render: (y) => entityByline(ctx, key, item, y, h, true) };
   }
   const roster = entityRosterBlock(ctx, key, items, pointer, places, perRow, ctx.padX);
-  return place(ctx, [head, roster]);
+  if (!title) return place(ctx, [head, roster]);
+  // The caption stands at the top whatever the count (round 9); hero and roster are centred
+  // in the room below it.
+  const top = ctx.padY + ctx.shift;
+  const cap = entityCaption(ctx, key, title);
+  const free = top + cap.h + cap.below;
+  const bottom = ctx.size.h - ctx.padY + ctx.shift;
+  const h = total([head, roster]);
+  const at = free + Math.max(0, (bottom - free - h) / 2);
+  const dy = at - ((ctx.size.h - h) / 2 + ctx.shift);
+  return [...cap.render(top), ...place({ ...ctx, shift: ctx.shift + dy }, [head, roster])];
+}
+
+/**
+ * The caption over the hero (the shelf's "Shelf"): the label's type, dim, centred, at the
+ * pane's top padding; the hero keeps `titleGap` below it.
+ */
+function entityCaption(ctx: Ctx, key: string, title: string): Block {
+  const w = ctx.size.w - 2 * ctx.padX;
+  const r = fit(ctx, run("label", typeSizes("label", ctx.step)[0] ?? 15, ctx.colors.dim, title), w);
+  const lh = lineHeight("label", r.size);
+  return {
+    h: lh,
+    above: 0,
+    below: E("titleGap"),
+    render: (y) => [{ ...textDraw(ctx.padX, y, w, lh, [[r]], "center"), key: `${key}/title` }],
+  };
 }
 
 /**

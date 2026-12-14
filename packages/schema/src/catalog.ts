@@ -318,7 +318,16 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
     hint: "A PhoneOption has two options and exactly one of them has phone: true.",
   },
   Entities: {
-    props: z.strictObject({ items: z.array(EntityItem).min(1).max(ENTITIES_MAX) }),
+    props: z.strictObject({
+      items: z.array(EntityItem).min(1).max(ENTITIES_MAX),
+      /**
+       * The hero and the roster from the first item, never text rows (the shelf, design round 9
+       * point 5: the bar is always there to step). The hub's own, for `os:shelf` (ADR 0017).
+       */
+      roster: z.literal(true).optional(),
+      /** A caption over the hero (the shelf's "Shelf"); the hub's own, as `roster`. */
+      title: text(24).optional(),
+    }),
     description:
       "Several entities of a kind in one widget (agents, devices): up to 32 items { id, name, headline, status, mark?, since?, kind? }, each a widget folded to its fields (id: stable and unique; name: as a Label; headline: as a Headline; status, mark, since, kind: as on the Widget root, kind defaulting to the root's). Asks: needs-you; failed: notice with cross; done: notice with check; at work: working; quiet: calm. The sender orders the items (most urgent first); the OS shows one as the hero and all as a roster of icons. It is the widget's only element.",
     fallback: null,

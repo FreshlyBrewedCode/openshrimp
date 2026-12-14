@@ -17,6 +17,7 @@ import { agentWidget } from "./sandbox.ts";
 import {
   describe as show,
   EDGE_BAND,
+  SHELF_BAND,
   FLICK_MS,
   FLICK_TRAVEL,
   LIVE_MS,
@@ -194,6 +195,19 @@ describe("the rule set on the scene", () => {
     expect(older(flick("left", 120, 180))).toEqual({ kind: "dismiss", widget: "done" });
     expect(older(flick("left", 120, 60))).toEqual({ kind: "none" });
     expect(older(flick("right", 120, 120), frameOf(focus("idle", "black")))).toEqual({
+      kind: "none",
+    });
+  });
+  test("a rightward flick from the left edge opens the shelf where it opens (#252)", () => {
+    const f = frameOf({ ...focus("api", "grey"), shelf: 1 });
+    const at = (g: Gesture, level = 2, fr = f) =>
+      sceneAction(g, fr, W, true, 0, M, undefined, null, level);
+    expect(at(flick("right", 10, 120))).toEqual({ kind: "shelf" });
+    expect(at(flick("right", SHELF_BAND, 120))).toEqual({ kind: "dismiss", widget: "api" });
+    expect(at(flick("left", 10, 120))).toEqual({ kind: "dismiss", widget: "api" });
+    // From the band never a put-away: a hub that does not open it, or nothing on it: nothing.
+    expect(at(flick("right", 10, 120), 1)).toEqual({ kind: "none" });
+    expect(at(flick("right", 10, 120), 2, frameOf(focus("api", "grey")))).toEqual({
       kind: "none",
     });
   });

@@ -46,6 +46,9 @@ pub const STRAIGHT: f32 = T.straight;
 pub const PALM_QUIET_MS: Ms = T.palm_quiet_ms as Ms;
 /// The top edge's band (4 mm, where the buttons are): a flick down from it opens the tiles.
 pub const EDGE_BAND: f32 = T.edge_band;
+/// A rightward flick that began this close to the left edge opens the shelf (#252): as wide as
+/// the top edge's band, its own token.
+pub const SHELF_BAND: f32 = T.shelf_band;
 /// An option answers only once its pane has been at rest this long.
 pub const LIVE_MS: Ms = T.live_ms as Ms;
 /// Whether an option under a finger may answer (the device review): nothing on screen moves,

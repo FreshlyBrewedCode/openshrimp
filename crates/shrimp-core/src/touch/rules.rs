@@ -64,6 +64,12 @@ pub enum Action {
     None,
     /// A pane, a strip, a peek: to the hub as `tap` (the middle button on that pane).
     Tap(String),
+    /// A rightward flick from the left edge's band ([`super::SHELF_BAND`]) where the shelf opens:
+    /// to the hub as `shelf` (#252).
+    Shelf,
+    /// A tap on the shelf's hero or its pointed icon: bring the pointed widget back, to the hub
+    /// as `choose` ([`crate::hub::Hub::shelf_choice`], #252).
+    Bring,
     /// An option: answered on the device at once ("got it"), `choose` to the hub.
     Answer(ButtonChoice, usize),
     /// Flick up (next: [`Button::Bottom`]) or down (previous: [`Button::Top`]): the short press.
@@ -118,6 +124,18 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
                 roster_tap(s, &widget, x, y).unwrap_or(Action::Tap(widget))
             }
         },
+        // From the left edge's band (where the hint is) a flick right is the shelf's, never a
+        // put-away: it opens the shelf if there is one to open, else it does nothing (the hint
+        // also shows for what waits for room, #252).
+        Gesture::Flick {
+            dir: Dir::Right, x, ..
+        } if x < super::SHELF_BAND => {
+            if crate::shelf::opens(s.frame, s.shelf) {
+                Action::Shelf
+            } else {
+                Action::None
+            }
+        }
         Gesture::Flick { dir: Dir::Up, .. } => Action::Step(Button::Bottom),
         Gesture::Flick { dir: Dir::Down, .. } => Action::Step(Button::Top),
         Gesture::Flick { .. } => {
@@ -141,6 +159,7 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
 /// A tap on pane `widget` that the grid's roster takes ([`Scene::grid`]): None for any other.
 fn roster_tap(s: &Scene, widget: &str, x: f32, y: f32) -> Option<Action> {
     let (grid, open) = s.grid.filter(|g| g.0 == widget)?;
+    let shelf = grid == crate::shelf::SHELF_WIDGET;
     // As an option: only on a scene at rest (`live`). During a move the frame's places are the
     // old scene's while the grid is the new one's; a tap then does nothing, not a wrong item.
     if open {
@@ -150,8 +169,13 @@ fn roster_tap(s: &Scene, widget: &str, x: f32, y: f32) -> Option<Action> {
     let (items, pointer) = w.entities()?;
     let p = s.frame.panes.iter().find(|p| p.widget == grid)?;
     match target::roster_at(p, w, s.now, s.measure, x, y) {
+        // The shelf's hero (anywhere off the roster): bring the pointed widget back.
+        Roster::Outside if shelf => Some(if s.live { Action::Bring } else { Action::None }),
         Roster::Outside => None,
         _ if !s.live => Some(Action::None),
+        Roster::Icon(i) if shelf && i == pointer.min(roster_last(items.len())) => {
+            Some(Action::Bring)
+        }
         Roster::StepOn => Some(Action::Step(Button::Bottom)),
         // "+N" is the place of every item without an icon: the bar under it is "pointed".
         Roster::Icon(i) if i == pointer.min(roster_last(items.len())) => Some(Action::Open),

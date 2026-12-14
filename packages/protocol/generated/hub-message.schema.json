@@ -1236,6 +1236,15 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "roster": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 24
                       }
                     },
                     "required": [

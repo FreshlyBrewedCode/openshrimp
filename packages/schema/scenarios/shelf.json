@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "shelf",
   "title": "The shelf: put away, the hint, back by itself and on purpose",
-  "description": "ADR 0017 (design round 9, the shelf): a timer, two agents. The timer is put away while it runs (alive: to the shelf, the hint shows); api finishes and is put away (finished: dismissed); web is put away and brought back full screen; the timer rings on the shelf and comes back by itself.",
+  "description": "ADR 0017 (design round 9, the shelf): a timer, two agents. The timer is put away while it runs (alive: to the shelf, the hint shows); api finishes and is put away (finished: dismissed); web is put away, the shelf opens and web is chosen, back full screen; the timer rings on the shelf and comes back by itself.",
   "profile": "square-240",
   "start": "2026-12-04T18:00:00Z",
   "sceneHint": {
@@ -243,10 +243,15 @@
       "note": "the last one on screen: the empty screen, the hint"
     },
     {
+      "at": 18000,
+      "type": "shelf",
+      "note": "the shelf opens (the edge swipe, or left held on): the timer and web, web first"
+    },
+    {
       "at": 20000,
       "type": "bring-back",
       "widget": "web",
-      "note": "web is back, full screen"
+      "note": "web chosen on the shelf: back, full screen, the shelf closes"
     },
     {
       "at": 30000,

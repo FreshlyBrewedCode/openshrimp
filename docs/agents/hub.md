@@ -618,14 +618,20 @@ FragmentPath,DropInPaths`): a unit systemd loads from elsewhere (`/etc/systemd/u
   checkout that is deleted later would stop systemd before the launcher). So the environment in
   every quoting form, `EnvironmentFile=`, credentials (`LoadCredential*=`, `SetCredential*=`: the
   secret store's key, ADR 0013), `Restart*=` and `PATH` (the hub finds `systemd-creds`, `claude`
-  and the connections' programs with it) carry over. A relative `OPENSHRIMP_*_DIR` or
-  `--data-dir` is warned about: it meant the folder the old unit started in.
+  and the connections' programs with it) carry over. **A relative dir is refused** (an
+  `OPENSHRIMP_*_DIR`, `--config-dir` or `--data-dir` in the unit, or after `--`): it meant the
+  folder the old unit started in (its `WorkingDirectory=`, which the message names), never the
+  release's, and the command does not guess; write the full path. `%h/…` and other specifiers
+  are full paths.
 - **The old `serve` flags** are carried only when `serve` is a word of the old `ExecStart=`
   itself, split as systemd splits it (quoting and `$NAME` as they were). One that runs a shell
   command line (`/bin/sh -c "… bun run hub serve --port 7970"`) or a script (`bun run
 hub:serve`) is refused before anything is installed: give the flags after `--` (`--` alone for
-  none). Flags given after `--` are written as words, `%` and `$` doubled (systemd would read
-  them as specifiers and variables). Added when missing: `Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=78`,
+  none). So is one with flags before `serve` (`bun cli.ts --config-dir /c serve …`): they would
+  be lost with the old command line, and the hub would come up on the default dirs. An old line
+  with the `:` prefix (no `$NAME` expansion) has its `$` doubled in the new one, which has no
+  prefix: it still reads as written. Flags given after `--` are written as words, `%` and `$`
+  doubled (systemd would read them as specifiers and variables). Added when missing: `Restart=on-failure`, `RestartSec=5`, `RestartPreventExitStatus=78`,
   `KillMode=mixed`, `TimeoutStopSec=30`, the dirs given to `hub install` (flags or
   `OPENSHRIMP_*_DIR`) unless the unit sets them, `Environment=OPENSHRIMP_BUN=…` when the install
   used one (the launcher needs it under systemd too), and `Environment=OPENSHRIMP_HOME=…` after

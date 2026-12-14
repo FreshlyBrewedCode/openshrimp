@@ -20,7 +20,14 @@ import {
 import type { HubVersion } from "../version.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
 import { installRelease, type InstallResult } from "./install.ts";
-import { CURRENT, LAUNCHER_FILE, linkedRelease, writeAtomic } from "./install-root.ts";
+import {
+  CURRENT,
+  failedWords,
+  LAUNCHER_FILE,
+  linkedRelease,
+  readTrial,
+  writeAtomic,
+} from "./install-root.ts";
 import { parseKey } from "./cli-updates.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import { dirSource, findRelease, githubSource, urlSource, type ReleaseSource } from "./releases.ts";
@@ -245,11 +252,26 @@ const envNames = (e: UnitEntry): string[] =>
  */
 export function serveFlagsOf(value: string): string | null {
   // The prefixes systemd allows before the program (`-`, `@`, `:`, `+`, `!`).
-  const body = value.replace(/^[-@:+!]+/, "");
+  const prefix = /^[-@:+!]*/.exec(value)![0];
+  const body = value.slice(prefix.length);
   const words = unitWords(body);
   const at = words.findIndex((w, i) => i > 0 && w.word === "serve");
-  return at === -1 ? null : body.slice(words[at]!.end).trim();
+  if (at === -1) return null;
+  const tail = body.slice(words[at]!.end).trim();
+  // `:` turned systemd's `$NAME` off: the new line has no `:`, so a `$` stays a `$` as `$$`.
+  return prefix.includes(":") ? tail.replace(/\$/g, "$$$$") : tail;
 }
+
+/** The `--` flags an `ExecStart=` gives before its `serve` (the hub's global flags, likely). */
+export function flagsBeforeServe(value: string): string[] {
+  const words = unitWords(value.replace(/^[-@:+!]+/, "")).map((w) => w.word);
+  const at = words.findIndex((w, i) => i > 0 && w === "serve");
+  const first = words.findIndex((w, i) => i > 0 && i < at && /^--[a-z]/.test(w));
+  return at === -1 || first === -1 ? [] : words.slice(first, at);
+}
+
+/** A path as a unit's value names it: full (or a specifier, `%h/…`), or not. */
+const fullPath = (v: string) => isAbsolute(v) || v.startsWith("%");
 
 /** A folder a value names is the install root or inside it (a `-` before it: may be missing). */
 const insideRoot = (root: string, v: string) => {
@@ -260,8 +282,6 @@ const insideRoot = (root: string, v: string) => {
 export interface UnitPlan {
   /** Why the unit cannot be made (nothing is installed then), or null. */
   refusal: string | null;
-  /** What the owner should look at before switching (a relative dir, …). */
-  warnings: string[];
   text: string;
   /** What changed against the unit there, line by line: `- old`, `+ new  (why)`. */
   changes: string[];
@@ -308,10 +328,13 @@ export function planUnit(o: {
       oldExec = e.value;
       oldServe = serveFlagsOf(e.value);
     }
-  const refusal =
+  const before = oldExec !== null ? flagsBeforeServe(oldExec) : [];
+  let refusal =
     o.serveFlags === null && oldExec !== null && oldServe === null
       ? `the unit there runs ${JSON.stringify(oldExec)}, where serve is not a word of the command line itself (a shell command line, or a script such as bun run hub:serve): its flags cannot be carried over safely. Give them after --, as in: openshrimp hub install --service -- --port 7970 (or -- alone for none). Nothing was changed`
-      : null;
+      : o.serveFlags === null && before.length
+        ? `the unit there gives ${before.join(" ")} before serve (${JSON.stringify(oldExec)}): flags before serve would be lost with its command line. Give all of the hub's flags after --, as in: openshrimp hub install --service -- --config-dir /full/path --port 7970. Nothing was changed`
+        : null;
   const serve = o.serveFlags !== null ? o.serveFlags.map(execWord).join(" ") : (oldServe ?? "");
   const svc = base.filter((e) => e.section === "Service" && e.key);
   const has = (key: string) => svc.some((e) => e.key === key);
@@ -424,28 +447,30 @@ export function planUnit(o: {
     }
     for (const a of added) if (!oldLines.has(a.line)) changes.push(`+ ${a.line}  (${a.why})`);
   }
-  // Relative dirs meant the folder the unit started in; the hub now starts in its release's.
-  const warnings: string[] = [];
+  // Relative dirs meant the folder the unit started in, which is not where the hub starts now:
+  // never guessed, refused (the owner writes the full path).
+  const relative: string[] = [];
   for (const e of base.filter((x) => x.section === "Service" && !dropped(x)))
     for (const a of envAssignments(e.key === "Environment" ? e.value : "")) {
       const [name, value] = [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)];
-      if (/^OPENSHRIMP_(CONFIG|DATA|STATE)_DIR$/.test(name) && value && !isAbsolute(value))
-        warnings.push(
-          `${name}=${value} is relative: the hub now starts in its release's folder, so make it a full path`,
-        );
+      if (/^OPENSHRIMP_(CONFIG|DATA|STATE)_DIR$/.test(name) && value && !fullPath(value))
+        relative.push(`${name}=${value}`);
     }
   const flagWords = unitWords(serve).map((w) => w.word);
+  const relativeFlags: string[] = [];
   flagWords.forEach((w, i) => {
     const m = /^--(config|data)-dir(?:=(.*))?$/.exec(w);
     const v = m ? (m[2] ?? flagWords[i + 1]) : undefined;
-    if (m && v && !isAbsolute(v))
-      warnings.push(
-        `--${m[1]}-dir ${v} is relative: the hub now starts in its release's folder, so make it a full path`,
-      );
+    if (m && v && !fullPath(v)) relativeFlags.push(`--${m[1]}-dir ${v}`);
   });
+  if (!refusal && o.serveFlags !== null && relativeFlags.length)
+    refusal = `${relativeFlags.join(", ")} after -- is relative, and the hub from a release starts in its release's folder: give the full path. Nothing was changed`;
+  else if (!refusal && (relative.length || relativeFlags.length)) {
+    const wd = svc.find((e) => e.key === "WorkingDirectory")?.value;
+    refusal = `the unit there names ${[...relative, ...relativeFlags].join(", ")}: relative to ${wd ? `its WorkingDirectory (${wd})` : "the folder systemd starts it in"}, which is not where the hub from a release starts. Write the full path in the unit (or give the dirs after --), then run this again. Nothing was changed`;
+  }
   return {
     refusal,
-    warnings,
     text,
     changes,
     kept,
@@ -694,6 +719,12 @@ export async function hubCommand(
 
   let result: InstallResult;
   const already = linkedRelease(o.root, CURRENT) === found.index.version;
+  const failedTrial = readTrial(o.root);
+  if (already && failedTrial?.version === found.index.version && failedTrial.failed) {
+    // Not "already current, nothing to do": the launcher starts it no more.
+    err(failedWords(o.root, failedTrial));
+    return 1;
+  }
   if (already) {
     out(`${found.index.version} is already the current release in ${o.root}.`);
     result = { ok: true, version: found.index.version, from: null, trial: false, removed: [] };
@@ -732,7 +763,6 @@ export async function hubCommand(
       `  Kept as they were: ${plan.kept} other line(s) (the environment, credentials, PATH, …)${plan.serveFromUnit ? "; the serve flags are the old ExecStart's" : ""}.`,
     );
   }
-  for (const w of plan.warnings) out(`  Warning: ${w}.`);
   if (where === null)
     out(`(systemd could not be asked where ${UNIT_NAME} is: looked in ${o.unitDir} only.)`);
   const drops = dropIns(unitFile, { root: o.root, also: where?.dropIns ?? [] });

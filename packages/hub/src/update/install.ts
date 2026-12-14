@@ -37,6 +37,7 @@ import {
   shellReads,
   TRIAL_FILE,
   writeAtomic,
+  writeLauncherFrom,
   writeTrial,
 } from "./install-root.ts";
 import { hubAsset, isVerifiedIndex, runtimeAsset, type VerifiedIndex } from "./verified.ts";
@@ -588,6 +589,7 @@ export async function installRelease(o: InstallOptions): Promise<InstallResult> 
           0o755,
         );
         chmodSync(join(o.root, LAUNCHER_FILE), 0o755);
+        writeLauncherFrom(o.root, version, index.order);
       }
       pointLink(o.root, CURRENT, version);
     } catch (e) {

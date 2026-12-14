@@ -23,7 +23,7 @@ import {
 } from "./cli-hub.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./fake-github.ts";
 import { cleanEnv } from "./install.ts";
-import { CURRENT, linkedRelease, writeHealthMark } from "./install-root.ts";
+import { CURRENT, linkedRelease, writeHealthMark, writeTrial } from "./install-root.ts";
 
 // `openshrimp hub install`: the first install from a fake GitHub (fixture keys given as the
 // built-in ones) or a folder (`--dev`), into a temp install root; the systemd user unit printed,
@@ -193,6 +193,25 @@ describe("hub install", () => {
     );
     expect(again.code).toBe(0);
     expect(again.out.join("\n")).toContain("0.4.0-pre.2 is already the current release");
+    // Current failed its trial with nothing to go back to: not "already current" and 0, but
+    // what happened and the way out, and 1 (review 3: 5).
+    expect(existsSync(join(root, "trial"))).toBe(false);
+    writeTrial(root, { version: "0.4.0-pre.2", from: null, crashes: 2, failed: "crashed" });
+    const stuck = await run(
+      {
+        root,
+        unitDir,
+        flags: { dev: true, from: dir, key: [hex(key.public)], service: true },
+        keys: { stable: [], prerelease: [] },
+      },
+      github.fetch,
+    );
+    expect(stuck.code).toBe(1);
+    expect(stuck.err.join("\n")).toContain(
+      "0.4.0-pre.2 is current but failed its trial (it stopped twice before it was healthy)",
+    );
+    expect(stuck.err.join("\n")).toContain(`remove ${join(root, "trial")} and restart the hub`);
+    rmSync(join(root, "trial"));
     // The owner switched to the proposed unit, and pre.2 proved itself; the next release leaves
     // the unit as it is.
     renameSync(join(unitDir, `${UNIT_NAME}.new`), join(unitDir, UNIT_NAME));
@@ -417,17 +436,42 @@ describe("the unit (#272 review2)", () => {
     );
   });
 
-  test("a relative dir in the unit is said (1)", () => {
+  test("a relative dir in the unit is refused, a specifier is not (review 3: 4)", () => {
     const p = plan(
       unitWith(
         "/usr/bin/bun cli.ts serve --data-dir data",
-        "Environment=OPENSHRIMP_CONFIG_DIR=cfg\n",
+        "Environment=OPENSHRIMP_CONFIG_DIR=cfg\nWorkingDirectory=/srv/checkout\n",
       ),
     );
-    expect(p.warnings).toEqual([
-      "OPENSHRIMP_CONFIG_DIR=cfg is relative: the hub now starts in its release's folder, so make it a full path",
-      "--data-dir data is relative: the hub now starts in its release's folder, so make it a full path",
-    ]);
+    expect(p.refusal).toContain("OPENSHRIMP_CONFIG_DIR=cfg, --data-dir data");
+    expect(p.refusal).toContain("its WorkingDirectory (/srv/checkout)");
+    // `%h/…` is systemd's home: a full path.
+    const h = plan(
+      unitWith(
+        "/usr/bin/bun cli.ts serve --data-dir=%h/d",
+        "Environment=OPENSHRIMP_CONFIG_DIR=%h/cfg\n",
+      ),
+    );
+    expect(h.refusal).toBeNull();
+    // Given after --: relative is refused too (the launcher makes the owner's words full).
+    expect(plan(null, ["--config-dir", "cfg"]).refusal).toContain("--config-dir cfg after --");
+    expect(plan(null, ["--config-dir", "/srv/cfg"]).refusal).toBeNull();
+  });
+
+  test("flags before serve are not dropped, a : keeps its $ (review 3: 4)", () => {
+    const p = plan(unitWith("/usr/bin/bun cli.ts --config-dir /c serve --port 1"));
+    expect(p.refusal).toContain("--config-dir /c before serve");
+    expect(plan(unitWith("/usr/bin/bun cli.ts serve --port 1")).refusal).toBeNull();
+    // `:` turned expansion off: the new line (no `:`) keeps the $ a $.
+    expect(serveFlagsOf(":/usr/bin/bun cli.ts serve --public-url https://h/$X")).toBe(
+      "--public-url https://h/$$X",
+    );
+    expect(serveFlagsOf("/usr/bin/bun cli.ts serve --public-url https://h/$X")).toBe(
+      "--public-url https://h/$X",
+    );
+    expect(plan(unitWith(":/usr/bin/bun cli.ts serve --public-url https://h/$X")).text).toContain(
+      "ExecStart=/srv/hub/launcher serve --public-url https://h/$$X\n",
+    );
   });
 
   test("a unit that cannot carry its flags, or that systemd has elsewhere: nothing installed (3, 12)", async () => {

@@ -24,8 +24,9 @@ import { pointLink, PREVIOUS, CURRENT, writeTrial } from "../src/update/install-
  * - exit75: exits 75 after `afterMs` without switching anything (a hub that is wrong about it);
  * - healthy75: writes its health mark and at once exits 75, switching nothing.
  *
- * `probe`: first logs `probe cwd=<its folder> env=<$DOTENV_PROBE> preload=<what a preload set>`
- * (what Bun read from the folder it was started in).
+ * `probe`: first logs `probe cwd=<its folder> env=<$DOTENV_PROBE> preload=<what a preload set>
+ * caller=<$OPENSHRIMP_CALLER_DIR>` (what Bun read from the folder it was started in, and where
+ * the launcher was started).
  *
  * Any mode: when `<root>/restart-<version>` appears, it exits 75 (a hub that installed an update).
  */
@@ -49,9 +50,15 @@ const mark = () => {
   log("healthy");
 };
 
+// First of all, so that a "start" in the log means a SIGTERM from now on is taken (tests stop the
+// hub as soon as they see it).
+process.on("SIGTERM", () => {
+  log("stopped");
+  process.exit(0);
+});
 if (b.probe)
   log(
-    `probe cwd=${process.cwd()} env=${process.env.DOTENV_PROBE ?? ""} preload=${String((globalThis as { openshrimpProbe?: unknown }).openshrimpProbe ?? "")}`,
+    `probe cwd=${process.cwd()} env=${process.env.DOTENV_PROBE ?? ""} preload=${String((globalThis as { openshrimpProbe?: unknown }).openshrimpProbe ?? "")} caller=${process.env.OPENSHRIMP_CALLER_DIR ?? ""}`,
   );
 const [command, ...rest] = process.argv.slice(2);
 if (command !== "serve") {
@@ -59,10 +66,6 @@ if (command !== "serve") {
   process.exit(0);
 }
 log(`start ${rest.join(" ")}`.trim());
-process.on("SIGTERM", () => {
-  log("stopped");
-  process.exit(0);
-});
 const after = b.afterMs ?? 200;
 if (b.mode === "crash")
   setTimeout(() => {

@@ -551,7 +551,8 @@ data or state:
 <install root>/
   launcher                  the launcher (POSIX sh): the first install's, then that of each release
                             once it proved itself and passed its own trial (never one on trial)
-  launcher.previous         the launcher before the last one put in place
+  launcher.previous         the launcher before the last one put in place (only that one is kept)
+  launcher.from             the release the launcher came from (`<version> <order>`)
   launcher.pid              the launcher that runs (pid and start time: one per install root)
   releases/<version>/       one unpacked release each, with its node_modules (about 930 MB)
   runtimes/bun-<version>/bun  Bun's official binary for this machine, from the release index
@@ -679,14 +680,21 @@ release or a broken runtime cannot break the way back. The unit runs
   another process's by now does not count). A second `launcher serve` (one run by hand beside
   the service) says so and exits 78: two would count the same trial twice, and one could move
   `current` under the other. A launcher killed outright leaves its file, and the next one takes
-  it over. Other commands need no lock.
+  it over; so does one whose file names its own pid (after a reboot the same pid, even the same
+  start time, can come again: that file is from a launcher before it). Other commands need no
+  lock. Left as is: two launchers that start at the very same moment over a stale file can both
+  take it over (one checks the file still says the same, the other removes it and writes its
+  own, the first then removes that); systemd starts one, so it takes a launcher run by hand at
+  that moment.
 - **On trial** (`trial` names the release `current` points at): the hub has 5 minutes from each
   start to write `health/<version>.ok` (it takes up to 3 to start serving, then the 2 minutes
   of "healthy" below). The time is counted in the launcher's own one-second
   ticks (a ticker signals it every second), never on the wall clock, so a clock that jumps
-  cannot end a trial. When the mark is there the trial is over: `trial` goes (only while it
-  still names that release: a record an installer wrote since stays), `launch.json` says
-  `updated`. **A lost record does not make a release proven:** a `current` without a mark whose
+  cannot end a trial. A hub that ends just as a tick comes keeps its own exit code; in the rare
+  case bash as sh loses it altogether (it reaped the hub but keeps the job as running), the
+  launcher says so and takes it as a failure (1), never as the signal's code.
+  When the mark is there the trial is over: `trial` goes (only while it still names that
+  release: a record an installer wrote since stays), `launch.json` says `updated`. **A lost record does not make a release proven:** a `current` without a mark whose
   `previous` (another release) has one is on trial even when no record names it (one cut short
   by a crash of the machine, a full disk), counting its exits from nothing. The record is written
   durably: a temp file, flushed (`sync`), renamed, the rename flushed.
@@ -694,10 +702,13 @@ release or a broken runtime cannot break the way back. The unit runs
   (but the first). A release brings its launcher once it proved itself: the hub, when it writes
   its health mark (or at a later start, when the mark is there), puts the release's
   `launcher.sh` in place if it differs and passes its own trial (`launcher-check.ts`: `sh -n`,
-  then three runs in throwaway install roots with a stand-in hub and short times: a release
+  then three runs in throwaway install roots, each from a copy of it inside that root, with a stand-in hub and short times: a release
   that becomes healthy is recorded as updated; one that exits twice, and one that never writes
   its mark, go back to the release before), with a rename (the running launcher keeps the file
-  it started from). The launcher it replaced stays as `launcher.previous`. So the one part that
+  it started from). The launcher it replaced stays as `launcher.previous` (one, not a history).
+  Only from a release newer (by order) than the one the launcher in place came from
+  (`launcher.from`, written by the first install and each adoption): going back to an older
+  release, by the launcher or by hand, never brings its older launcher back. So the one part that
   is never on trial is replaced only by a launcher that came with a good release and was seen to
   go back. What that trial does not cover (a fault that shows only under systemd, or after
   hours) `launcher.previous` is for: copy it back over `launcher`.
@@ -706,6 +717,14 @@ release or a broken runtime cannot break the way back. The unit runs
   through a switch.
 - **Any other command** (`<install root>/launcher update status`, `… connect claude-code`) runs
   the current release's CLI once, with the same runtime and environment, and no trial logic.
+- **What the owner typed is meant from where the launcher was started.** The launcher says that
+  folder in `OPENSHRIMP_CALLER_DIR` before it moves to the install root, and makes a relative
+  `OPENSHRIMP_BUN` full from there. The hub's CLI, under the launcher, reads from there in one
+  place (`update/caller.ts`, before anything else): a relative `OPENSHRIMP_CONFIG_DIR`,
+  `_DATA_DIR`, `_STATE_DIR` or `OPENSHRIMP_SECRETS_KEY_FILE`, and the path flags (`--config-dir`,
+  `--data-dir`, `--wifi-password-file`, `--from` unless it is an address), also after `--`; every
+  command but `serve` then runs in that folder (`launcher update verify-dir ./dist`). So nothing
+  is ever made inside a release's folder.
 - **Exit 78** when there is nothing it can run (no `current`, a runtime refused outside a
   trial, a failed trial with no release to go back to, another launcher on the root); the unit's `RestartPreventExitStatus=78`
   keeps systemd from starting it again and again.
@@ -734,15 +753,21 @@ The launcher goes back to `previous` when the release on trial:
 An exit 75 with nothing switched counts as an exit before the mark. Going back points `current`
 at `previous` (a rename), drops `trial` (while it names the release tried), writes `launch.json`
 with `outcome: "went-back"` and `why` (`crashed`, `no-health`, `runtime`, `record`) and starts
-the release before (which proved itself: an install refuses anything else). **That hub says why:** at start in the log and the banner ("Went back from 0.4.0-pre.3
+the release before (which proved itself: an install refuses anything else). When `previous` is
+missing or names the release tried, it goes back to the newest release here that proved itself
+(a health mark, by order), and says so. **That hub says why:** at start in the log and the banner ("Went back from 0.4.0-pre.3
 to 0.4.0-pre.2: it stopped twice before it was healthy."), in `openshrimp update status` ("Last
 hub update: …") and on the phone (`updates` topic, `hubUpdate`). A release that went back stays
 on disk (until pruned) and is never installed over. When `current` cannot be pointed back (a
 read-only or broken root), the launcher runs `previous` from its own folder all the same for as
 long as it runs (and says so); the next launcher tries again. With no `previous` the launcher
 records `failed`, keeps the trial record marked `failed=<why>` (so the next start does not take
-the release for a proven one: it says so and exits 78 again), and exits 78; installing another
-release is the way out. A success says "Updated to … from …; it proved itself healthy." the same
+the release for a proven one: it says so and exits 78 again), and exits 78. At each start it
+looks again for a release that proved itself (one put back by hand) and goes back to it. **The
+way out** is said by the launcher, by `openshrimp update status` and by `openshrimp hub install`
+(which exits 1 then, not "already the current release"): find why in the hub's log
+(`journalctl --user -u openshrimp-hub`); then remove `<install root>/trial` and restart the
+hub to start that release once more (not on trial), or install a newer release. A success says "Updated to … from …; it proved itself healthy." the same
 way.
 
 **Data across a going back:** the release before reads what the new one wrote, so a stored file

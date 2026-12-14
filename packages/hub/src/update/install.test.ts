@@ -161,6 +161,8 @@ describe("installing a release", () => {
     );
     expect(statSync(join(w.root, "launcher")).mode & 0o777).toBe(0o755);
     expect(readFileSync(join(w.root, "launcher"), "utf8")).toStartWith("#!/bin/sh");
+    // Where it came from: a later rollback never brings an older launcher back.
+    expect(readFileSync(join(w.root, "launcher.from"), "utf8")).toBe("0.4.0-pre.1 1\n");
     expect(statSync(join(w.root, "runtimes", "bun-1.4.2", "bun")).mode & 0o111).toBeTruthy();
     expect(lines.some((l) => l.includes("(release): all 10 parts are in place"))).toBe(true);
     untouched(w.root, "0.4.0-pre.1");

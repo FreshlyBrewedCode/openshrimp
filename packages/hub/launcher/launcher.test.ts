@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -49,9 +50,9 @@ function launch(
   r: string,
   args = ["serve", "--port", "7975"],
   env: Record<string, string> = {},
-  o: { cwd?: string } = {},
+  o: { cwd?: string; argv?: string[] } = {},
 ) {
-  const p = Bun.spawn([shell, LAUNCHER, ...args], {
+  const p = Bun.spawn(o.argv ?? [shell, LAUNCHER, ...args], {
     ...(o.cwd ? { cwd: o.cwd } : {}),
     env: {
       PATH: process.env.PATH ?? "",
@@ -123,7 +124,12 @@ for (const shell of SHELLS)
     test("a good release on trial: healthy, recorded as updated, runs on", async () => {
       const r = onTrial({ mode: "healthy", afterMs: 300 });
       const l = launch(shell, r);
-      await until(() => existsSync(join(r, "launch.json")), 10_000, "launch.json");
+      // launch.json first, then the record goes: wait for both, not for the first alone.
+      await until(
+        () => existsSync(join(r, "launch.json")) && readTrial(r) === null,
+        10_000,
+        "launch.json, and the trial record gone",
+      );
       expect(readLaunch(r)).toMatchObject({
         outcome: "updated",
         version: "0.4.0-pre.2",
@@ -328,11 +334,14 @@ for (const shell of SHELLS)
     test("a stop before the hub starts: nothing is started (#272 review 4)", async () => {
       // SIGTERM while the runtime's version is checked (a slow --version).
       const r = root();
-      fakeRuntime(r, "1.4.2", "1.4.2", undefined, { slowVersion: 1 });
+      // The check notes that it began, then takes a second.
+      fakeRuntime(r, "1.4.2", "1.4.2", undefined, {
+        onVersion: `: > ${JSON.stringify(join(r, "version-asked"))}; sleep 1`,
+      });
       fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
       link(r, CURRENT, "0.4.0-pre.1");
       const l = launch(shell, r);
-      await Bun.sleep(400);
+      await until(() => existsSync(join(r, "version-asked")), 10_000, "the runtime's check");
       l.p.kill("SIGTERM");
       const code = await Promise.race([l.done(), Bun.sleep(6000).then(() => "hung")]);
       expect(code).toBe(0);
@@ -341,7 +350,9 @@ for (const shell of SHELLS)
       // SIGTERM in the gap before the second start of a crashing release on trial.
       const t = onTrial({ mode: "crash", afterMs: 20 });
       const g = launch(shell, t, ["serve"], { OPENSHRIMP_START_GAP: "3" });
-      await until(() => hubLog(t).includes("0.4.0-pre.2 crash"), 10_000, "the crash");
+      // Not at the hub's "crash" line: its exit (and the count) must be the launcher's first, so
+      // the stop comes in the gap, not while the hub is still ending.
+      await until(() => readTrial(t)?.crashes === 1, 10_000, "the crash, counted");
       g.p.kill("SIGTERM");
       const c2 = await Promise.race([g.done(), Bun.sleep(6000).then(() => "hung")]);
       expect(c2).toBe(0);
@@ -466,8 +477,9 @@ for (const shell of SHELLS)
       writeFileSync(join(checkout, "bunfig.toml"), 'preload = ["./pre.ts"]\n');
       const l = launch(shell, r, ["serve"], {}, { cwd: checkout });
       await until(() => hubLog(r).some((x) => x.includes("probe")), 10_000, "the probe");
-      const probe = `0.4.0-pre.1 probe cwd=${join(r, "releases", "0.4.0-pre.1")} env= preload=`;
-      expect(hubLog(r)[0]).toBe(probe);
+      const probe = (from: string) =>
+        `0.4.0-pre.1 probe cwd=${join(r, "releases", "0.4.0-pre.1")} env= preload= caller=${from}`;
+      expect(hubLog(r)[0]).toBe(probe(realpathSync(checkout)));
       rmSync(checkout, { recursive: true, force: true });
       l.p.kill("SIGTERM");
       expect(await l.done()).toBe(0);
@@ -480,7 +492,7 @@ for (const shell of SHELLS)
         hubLog(r)
           .filter((x) => x.includes("probe"))
           .at(-1),
-      ).toBe(probe);
+      ).toBe(probe(realpathSync(c)));
     });
 
     test("a lost trial record: current without a mark and a proven previous is on trial all the same (#272 review2 2)", async () => {
@@ -512,6 +524,69 @@ for (const shell of SHELLS)
       expect(await again.done()).toBe(EXIT_CANNOT);
       expect(hubLog(r)).toHaveLength(starts);
       expect(again.said()).toContain("it is not started again");
+      // The way out, in words.
+      expect(again.said()).toContain(`remove ${join(r, "trial")} and restart`);
+      // A release that proved itself came meanwhile (put back by hand): the launcher goes back
+      // to it, not 78 for ever (review 3: 5).
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "healthy", afterMs: 50 });
+      mkdirSync(join(r, "health"), { recursive: true });
+      writeFileSync(join(r, "health", "0.4.0-pre.1.ok"), "{}\n");
+      const out = launch(shell, r);
+      await until(() => hubLog(r).includes("0.4.0-pre.1 healthy"), 15_000, "going back");
+      expect(linkedRelease(r, CURRENT)).toBe("0.4.0-pre.1");
+      expect(readLaunch(r)).toMatchObject({ outcome: "went-back", why: "crashed" });
+      expect(readTrial(r)).toBeNull();
+      out.p.kill("SIGTERM");
+      expect(await out.done()).toBe(0);
+    }, 30_000);
+
+    test("previous missing: back to the newest release that proved itself (review 3: 5)", async () => {
+      const r = onTrial({ mode: "crash", afterMs: 20 });
+      // An older proven one, and the one previous named is gone.
+      fakeRelease(r, "0.4.0-pre.0", 0, { mode: "healthy", afterMs: 50 });
+      mkdirSync(join(r, "health"), { recursive: true });
+      writeFileSync(join(r, "health", "0.4.0-pre.0.ok"), "{}\n");
+      writeFileSync(join(r, "health", "0.4.0-pre.1.ok"), "{}\n");
+      rmSync(join(r, PREVIOUS));
+      const l = launch(shell, r);
+      await until(() => hubLog(r).includes("0.4.0-pre.1 healthy"), 15_000, "going back");
+      expect(linkedRelease(r, CURRENT)).toBe("0.4.0-pre.1");
+      expect(l.said()).toContain(
+        "going back to 0.4.0-pre.1, the newest release here that proved itself",
+      );
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
+    }, 30_000);
+
+    test("a launcher.pid naming this very launcher (the same pid after a reboot) is stale (review 3: 2)", async () => {
+      const r = root();
+      fakeRuntime(r);
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
+      link(r, CURRENT, "0.4.0-pre.1");
+      // The shell writes its own pid and start time, then becomes the launcher (same process).
+      const script = [
+        "s=$(cat /proc/$$/stat); s=${s##*) }; set -- $s; shift 19",
+        `echo "$$ $1" > ${JSON.stringify(join(r, "launcher.pid"))}`,
+        `exec ${shell} ${JSON.stringify(LAUNCHER)} serve`,
+      ].join("\n");
+      const l = launch(shell, r, [], {}, { argv: [shell, "-c", script] });
+      await until(() => hubLog(r).length > 0, 10_000, "the start");
+      expect(l.said()).not.toContain("another launcher runs this install root already");
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
+    });
+
+    test("a relative OPENSHRIMP_BUN is meant from where the launcher was started (review 3: 3)", async () => {
+      const r = root();
+      const caller = join(r, "caller");
+      fakeRuntime(r, "1.4.2", "1.4.2", join(caller, "tools", "bun"));
+      fakeRelease(r, "0.4.0-pre.1", 1, { mode: "never" });
+      link(r, CURRENT, "0.4.0-pre.1");
+      const l = launch(shell, r, ["serve"], { OPENSHRIMP_BUN: "tools/bun" }, { cwd: caller });
+      await until(() => hubLog(r).length > 0, 10_000, "the start");
+      expect(hubLog(r)).toEqual(["0.4.0-pre.1 start"]);
+      l.p.kill("SIGTERM");
+      expect(await l.done()).toBe(0);
     });
 
     test("current that cannot be pointed back: the release before runs all the same (#272 review2 5)", async () => {
@@ -572,7 +647,6 @@ for (const shell of SHELLS)
         link(r, CURRENT, "0.4.0-pre.1");
         const l = launch(shell, r);
         await until(() => hubLog(r).length > 0, 10_000, "the start");
-        await Bun.sleep(200);
         l.p.kill(sig);
         const code = await Promise.race([l.done(), Bun.sleep(5_000).then(() => "hung")]);
         expect(code).toBe(0);
@@ -602,14 +676,19 @@ for (const shell of SHELLS)
         '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.4.2; exit 0; fi\nkill -USR1 "$PPID"\nexit 3\n',
       );
       chmodSync(bin, 0o755);
-      const codes = new Map<number, number>();
+      // Never the signal's code (138). Bash as sh can lose the status altogether (it reaped the
+      // child but keeps its job as running; review 3: about 1 in 500 here): then 1, said so.
+      const codes = new Map<string, number>();
       for (let i = 0; i < RACE_RUNS; i++) {
         const p = Bun.spawnSync([shell, LAUNCHER, "serve"], {
           env: { PATH: process.env.PATH ?? "", HOME: r, OPENSHRIMP_HOME: r },
-          stderr: "ignore",
+          stderr: "pipe",
         });
-        codes.set(p.exitCode, (codes.get(p.exitCode) ?? 0) + 1);
+        const lost = p.stderr.toString().includes("the hub's exit status was lost");
+        const k = p.exitCode === 1 && lost ? "lost, 1" : String(p.exitCode);
+        codes.set(k, (codes.get(k) ?? 0) + 1);
       }
-      expect([...codes]).toEqual([[3, RACE_RUNS]]);
+      expect([...codes.keys()].filter((k) => k !== "3" && k !== "lost, 1")).toEqual([]);
+      expect(codes.get("3") ?? 0).toBeGreaterThan(RACE_RUNS * 0.95);
     }, 60_000);
   });

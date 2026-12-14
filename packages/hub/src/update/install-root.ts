@@ -157,7 +157,7 @@ export function readTrial(root: string): Trial | null {
 export function writeTrial(root: string, t: Trial): void {
   writeAtomic(
     join(root, TRIAL_FILE),
-    `version=${t.version}\nfrom=${t.from ?? ""}\ncrashes=${t.crashes}\n`,
+    `version=${t.version}\nfrom=${t.from ?? ""}\ncrashes=${t.crashes}\n${t.failed ? `failed=${t.failed}\n` : ""}`,
   );
 }
 
@@ -223,6 +223,15 @@ const WHY_WORDS: Record<LaunchWhy, string> = {
   runtime: "its runtime (Bun) does not run here",
   record: "its trial record could not be written (a full disk?), so its exits could not be counted",
 };
+
+/**
+ * A `current` whose trial failed with nothing to go back to (`failed=` in its record): what
+ * happened and how to get out, in words (`update status`, `hub install`).
+ */
+export function failedWords(root: string, t: Trial): string {
+  const why = WHY_WORDS[t.failed as LaunchWhy] ?? t.failed ?? "it did not prove itself healthy";
+  return `${t.version} is current but failed its trial (${why}) and there was no release to go back to, so the launcher starts it no more. To get out: find why in the hub's log (journalctl --user -u openshrimp-hub), then either remove ${join(root, TRIAL_FILE)} and restart the hub to start ${t.version} once more (not on trial), or install a newer release (openshrimp hub install).`;
+}
 
 /** The last hub update in a sentence (log, `update status`, the phone). */
 export function launchWords(r: LaunchRecord): string {
@@ -354,6 +363,24 @@ function isLeftover(p: string): boolean {
 
 /** Where the launcher before the last one adopted is kept. */
 export const LAUNCHER_PREVIOUS = "launcher.previous";
+/** The release the launcher in place came from: `<version> <order>` (one line). */
+export const LAUNCHER_FROM = "launcher.from";
+
+/** The release the launcher in place came from, or null (not recorded: an older root). */
+export function launcherFrom(root: string): { version: string; order: number } | null {
+  try {
+    const [version, order] = readFileSync(join(root, LAUNCHER_FROM), "utf8").trim().split(/\s+/);
+    const n = Number(order);
+    return version && isReleaseName(version) && Number.isInteger(n) ? { version, order: n } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Records that the launcher in place came from `version` (of `order`). */
+export function writeLauncherFrom(root: string, version: string, order: number): void {
+  writeAtomic(join(root, LAUNCHER_FROM), `${version} ${order}\n`);
+}
 
 /**
  * Puts the launcher of release `version` in place, when it differs from the one there: only for
@@ -361,8 +388,10 @@ export const LAUNCHER_PREVIOUS = "launcher.previous";
  * launcher that passes `check` (launcher-check.ts: `sh -n`, then its own trial in throwaway roots:
  * healthy, crash → back, never healthy → back). The one there is kept as `launcher.previous`,
  * then the new one is renamed over it (atomic). So a launcher that cannot go back never replaces
- * the one that can, and a launcher change takes effect at the launcher's next start. Returns
- * what it did, in words, or null when nothing changed.
+ * the one that can, and a launcher change takes effect at the launcher's next start. Only from a
+ * release newer (by order) than the one the launcher in place came from (`launcher.from`): going
+ * back to an older release, by the launcher or by hand, never brings its older launcher back.
+ * Returns what it did, in words, or null when nothing changed.
  */
 export async function adoptLauncher(
   root: string,
@@ -370,6 +399,10 @@ export async function adoptLauncher(
   check: (file: string) => Promise<string | null> | string | null,
 ): Promise<string | null> {
   if (!isProven(root, version)) return null;
+  const order = installedReleases(root).find((r) => r.version === version)?.order;
+  if (order === undefined) return null;
+  const origin = launcherFrom(root);
+  if (origin !== null && order <= origin.order) return null;
   const from = join(root, RELEASES, version, LAUNCHER_IN_RELEASE);
   const to = join(root, LAUNCHER_FILE);
   let text: Buffer;
@@ -381,7 +414,10 @@ export async function adoptLauncher(
   let old: Buffer | null = null;
   try {
     old = readFileSync(to);
-    if (old.equals(text)) return null;
+    if (old.equals(text)) {
+      writeLauncherFrom(root, version, order);
+      return null;
+    }
   } catch {
     // None there yet.
   }
@@ -396,6 +432,7 @@ export async function adoptLauncher(
     }
     if (old !== null) writeAtomic(join(root, LAUNCHER_PREVIOUS), old, 0o755);
     renameSync(tmp, to);
+    writeLauncherFrom(root, version, order);
   } catch (e) {
     rmSync(tmp, { force: true });
     return `the launcher of ${version} could not be put in place (${(e as Error).message}); the one there stays`;

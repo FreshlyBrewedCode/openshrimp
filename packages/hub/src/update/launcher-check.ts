@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readlinkSync,
@@ -22,7 +23,11 @@ import { readLaunch, shellReads } from "./install-root.ts";
  * - a release that never writes its mark: stopped, back to the release before (`no-health`).
  *
  * In each the release before (proven) then runs and ends, and so must the launcher, with 0. A
- * launcher that does not get there in 30 s fails. About 5 s in all (the three run at once).
+ * launcher that does not get there in 15 s fails. About 3 s in all (the three run at once; the
+ * trial window is 2 s).
+ *
+ * The candidate runs from a copy inside its throwaway root, with `HOME` there too and an
+ * environment of its own: a launcher that ignored `OPENSHRIMP_HOME` would find no other root.
  */
 
 const VERSION_OLD = "0.0.1";
@@ -81,8 +86,10 @@ async function trialOf(launcher: string, mode: Case): Promise<string | null> {
   const dir = mkdtempSync(join(tmpdir(), "openshrimp-launcher-check-"));
   try {
     fakeRoot(dir, mode);
+    const copy = join(dir, "launcher");
+    copyFileSync(launcher, copy);
     // In a process group of its own: whatever it leaves running is stopped with it.
-    const p = Bun.spawn(["sh", launcher, "serve"], {
+    const p = Bun.spawn(["sh", copy, "serve"], {
       cwd: dir,
       detached: true,
       env: {

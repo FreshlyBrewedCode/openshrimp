@@ -75,6 +75,18 @@ OPENSHRIMP_HOME=$ROOT
 OPENSHRIMP_LAUNCHER=1
 export OPENSHRIMP_HOME OPENSHRIMP_LAUNCHER
 
+# Where it was started: what the owner typed is meant from there (`launcher update verify-dir
+# ./dist`, a relative OPENSHRIMP_DATA_DIR; the hub's CLI reads them so, update/caller.ts).
+OPENSHRIMP_CALLER_DIR=$(pwd -P 2>/dev/null) || OPENSHRIMP_CALLER_DIR=
+export OPENSHRIMP_CALLER_DIR
+case ${OPENSHRIMP_BUN:-} in
+'' | /*) ;;
+*)
+  OPENSHRIMP_BUN="$OPENSHRIMP_CALLER_DIR/$OPENSHRIMP_BUN"
+  export OPENSHRIMP_BUN
+  ;;
+esac
+
 # The launcher itself stays in the install root: the folder it was started in may be a checkout,
 # or gone.
 cd "$ROOT" || exit "$EXIT_CANNOT"
@@ -206,6 +218,27 @@ record() { # outcome version from why
   return 0
 }
 
+# The newest release (by its RELEASE.json's order) that proved itself, but $1; or nothing.
+newest_proven() { # except
+  np_best=
+  np_order=-1
+  for np_dir in "$ROOT"/releases/*/; do
+    np_v=${np_dir%/}
+    np_v=${np_v##*/}
+    is_version "$np_v" || continue
+    [ "$np_v" = "$1" ] && continue
+    [ -f "$ROOT/health/$np_v.ok" ] || continue
+    np_o=$(sed -n 's/^[[:space:]]*"order"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+      "$ROOT/releases/$np_v/RELEASE.json" 2>/dev/null | head -n 1)
+    whole_number "$np_o" || continue
+    if [ "$np_o" -gt "$np_order" ]; then
+      np_order=$np_o
+      np_best=$np_v
+    fi
+  done
+  [ -n "$np_best" ] && printf '%s\n' "$np_best"
+}
+
 # The Bun version a release is made for (its RELEASE.json, `"bun": "x.y.z"`).
 bun_of() {
   sed -n 's/^[[:space:]]*"bun"[[:space:]]*:[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' \
@@ -298,7 +331,9 @@ start_child() { # version args…
 # above 128) while the child still runs, or is a zombie the next `wait` reaps: wait again then.
 # When the child ended just as the signal came (bash as sh may have reaped it already), the
 # status above 128 is the signal's, not the child's: one more `wait` gives the child's (127 when
-# the first `wait` gave it already).
+# the first `wait` gave it already). Rarely bash loses it altogether (it reaped the child, but
+# its job stays "Running": 127 again): when the status is then the ticker's own signal (USR1,
+# which nothing sends the hub), it is not the hub's, and taken as a failure (1), said.
 # `$1`, when given, runs whenever `wait` was woken up; when it returns 1 the waiting stops early
 # and `code` is empty.
 wait_child() {
@@ -315,7 +350,12 @@ wait_child() {
       fi
       wait "$child" 2>/dev/null
       again=$?
-      [ "$again" = 127 ] || code=$again
+      if [ "$again" != 127 ]; then
+        code=$again
+      elif [ "$(kill -l "$((code - 128))" 2>/dev/null)" = USR1 ]; then
+        say "the hub's exit status was lost (it ended as the launcher's tick came; the shell kept none): taken as a failure"
+        code=1
+      fi
     fi
     child=
     return 0
@@ -396,10 +436,15 @@ switched_since_start() {
 stuck_on=
 run_instead=
 
-# Goes back from the release on trial to `previous`, and says why. 0: gone back; 1: cannot.
+# Goes back from the release on trial to `previous` (or, when that is missing or the same
+# release, the newest release here that proved itself), and says why. 0: gone back; 1: cannot.
 go_back() { # why
   back=$(release_of previous) || back=
   if [ -z "$back" ] || [ "$back" = "$t_version" ]; then
+    back=$(newest_proven "$t_version") || back=
+    [ -n "$back" ] && say "previous does not name a release to go back to: going back to $back, the newest release here that proved itself"
+  fi
+  if [ -z "$back" ]; then
     say "$t_version failed its trial ($1) and there is no release to go back to: it is not started again until another release is installed (openshrimp hub install)"
     record failed "$t_version" "$t_from" "$1"
     # The record stays, marked: without it the next start would take the release for a proven one.
@@ -458,11 +503,14 @@ start_time_of() { # pid: its start time (clock ticks since boot), or nothing wit
   shift 19
   printf '%s' "$1"
 }
-lock_alive() { # "pid start": whether that process runs still
+lock_alive() { # "pid start": whether that process runs still (another than this one)
   la_pid=${1%% *}
   la_start=${1#"$la_pid"}
   la_start=${la_start# }
   whole_number "$la_pid" || return 1
+  # Its own pid (after a reboot the same pid, even the same start time, can come again): a
+  # launcher that ran before, never one that runs.
+  [ "$la_pid" = "$$" ] && return 1
   kill -0 "$la_pid" 2>/dev/null || return 1
   [ -z "$la_start" ] && return 0
   [ "$(start_time_of "$la_pid")" = "$la_start" ]
@@ -509,7 +557,11 @@ while :; do
     # cut short; the next install clears it: not this start's, and left as it is.)
     trying=1
     if [ -n "$t_failed" ]; then
-      say "$v failed its trial ($t_failed) and there was no release to go back to: it is not started again; install another release (openshrimp hub install)"
+      # A release that proved itself may be here by now (or a way back that was broken works).
+      if newest_proven "$v" >/dev/null; then
+        go_back "$t_failed" && continue
+      fi
+      say "$v failed its trial ($t_failed) and there was no release to go back to: it is not started again. Find why in the log; then remove $ROOT/trial and restart to start it once more, or install another release (openshrimp hub install)"
       exit "$EXIT_CANNOT"
     fi
   elif [ ! -f "$ROOT/health/$v.ok" ]; then

@@ -11,7 +11,7 @@ import {
   type Version,
 } from "../version.ts";
 import type { FetchPolicy } from "./fetch-verify.ts";
-import { launchWords, readLaunch, readTrial } from "./install-root.ts";
+import { failedWords, launchWords, readLaunch, readTrial } from "./install-root.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import {
   findRelease,
@@ -397,6 +397,14 @@ export class ReleaseChecks {
     const root = this.o.installRoot;
     if (!root) return null;
     const trial = readTrial(root);
+    if (trial && trial.version === this.o.version.version && trial.failed)
+      return {
+        outcome: "failed",
+        version: trial.version,
+        from: trial.from,
+        at: null,
+        text: failedWords(root, trial),
+      };
     if (trial && trial.version === this.o.version.version)
       return {
         outcome: "on-trial",

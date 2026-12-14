@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { fileRecords } from "./update/updates.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   allowedHosts,
   configDir,
@@ -42,6 +42,7 @@ import {
   updateCommand as releaseCommand,
 } from "./update/cli-updates.ts";
 import { HUB_HELP, HUB_USAGE, hubCommand, userUnitDir } from "./update/cli-hub.ts";
+import { fromCaller } from "./update/caller.ts";
 import { watchHealth } from "./update/health.ts";
 import { CURRENT, installRoot, launchedFrom, readTrial } from "./update/install-root.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
@@ -527,7 +528,8 @@ async function main(argv: string[]): Promise<number> {
     const code = await hubCommand(action, own, {
       root: installRoot(),
       configDir: configDir(values["config-dir"]),
-      dirs: dirs.map(([name, path, def]) => ({ name, path, custom: path !== def })),
+      // Full paths: the unit's hub starts in its release's folder, not here.
+      dirs: dirs.map(([name, path, def]) => ({ name, path: resolve(path), custom: path !== def })),
       unitDir: userUnitDir(),
       version: hubVersion(),
       flags: {
@@ -867,7 +869,7 @@ function askRole(): Role | null {
   return null;
 }
 
-main(Bun.argv.slice(2)).then(
+main(fromCaller(Bun.argv.slice(2))).then(
   (code) => process.exit(code),
   (e) => {
     console.error(`openshrimp: ${redactSecrets((e as Error).message)}`);

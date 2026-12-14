@@ -83,6 +83,77 @@ characters by construction (`HUB_VERSION_MAX`): a release version is at most 24 
 28), and a checkout's drops the count of commits, then the commit, when the long form would not
 fit (`0.10.0-pre.1234+abc1234-dev`, then `0.10.0-pre.1234-dev`).
 
+## The release index and signing
+
+**What a hub trusts** is a release's index, `release.json`, signed in `release.json.sig`
+(format `openshrimp/hub-v1`): the version, the order, the channel, the commit, the protocol, the
+lowest hub order that may update to it, and the size and SHA-256 of every file (the hub's
+tarball, Bun per target, the firmware per board with its signed `fw-v1` manifest). The schema,
+the signature's layout, the caps and `verifyRelease` are in `packages/protocol`
+([README, "Releases"](../../packages/protocol/README.md#releases-openshrimphub-v1); Apache-2.0,
+so other hubs can check a release too). A hub verifies the bytes as downloaded before it reads
+them, and refuses a changed byte, a wrong context, a key it does not know, a wrong key id or an
+oversized file, each in words.
+
+**The keys.** Releases are signed by a release key (stable) or a pre-release key; their public
+halves will be compiled into the hub (and, for stable, the firmware). Each key is trusted for
+its channels only (`ReleaseKey {public, channels}`): a pre-release key signs `prerelease`
+indexes and nothing else, and `verifyRelease` refuses a stable index it signed. **For the hub's
+check (a later task):** the index has no expiry, so a replayed old one still verifies; it cannot
+downgrade a hub (the order decides) but can hold updates back, so the check compares with the
+newest index the hub has seen. **None exists yet**, and
+every key list stays empty until the owner makes one. A key is never made, and no GitHub
+environment or secret is created, without the owner's yes.
+
+**Test keys never sign a release.** The test vectors (`packages/protocol/release-vectors.json`)
+use two made-up keys whose seeds are public on purpose (the ASCII text
+`openshrimp/hub-v1 TEST VECTOR 01` and `… 02`). They, the firmware manifest vectors' keys and
+the firmware's TEST release key are listed in `TEST_KEY_IDS`: `verifyRelease` refuses an index
+signed by one even when it is in the key list (only a test asks for them), and `sign.ts`
+refuses to sign with one.
+
+### Making a key (the owner)
+
+```sh
+nix develop -c bun scripts/release/keygen.ts ~/somewhere-safe/prerelease.seed
+# Made a signing key. Its seed is in …/prerelease.seed (mode 0600): keep it secret, never commit it.
+# key id 1a2b3c4d5e6f7a8b
+# public 0123…cdef
+```
+
+It writes 32 random bytes as 64 hex characters into the file named, with mode 0600. It never
+writes over an existing file, refuses a path inside any git work tree (this repository or
+another; `*.seed` is in `.gitignore` as well), and prints the public half
+and the key id only. The seed's content is what goes into the GitHub secret; the public half is
+what a PR commits.
+
+### Signing (the release workflow)
+
+```sh
+export OPENSHRIMP_SIGNING_SEED=…           # from the secret; or pipe it in with --seed-stdin
+bun scripts/release/sign.ts key            # key id … / public …: which key this is
+bun scripts/release/sign.ts release release.json                    # → release.json.sig
+bun scripts/release/sign.ts firmware shrimp-firmware-c6-amoled-2.16.bin \
+  --version 0.4.0-pre.3 --order 3 [--min-order n] [--floor n]       # → <image>.manifest
+bun scripts/release/sign.ts manifest <file> --out <file>            # its fields, signed again
+```
+
+- **The seed** comes from the environment variable `OPENSHRIMP_SIGNING_SEED` (deleted from the
+  tool's environment once read, so no child process would inherit it; like any environment
+  variable it stays in the process's initial environment, `/proc/<pid>/environ`, while it runs) or stdin (`--seed-stdin`), never from an argument, which a
+  process list would show. It is never printed and never written: the tools say the key id
+  (`key`: and the public half). `sign.test.ts` runs every command, refusals included, and
+  checks that the seed is in none of the output, in hex, upper case, base64 or part, nor in any
+  file written.
+- **It checks what it signed** before it says so: `release` verifies its own signature and reads
+  the index as a hub would (an index that does not read, or is over 64 KB, is not signed);
+  `firmware` and `manifest` read the new manifest back and check it against the image.
+- `firmware` makes a new `fw-v1` manifest for an image (the hub's `manifestFor` and
+  `signManifest`); `manifest` signs an existing manifest's fields with this key (for an image
+  that did not change since the release before, or to sign again what a dry run signed with a
+  throwaway key).
+- Exit 0 when signed, 1 when refused (in words, on stderr), 2 for a wrong call.
+
 ## The hub's release tarball
 
 **One tarball for every platform** (ADR 0015, section 6): `openshrimp-hub-<version>.tar.gz`,
@@ -96,7 +167,7 @@ install test.
 ```sh
 nix develop -c bun run lab:build && nix develop -c bun run app:build
 nix develop -c bun scripts/release/pack-hub.ts --version 0.4.0-pre.1 --order 1 --out dist
-# Packed dist/openshrimp-hub-0.4.0-pre.1.tar.gz: 225 files, 4.6 MB unpacked, 1.5 MB packed; sha256 …
+# Packed dist/openshrimp-hub-0.4.0-pre.1.tar.gz: 227 files, 4.6 MB unpacked, 1.5 MB packed; sha256 …
 nix develop -c bun scripts/release/install-test.ts dist/openshrimp-hub-0.4.0-pre.1.tar.gz --port 7975
 ```
 
@@ -157,8 +228,10 @@ this step: `version`, `order`, `channel`, `commit`, `protocol`, `hub` (`file`, `
 **read from `flake.nix`** (the dev shell's pins: dev shell and releases stay in step; the SRI
 hash becomes hex). Targets: `linux-x64` and `linux-arm64` (Bun's zip is `bun-linux-aarch64`);
 macOS comes with its service manager. The zips' sizes are not in the flake: the release workflow
-adds them when it downloads each zip and checks its hash. It is a workflow artifact, not a
-release asset.
+adds them when it downloads each zip and checks its hash. Each field is checked with the
+index's own schema ([above](#the-release-index-and-signing), `ReleaseIndex`) before it is
+written, so the workflow only joins: the runtime sizes, the firmware, `minHubOrder`, `format`.
+It is a workflow artifact, not a release asset.
 
 **Installing on the target** (proven by the install test; Bun 1.4.2):
 
@@ -176,7 +249,7 @@ bun install --frozen-lockfile --production --filter @openshrimp/hub
 - It installs the platform's native packages from npm: the speech addon
   (`sherpa-onnx-linux-x64`, 33 MB) and the Claude Code binary. **Bun has no libc filter**, so on
   linux-x64 both the glibc (409 MB) and the musl (394 MB) Claude Code binaries are installed.
-- **Measured** (linux-x64, 2026-12-14): the tarball 1.5 MB (4.6 MB unpacked, 225 files);
+- **Measured** (linux-x64, 2026-12-14): the tarball 1.5 MB (4.6 MB unpacked, 227 files);
   `node_modules` 941 MB of files; the install about 30 s with an empty cache (the download), a
   fraction of a second from a warm one (files are hard-linked from Bun's cache, so a second
   release on the same disk costs little).

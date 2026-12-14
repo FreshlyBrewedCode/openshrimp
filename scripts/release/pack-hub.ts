@@ -27,7 +27,11 @@ import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import { parseArgs } from "node:util";
 
-import { PROTOCOL_VERSION } from "../../packages/protocol/src/index.ts";
+import {
+  PROTOCOL_VERSION,
+  ReleaseIndex,
+  ReleaseRuntime,
+} from "../../packages/protocol/src/index.ts";
 import { trustsTestKey } from "../../packages/hub/src/update/manifest.ts";
 import { detectVersion, parseVersion, RELEASE_FILE } from "../../packages/hub/src/version.ts";
 
@@ -231,6 +235,48 @@ export function stamp(s: Omit<Stamp, "channel">): Stamp {
     protocol: s.protocol,
     runtime: s.runtime,
   };
+}
+
+/** What this step gives the release index (`openshrimp-hub-<version>.json`, next to the tarball). */
+export interface IndexPart {
+  version: string;
+  order: number;
+  channel: "stable" | "prerelease";
+  commit: string;
+  protocol: number;
+  hub: { file: string; size: number; sha256: string };
+  runtime: BunPins;
+}
+
+/**
+ * Why the part would not fit the release index (`ReleaseIndex`, packages/protocol), field by
+ * field with the index's own schema; the runtime zips' sizes are the release workflow's to add.
+ */
+export function indexPartProblems(part: IndexPart): string[] {
+  const shape = ReleaseIndex.shape;
+  const target = ReleaseRuntime.shape.targets.valueType.omit({ size: true });
+  const checks: [string, { success: boolean; error?: { issues: { message: string }[] } }][] = [
+    ["version", shape.version.safeParse(part.version)],
+    ["order", shape.order.safeParse(part.order)],
+    ["channel", shape.channel.safeParse(part.channel)],
+    ["commit", shape.commit.safeParse(part.commit)],
+    ["protocol", shape.protocol.safeParse(part.protocol)],
+    ["hub", shape.hub.safeParse(part.hub)],
+    ["runtime.bun", ReleaseRuntime.shape.bun.safeParse(part.runtime.bun)],
+    ...Object.entries(part.runtime.targets).map(
+      ([t, v]) =>
+        [`runtime.targets.${t}`, target.safeParse(v)] as [
+          string,
+          ReturnType<typeof target.safeParse>,
+        ],
+    ),
+  ];
+  const out = checks.flatMap(([field, r]) =>
+    r.success ? [] : [`${field}: ${r.error!.issues.map((i) => i.message).join("; ")}`],
+  );
+  if ((part.channel === "stable") === part.version.includes("-pre."))
+    out.push(`channel: ${part.channel} does not go with the version ${part.version}`);
+  return out;
 }
 
 export interface Entry {
@@ -470,7 +516,7 @@ async function main(argv: string[]): Promise<number> {
   mkdirSync(out, { recursive: true });
   const file = `${top}.tar.gz`;
   await Bun.write(join(out, file), tarball);
-  const part = {
+  const part: IndexPart = {
     version,
     order,
     channel: st.channel,
@@ -479,6 +525,9 @@ async function main(argv: string[]): Promise<number> {
     hub: { file, size: tarball.length, sha256: sha256(tarball) },
     runtime: pins,
   };
+  const misfits = indexPartProblems(part);
+  if (misfits.length)
+    throw new Refused(`the release index would not take it:\n  ${misfits.join("\n  ")}`);
   await Bun.write(join(out, `${top}.json`), `${JSON.stringify(part, null, 2)}\n`);
   const raw = [...files.values()].reduce((a, f) => a + f.data.length, 0);
   console.error(

@@ -8,6 +8,7 @@ import {
   bunPins,
   entriesOf,
   FILE_MAX,
+  indexPartProblems,
   isExecutable,
   LINK_WASM,
   planFiles,
@@ -314,5 +315,37 @@ describe("the tarball", () => {
     expect(lines).toHaveLength(entriesOf(files, "x").length);
     expect(lines.find((l) => l.endsWith("report.sh"))).toStartWith("-rwxr-xr-x root/root");
     expect(lines.some((l) => l.endsWith(`openshrimp-hub-0.4.0-pre.1/${long}`))).toBe(true);
+  });
+});
+
+describe("what the release index takes from this step", () => {
+  const pins = bunPins(readFileSync(join(ROOT, "flake.nix"), "utf8"));
+  if (typeof pins === "string") throw new Error(pins);
+  const part = {
+    version: "0.4.0-pre.12",
+    order: 12,
+    channel: "prerelease" as const,
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    protocol: 3,
+    hub: { file: "openshrimp-hub-0.4.0-pre.12.tar.gz", size: 1_500_000, sha256: "ab".repeat(32) },
+    runtime: pins,
+  };
+
+  test("the pack's part fits the index's schema (packages/protocol)", () => {
+    expect(indexPartProblems(part)).toEqual([]);
+  });
+
+  test("a part the index would refuse, in words", () => {
+    const bad = indexPartProblems({
+      ...part,
+      channel: "stable",
+      hub: { ...part.hub, file: "../hub.tar.gz" },
+      runtime: { ...pins, targets: { "linux-x64": { url: "http://x", sha256: "AB" } } },
+    });
+    expect(bad.map((l) => l.split(":")[0])).toEqual([
+      "hub",
+      "runtime.targets.linux-x64",
+      "channel",
+    ]);
   });
 });

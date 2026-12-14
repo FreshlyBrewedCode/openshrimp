@@ -12,8 +12,10 @@ import {
 import { fixtureKey, makeRelease } from "./fake-github.ts";
 import { DownloadError, downloadVerified, fetchCapped, type FetchPolicy } from "./fetch-verify.ts";
 import {
+  assertVerifiedAsset,
   firmwareAsset,
   hubAsset,
+  isVerifiedIndex,
   runtimeAsset,
   verifyIndex,
   type VerifiedAsset,
@@ -229,6 +231,26 @@ describe("downloadVerified: only what a verified index names", () => {
     expect(firmwareAsset(index, BOARD_C6)?.what).toBe(`the image for ${BOARD_C6}`);
     expect(runtimeAsset(index, "linux-x64")?.url).toContain("oven-sh/bun");
     expect(runtimeAsset(index, "plan9-mips")).toBeNull();
+  });
+
+  test("an index never passes for an asset, nor an asset for an index", async () => {
+    const s = server({ [URL1]: stream(TARBALL) });
+    const index = await verified();
+    const real = hubAsset(index);
+    expect(isVerifiedIndex(index)).toBe(true);
+    expect(isVerifiedIndex(real)).toBe(false);
+    expect(() => assertVerifiedAsset(real)).not.toThrow();
+    expect(() => assertVerifiedAsset(index)).toThrow(TypeError);
+    expect(() => hubAsset(real as unknown as VerifiedIndex)).toThrow(TypeError);
+    expect(() => runtimeAsset(real as unknown as VerifiedIndex, "linux-x64")).toThrow(TypeError);
+    const asAsset = index as unknown as VerifiedAsset;
+    expect(
+      await downloadVerified(asAsset, to(), s.policy).then(
+        () => "downloaded",
+        (e: Error) => e.constructor.name,
+      ),
+    ).toBe("TypeError");
+    expect(s.asked).toEqual([]);
   });
 });
 

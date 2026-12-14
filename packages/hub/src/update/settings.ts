@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeSync,
 } from "node:fs";
@@ -112,15 +113,22 @@ export function writeJson(file: string, value: unknown) {
   const dir = join(file, "..");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
-  const fd = openSync(tmp, "w", 0o600);
+  const fd = openSync(tmp, "wx", 0o600);
   try {
-    writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    try {
+      writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (e) {
+    // Nothing left behind: a write or a rename that fails (a full disk, a folder in the way)
+    // takes its temp file with it.
+    rmSync(tmp, { force: true });
+    throw e;
   }
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, file);
 }
 
 export interface LoadedSettings {

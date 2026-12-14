@@ -488,8 +488,15 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   the key, or from another machine); the hub that keeps the state checks and changes it. Without
   one, `status` and `channel` or `settings` without a change only read (a broken file is left as
   it is), a change writes the settings file only, and `check` writes the state. **One writer:**
-  a running hub keeps `<state dir>/updates/hub.pid`; when that process lives but does not answer
-  on the port asked (another `--port`), `check` and the changes refuse and say so. The phone app
+  a running hub keeps `<state dir>/updates/hub.pid` (written once its port is bound, so a hub
+  that could not bind never claims it; removed at stop only while it still names that hub);
+  when that hub lives but does not answer on the port asked (another `--port`), or not in time
+  (a check: two minutes, longer than the hub's own requests to GitHub; the rest: 15 s), `check`
+  and the changes refuse and say so, naming the file to delete if no hub runs. The file holds
+  the process id and its start time: an id the system has given to another process since (after
+  a crash or a reboot; another user's included) is not taken for the hub. Where the start time
+  cannot be read (no `/proc`), a live process under that id makes the CLI refuse, and say which
+  file to delete. The phone app
   does the same through the owner role (topic `updates`, pushed when it changes, the daily
   check included; requests `updates-check` and `updates-settings`; the screens come with #214).
   A phone set to not trusted may not switch to pre-release or turn automatic updates on.
@@ -527,7 +534,8 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
                                      its sentence, the channel), the newest index verified per
                                      channel (version, order, commit: never goes down), GitHub's
                                      ETag per address and the releases it stood for
-<state dir>/updates/hub.pid          the running hub's process id (removed at stop): one writer
+<state dir>/updates/hub.pid          the running hub's process id and start time (removed at
+                                     stop): one writer
 <data dir>/schedules/hub.updates.json  the daily check's entry in the scheduler
 ```
 

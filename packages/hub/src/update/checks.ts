@@ -117,7 +117,10 @@ export interface ReleaseChecksOptions {
    * nothing is written), `all` read-only (the settings too). The hub: neither.
    */
   readOnly?: "state" | "all";
-  /** The serving hub: it keeps `updates/hub.pid` while it runs (one writer of the state). */
+  /**
+   * The serving hub: it keeps `updates/hub.pid` while it runs (one writer of the state), from
+   * `claimPid` (once its port is bound) to `stop`.
+   */
   serving?: boolean;
   /** Tests: the keys (production: the built-in lists, `release-keys.ts`, and nothing else). */
   keys?: ReleaseKeyLists;
@@ -142,6 +145,8 @@ export class ReleaseChecks {
   private unhandle: (() => void) | null = null;
   /** Why the daily check is not scheduled, when setting it up failed (null: all well). */
   private broken: string | null = null;
+  /** This hub wrote `updates/hub.pid` (`claimPid`). */
+  private claimed = false;
 
   constructor(private readonly o: ReleaseChecksOptions) {
     this.keys = o.keys ?? BUILT_IN_RELEASE_KEYS;
@@ -166,7 +171,6 @@ export class ReleaseChecks {
   start(): void {
     try {
       const settings = this.settings();
-      if (this.o.serving) this.writePid();
       const s = this.o.scheduler;
       if (!s) return;
       this.unhandle = s.handle(UPDATES_OWNER, async () => {
@@ -184,7 +188,7 @@ export class ReleaseChecks {
     this.unhandle?.();
     this.unhandle = null;
     await this.running?.catch(() => {});
-    if (this.o.serving) this.removePid();
+    this.removePid();
   }
 
   private setUpFailed(e: unknown) {
@@ -227,9 +231,22 @@ export class ReleaseChecks {
     return join(this.o.stateDir, STATE_DIR, HUB_PID_FILE);
   }
 
-  private writePid() {
+  /**
+   * Says that this hub keeps the update state (`updates/hub.pid`). The serving hub calls it once
+   * its port is bound, never before: a hub that fails to bind (the port taken by another hub on
+   * the same dirs) must not leave a file naming itself, or the CLI would take the running hub
+   * for gone and write the state beside it.
+   */
+  claimPid(): void {
+    if (!this.o.serving) return;
+    const other = hubPidState(this.o.stateDir);
+    if (other.kind === "hub" || other.kind === "unsure")
+      this.o.log(
+        `updates: another hub (process ${other.pid}) says in ${this.pidFile} that it keeps the update state of this state dir; this hub takes it over. Two hubs on one state dir write the same files: stop one`,
+      );
     try {
-      writeJson(this.pidFile, { pid: process.pid });
+      writeJson(this.pidFile, { pid: process.pid, start: processStart(process.pid) });
+      this.claimed = true;
     } catch (e) {
       this.o.log(
         `updates: ${this.pidFile} was not written (${(e as Error).message}); the CLI may not see that this hub runs`,
@@ -237,12 +254,14 @@ export class ReleaseChecks {
     }
   }
 
+  /** Removes `updates/hub.pid` at stop, only when it still names this hub (and this run). */
   private removePid() {
+    if (!this.claimed) return;
+    this.claimed = false;
     try {
-      if (runningHubPid(this.o.stateDir, { self: true }) === process.pid)
-        rmSync(this.pidFile, { force: true });
+      if (hubPidState(this.o.stateDir).kind === "self") rmSync(this.pidFile, { force: true });
     } catch {
-      // Left behind: the next CLI finds no process by that id and goes on.
+      // Left behind: the next CLI finds that the process is gone, or is not a hub, and goes on.
     }
   }
 
@@ -451,28 +470,88 @@ export function available(
 }
 
 /**
- * The hub that keeps the update state on this state dir, if one runs (`updates/hub.pid`, a live
- * process): the CLI then asks it, or refuses, and never writes the state beside it. `self`: this
- * process counts too.
+ * The process start time of `pid` (`/proc/<pid>/stat`, field 22, in clock ticks since boot), or
+ * null where there is no `/proc` (or it cannot be read). With the process id it names one run of
+ * one process: an id the system gave again to another process has another start.
  */
-export function runningHubPid(stateDir: string, o: { self?: boolean } = {}): number | null {
-  const file = join(stateDir, STATE_DIR, HUB_PID_FILE);
-  if (!existsSync(file)) return null;
-  let pid: unknown;
+export function processStart(pid: number, proc = "/proc"): string | null {
   try {
-    pid = (JSON.parse(readFileSync(file, "utf8")) as { pid?: unknown }).pid;
+    const stat = readFileSync(join(proc, String(pid), "stat"), "utf8");
+    // The command name (field 2) is in parentheses and may hold spaces: count after the last ")".
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const start = fields[19];
+    return start && /^\d+$/.test(start) ? start : null;
   } catch {
     return null;
   }
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
-  if (pid === process.pid) return o.self ? pid : null;
+}
+
+/**
+ * Whether a command line (`/proc/<pid>/cmdline`, NUL-separated) is a hub's `serve`: run from
+ * its source (`…/hub/src/cli.ts`, as `bun run hub`, the launcher and a checkout start it) or as
+ * an `openshrimp` program.
+ */
+export function looksLikeHub(cmdline: string): boolean {
+  const args = cmdline.split("\0").filter(Boolean);
+  return (
+    args.includes("serve") &&
+    args.some((a) => /(^|\/)hub\/src\/cli\.ts$/.test(a) || /(^|\/)openshrimp$/.test(a))
+  );
+}
+
+export type HubPidState =
+  /** No file, or one that names no process id. */
+  | { kind: "none"; file: string }
+  /** This process, in this run. */
+  | { kind: "self"; file: string; pid: number }
+  /** A hub runs under that id (the same run that wrote the file, or a hub's command line). */
+  | { kind: "hub"; file: string; pid: number }
+  /** The id is free, or taken by a process that is not that hub: the file is left over. */
+  | { kind: "stale"; file: string; pid: number }
+  /** A process runs under that id and this system cannot tell what it is (no `/proc`). */
+  | { kind: "unsure"; file: string; pid: number };
+
+/**
+ * Who keeps the update state of this state dir (`updates/hub.pid`). A process id alone is not
+ * enough: after a crash or a reboot the id may belong to anything, another user's process
+ * included. So the file also holds the process's start time (`processStart`), and the id counts
+ * as the hub only while a process with that id and that start runs; a file without one (an
+ * older hub's) counts when the process's command line is a hub's `serve`. Where neither can be
+ * read (no `/proc`), a live process is `unsure`: the CLI refuses and names the file to delete.
+ */
+export function hubPidState(stateDir: string, proc = "/proc"): HubPidState {
+  const file = join(stateDir, STATE_DIR, HUB_PID_FILE);
+  if (!existsSync(file)) return { kind: "none", file };
+  let body: { pid?: unknown; start?: unknown };
+  try {
+    body = JSON.parse(readFileSync(file, "utf8")) as typeof body;
+  } catch {
+    return { kind: "none", file };
+  }
+  const pid = body.pid;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return { kind: "none", file };
+  const recorded = typeof body.start === "string" ? body.start : null;
+  const start = processStart(pid, proc);
+  if (pid === process.pid)
+    return recorded === null || start === null || recorded === start
+      ? { kind: "self", file, pid }
+      : { kind: "stale", file, pid };
   try {
     process.kill(pid, 0);
-    return pid;
   } catch (e) {
-    // EPERM: it runs, as another user.
-    return (e as NodeJS.ErrnoException).code === "EPERM" ? pid : null;
+    // EPERM: a process runs under that id, as another user. Anything else: none does.
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") return { kind: "stale", file, pid };
   }
+  if (start !== null && recorded !== null)
+    return { kind: start === recorded ? "hub" : "stale", file, pid };
+  let cmdline: string | null = null;
+  try {
+    cmdline = readFileSync(join(proc, String(pid), "cmdline"), "utf8");
+  } catch {
+    // Not readable here (no /proc, or hidden).
+  }
+  if (cmdline !== null) return { kind: looksLikeHub(cmdline) ? "hub" : "stale", file, pid };
+  return { kind: "unsure", file, pid };
 }
 
 /** What a change of the settings means, in a sentence or a few. */

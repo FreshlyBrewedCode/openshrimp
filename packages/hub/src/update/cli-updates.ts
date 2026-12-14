@@ -6,12 +6,12 @@ import type { HubVersion } from "../version.ts";
 import {
   available,
   CHANNEL_WORDS,
+  hubPidState,
   ReleaseChecks,
-  runningHubPid,
   SettingsError,
   type CheckResult,
 } from "./checks.ts";
-import type { FetchPolicy } from "./fetch-verify.ts";
+import { FETCH_TIMEOUT_MS, type FetchPolicy } from "./fetch-verify.ts";
 import { BUILT_IN_RELEASE_KEYS, trustedKeys } from "./release-keys.ts";
 import { dirSource, findRelease, urlSource, verifyReleaseDir } from "./releases.ts";
 import type { SettingsPatch } from "./settings.ts";
@@ -34,7 +34,8 @@ import { readPatch, UPDATES_PATH } from "./updates-api.ts";
  * it. Without one, they read and write the same files themselves: `status`, and `channel` or
  * `settings` without a change, only read (a broken file is left as it is); a change writes the
  * settings file only; `check` writes the state. **One writer:** a hub that runs on this state dir
- * (`updates/hub.pid`, a live process) but does not answer on the port asked is never written
+ * (`updates/hub.pid`: a live process that is that hub; checks.ts `hubPidState`) but does not
+ * answer on the port asked, or not in time, is never written
  * beside: `check` and the changes refuse, and say how to reach it. Times are local.
  *
  * **`--dev --from … --key …` never touches the hub's settings or state:** it runs `findRelease`
@@ -76,12 +77,29 @@ export type UpdatesCaller = (
   init: RequestInit,
 ) => Promise<{ status: number; body: Record<string, unknown> }>;
 
+/**
+ * How long the CLI waits for the running hub. A check may make three requests to GitHub in a
+ * row, each up to the hub's own time-out (`FETCH_TIMEOUT_MS`), so `check` waits longer than all
+ * of them; the rest answer from memory. Past it, a hub that accepted the connection and never
+ * answered counts as not answering (and the CLI then refuses to write beside it).
+ */
+export const HUB_CHECK_TIMEOUT_MS = 4 * FETCH_TIMEOUT_MS;
+export const HUB_CALL_TIMEOUT_MS = FETCH_TIMEOUT_MS / 2;
+
 /** The running hub on this data dir, or null when none runs there (its local key is missing). */
-export function runningHub(port: number, dataDir: string): UpdatesCaller | null {
+export function runningHub(
+  port: number,
+  dataDir: string,
+  o: { timeoutMs?: (path: string) => number } = {},
+): UpdatesCaller | null {
   const keyFile = join(dataDir, "brain", SAY_KEY_FILE);
   if (!existsSync(keyFile)) return null;
   const key = readFileSync(keyFile, "utf8").trim();
+  const timeout =
+    o.timeoutMs ??
+    ((path: string) => (path === "/check" ? HUB_CHECK_TIMEOUT_MS : HUB_CALL_TIMEOUT_MS));
   return async (path, init) => {
+    const ms = timeout(path);
     try {
       const res = await fetch(`http://127.0.0.1:${port}${UPDATES_PATH}${path}`, {
         ...init,
@@ -90,10 +108,20 @@ export function runningHub(port: number, dataDir: string): UpdatesCaller | null 
           "Content-Type": "application/json",
           ...(init.headers ?? {}),
         },
+        signal: AbortSignal.timeout(ms),
       });
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     } catch (e) {
-      return { status: 0, body: { error: (e as Error).message } };
+      const name = (e as Error).name;
+      return {
+        status: 0,
+        body: {
+          error:
+            name === "TimeoutError" || name === "AbortError"
+              ? `no answer in ${ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`}`
+              : (e as Error).message,
+        },
+      };
     }
   };
 }
@@ -288,10 +316,17 @@ function notHere(
     err(`The hub answered: ${String(r.body.error ?? r.status)}. Nothing was done here.`);
     return true;
   }
-  const pid = runningHubPid(o.stateDir);
-  if (pid !== null) {
+  const pid = hubPidState(o.stateDir);
+  const why = r ? ` (${String(r.body.error)})` : "";
+  if (pid.kind === "hub") {
     err(
-      `A hub runs on this machine (process ${pid}) and keeps the update state, but it did not answer${r ? ` (${String(r.body.error)})` : ""}: give its --port, or stop it first. Nothing was done here.`,
+      `A hub runs on this machine (process ${pid.pid}) and keeps the update state, but it did not answer${why}: give its --port, or stop it first. Nothing was done here. (If no hub runs, delete ${pid.file}.)`,
+    );
+    return true;
+  }
+  if (pid.kind === "unsure") {
+    err(
+      `${pid.file} names process ${pid.pid}, which runs, but whether it is a hub cannot be told here; no hub answered${why}. Nothing was done here: if no hub runs, delete ${pid.file}.`,
     );
     return true;
   }

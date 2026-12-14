@@ -15,9 +15,15 @@ import { DeviceStore } from "../devices.ts";
 import { serve, type Serving } from "../server.ts";
 import { TokenStore } from "../tokens.ts";
 import type { HubVersion } from "../version.ts";
-import { runningHub, updateCommand, type UpdateCommandOptions } from "./cli-updates.ts";
+import {
+  HUB_CHECK_TIMEOUT_MS,
+  runningHub,
+  updateCommand,
+  type UpdateCommandOptions,
+} from "./cli-updates.ts";
+import { FETCH_TIMEOUT_MS } from "./fetch-verify.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./fake-github.ts";
-import { HUB_PID_FILE } from "./checks.ts";
+import { HUB_PID_FILE, hubPidState, processStart } from "./checks.ts";
 import { STATE_DIR, STATE_FILE, UPDATES_FILE } from "./settings.ts";
 
 // `openshrimp update …`: through a running hub (its loopback API with the local key), and
@@ -132,7 +138,10 @@ describe("with a hub running on this data dir", () => {
     // The hub wrote the state, in the state dir, and says there that it runs.
     expect(existsSync(join(d.state, STATE_DIR, STATE_FILE))).toBe(true);
     const pid = join(d.state, STATE_DIR, HUB_PID_FILE);
-    expect(JSON.parse(readFileSync(pid, "utf8"))).toEqual({ pid: process.pid });
+    expect(JSON.parse(readFileSync(pid, "utf8"))).toEqual({
+      pid: process.pid,
+      start: processStart(process.pid),
+    });
     expect(github.bigRequests).toEqual([]);
     await serving.stop();
     expect(existsSync(pid)).toBe(false);
@@ -231,32 +240,126 @@ describe("one writer, and reading leaves files as they are", () => {
     expect(readdirSync(d.config).some((f) => f.startsWith(`${UPDATES_FILE}.corrupt-`))).toBe(true);
   });
 
+  /** A process that looks like a hub's `serve` (`…/hub/src/cli.ts serve`) and never answers. */
+  function hubLike() {
+    const dir = temp("hublike");
+    mkdirSync(join(dir, "hub", "src"), { recursive: true });
+    const cli = join(dir, "hub", "src", "cli.ts");
+    writeFileSync(cli, "setInterval(() => {}, 1 << 30);\n");
+    const p = Bun.spawn([process.execPath, cli, "serve"], { stdout: "ignore", stderr: "ignore" });
+    cleanups.push(() => {
+      p.kill();
+      return p.exited;
+    });
+    return p.pid;
+  }
+
   test("a hub that keeps the state but does not answer here: check and changes refuse", async () => {
     const d = dirs();
     mkdirSync(join(d.state, STATE_DIR), { recursive: true });
-    // A live process that is not this one: the test runner's parent stands in for the hub.
-    writeFileSync(join(d.state, STATE_DIR, HUB_PID_FILE), JSON.stringify({ pid: process.ppid }));
+    const file = join(d.state, STATE_DIR, HUB_PID_FILE);
+    const pid = hubLike();
+    // Give the child a moment to exist under its own command line (not Bun's launcher's).
+    for (let i = 0; i < 50 && !readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("cli.ts"); i++)
+      await Bun.sleep(20);
+    // A file as an older hub wrote it (no start time): the command line decides.
+    writeFileSync(file, JSON.stringify({ pid }));
     const check = await run("check", [], d);
     expect(check.code).toBe(1);
     expect(check.err[0]).toBe(
-      `A hub runs on this machine (process ${process.ppid}) and keeps the update state, but it did not answer: give its --port, or stop it first. Nothing was done here.`,
+      `A hub runs on this machine (process ${pid}) and keeps the update state, but it did not answer: give its --port, or stop it first. Nothing was done here. (If no hub runs, delete ${file}.)`,
     );
     expect((await run("channel", ["prerelease"], d)).code).toBe(1);
     expect(existsSync(join(d.state, STATE_DIR, STATE_FILE))).toBe(false);
     expect(existsSync(join(d.config, UPDATES_FILE))).toBe(false);
+    // With its start time, as a hub writes it now: the same.
+    writeFileSync(file, JSON.stringify({ pid, start: processStart(pid) }));
+    expect((await run("check", [], d)).code).toBe(1);
     // Reading is fine.
     expect((await run("status", [], d)).code).toBe(0);
     // A hub that answers with an error is not checked beside either.
     const erring = async () => ({ status: 500, body: { error: "busy" } });
-    rmSync(join(d.state, STATE_DIR, HUB_PID_FILE));
+    rmSync(file);
     const refused = await run("check", [], { ...d, hub: erring });
     expect([refused.code, refused.err]).toEqual([
       1,
       ["The hub answered: busy. Nothing was done here."],
     ]);
     // A pid file left by a hub that is gone: no hub, the command goes on.
-    writeFileSync(join(d.state, STATE_DIR, HUB_PID_FILE), JSON.stringify({ pid: 2 ** 22 + 1 }));
+    writeFileSync(file, JSON.stringify({ pid: 2 ** 22 + 1 }));
     expect((await run("check", [], d)).err[0]).toContain("No release key is built into this hub");
+  });
+
+  test.skipIf(!existsSync("/proc/self/stat"))(
+    "a process id given again to another process is not the hub",
+    async () => {
+      const d = dirs();
+      mkdirSync(join(d.state, STATE_DIR), { recursive: true });
+      const file = join(d.state, STATE_DIR, HUB_PID_FILE);
+      // A live process that is not a hub (the test runner's parent), as an older file names it.
+      writeFileSync(file, JSON.stringify({ pid: process.ppid }));
+      expect(hubPidState(d.state).kind).toBe("stale");
+      expect((await run("check", [], d)).err[0]).toContain("No release key is built into this hub");
+      // A hub's id, but another run of it (its start time differs): left over.
+      const pid = hubLike();
+      writeFileSync(file, JSON.stringify({ pid, start: "1" }));
+      expect(hubPidState(d.state).kind).toBe("stale");
+      // This process, from an earlier run under the same id: stale too, never "self".
+      writeFileSync(file, JSON.stringify({ pid: process.pid, start: "1" }));
+      expect(hubPidState(d.state).kind).toBe("stale");
+      // Where /proc cannot be read, a live process is unsure: refused, and the file is named.
+      writeFileSync(file, JSON.stringify({ pid: process.ppid }));
+      const empty = temp("noproc");
+      expect(hubPidState(d.state, empty)).toEqual({ kind: "unsure", file, pid: process.ppid });
+    },
+  );
+
+  test("a hub that accepts the connection and never answers is given up, not waited for", async () => {
+    const d = dirs();
+    mkdirSync(join(d.data, "brain"), { recursive: true });
+    writeFileSync(join(d.data, "brain", "say.key"), "k");
+    const silent = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Promise(() => {}),
+    });
+    cleanups.push(() => silent.stop(true));
+    const hub = runningHub(silent.port!, d.data, { timeoutMs: () => 200 })!;
+    const t0 = Date.now();
+    expect(await hub("/check", { method: "POST" })).toEqual({
+      status: 0,
+      body: { error: "no answer in 200 ms" },
+    });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    // By default a check waits longer than the hub's own requests to GitHub may take.
+    expect(HUB_CHECK_TIMEOUT_MS).toBeGreaterThan(3 * FETCH_TIMEOUT_MS);
+  });
+
+  test("a second hub whose port is taken leaves the first one's pid file as it is", async () => {
+    const d = dirs();
+    const first = serve({
+      port: 0,
+      tokens: new TokenStore(d.config),
+      dataDir: d.data,
+      builtins: false,
+      log: () => {},
+      updates: { stateDir: d.state, version: CHECKOUT },
+    });
+    cleanups.push(() => first.stop());
+    const file = join(d.state, STATE_DIR, HUB_PID_FILE);
+    const before = readFileSync(file, "utf8");
+    expect(() =>
+      serve({
+        port: first.port,
+        tokens: new TokenStore(d.config),
+        dataDir: temp("data2"),
+        builtins: false,
+        log: () => {},
+        updates: { stateDir: d.state, version: CHECKOUT },
+      }),
+    ).toThrow();
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(readdirSync(join(d.state, STATE_DIR)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 });
 

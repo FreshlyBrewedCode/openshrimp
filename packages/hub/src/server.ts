@@ -1116,6 +1116,9 @@ export function serve(opts: ServeOptions): Serving {
         "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
       );
   }
+  // Bound (the loopback port and, with --lan, the LAN one): only now does this hub say that it
+  // keeps the update state (a hub whose port was taken never claims it).
+  releaseChecks?.claimPid();
   log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
   const stopWatching =
     opts.devices?.watch?.(() => {

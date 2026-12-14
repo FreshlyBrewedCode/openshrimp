@@ -6,7 +6,7 @@
 //! | ------------------------ | ------------------------------------------------- | --------------------------------------------- |
 //! | under 0.3 s              | nothing shows; the release is a short press       | the same                                      |
 //! | from 0.3 s               | the hold mark; a release now does nothing         | the same, and the option fills                |
-//! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down |
+//! | 0.8 s                    |                                                   | it acts ([`Act::Long`]), the button still down; a put-away hold is armed, it acts on the release |
 //! | `hold_tiles` (0.8 s)     | the tiles open or close ([`Act::Tiles`])          |                                               |
 //! | twice that (1.6 s)       | "Keep holding to power off" ([`Act::KeepHolding`]) |                                              |
 //! | 0.75·T, at most T − 1.5 s | "Off", decided ([`Act::Off`])                    |                                               |
@@ -15,6 +15,13 @@
 //! On the board's 6 s chip: tiles at 0.8 s, "Keep holding" 1.6 s to 4.5 s, "Off" from 4.5 s
 //! for 1.2 s, the power-off at 5.7 s, the chip's own cut at 6 s (#94: "Off" showed 0.7 s
 //! before, too short to read; the tiles opened at 1 s, "a bit long").
+//!
+//! A hold of left or right is one of two kinds ([`Hold`]): an answer (a question's option, the
+//! device's own questions) acts at 0.8 s with the button still down, its guard; putting away
+//! the widget you look at (left: "Dismiss" or "Hide", round 9, #251) is the first step of a
+//! ladder and acts when the button goes up after 0.8 s. From 0.8 s it is armed: the ring is
+//! whole, the word stays, and letting go acts; letting go before does nothing, as before. Later
+//! steps of the ladder (the shelf, #252) come after the first.
 //!
 //! T is the power chip's own power-key hold time (read at boot). Where a hold on left or right
 //! means nothing, nothing shows and the release is a short press however long it took. A press
@@ -47,13 +54,38 @@ pub const KEEP_SHOWS_MIN_MS: Ms = 500;
 /// The shortest T the steps fit in.
 pub const POWER_KEY_MIN_MS: Ms = 4000;
 
+/// What a hold of left or right means on what is looked at when it goes down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Nothing: no mark, and any release is a short press.
+    No,
+    /// An answer: [`Act::Long`] at [`SIDE_MS`], the button still down (a question's option, the
+    /// device's own questions; the hold is their guard).
+    Now,
+    /// Putting away the widget looked at (round 9): armed at [`SIDE_MS`], [`Act::Long`] when the
+    /// button goes up after that; let go before, nothing.
+    Release,
+}
+
+impl From<bool> for Hold {
+    /// `true`: a hold answers ([`Hold::Now`]), as every hold did before the ladder.
+    fn from(acts: bool) -> Hold {
+        if acts {
+            Hold::Now
+        } else {
+            Hold::No
+        }
+    }
+}
+
 /// What a press does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     /// A short press: navigation, on release.
     Short(Button),
     /// Left or right held to [`SIDE_MS`] where that means something: the first or the second
-    /// option of the ask you look at, or "seen" on a notice (left).
+    /// option of the ask you look at ([`Hold::Now`], while held), or putting away the widget you
+    /// look at (left, [`Hold::Release`]: on the release after [`SIDE_MS`]).
     Long(Button),
     /// The middle button held to `hold_tiles` ([`TILES_MS`]): the tiles open, or close if open.
     Tiles,
@@ -96,8 +128,8 @@ pub struct View {
 struct Held {
     button: Button,
     at: Ms,
-    /// Left or right: a hold means something here.
-    acts: bool,
+    /// Left or right: what a hold means here.
+    hold: Hold,
     /// The press woke the screen.
     woke: bool,
     stage: Stage,
@@ -170,10 +202,11 @@ impl Presses {
         self.held.is_some()
     }
 
-    /// A button went down at `at`. `acts`: for left and right, whether a hold means something
-    /// on what is looked at now. `woke`: this press woke the screen. False if ignored (another
-    /// button is down).
-    pub fn down(&mut self, b: Button, at: Ms, acts: bool, woke: bool) -> bool {
+    /// A button went down at `at`. `hold`: for left and right, what a hold means on what is
+    /// looked at now (`true`: an answer, [`Hold::Now`]). `woke`: this press woke the screen.
+    /// False if ignored (another button is down).
+    pub fn down(&mut self, b: Button, at: Ms, hold: impl Into<Hold>, woke: bool) -> bool {
+        let hold = hold.into();
         if let Some(h) = self.held.as_mut() {
             // A second button: the first is cancelled while nothing has acted yet.
             if h.button != b && !h.fired && matches!(h.stage, Stage::Pressed | Stage::Mark) {
@@ -184,7 +217,11 @@ impl Presses {
         self.held = Some(Held {
             button: b,
             at,
-            acts: acts && !woke && b != Button::Middle,
+            hold: if woke || b == Button::Middle {
+                Hold::No
+            } else {
+                hold
+            },
             woke,
             stage: Stage::Pressed,
             fired: false,
@@ -247,8 +284,10 @@ impl Presses {
         }
         let act = if h.woke || h.fired {
             None
-        } else if !h.acts || held < MARK_MS {
+        } else if h.hold == Hold::No || held < MARK_MS {
             Some(Act::Short(b))
+        } else if h.hold == Hold::Release && held >= SIDE_MS {
+            Some(Act::Long(b)) // armed: the release puts away
         } else {
             None // let go before it acted: the fill drains, nothing happens
         };
@@ -266,7 +305,7 @@ impl Presses {
         }
         let t = now - h.at;
         if h.button != Button::Middle {
-            if h.acts && !h.fired && t >= SIDE_MS {
+            if h.hold == Hold::Now && !h.fired && t >= SIDE_MS {
                 h.fired = true;
                 return Some(Act::Long(h.button));
             }
@@ -296,7 +335,9 @@ impl Presses {
         let h = self.held.as_ref().filter(|h| !h.void)?;
         let step = |t: Ms| h.at + t;
         let at = if h.button != Button::Middle {
-            if !h.acts || h.fired {
+            // Armed (the ring whole, the word stays): nothing more until the release.
+            let armed = h.hold == Hold::Release && now - h.at >= SIDE_MS;
+            if h.hold == Hold::No || h.fired || armed {
                 return None;
             }
             if now - h.at < MARK_MS {
@@ -339,10 +380,11 @@ impl Presses {
             return Some(v);
         }
         if h.button != Button::Middle {
-            if h.acts && !h.fired && t >= MARK_MS {
+            if h.hold != Hold::No && !h.fired && t >= MARK_MS {
                 let p = frac(MARK_MS, SIDE_MS);
                 v.mark = Some(p);
-                v.fill = Some(p);
+                // An option fills only where the hold answers; a put-away hold shows its word.
+                v.fill = (h.hold == Hold::Now).then_some(p);
             }
             return Some(v);
         }
@@ -560,6 +602,75 @@ mod tests {
         assert!(run(&mut p, 0, 3000).is_empty());
         assert_eq!(p.view(2000).unwrap().mark, None);
         assert_eq!(p.up(Button::Top, 3000), Some(Act::Short(Button::Top)));
+    }
+
+    #[test]
+    fn a_put_away_hold_is_armed_at_0_8_s_and_acts_on_the_release() {
+        // Held past 0.8 s: nothing while held (the ring whole, no wake-ups), the release acts.
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Top, 0, Hold::Release, false);
+        assert_eq!(p.view(200).unwrap().mark, None);
+        let v = p.view(550).unwrap();
+        assert_eq!(
+            (v.mark, v.fill),
+            (Some(0.5), None),
+            "a word, no option fill"
+        );
+        assert!(run(&mut p, 0, 3000).is_empty());
+        assert_eq!(
+            p.view(3000).unwrap().mark,
+            Some(1.0),
+            "armed: the ring stays whole"
+        );
+        assert_eq!(
+            p.next_at(900, 33),
+            None,
+            "armed: nothing grows until the release"
+        );
+        assert_eq!(p.up(Button::Top, 3000), Some(Act::Long(Button::Top)));
+        assert!(!p.busy());
+        // At 0.8 s exactly it is armed.
+        p.down(Button::Top, 0, Hold::Release, false);
+        assert_eq!(p.up(Button::Top, SIDE_MS), Some(Act::Long(Button::Top)));
+        // Let go before 0.8 s: nothing; before 0.3 s: a short press, as everywhere.
+        for (up, act) in [
+            (799, None),
+            (300, None),
+            (299, Some(Act::Short(Button::Top))),
+        ] {
+            p.down(Button::Top, 0, Hold::Release, false);
+            assert!(run(&mut p, 0, up).is_empty());
+            assert_eq!(p.up(Button::Top, up), act, "let go at {up}");
+        }
+        // Frames while the ring closes, then none.
+        p.down(Button::Top, 0, Hold::Release, false);
+        assert_eq!(p.next_at(10, 33), Some(300));
+        assert_eq!(p.next_at(310, 33), Some(330));
+        assert_eq!(p.next_at(780, 33), Some(792));
+        assert_eq!(p.next_at(795, 33), Some(SIDE_MS));
+        p.cancel();
+        // A press that woke the screen only wakes, a put-away hold too.
+        p.down(Button::Top, 0, Hold::Release, true);
+        assert_eq!(p.up(Button::Top, 2000), None);
+        // A second button before the release: no put-away (two buttons at once are no answer).
+        p.down(Button::Top, 0, Hold::Release, false);
+        assert!(!p.down(Button::Bottom, 500, true, false));
+        assert_eq!(p.up(Button::Top, 1500), None);
+    }
+
+    #[test]
+    fn a_hold_that_answers_still_acts_while_held() {
+        let mut p = Presses::new(6000, TILES_MS);
+        p.down(Button::Top, 0, Hold::Now, false);
+        assert_eq!(p.view(550).unwrap().fill, Some(0.5));
+        assert_eq!(run(&mut p, 0, 900), [(SIDE_MS, Act::Long(Button::Top))]);
+        assert_eq!(
+            p.up(Button::Top, 900),
+            None,
+            "the release after it acted: nothing"
+        );
+        assert_eq!(Hold::from(true), Hold::Now);
+        assert_eq!(Hold::from(false), Hold::No);
     }
 
     #[test]

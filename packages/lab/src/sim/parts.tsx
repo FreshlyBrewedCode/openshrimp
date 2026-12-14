@@ -11,6 +11,7 @@ import {
 import type { ContentMotion } from "../render/interpolate.ts";
 import { P } from "../render/tokens.ts";
 import type { Frame } from "./frame.ts";
+import type { HoldKind } from "./hold.ts";
 import { DEVICE, Device, unitFor, type DeviceButton, type Press } from "./Device.tsx";
 import type { ContentLayer } from "./motion.ts";
 import type { DotDraw } from "./dots.ts";
@@ -125,6 +126,8 @@ export function Screens({
   pressed,
   onButton,
   onButtonDown,
+  onButtonUp,
+  holdOf,
   onTouch,
   onGesture,
   onContact,
@@ -132,6 +135,7 @@ export function Screens({
   captions = true,
   bare = false,
   overlay,
+  hold,
   under,
   children,
 }: {
@@ -145,6 +149,10 @@ export function Screens({
   onButton: (button: DeviceButton, press: Press) => void;
   /** A button went down (the double press of the middle button opens the overlay then). */
   onButtonDown?: (button: DeviceButton) => void;
+  /** A button went up. */
+  onButtonUp?: (button: DeviceButton) => void;
+  /** What a hold means as a button goes down (`Device`'s `holdOf`, `sim/hold.ts`). */
+  holdOf?: (button: DeviceButton) => HoldKind;
   onTouch: (input: WidgetInput) => void;
   /**
    * Touch on the screen (#145): the recogniser's output for the mouse and touch events over
@@ -159,6 +167,8 @@ export function Screens({
   bare?: boolean;
   /** Drawn over the screen, in design units (the shrimp overlay). */
   overlay?: ReactNode;
+  /** The hold's mark and word, over everything (`HoldMark`). */
+  hold?: ReactNode;
   /** Drawn under the panes, in design units (the splash, the empty state; #147). */
   under?: ReactNode;
   children?: ReactNode;
@@ -169,7 +179,14 @@ export function Screens({
   const showCaption = captions && !coarse;
   const unit = useFit(ref, real ? DEVICE.w * REAL_UNIT + GAP : 0, showCaption ? CAPTION_H : 0);
   const screen = (u: number) => (
-    <Device unit={u} pressed={pressed} onButton={onButton} onButtonDown={onButtonDown}>
+    <Device
+      unit={u}
+      pressed={pressed}
+      onButton={onButton}
+      onButtonDown={onButtonDown}
+      onButtonUp={onButtonUp}
+      holdOf={holdOf}
+    >
       <FrameView
         frame={frame}
         dots={dots}
@@ -181,6 +198,7 @@ export function Screens({
         under={under}
       />
       {overlay}
+      {hold}
       {onGesture && <TouchSurface onTouch={onGesture} onContact={onContact} />}
     </Device>
   );
@@ -304,8 +322,8 @@ export function TouchHelp({ note }: { note: string }) {
   return (
     <p className="desc touch-help" data-touch-note={note}>
       Touch the screen as the device's glass: a tap opens a pane (again: full screen, again: back)
-      and answers an option at once; flick up for the next, down for the previous; flick a finished
-      notice to the side; flick down from the top edge for the tiles.
+      and answers an option at once; flick up for the next, down for the previous; flick to the side
+      to put away what you look at (a question stays); flick down from the top edge for the tiles.
       {note ? (
         <>
           {" "}

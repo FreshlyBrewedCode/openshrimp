@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Hub, localUtcOffset, PATCH_INTERVAL_MS } from "./hub.ts";
-import { PLAIN_PROTOCOL_VERSION } from "@openshrimp/protocol";
+import { PLAIN_PROTOCOL_VERSION, SHELF_LEVEL } from "@openshrimp/protocol";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 import type { AppManifest } from "@openshrimp/schema";
@@ -38,6 +38,8 @@ describe("welcome", () => {
       utcOffset: 60,
       // The talk state as it is now, idle too (#100).
       talk: { t: "talk", state: "idle", mine: false, rev: hub.talkRev().now },
+      // The device's `dismiss` hides what is alive (ADR 0017, #251).
+      shelf: SHELF_LEVEL,
     });
     // By default the process's zone (TZ), at the time asked, in the range of real zones.
     for (const ms of [0, Date.UTC(2026, 0, 15), Date.UTC(2026, 6, 15)]) {

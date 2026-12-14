@@ -186,8 +186,10 @@ export const ToggleEvent = z.strictObject({
   value: z.boolean(),
 });
 /**
- * The user dismissed a widget on the device (only a notice can be: a flick to the side, or the
- * hold on left whose word is "Dismiss").
+ * The user put a widget away on the device (a flick to the side, or the hold of left let go after
+ * 0.8 s; ADR 0017): the hub dismisses what is finished (the hold said "Dismiss") and hides what
+ * is alive ("Hide"); a question is never put away. A device sends it for a living widget only to
+ * a hub whose `welcome` carried `shelf` (before it, only for a notice).
  */
 export const DismissEvent = z.strictObject({
   ...eventBase,
@@ -421,8 +423,17 @@ export const Welcome = z.strictObject({
    * answers. Optional: an older hub sends none, an older device ignores it.
    */
   talk: Talk.optional(),
+  /**
+   * What the hub's shelf takes from a device (ADR 0017, epic #249): `1`, a `dismiss` on a living
+   * widget hides it (#251), so a device offers "Hide" by the hold of left and the flick to the
+   * side. Optional: an older hub sends none, and a device then sends `dismiss` only for a notice
+   * (as before the shelf); an older device ignores it.
+   */
+  shelf: z.number().int().min(1).max(255).optional(),
 });
 export type Welcome = z.infer<typeof Welcome>;
+/** The shelf level this hub speaks (`welcome`'s `shelf`): 1, the device's `dismiss` hides. */
+export const SHELF_LEVEL = 1;
 
 /**
  * Version 3: the payload of the hub's handshake message (frame 2), never a transport message.

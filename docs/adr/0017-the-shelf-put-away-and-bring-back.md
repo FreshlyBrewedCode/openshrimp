@@ -1,9 +1,9 @@
 # 0017: The shelf: put away, hide or dismiss, and bring back
 
-- Status: accepted (2026-12-14, epic #249, task #250). Builds design round 9's decisions of
-  2026-12-12 ([round-9-widgets.md](../design/rounds/round-9-widgets.md), "What the user decided").
-  Tasks 2 and 3 of the epic add the device's side and the shelf screen, and close the points left
-  open below.
+- Status: accepted (2026-12-14, epic #249, task #250; the device's side added with task 2, #251).
+  Builds design round 9's decisions of 2026-12-12
+  ([round-9-widgets.md](../design/rounds/round-9-widgets.md), "What the user decided"). Task 3
+  of the epic adds the shelf screen and closes the points left open below.
 
 ## Context
 
@@ -94,6 +94,37 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   widget is: on screen, on the shelf, or waiting for room. A `dismiss` call from a client holding
   an older tool list runs as `put_away` of that one id. An app's functions keep `screen.dismiss`
   for their own widgets: an owner taking its own widget off is a dismissal, not a put-away.
+
+## The device's side (task 2, #251)
+
+- **Hold left, or flick to the side,** on the widget you look at (the only pane or the open one;
+  nothing on an even split) puts it away. The device sends `dismiss` for both acts; the hub
+  dismisses or hides as above.
+- **The word comes before the act:** from 0.3 s the byline's time says "Dismiss" (finished) or
+  "Hide" (alive), and the hold mark carries the check or an arrow down (a new glyph, `holdHide`,
+  baked only at the mark's 14 units).
+- **The first step acts on the release.** Holding left is a ladder (round 9, "The shelf,
+  changed"): from 0.8 s the hold is armed (the ring whole, the word stays) and letting go acts.
+  Letting go before does nothing, as before. This now holds for a notice too (it was dismissed at
+  0.8 s while held), so the ladder behaves the same on every widget. The next step (the shelf,
+  task 3) comes after the first. In the core, `press::Hold::Release` beside `Hold::Now`.
+- **An open question keeps its guard:** its holds answer at 0.8 s while held, and a flick on it
+  does nothing (folding an ask is the life epic's).
+- **Finished or alive on the device** is the widget's status from its `define` (a notice is
+  finished, calm and working are alive), with one addition so the word does not lie on the
+  agents' grid: a widget with an `Entities` element is alive while one of its items is not a
+  notice (the hub's `alive` for the grid). No new field. Known gap: an app's preview
+  (`app_test`) is finished for the hub whatever its status, so a calm preview says "Hide" and is
+  dismissed.
+- **Checked again on the release:** the device sends `dismiss` only if the widget would still go
+  the way the word said (it did not go, become a question, or change between finished and alive
+  under the hold).
+- **Compatibility, both ways.** `welcome` gains `shelf` (a level, `1` from #251); a device sends
+  `dismiss` for a living widget only to a hub that said it. To an older hub (none, before #251)
+  the device sends only a notice's `dismiss`, which every hub since #145 takes, and shows no hold
+  on what is alive. Older firmware ignores the field and sends what it always sent (a long `top`
+  at 0.8 s on a notice), which the hub's OS still takes. The lab's simulator follows the same
+  rule (`sim/hold.ts`).
 
 ## Consequences
 

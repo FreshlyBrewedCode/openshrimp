@@ -47,6 +47,7 @@ export {
   Patch,
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
+  SHELF_LEVEL,
   SAY_MAX,
   SayEvent,
   SceneMessage,

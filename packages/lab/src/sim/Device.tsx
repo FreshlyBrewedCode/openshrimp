@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { P } from "../render/tokens.ts";
+import { releaseOf, type HoldKind } from "./hold.ts";
 
 export type DeviceButton = "top" | "middle" | "bottom";
 export type Press = "short" | "long";
@@ -70,6 +71,8 @@ export function Device({
   pressed,
   onButton,
   onButtonDown,
+  onButtonUp,
+  holdOf,
 }: {
   unit: number;
   children: ReactNode;
@@ -78,6 +81,13 @@ export function Device({
   onButton?: (button: DeviceButton, press: Press) => void;
   /** A button went down (before its press is short or long). */
   onButtonDown?: (button: DeviceButton) => void;
+  /** A button went up (after its press, if any). */
+  onButtonUp?: (button: DeviceButton) => void;
+  /**
+   * What a hold of this button means now (`sim/hold.ts`), asked as it goes down: `release` (the
+   * put-away of round 9) is armed at 0.8 s and is long on its release; otherwise long at 0.8 s.
+   */
+  holdOf?: (button: DeviceButton) => HoldKind;
 }) {
   const extra = extraTop(unit);
   const [held, setHeld] = useState<ReadonlySet<DeviceButton>>(new Set());
@@ -146,6 +156,8 @@ export function Device({
           onHeld={mark}
           onButton={onButton}
           onDown={onButtonDown}
+          onUp={onButtonUp}
+          holdOf={holdOf}
         />
       ))}
     </div>
@@ -154,7 +166,8 @@ export function Device({
 
 /**
  * A button's touch target: transparent, over the button and the bezel below it. A press is
- * long once held for LONG_PRESS_MS: it fires then, and the release does nothing.
+ * long once held for LONG_PRESS_MS: it fires then, and the release does nothing; a put-away hold
+ * (`holdOf` says `release`) fires on its release instead (`releaseOf`).
  */
 function HitArea({
   button,
@@ -165,6 +178,8 @@ function HitArea({
   onHeld,
   onButton,
   onDown,
+  onUp,
+  holdOf,
 }: {
   button: DeviceButton;
   label: string;
@@ -174,15 +189,22 @@ function HitArea({
   onHeld: (button: DeviceButton, on: boolean) => void;
   onButton?: (button: DeviceButton, press: Press) => void;
   onDown?: (button: DeviceButton) => void;
+  onUp?: (button: DeviceButton) => void;
+  holdOf?: (button: DeviceButton) => HoldKind;
 }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fired = useRef(false);
+  const down = useRef({ at: 0, kind: "now" as HoldKind });
   const release = (cancel: boolean) => {
     onHeld(button, false);
     if (timer.current === null) return;
     clearTimeout(timer.current);
     timer.current = null;
-    if (!cancel && !fired.current) onButton?.(button, "short");
+    if (!cancel && down.current.kind === "release") {
+      const r = releaseOf({ button, ...down.current }, performance.now());
+      if (r) onButton?.(button, r);
+    } else if (!cancel && !fired.current) onButton?.(button, "short");
+    onUp?.(button);
   };
   return (
     <button
@@ -195,10 +217,12 @@ function HitArea({
         e.currentTarget.setPointerCapture(e.pointerId);
         fired.current = false;
         onHeld(button, true);
+        down.current = { at: performance.now(), kind: holdOf?.(button) ?? "now" };
         onDown?.(button);
         timer.current = setTimeout(() => {
           fired.current = true;
-          onButton?.(button, "long");
+          // A put-away hold is armed here and acts on its release.
+          if (down.current.kind !== "release") onButton?.(button, "long");
         }, LONG_PRESS_MS);
       }}
       onPointerUp={() => release(false)}

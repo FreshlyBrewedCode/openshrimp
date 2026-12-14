@@ -81,6 +81,7 @@ pub mod screen;
 pub mod settings;
 #[cfg(feature = "link")]
 pub mod setup;
+pub mod shelf;
 pub mod sign_in;
 pub mod splash;
 pub mod time;

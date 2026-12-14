@@ -56,6 +56,8 @@ const DEVICE_GLYPHS: &[&str] = &[
     "holdApp",
     "holdBack",
 ];
+/// The hold mark's glyph (`control::push_mark`): 14 units.
+const HOLD_MARK_GLYPH: f64 = 14.0;
 /// The splash's and the empty state's own sizes (#147, `R7Build`), px: the shrimp, its eyes and
 /// the battery at 88 units, the warning badge of "Hub too old" (39 and its ring), the empty
 /// state's shrimp at 36 (the heavy cut).
@@ -318,6 +320,8 @@ fn glyph_sizes(profile: &Value, glyph: &str, scale: f64) -> Vec<u32> {
         "mic" => vec![up(num("Overlay", "mic")), up(num("Overlay", "micSmall"))],
         // The approval's middle pill in its detail view: back (design round 8).
         "holdBack" => vec![up(num("Overlay", "pillMark"))],
+        // The hold mark's arrow down for "Hide" (round 9, #251): only at the mark's 14 units.
+        "holdHide" => vec![up(HOLD_MARK_GLYPH)],
         _ => Vec::new(),
     };
     // The device's own screens draw these glyphs too (the hold's check at 14 units).

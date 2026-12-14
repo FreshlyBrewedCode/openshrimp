@@ -4,6 +4,7 @@ import type { Measure } from "../render/measure.ts";
 import { metric, P } from "../render/tokens.ts";
 import { cornersOf, type Frame, type FramePane, type Rect } from "./frame.ts";
 import { entitiesOf, type GridTouch } from "./grid.ts";
+import { HUB_HIDES, putAwayOf } from "./hold.ts";
 
 /**
  * Touch (#145, design round 7's "B · direct, as flicks") as the simulator does it: the device's
@@ -296,6 +297,7 @@ export type Action =
   | { kind: "tap"; widget: string }
   | { kind: "answer"; widget: string; element: string; value: string }
   | { kind: "step"; button: "top" | "bottom" }
+  /** A sideways flick on what can be put away: `dismiss` to the hub (it dismisses or hides). */
   | { kind: "dismiss"; widget: string }
   | { kind: "tiles" }
   /** A tap on a roster place of the grid alone full screen: point at that item (#223). */
@@ -311,7 +313,8 @@ function statusOf(spec: WidgetSpec | undefined): Status | undefined {
 /**
  * A gesture on the scene (`shrimp_core::touch::rules::scene`): a tap on a pane goes to the OS
  * (`tap`), a tap on a live option answers, flick up / down step (right / left), a sideways
- * flick dismisses a notice, a flick down from the top edge opens the tiles (on the device; the
+ * flick puts away what is not a question (round 9, #251: a notice is dismissed, what is alive
+ * hidden; to a hub older than the shelf, `shelf` 0, only a notice), a flick down from the top edge opens the tiles (on the device; the
  * simulator has no control centre). `live`: the scene at rest for `LIVE_MS`. `grid`: the grid
  * alone full screen with a pointer (`gridTouch`), whose roster takes taps: a tap on an icon
  * points at it, on the pointed one opens it, on the opened item goes back (#223).
@@ -326,6 +329,8 @@ export function sceneAction(
   /** A widget's status (default: its spec's; the local simulator asks its OS). */
   status: (id: string) => Status | undefined = (id) => statusOf(widgets[id]),
   grid: GridTouch | null = null,
+  /** The hub's shelf level (`welcome`'s `shelf`); the local simulator's OS hides. */
+  shelf: number = HUB_HIDES,
 ): Action {
   if (g.kind === "flick" && g.dir === "down" && g.edge) return { kind: "tiles" };
   if (g.kind === "flick" && g.dir === "up") return { kind: "step", button: "bottom" };
@@ -334,7 +339,9 @@ export function sceneAction(
   const id = hit.kind === "nothing" ? null : hit.widget;
   if (id === null || id.startsWith("~")) return { kind: "none" };
   if (g.kind === "flick")
-    return status(id) === "notice" ? { kind: "dismiss", widget: id } : { kind: "none" };
+    return putAwayOf(widgets[id], shelf, status(id))
+      ? { kind: "dismiss", widget: id }
+      : { kind: "none" };
   if (hit.kind === "option")
     return live
       ? { kind: "answer", widget: id, element: hit.hit.key, value: String(hit.hit.value) }

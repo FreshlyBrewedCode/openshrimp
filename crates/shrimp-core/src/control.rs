@@ -463,10 +463,10 @@ impl Control {
         p: &mut crate::press::Presses,
         b: Button,
         at: Ms,
-        acts: bool,
+        hold: impl Into<crate::press::Hold>,
         woke: bool,
     ) -> bool {
-        if p.down(b, at, acts, woke) {
+        if p.down(b, at, hold, woke) {
             return true;
         }
         if self.guarded() {
@@ -1344,6 +1344,19 @@ pub fn finish(mut l: DisplayList) -> DisplayList {
 /// began in the control centre closes it, #94); the check for left and right. Pushed after the
 /// composed frame.
 pub fn push_mark(l: &mut DisplayList, b: Button, p: f32, back: bool) {
+    let g = if b == Button::Middle && back {
+        GlyphId::HoldBack
+    } else if b == Button::Middle {
+        GlyphId::HoldApp
+    } else {
+        GlyphId::MarkCheck
+    };
+    push_mark_glyph(l, b, p, g);
+}
+
+/// [`push_mark`] with its glyph: putting away shows the check for "Dismiss" and the arrow down
+/// for "Hide" ([`crate::shelf::PutAway::glyph`], round 9).
+pub fn push_mark_glyph(l: &mut DisplayList, b: Button, p: f32, g: GlyphId) {
     let closed = reopen(l);
     let cx = BUTTON_X[match b {
         Button::Top => 0,
@@ -1354,13 +1367,7 @@ pub fn push_mark(l: &mut DisplayList, b: Button, p: f32, back: bool) {
     fill(l, cx - 15.0, cy - 15.0, 30.0, 30.0, 15.0, K);
     stroke(l, cx - 13.5, cy - 13.5, 27.0, 27.0, 13.5, 3.0, QUIET);
     arc(l, cx, cy, 12.0, 3.0, p, W);
-    let (g, s) = if b == Button::Middle && back {
-        (GlyphId::HoldBack, 14.0)
-    } else if b == Button::Middle {
-        (GlyphId::HoldApp, 14.0)
-    } else {
-        (GlyphId::MarkCheck, 14.0)
-    };
+    let s = HOLD_GLYPH;
     glyph(l, g, cx - s / 2.0, cy - s / 2.0, s, [W, W]);
     if closed {
         l.cmds.push(Cmd::Unclip);
@@ -1493,17 +1500,25 @@ pub fn push_option_fill(
     }
 }
 
-/// The hold's word on a notice (round 7: it said "Seen"; seeing is quiet and by itself now, and
-/// the hold takes the notice off the screen, so it says what it does).
-pub const HOLD_WORD: &str = "Dismiss";
+/// The hold mark's glyph, units (baked at this size for `holdHide`).
+pub const HOLD_GLYPH: f32 = 14.0;
 
-/// While left is held on a notice (from 0.3 s, `control-centre.md`): the time at the right of
-/// its byline gives its place to [`HOLD_WORD`] (15, weight 600, the text colour). Without a
-/// time the word stands at the byline's right end. Pushed after the composed frame.
+/// The hold's word on what is finished (round 7: it said "Seen"; seeing is quiet and by itself
+/// now, and the hold takes the notice off the screen, so it says what it does).
+pub const HOLD_WORD: &str = "Dismiss";
+/// The hold's word on what is alive (round 9, #251): to the shelf, its job runs on.
+pub const HIDE_WORD: &str = "Hide";
+
+/// While left is held on a widget it puts away (from 0.3 s, `control-centre.md`; round 9): the
+/// time at the right of its byline gives its place to `word` ([`HOLD_WORD`] or [`HIDE_WORD`],
+/// [`crate::shelf::PutAway::word`]; 15, weight 600, the text colour). Without a time the word
+/// stands at the byline's right end. Pushed after the composed frame.
+#[allow(clippy::too_many_arguments)]
 pub fn push_hold_word(
     l: &mut DisplayList,
     frame: &Frame,
     w: &Widget,
+    word: &str,
     now: Ms,
     m: &dyn Measure,
     cache: &mut LayoutCache,
@@ -1540,7 +1555,7 @@ pub fn push_hold_word(
         }
         _ => return,
     };
-    let ww = width(m, HOLD_WORD, 15.0, 600);
+    let ww = width(m, word, 15.0, 600);
     let y = top + (lh - line_box(15.0)) / 2.0;
     let closed = reopen(l);
     l.cmds.push(Cmd::Clip {
@@ -1561,17 +1576,7 @@ pub fn push_hold_word(
         0.0,
         bg,
     );
-    text(
-        l,
-        m,
-        HOLD_WORD,
-        dx + right - 1.0,
-        dy + y,
-        15.0,
-        600,
-        fg,
-        true,
-    );
+    text(l, m, word, dx + right - 1.0, dy + y, 15.0, 600, fg, true);
     l.cmds.push(Cmd::Unclip);
     if closed {
         l.cmds.push(Cmd::Unclip);
@@ -1836,7 +1841,7 @@ mod tests {
         let mut cache = LayoutCache::default();
         let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), now, &m);
         let before = l.cmds.len();
-        push_hold_word(&mut l, &f, &w, now, &m, &mut cache);
+        push_hold_word(&mut l, &f, &w, HOLD_WORD, now, &m, &mut cache);
         let words: alloc::vec::Vec<_> = l.cmds[before..]
             .iter()
             .filter_map(|c| match c {
@@ -1851,8 +1856,42 @@ mod tests {
         w2.since = None;
         let mut l = crate::display::compose(&f, &|id| (id == w2.id).then_some(&w2), now, &m);
         let before = l.cmds.len();
-        push_hold_word(&mut l, &f, &w2, now, &m, &mut LayoutCache::default());
+        push_hold_word(
+            &mut l,
+            &f,
+            &w2,
+            HOLD_WORD,
+            now,
+            &m,
+            &mut LayoutCache::default(),
+        );
         assert!(l.cmds.len() > before);
+        // On what is alive the word is "Hide" (round 9, #251), in the same place.
+        let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), now, &m);
+        let before = l.cmds.len();
+        push_hold_word(
+            &mut l,
+            &f,
+            &w,
+            HIDE_WORD,
+            now,
+            &m,
+            &mut LayoutCache::default(),
+        );
+        assert!(l.cmds[before..]
+            .iter()
+            .any(|c| matches!(c, Cmd::Text(t) if t.text == "Hide")));
+        // The mark's glyph: the arrow down for Hide.
+        let mut l = crate::display::compose(&f, &|id| (id == w.id).then_some(&w), now, &m);
+        push_mark_glyph(&mut l, Button::Top, 1.0, GlyphId::HoldHide);
+        assert!(l.cmds.iter().any(|c| matches!(
+            c,
+            Cmd::Glyph {
+                glyph: GlyphId::HoldHide,
+                ..
+            }
+        )));
+        assert!(matches!(l.cmds.last(), Some(Cmd::Unclip)));
     }
 
     #[test]

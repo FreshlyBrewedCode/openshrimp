@@ -20,7 +20,9 @@ import {
 } from "../sim/playback.ts";
 import { ANSWERED_MS } from "@openshrimp/os";
 import { agentWidget, SANDBOX, settledAsk, statusOf } from "../sim/sandbox.ts";
-import { ease } from "../sim/frame.ts";
+import { ease, frameOf } from "../sim/frame.ts";
+import { HUB_HIDES, lookedAt, putAwayOf } from "../sim/hold.ts";
+import { HoldMark, usePutAwayHold } from "../sim/HoldMark.tsx";
 import { dotsAt } from "../sim/dots.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "../sim/motion.ts";
 import {
@@ -221,8 +223,24 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
 
   /** Every change goes through here, so the view follows it. */
   const update = (f: (s: Sim) => Sim) => setSim((s) => settle(f(s), reducedMotion));
-  const onButton = (button: DeviceButton, press: Press) =>
+  // The hold of left on the widget you look at (round 9, #251): as it goes down, what it would
+  // put away (the scene at rest, the widgets as sent, the OS's statuses); on the release after
+  // 0.8 s the OS puts it away (the hub's `dismiss`), if it would still go the same way.
+  const putAwayNow = (s: Sim, id: string) =>
+    putAwayOf(sentSpecs(s.pb)[id], HUB_HIDES, s.pb.state.widgets.find((w) => w.id === id)?.status);
+  const holds = usePutAwayHold(() => {
+    const id = lookedAt(frameOf(sceneNow(sim.pb)));
+    const how = id ? putAwayNow(sim, id) : null;
+    return id && how ? { widget: id, how } : null;
+  });
+  const onButton = (button: DeviceButton, press: Press) => {
+    const h = button === "top" && press === "long" ? holds.take() : null;
+    if (h?.widget && h.how)
+      return update((s) =>
+        putAwayNow(s, h.widget!) === h.how ? { ...s, pb: remove(s.pb, h.widget!) } : s,
+      );
     update((s) => ({ ...s, pb: send(s.pb, { type: "button", button, press }) }));
+  };
   const onTouch = (w: WidgetInput) =>
     // A hand-made ask goes back to work a moment later (`backToWork`).
     update((s) => ({ ...s, pb: send(s.pb, { type: "input", ...w }) }));
@@ -252,7 +270,7 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
         setTouchNote(`${what}: ${a.button === "bottom" ? "next (right)" : "previous (left)"}`);
         return onButton(a.button, "short");
       case "dismiss":
-        setTouchNote(`${what}: dismisses ${a.widget}`);
+        setTouchNote(`${what}: puts ${a.widget} away`);
         return update((s) => ({ ...s, pb: remove(s.pb, a.widget) }));
       case "tiles":
         return setTouchNote(`${what} from the top edge: the tiles (on the device)`);
@@ -299,17 +317,23 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
 
   // Keyboard: ↑ Enter ↓ are the buttons; space plays and pauses, r restarts, `,` and `.` step
   // one frame back and forward (pausing first).
-  const pressed = useButtonKeys(onButton, (e) => {
-    if (e.target instanceof Element && e.target.closest("input, select, textarea")) return;
-    if (e.key === " ") {
-      e.preventDefault();
-      update((s) => ({ ...s, playing: !s.playing }));
-    } else if (e.key === "r") update(restart);
-    else if (e.key === "," || e.key === ".") {
-      e.preventDefault();
-      stepFrame(e.key === "," ? -1 : 1);
-    }
-  });
+  const pressed = useButtonKeys(
+    onButton,
+    (e) => {
+      if (e.target instanceof Element && e.target.closest("input, select, textarea")) return;
+      if (e.key === " ") {
+        e.preventDefault();
+        update((s) => ({ ...s, playing: !s.playing }));
+      } else if (e.key === "r") update(restart);
+      else if (e.key === "," || e.key === ".") {
+        e.preventDefault();
+        stepFrame(e.key === "," ? -1 : 1);
+      }
+    },
+    undefined,
+    holds.onUp,
+    holds.holdOf,
+  );
 
   // Capture mode: stepping by hand from a script (playwright).
   useEffect(() => {
@@ -360,10 +384,13 @@ function LocalSimulator({ onSource }: { onSource: (source: Source) => void }) {
       now={now}
       pressed={pressed}
       onButton={onButton}
+      onButtonUp={holds.onUp}
+      holdOf={holds.holdOf}
       onTouch={onTouch}
       onGesture={onGesture}
       contentMotion={contentMotion}
       bare={bare}
+      hold={<HoldMark hold={holds.hold} frame={frame} widgets={sentSpecs(sim.pb)} now={now} />}
       under={
         // The empty state (#147): with no widget at all, the small shrimp, its step from the
         // scenario's clock.

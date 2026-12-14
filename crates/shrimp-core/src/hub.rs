@@ -112,6 +112,8 @@ pub struct Hub {
     changed: Vec<String>,
     /// A grid's item opened full screen (#222).
     opened: Option<Opened>,
+    /// The hub's shelf level (`welcome`'s `shelf`, [`crate::shelf`]): 0 for an older hub.
+    pub shelf: u8,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the
@@ -211,11 +213,13 @@ impl Hub {
                 utc_offset,
                 name,
                 talk,
+                shelf,
             } => {
                 log::info!(
-                    "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?})",
+                    "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?}, shelf {shelf})",
                     talk.as_ref().map(|t| t.state.name())
                 );
+                self.shelf = shelf;
                 self.stale = core::mem::take(&mut self.widgets);
                 self.welcomed = true;
                 self.fresh_scene = false;

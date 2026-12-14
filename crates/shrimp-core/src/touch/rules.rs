@@ -1,6 +1,6 @@
 //! The rule set (round 7, `R7TouchRules`): a gesture and what is on screen to what it does.
 //! Every gesture is a press the OS already has; only a tap on a target of [`super::TARGET`]
-//! acts, a flick only navigates or sends away what is finished.
+//! acts, a flick only navigates or puts away the widget it began on (never a question).
 //!
 //! | Gesture                       | Does                                                                     | The same on the buttons            |
 //! | ----------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
@@ -9,7 +9,7 @@
 //! | tap an option, a pill         | answers, at once (no hold)                                               | hold left or right; in the overlay a short press |
 //! | tap a tile                    | presses it; the ring goes with the finger                                | left or right to it, then middle   |
 //! | flick up / down               | the next / the previous widget, pane or agent of a grid                  | right / left                       |
-//! | flick to the side             | dismisses what is finished (a notice, a settled answer, a quiet outcome) | hold left                          |
+//! | flick to the side             | puts away: dismisses what is finished, hides what is alive (round 9)     | hold left                          |
 //! | flick down from the top edge  | opens the tiles; a flick up closes them                                  | hold middle                        |
 //! | flick down on the overlay     | the shrimp sinks ([`crate::overlay::Overlay::touch`])                    | left                               |
 //! | a hold, two fingers           | nothing                                                                  |                                    |
@@ -23,9 +23,11 @@
 //!   no navigation either (a tap on "Yes" never opens the pane instead).
 //! - **A flick during a move** navigates like a press during a move: the next scene starts from
 //!   where the panes are. A flick that starts on an option navigates (flicks never answer).
-//! - **A sideways flick** dismisses the widget under the finger (in full screen the one in
-//!   view, in a stack the pane it began on, a peek itself), if it is a notice; anything else:
-//!   nothing.
+//! - **A sideways flick** puts away the widget under the finger (in full screen the one in
+//!   view, in a stack the pane it began on, a peek itself), as the hold of left does
+//!   ([`crate::shelf::put_away`], #251): a notice is dismissed, a calm or working widget hidden
+//!   (the hub decides; a hub older than the shelf is sent only notices). An open question:
+//!   nothing (folding an ask with a flick is round 9's life epic, not built).
 //! - **In the tiles:** a tap on a tile rings and presses it; a tap on the battery's detail goes
 //!   back to the tiles (the middle press, which the page offers as "Back"); on "This shrimp" a
 //!   tap on Back or Forget (each half of the screen's bottom 63 units) answers, as a hold of left
@@ -54,7 +56,6 @@ use crate::frame::{Frame, Rect};
 use crate::input::ButtonChoice;
 use crate::time::Ms;
 use crate::tokens::metrics::TOUCH;
-use crate::tokens::Status as WidgetStatus;
 use crate::widget::Widget;
 
 /// What a gesture on the hub's scene does.
@@ -67,7 +68,8 @@ pub enum Action {
     Answer(ButtonChoice, usize),
     /// Flick up (next: [`Button::Bottom`]) or down (previous: [`Button::Top`]): the short press.
     Step(Button),
-    /// A sideways flick on a notice: to the hub as `dismiss`.
+    /// A sideways flick on what can be put away: to the hub as `dismiss` (it dismisses a notice
+    /// and hides what is alive).
     Dismiss(String),
     /// A flick down from the top edge: the control centre.
     Tiles,
@@ -92,6 +94,9 @@ pub struct Scene<'a, 'w> {
     /// The grid shown alone full screen with a pointer, and whether one of its items is open
     /// ([`crate::hub::Hub::pointer_grid`]): its roster takes taps.
     pub grid: Option<(&'a str, bool)>,
+    /// The hub's shelf level (`welcome`'s `shelf`, [`crate::hub::Hub::shelf`]): from
+    /// [`crate::shelf::HUB_HIDES`] a flick hides what is alive.
+    pub shelf: u8,
 }
 
 /// A gesture on the hub's scene.
@@ -121,9 +126,9 @@ pub fn scene(g: &Gesture, s: &Scene) -> Action {
                 Target::Pane { widget, .. } => widget,
                 Target::Nothing => return Action::None,
             };
-            match (s.widget)(&id) {
-                Some(w) if w.status == WidgetStatus::Notice => Action::Dismiss(id),
-                _ => Action::None,
+            match (s.widget)(&id).and_then(|w| crate::shelf::put_away(w, s.shelf)) {
+                Some(_) => Action::Dismiss(id),
+                None => Action::None,
             }
         }
     }

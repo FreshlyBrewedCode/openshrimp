@@ -411,6 +411,7 @@ fn a_tap_on_the_roster_costs_one_layout_while_it_lasts() {
                 now: 0,
                 measure: &FontMeasure,
                 grid: hub.pointer_grid(),
+                shelf: hub.shelf,
             },
         )
     };

@@ -385,6 +385,7 @@ fn act(f: &Frame, ws: &BTreeMap<String, Widget>, live: bool, g: Gesture) -> Acti
             now: NOW,
             measure: &M,
             grid: None,
+            shelf: crate::shelf::HUB_HIDES,
         },
     )
 }
@@ -421,6 +422,7 @@ fn grid_act(h: &crate::hub::Hub, g: Gesture) -> Action {
             now: NOW,
             measure: &M,
             grid: h.pointer_grid(),
+            shelf: crate::shelf::HUB_HIDES,
         },
     )
 }
@@ -494,6 +496,7 @@ fn a_tap_on_the_roster_during_a_move_does_nothing() {
                 now: NOW,
                 measure: &M,
                 grid: h.pointer_grid(),
+                shelf: crate::shelf::HUB_HIDES,
             },
         )
     };
@@ -622,28 +625,61 @@ fn flicks_step_up_is_next_and_down_is_previous_and_the_edge_opens_the_tiles() {
 }
 
 #[test]
-fn a_sideways_flick_dismisses_a_notice_and_nothing_else() {
+fn a_sideways_flick_puts_away_what_is_not_a_question() {
     let ws = widgets(&[
         ask("ask"),
         agent("api", "working"),
         agent("done", "notice"),
         agent("idle", "calm"),
     ]);
+    // Round 9 (#251): a notice is dismissed, what is alive hidden; both are `dismiss` to the hub.
     let f = split("api", "grey", "done", "white");
     for dir in [Dir::Left, Dir::Right] {
         assert_eq!(
             act(&f, &ws, true, flick(dir, 120.0, 180.0)),
             Action::Dismiss("done".into())
         );
-        assert_eq!(act(&f, &ws, true, flick(dir, 120.0, 60.0)), Action::None);
+        assert_eq!(
+            act(&f, &ws, true, flick(dir, 120.0, 60.0)),
+            Action::Dismiss("api".into())
+        );
     }
-    for (id, s) in [("ask", "orange"), ("idle", "black"), ("api", "grey")] {
+    for (id, s, expect) in [
+        ("ask", "orange", Action::None),
+        ("idle", "black", Action::Dismiss("idle".into())),
+        ("api", "grey", Action::Dismiss("api".into())),
+    ] {
         assert_eq!(
             act(&focus(id, s), &ws, true, flick(Dir::Right, 120.0, 120.0)),
-            Action::None,
+            expect,
             "{id}"
         );
     }
+    // A hub older than the shelf (no `shelf` in its `welcome`): only a notice, as before.
+    let older = |f: &Frame, g| {
+        rules::scene(
+            &g,
+            &Scene {
+                frame: f,
+                widget: &|id| ws.get(id),
+                answered: &|_| false,
+                live: true,
+                now: NOW,
+                measure: &M,
+                grid: None,
+                shelf: 0,
+            },
+        )
+    };
+    assert_eq!(
+        older(&f, flick(Dir::Left, 120.0, 180.0)),
+        Action::Dismiss("done".into())
+    );
+    assert_eq!(older(&f, flick(Dir::Left, 120.0, 60.0)), Action::None);
+    assert_eq!(
+        older(&focus("idle", "black"), flick(Dir::Right, 120.0, 120.0)),
+        Action::None
+    );
 }
 
 // ---------- the rule set: the control centre ----------

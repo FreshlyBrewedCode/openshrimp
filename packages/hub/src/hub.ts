@@ -27,6 +27,7 @@ import {
   parseDeviceMessage,
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
+  SHELF_LEVEL,
   type ERROR_CODES,
   type Event,
   type Hello,
@@ -1661,6 +1662,8 @@ export class Hub {
       ...(d.who?.name ? { name: d.who.name } : {}),
       // The talk state as it is now, idle too (#100): a device that reconnects shows the truth.
       talk: this.talkFor(d),
+      // The device's `dismiss` hides what is alive (ADR 0017, #251).
+      shelf: SHELF_LEVEL,
     });
     for (const id of this.ids()) {
       const w = this.widgets.get(id);

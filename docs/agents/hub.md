@@ -678,7 +678,7 @@ nix develop -c bun run hub hub install --dev --from <dir|url> --key <public key 
   the data move with no copy. Agents: always a temp `OPENSHRIMP_HOME`, and all three dirs temp.
 - **Which release:** the newest on the channel (`--channel`, else the channel in the update
   settings, which it only reads), checked with the keys built into the hub that runs the
-  command (none yet: "No release key is built into this hub yet …", nothing changed).
+  command (a hub built without any says "No release key is built into this hub yet …", nothing changed).
   `--dev --from … --key …` installs from a folder (a CI artifact) or an address with a key of
   your own; it defaults to the pre-release channel.
 - **It changes nothing outside the install root.** The hub that runs goes on running, untouched.

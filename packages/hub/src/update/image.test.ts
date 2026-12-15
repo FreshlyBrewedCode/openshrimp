@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { manifestFor } from "./manifest.ts";
 import { buildTestImage, checkImage } from "./image.ts";
 
 // The hub's check of a firmware image before it signs or offers it: ESP-IDF's app image format,
@@ -19,12 +20,20 @@ describe("checkImage", () => {
     });
   });
 
-  test("an S3 image is a shrimp's too", () => {
-    expect(checkImage(buildTestImage({ chip: 9 }))).toMatchObject({
-      ok: true,
-      image: { chip: 9 },
+  for (const [chip, board] of [
+    [9, "s3-amoled-2.16"],
+    [13, "c6-amoled-2.16"],
+  ] as const) {
+    test(`an image for chip ${chip} makes a manifest for ${board}`, () => {
+      const r = checkImage(buildTestImage({ chip }));
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(manifestFor(r.image, { version: "0.1.0" })).toMatchObject({
+        ok: true,
+        fields: { chip, board, layout: "ota-7m-v1" },
+      });
     });
-  });
+  }
 
   const bad: [string, Uint8Array, string][] = [
     [

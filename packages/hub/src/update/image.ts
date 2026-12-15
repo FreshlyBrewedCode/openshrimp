@@ -3,7 +3,7 @@ import { CHIP_C6, CHIP_S3, FIRMWARE_NAME, IMAGE_MAX_BYTES } from "@openshrimp/pr
 
 /**
  * A firmware image as a shrimp writes it into its free app slot (ADR 0015): an ESP-IDF app
- * image, the `.bin` that `espflash save-image --chip esp32c6 <elf> <bin>` makes from the build's
+ * image, the `.bin` that `espflash save-image --chip <chip> <elf> <bin>` makes from the build's
  * ELF. The hub checks it before it signs or offers anything, so a wrong file never reaches a
  * shrimp (the shrimp checks the header again, and ESP-IDF checks the whole image before it
  * switches slots):
@@ -52,7 +52,7 @@ export function checkImage(bytes: Uint8Array, slotBytes = SLOT_BYTES): ImageChec
   const fail = (error: string): ImageCheck => ({ ok: false, error });
   if (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c)
     return fail(
-      "this is the build's ELF file; make the image first: espflash save-image --chip esp32c6 <elf> <image.bin>",
+      "this is the build's ELF file; make the image first: espflash save-image --chip <chip> <elf> <image.bin>",
     );
   if (bytes.length < APP_DESC_OFFSET + APP_DESC_BYTES)
     return fail("too short to be a firmware image");

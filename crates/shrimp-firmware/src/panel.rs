@@ -7,6 +7,7 @@
 // field after `Default::default()`, as ESP-IDF's own examples do.
 #![allow(clippy::field_reassign_with_default)]
 
+use crate::board::{LCD_CLK as PIN_CLK, LCD_CS as PIN_CS, LCD_DATA as PIN_D, MADCTL};
 use core::{
     ffi::c_void,
     ptr,
@@ -15,13 +16,6 @@ use core::{
 use esp_idf_svc::sys::{self, esp, EspError};
 
 pub const H: i32 = 480;
-
-/// CS is GPIO 15. Waveshare's ESP-IDF demo has a stale `BSP_LCD_CS (GPIO_NUM_5)` define in
-/// user_config.h, but its DisplayPort constructor defaults to cs = 15 (and touch INT = 5), as do the
-/// Arduino demos and XiaoZhi's board config. Phase 1 used 5: the panel never saw a command.
-const PIN_CS: i32 = 15;
-const PIN_CLK: i32 = 0;
-const PIN_D: [i32; 4] = [1, 2, 3, 4];
 
 static DONE: AtomicU32 = AtomicU32::new(0);
 
@@ -36,19 +30,19 @@ unsafe extern "C" fn on_color_done(
 
 /// Init sequence from Waveshare's ESP-IDF demo for this board: (cmd, params, delay ms after).
 const INIT: &[(u8, &[u8], u32)] = &[
-    (0x01, &[], 200),   // software reset (the panel has no reset GPIO)
+    (0x01, &[], 200),   // software reset
     (0x11, &[], 600),   // sleep out
     (0xFE, &[0x20], 0), // vendor page 0x20
     (0x19, &[0x10], 0),
     (0x1C, &[0xA0], 0),
-    (0xFE, &[0x00], 0), // back to the user command page
-    (0xC4, &[0x80], 0), // SPI mode control
-    (0x3A, &[0x55], 0), // COLMOD: 16 bpp RGB565
-    (0x35, &[0x00], 0), // tearing effect line on (V-blank)
-    (0x36, &[0x30], 0), // MADCTL as in the demo
-    (0x53, &[0x20], 0), // brightness control on
-    (0x51, &[0xFF], 0), // brightness
-    (0x63, &[0xFF], 0), // HBM brightness
+    (0xFE, &[0x00], 0),   // back to the user command page
+    (0xC4, &[0x80], 0),   // SPI mode control
+    (0x3A, &[0x55], 0),   // COLMOD: 16 bpp RGB565
+    (0x35, &[0x00], 0),   // tearing effect line on (V-blank)
+    (0x36, &[MADCTL], 0), // MADCTL as in the demo
+    (0x53, &[0x20], 0),   // brightness control on
+    (0x51, &[0xFF], 0),   // brightness
+    (0x63, &[0xFF], 0),   // HBM brightness
     (0x2A, &[0x00, 0x00, 0x01, 0xDF], 0),
     (0x2B, &[0x00, 0x00, 0x01, 0xDF], 0),
     (0x29, &[], 100), // display on

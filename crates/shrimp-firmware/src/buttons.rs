@@ -7,11 +7,7 @@
 //! order: the log said `boot` for the left button, and an ask answered with it took the first
 //! option.
 //!
-//! | Button | Where  | Wired to                                  | Pressed reads | Action |
-//! | ------ | ------ | ----------------------------------------- | ------------- | ------ |
-//! | BOOT   | left   | GPIO 9, 10 K pull-up (a strapping pin)    | 0             | top    |
-//! | PWR    | middle | the AXP2101's PWRON, inverted onto GPIO 18 | 1             | middle |
-//! | KEY    | right  | GPIO 10, 10 K pull-up                     | 0             | bottom |
+//! BOOT and KEY are active low. The power chip’s PWRON is inverted (active high).
 //!
 //! A 5 ms poll, a 20 ms debounce (four equal samples). Every debounced edge goes to the main
 //! loop ([`Event::Edge`]), which runs the core's one clock for presses (`shrimp_core::press`:
@@ -26,7 +22,7 @@ use esp_idf_svc::{hal::delay::FreeRtos, sys};
 
 use shrimp_core::buttons::{Button, Physical, TABLE};
 
-use crate::{now_us, Event};
+use crate::{board, now_us, Event};
 
 const DEBOUNCE_SAMPLES: u8 = 4;
 const POLL_MS: u32 = 5;
@@ -82,9 +78,9 @@ pub fn input(gpio: i32) {
 /// Starts the polling thread; edges reach the main loop as [`Event::Edge`].
 pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     let mut pins = [
-        Pin::new(Physical::Left, 9, 0),    // BOOT
-        Pin::new(Physical::Middle, 18, 1), // PWR
-        Pin::new(Physical::Right, 10, 0),  // KEY
+        Pin::new(Physical::Left, board::BOOT, 0),  // BOOT
+        Pin::new(Physical::Middle, board::PWR, 1), // PWR
+        Pin::new(Physical::Right, board::KEY, 0),  // KEY
     ];
     for p in &pins {
         input(p.gpio);

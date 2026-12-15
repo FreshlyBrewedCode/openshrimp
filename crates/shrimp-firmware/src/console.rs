@@ -105,7 +105,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
     sys::esp!(unsafe { sys::usb_serial_jtag_driver_install(&mut cfg) })?;
     std::thread::Builder::new()
         .name("console".into())
-        .stack_size(4096)
+        .stack_size(crate::board::CONSOLE_STACK)
         .spawn(move || {
             let _mark = crate::stack::register("console");
             let mut line = Vec::<u8>::new();

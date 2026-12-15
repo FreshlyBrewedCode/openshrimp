@@ -1,5 +1,5 @@
-//! AXP2101 PMIC over I2C: the panel's supply (ALDO3) must be on, and Waveshare's demo power-cycles
-//! it as the panel's reset (the panel has no reset GPIO). Only volatile PMIC registers are touched.
+//! AXP2101 PMIC over I2C. Only the C6 resets its panel through ALDO3.
+//! The S3 has a reset line and different supply voltages. Keep its rails as set at power-up.
 //!
 //! The battery ([`Pmic::battery`]) is read only: status, charger state, the fuel gauge's percent
 //! and the battery voltage. Nothing here changes a charging or power setting; a measurement the
@@ -24,8 +24,10 @@ const REG_ADC_CTRL: u8 = 0x30;
 const REG_VBAT_H: u8 = 0x34;
 const REG_VBAT_L: u8 = 0x35;
 const REG_BAT_PERCENT: u8 = 0xA4;
+#[cfg(esp32c6)]
 const REG_DC1_VOL: u8 = 0x82;
 const REG_LDO_ONOFF0: u8 = 0x90;
+#[cfg(esp32c6)]
 const REG_ALDO1_VOL: u8 = 0x92; // ALDO1..4 are 0x92..0x95, 500 mV + 100 mV steps
 const REG_COMMON: u8 = 0x10;
 const REG_PWROFF_EN: u8 = 0x22;
@@ -95,10 +97,18 @@ impl<'d> Pmic<'d> {
         Ok(())
     }
 
-    /// Same rails as Waveshare's demo: DCDC1 and ALDO1..4 at 3.3 V (only written if different).
     pub fn init(&mut self) -> anyhow::Result<()> {
         let id = self.read(REG_CHIP_ID)?;
         log::info!("pmic: AXP2101 chip id 0x{id:02x} (expect 0x4a)");
+        #[cfg(esp32c6)]
+        self.init_rails()?;
+        log::info!("pmic: LDO on/off 0x{:02x}", self.read(REG_LDO_ONOFF0)?);
+        Ok(())
+    }
+
+    /// C6 only. DCDC1 and ALDO1..4 at 3.3 V, as in the demo.
+    #[cfg(esp32c6)]
+    fn init_rails(&mut self) -> anyhow::Result<()> {
         let dc1 = self.read(REG_DC1_VOL)?;
         if dc1 & 0x1f != 18 {
             log::warn!("pmic: DCDC1 reg 0x{dc1:02x}, setting 3.3 V");
@@ -119,7 +129,6 @@ impl<'d> Pmic<'d> {
             log::warn!("pmic: LDO on/off 0x{on:02x}, turning ALDO1..4 on");
             self.write(REG_LDO_ONOFF0, on | 0x0f)?;
         }
-        log::info!("pmic: LDO on/off 0x{:02x}", self.read(REG_LDO_ONOFF0)?);
         Ok(())
     }
 
@@ -194,19 +203,39 @@ impl<'d> Pmic<'d> {
         Ok((v, w))
     }
 
+    #[cfg(esp32c6)]
     fn aldo3(&mut self, on: bool) -> anyhow::Result<()> {
         let v = self.read(REG_LDO_ONOFF0)?;
         self.write(REG_LDO_ONOFF0, if on { v | 0x04 } else { v & !0x04 })
     }
 
     /// Panel "reset": ALDO3 on, off, on, 100 ms apart (as in the reference demo).
-    pub fn panel_power_cycle(&mut self) -> anyhow::Result<()> {
+    #[cfg(esp32c6)]
+    pub fn reset_panel(&mut self) -> anyhow::Result<()> {
         self.aldo3(true)?;
         FreeRtos::delay_ms(100);
         self.aldo3(false)?;
         FreeRtos::delay_ms(100);
         self.aldo3(true)?;
         FreeRtos::delay_ms(100);
+        Ok(())
+    }
+
+    #[cfg(esp32s3)]
+    pub fn reset_panel(&mut self) -> anyhow::Result<()> {
+        use crate::board::LCD_RESET;
+        use esp_idf_svc::sys::{self, esp};
+        // Keep RESET driven high after the pulse, including while the display sleeps.
+        unsafe {
+            esp!(sys::gpio_set_direction(
+                LCD_RESET,
+                sys::gpio_mode_t_GPIO_MODE_OUTPUT
+            ))?;
+            esp!(sys::gpio_set_level(LCD_RESET, 0))?;
+            FreeRtos::delay_ms(20);
+            esp!(sys::gpio_set_level(LCD_RESET, 1))?;
+            FreeRtos::delay_ms(120);
+        }
         Ok(())
     }
 }

@@ -24,19 +24,30 @@ case "$send" in
 esac
 port=$1; secs=${2:-60}; log=${3:-logs/monitor-$(date +%Y%m%d-%H%M%S).log}
 mkdir -p "$(dirname "$log")"
-out=target/riscv32imac-esp-espidf/release
+source "$(dirname "$0")/target.sh"
+out=$release_dir
 if [ "$monitor_only" = 0 ]; then
-  bl=$(ls -t $out/build/esp-idf-sys/*/out/build/bootloader/bootloader.bin | head -1)
-  cfg=$(ls -t $out/build/esp-idf-sys/*/out/sdkconfig | head -1)
+  cfg=$(ls -t "$out"/build/esp-idf-sys/*/out/sdkconfig | head -1)
+  bl="$(dirname "$cfg")/build/bootloader/bootloader.bin"
+  grep -Fxq "CONFIG_IDF_TARGET=\"$MCU\"" "$cfg" && grep -Fxq CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y "$cfg" || {
+    echo "flash.sh: wrong chip or rollback disabled in $cfg" >&2
+    exit 1
+  }
   # Never flash anything that burns eFuses: secure boot and flash encryption must be off.
   # (Exact options: the *_SUPPORTED and *_PREFERRED lines only say what the chip could do.)
-  if grep -E '^CONFIG_(SECURE_BOOT|SECURE_FLASH_ENC_ENABLED|SECURE_SIGNED_APPS_NO_SECURE_BOOT|SECURE_SIGNED_ON_BOOT|SECURE_SIGNED_ON_UPDATE|SECURE_DISABLE_ROM_DL_MODE|SECURE_ENABLE_SECURE_ROM_DL_MODE|SECURE_BOOT_ALLOW_JTAG)=y' "$cfg"; then
+  if grep -E '^CONFIG_(BOOTLOADER_APP_ANTI_ROLLBACK|SECURE_BOOT|SECURE_FLASH_ENC_ENABLED|SECURE_SIGNED_APPS_NO_SECURE_BOOT|SECURE_SIGNED_ON_BOOT|SECURE_SIGNED_ON_UPDATE|SECURE_DISABLE_ROM_DL_MODE|SECURE_ENABLE_SECURE_ROM_DL_MODE|SECURE_BOOT_ALLOW_JTAG)=y' "$cfg"; then
     echo "flash.sh: $cfg turns on secure boot or flash encryption; refusing to flash" >&2
+    exit 1
+  fi
+  # This port may have changed boards. Detect independently before writing.
+  info=$(espflash board-info --port "$port" --non-interactive 2>&1)
+  if ! grep -Eiq "^Chip type:[[:space:]]+$MCU([[:space:]]|$)" <<<"$info"; then
+    echo "flash.sh: expected $MCU on $port, refusing to flash" >&2
     exit 1
   fi
   # Two update slots (ADR 0015): the app goes into ota_0 and otadata is erased, or the
   # bootloader would keep booting the slot an update over the air chose last.
-  espflash flash --port "$port" --non-interactive --bootloader "$bl" --partition-table partitions.csv \
+  espflash flash --chip "$MCU" --port "$port" --non-interactive --bootloader "$bl" --partition-table partitions.csv \
     --erase-parts otadata "$out/shrimp-firmware" 2>&1 | sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
   [ "${PIPESTATUS[0]}" = 0 ] || { echo "flash.sh: espflash failed" >&2; exit 1; }
   sleep 2

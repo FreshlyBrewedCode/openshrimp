@@ -1,6 +1,6 @@
 # Firmware: build, flash, run a hub for the board, back up and restore stock
 
-ShrimpOS on the Waveshare ESP32-C6-Touch-AMOLED-2.16 lives in `crates/shrimp-firmware`: Rust std
+ShrimpOS for both Waveshare Touch AMOLED 2.16 boards (ESP32-C6 and ESP32-S3) lives in `crates/shrimp-firmware`: Rust std
 on ESP-IDF (`esp-idf-svc`), with the Rust core (`crates/shrimp-core`) for layout, display lists
 and pixels. It joins Wi-Fi, connects to the hub's LAN listener, draws the hub's scenes and moves between
 them, and sends the three buttons back. The serial port and other machine facts are in `LOCAL.md` (main checkout); `$PORT` below means that
@@ -1547,7 +1547,7 @@ loop in `main.rs`):
     stands: no press dismisses it. A middle hold opens the tiles over it (it shows again once they
     close; it never opens over them);
   - the link status says `refused: version`;
-  - when the hub lists an image for `BOARD_C6` at or above the floor that is not the one running,
+  - when the hub lists an image for this board at or above the floor that is not the one running,
     the card has the outlined pill "Go back" under the right button (below the floor no pill and
     "no way back to x"). A short right press or a tap on the pill (the right half of the top
     band) opens `Page::GoBack` in place: "Downgrade to <version>?", Cancel and Go back. It
@@ -1590,6 +1590,29 @@ the proof, the next slot and its size, the image's SHA-256 and what it says it i
 the floor, the kept manifest's hash and order, the last try, the trusted key ids (release, test
 marked; the hub's or none), a transfer under way, a report due.
 
+## Choosing a board
+
+Use the firmware flake from `crates/shrimp-firmware`. The default shell and `nix develop .#c6`
+select the C6. Substitute `nix develop .#s3` throughout this guide for the S3. For example, to
+build a clean S3 image without Wi-Fi credentials or the test release key, check it and flash it
+**after backing up the board**:
+
+```sh
+nix develop .#s3 -c cargo build --locked --release --no-default-features
+nix develop .#s3 -c python3 stack-check.py
+nix develop .#s3 -c env SHRIMP_RELEASE=1 ./image.sh /tmp/shrimp-s3.bin
+nix develop .#s3 -c ./with-env.sh ./flash.sh "$PORT" 80
+```
+
+The shell selects `MCU` and `CARGO_BUILD_TARGET` together. The targets have separate build
+directories, component locks and `sdkconfig.defaults.<chip>` overrides. The chip cfg from
+ESP-IDF selects the pins, panel reset, task stacks and update identity in `src/board/`.
+`flash.sh` checks the generated config and detects the attached chip before writing.
+`image.sh` checks the image header. Both boards use the same partition layout and rollback
+rules. The hub checks the board and chip together. Ordinary firmware CI builds both. The
+release and reproducibility jobs still cover the C6 alone. Publishing the S3 also needs its
+own reproducibility check, artifact and digest in the signed index and promotion workflows.
+
 ## Toolchain (Nix, no global installs)
 
 Everything comes from the crate's own flake: run `nix develop` in `crates/shrimp-firmware` (the
@@ -1597,8 +1620,8 @@ repo root's shell has no ESP tools, and the root workspace excludes this crate, 
 `bun run check` never builds it). Its own workspace is `crates/Cargo.toml` ([Reproducible
 images](#reproducible-images)).
 
-- **ESP-IDF v5.5.2** and Espressif's prebuilt `riscv32-esp-elf` gcc come from
-  [nixpkgs-esp-dev](https://github.com/mirrexagon/nixpkgs-esp-dev) (`esp-idf-riscv`), patched to
+- **ESP-IDF v5.5.2** and Espressif's cross compilers come from
+  [nixpkgs-esp-dev](https://github.com/mirrexagon/nixpkgs-esp-dev) (`esp-idf-riscv` or `esp-idf-xtensa`), patched to
   run on NixOS. Its setup hook exports `IDF_PATH`. The flake adds one upstream fix
   (`patches/esp-idf-4412b59933-verify-split-mmap.patch`, from ESP-IDF v5.5.5): without it
   `esp_ota_end` fails to verify an image as large as ours (ADR 0015, "the blocker"). Drop it with
@@ -1606,8 +1629,12 @@ images](#reproducible-images)).
 - `ESP_IDF_TOOLS_INSTALL_DIR=fromenv` makes `esp-idf-sys` use that ESP-IDF and the tools on
   `PATH` instead of downloading its own (the downloaded gcc does not run on NixOS without
   `nix-ld`).
-- Rust: a **pinned nightly** with `rust-src` from rust-overlay (`rust-toolchain.toml`);
+- C6 Rust: a **pinned nightly** with `rust-src` from rust-overlay (`rust-toolchain.toml`);
   `riscv32imac-esp-espidf` is tier 3, so std is built with `-Zbuild-std` (`.cargo/config.toml`).
+- S3 Rust comes from [esp-rs/rust-build](https://github.com/esp-rs/rust-build/releases/tag/v1.100.0.0).
+  `xtensa.nix` pins the compiler, matching std sources and Espressif libclang for bindgen.
+  `handler!` in `main.rs` gives the largest handlers their own functions on Xtensa. Inlining
+  the whole loop exceeded the range of Xtensa literal loads. The C6 keeps the inline blocks.
 - `ldproxy` (linker wrapper), `espflash`, and `libclang` for bindgen (`LIBCLANG_PATH`).
 - Crates: `esp-idf-svc` 0.54 / `esp-idf-hal` 0.48 / `esp-idf-sys` 0.39; `shrimp-core` as a path
   dependency (`no_std + alloc` inside the std binary).
@@ -1624,7 +1651,7 @@ Gotchas:
   real one with `--partition-table` (`flash.sh` does).
 - **Extra ESP-IDF components** (`espressif/esp_websocket_client`, which `esp-idf-svc`'s
   WebSocket client needs on ESP-IDF 5) go in `[[package.metadata.esp-idf-sys.extra_components]]`
-  in `Cargo.toml`; the component manager downloads them and writes `components_esp32c6.lock`
+  in `Cargo.toml`; the component manager downloads them and writes `components_<chip>.lock`
   (committed). Changing that metadata does **not** rerun esp-idf-sys's build: run
   `cargo clean -p esp-idf-sys --release` first, or the Rust module stays missing.
 - The flake must be tracked by git (`git add`) before `nix develop` sees a change to it.
@@ -1753,7 +1780,11 @@ keys' elliptic-curve arithmetic, about 4 s into the first boot).
 - **No stable sort in what draws.** `sort`/`sort_by` take a 4 KB scratch on the stack for more
   than 20 items; the core's drawing code sorts unstably on (key, place) instead (same order).
 
-**The budgets** (checked by `stack-check.py` in CI's firmware job, from the ELF, before any board
+The S3 has a 20 KiB main stack, 16 KiB for the link and 6 KiB each for touch and the console.
+Its checker reads Xtensa `entry` frames, direct calls and calls through a register loaded
+from a known literal. Indirect calls can still escape it. Check the runtime stack minima too.
+
+**The C6 budgets** (checked by `stack-check.py` in CI's firmware job, from the ELF, before any board
 boots it): `main`'s own frame at most 6.5 KB (5,920 B after #283; 10,544 B in the image that
 overflowed, 8,576 B in the one before); the main task's stack (16,384 B, as configured: ESP-IDF
 adds 512 B of its own, `TASK_EXTRA_STACK_SIZE` without newlib's nano format, and keeps the
@@ -1854,6 +1885,29 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `NUM\|setup\|…`, `NUM\|wifi\|join\|…`, `SETUP\|…`                       | setup over USB: where the Wi-Fi came from at boot, a command (never its values), saved, refused, a scan; the station joining new values; the replies for the host ([Setup over USB](#setup-over-usb))                                                                                                                                                                                                                                                                                                                          |
 | `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `hub: NOT PAIRED`, `SIGN-IN FAILED`, `OTHER HUB`                        | why the board is not in, with the fingerprint or the two hub ids                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+
+## Board facts (ESP32-S3-Touch-AMOLED-2.16)
+
+Cross-check the [Waveshare schematic](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16)
+and [examples](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16) before changing
+`src/board/s3.rs`. All GPIO numbers in the older measurements and walkthroughs are for the C6.
+
+- **Panel** CO5300 via SPI2 at 40 MHz, CS 12, CLK 38, D0–D3 on 4–7, reset 39.
+  MADCTL is 0xa0 as in Waveshare's HelloWorld. Reset with the GPIO. Leave the S3's AXP2101
+  rails at their power-up settings. The C6's ALDO voltages and reset sequence are board-specific.
+- **I2C** SDA 15, SCL 14. AXP2101 at 0x34, touch at 0x5a (CST9220, 480×480,
+  interrupt 11, reset 40). The ES7210 answers. Its I2S pins are MCLK 42, BCLK 9,
+  LRCK 45 and data in 10.
+- **Buttons** BOOT on 0, PWR via SYS_OUT on 16 (active high), KEY on 18.
+- **Memory** 16 MiB flash, 8 MiB octal PSRAM at 80 MHz. Large allocations can use PSRAM.
+  The panel writes the same ten 48-column strips as the C6. Watch `NUM|internal` as well as
+  `NUM|heap`. Plenty of free PSRAM does not guarantee room for a task stack or DMA.
+- **First board (#286)** With the USB setup build the splash took 8.6 ms to render and
+  24.6 ms to write, the main task had 11,156 bytes left at the 60 s healthy mark and the
+  battery reported voltage, percentage and USB charging. USB setup joined Wi-Fi. Both the
+  setup and a speed change survived a reflash. Verify panel orientation, the scan direction
+  during motion, all three switches and touch coordinates by hand. A successful write proves
+  only that the SPI transfer completed. Microphone tests require room consent.
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 

@@ -34,7 +34,7 @@ main checkout. Never copy anything from it into the repo.
 - `integrations/`: harness integrations (`claude-code`: the plugin whose hooks report sessions to the hub)
 - `crates/`: `shrimp-core` (the Rust core: layout, collapse, display list, rasterizer, touch, overlay),
   `shrimp-link` and `shrimp-link-wasm` (the encrypted link), `shrimp-render` (host renders and
-  benchmarks), `shrimp-firmware` (ShrimpOS on the ESP32-C6; outside the root workspace and the gate,
+  benchmarks), `shrimp-firmware` (ShrimpOS on ESP32-C6 and ESP32-S3; outside the root workspace and the gate,
   built by its own CI job, see [docs/agents/firmware.md](docs/agents/firmware.md))
 - `docs/design/rounds/`: the design rounds (boards, html, png; `render.sh` re-renders)
 - `docs/research/`: earlier explorations that inform the design (not decisions)

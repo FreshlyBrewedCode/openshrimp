@@ -1,7 +1,9 @@
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
 import {
   BOARD_C6,
+  BOARD_S3,
   CHIP_C6,
+  CHIP_S3,
   encodeManifest,
   FIRMWARE_NAME,
   LAYOUT_OTA_7M,
@@ -142,6 +144,7 @@ export const RELEASE_KEYS: readonly Uint8Array[] = [
 /** The board and partition layout an image is made for, by its chip. */
 export const BOARDS: Record<number, { board: string; layout: string }> = {
   [CHIP_C6]: { board: BOARD_C6, layout: LAYOUT_OTA_7M },
+  [CHIP_S3]: { board: BOARD_S3, layout: LAYOUT_OTA_7M },
 };
 
 /**

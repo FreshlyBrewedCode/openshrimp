@@ -14,5 +14,7 @@ fn main() {
              (feature insecure-test-release-key); build with --no-default-features"
         );
     }
+    println!("cargo:rustc-check-cfg=cfg(esp32s3)");
+    println!("cargo:rustc-check-cfg=cfg(esp32c6)");
     embuild::espidf::sysenv::output();
 }

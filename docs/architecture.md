@@ -306,8 +306,8 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   pixels, each with its bounds) → **rasterizer** (feature `raster`) that draws any rectangle of
   the screen into an RGB565 buffer in wire order, integer only and without heap. A scene becomes
   pane rectangles (`frame_of`) and two scenes a frame in between (`interpolate`), the lab's
-  motion line by line. On the C6 it renders in column strips, right to left, paced to the
-  panel's scan (spike #22; no PSRAM); on the S3 it can render full frames from PSRAM. Text is
+  motion line by line. Both boards render in column strips, right to left. Pacing follows
+  the scan measured on the C6 (spike #22). The S3 has room for a full frame in PSRAM. Text is
   measured from Space Grotesk's metrics; glyphs are baked at build time as 4-bit bitmaps at every
   size of the type scale, the kind icons and badges at the sizes the layout draws them (about
   2.0 MB of flash), blitted crisp at rest and bilinear from the next larger size in between.
@@ -704,17 +704,17 @@ agents domain is the first built-in one.
 
 ## Hardware
 
-|                                    | ESP32-C6 board (first desk device) | ESP32-S3 board (main target, arrives mid-December) |
-| ---------------------------------- | ---------------------------------- | -------------------------------------------------- |
-| CPU                                | 1 × RISC-V 160 MHz                 | 2 × Xtensa 240 MHz, vector instructions            |
-| RAM                                | 512 KB SRAM, no PSRAM possible     | 512 KB SRAM + 8 MB PSRAM                           |
-| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering        | fits in PSRAM                                      |
-| Wake word                          | unverified                         | ESP-SR WakeNet supported                           |
-| Radios                             | Wi-Fi 6, BLE 5, 802.15.4           | Wi-Fi 4, BLE 5                                     |
-| Rust toolchain                     | stock (`riscv32imac-esp-espidf`)   | Espressif's Xtensa fork (`espup`)                  |
+|                                    | ESP32-C6 board (first desk device) | ESP32-S3 board (main target)                      |
+| ---------------------------------- | ---------------------------------- | ------------------------------------------------- |
+| CPU                                | 1 × RISC-V 160 MHz                 | 2 × Xtensa 240 MHz, vector instructions           |
+| RAM                                | 512 KB SRAM, no PSRAM possible     | 512 KB SRAM + 8 MB PSRAM                          |
+| Full 480×480 RGB565 frame (450 KB) | doesn't fit: band rendering        | fits in PSRAM                                     |
+| Wake word                          | unverified                         | ESP-SR WakeNet supported                          |
+| Radios                             | Wi-Fi 6, BLE 5, 802.15.4           | Wi-Fi 4, BLE 5                                    |
+| Rust toolchain                     | stock (`riscv32imac-esp-espidf`)   | Espressif's Xtensa fork (`xtensa-esp32s3-espidf`) |
 
-Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, Hynitron CST92xx touch (the C6 board's
-controller reports itself as a **CST9220**; Waveshare's board code names it CST9217; the family's
+Both: Waveshare 2.16" AMOLED, 480×480, CO5300 driver over QSPI, Hynitron CST92xx touch (both boards
+report **CST9220**; Waveshare's board code names it CST9217; the family's
 protocol is one) on I2C 0x5A, ES8311 codec +
 ES7210 ADC with two mics and a speaker, QMI8658 IMU, PCF85063 RTC, AXP2101 PMIC, microSD, three
 buttons, USB-C, 1000 mAh battery, 46 × 46 × 22.5 mm case. Docs:
@@ -725,7 +725,7 @@ The C6 is the first desk device: native rendering starts there, and the S3 is a 
 headroom ([ADR 0005, amendment 1](adr/0005-hardware-and-firmware-base.md)).
 
 **Firmware** (`crates/shrimp-firmware`, Rust std on ESP-IDF via `esp-idf-svc`, its own flake and
-pinned nightly, outside the root workspace): joins Wi-Fi, connects to the hub's LAN listener
+pinned compilers, outside the root workspace): joins Wi-Fi, connects to the hub's LAN listener
 (`--lan`) as a device, and draws the hub's scenes with the core in 48-column strips, right to
 left, skipping strips whose commands did not change. One loop on the main task takes the
 network's, the buttons' and the serial port's events from a channel; at rest it redraws at most

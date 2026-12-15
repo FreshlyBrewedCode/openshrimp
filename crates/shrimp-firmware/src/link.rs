@@ -21,8 +21,7 @@ use shrimp_core::link::{Connect, Ending, Pair, Pin};
 
 use crate::{heap, net, now_us, Event};
 
-/// The thread's stack (ADR 0010; #83 measured 7.3 KB for `NK`, #110 8.8 KB for pairing).
-pub const STACK: usize = 12 * 1024;
+pub use crate::board::LINK_STACK as STACK;
 /// A handshake frame may wait this long (ms) for room in the socket's buffer.
 const SEND_MS: u32 = 1000;
 

@@ -893,8 +893,8 @@ impl Ota {
         let mut ctx = Ctx {
             running: self.running,
             proven: !self.proof.pending(),
-            chip: update::CHIP_C6,
-            board: update::BOARD_C6,
+            chip: crate::board::CHIP,
+            board: crate::board::BOARD,
             layout: update::LAYOUT,
             floor: self.kept.floor,
             usb,
@@ -1029,7 +1029,7 @@ impl Ota {
             return Vec::new();
         };
         let before = rx.percent();
-        let out = rx.chunk(frame, update::CHIP_C6);
+        let out = rx.chunk(frame, crate::board::CHIP);
         let step = rx.percent() / 10 != before / 10;
         if step {
             let (free, largest, min) = crate::net::heap();

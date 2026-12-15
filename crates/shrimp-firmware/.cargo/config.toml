@@ -8,6 +8,10 @@ linker = "ldproxy"
 runner = "espflash flash --monitor --partition-table partitions.csv"
 rustflags = ["--cfg", "espidf_time64"]
 
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
 [unstable]
 build-std = ["std", "panic_abort"]
 # -Ztrim-paths, for the profile below (nightly-only; here, not in crates/Cargo.toml, so stable
@@ -23,7 +27,6 @@ trim-paths = true
 trim-paths = "all"
 
 [env]
-MCU = "esp32c6"
 # The ESP-IDF itself comes from the nix shell (IDF_PATH, ESP_IDF_TOOLS_INSTALL_DIR=fromenv).
 # esp-idf-sys reads its options (the extra components, sdkconfig.defaults) from the crate in its
 # "workspace dir", which would be crates/ (a virtual manifest): point it here.

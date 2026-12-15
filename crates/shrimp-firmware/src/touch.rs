@@ -1,12 +1,6 @@
 //! The touch panel (#145): the board's Hynitron CST9220 (`shrimp_core::touch::cst92xx` has the
 //! part, its report and the sources) on the PMIC's I2C bus, read on its interrupt.
 //!
-//! | Line   | GPIO | Use                                                             |
-//! | ------ | ---- | --------------------------------------------------------------- |
-//! | SDA/SCL | 8/7 | I2C0, shared with the PMIC (0x34), the codecs, the RTC, the IMU |
-//! | INT    | 5    | low edge when a report is ready (Waveshare's `TP_INT_GPIO`)     |
-//! | RST    | 11   | low resets the controller (`TP_RST_GPIO`)                       |
-//!
 //! - **The bus:** the controller (0x5A) is read through the legacy I2C driver's calls on port
 //!   0, as the audio task talks to its codec (`audio.rs`): the driver `pmic.rs` installed takes
 //!   the port's lock per transaction, so the PMIC's reads, the codec's writes and these
@@ -35,7 +29,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use esp_idf_svc::hal::delay::{FreeRtos, TickType};
-use esp_idf_svc::hal::gpio::{Gpio11, Gpio5, InterruptType, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{AnyIOPin, InterruptType, PinDriver, Pull};
 use esp_idf_svc::hal::task::notification::Notification;
 use esp_idf_svc::sys;
 use shrimp_core::touch::cst92xx::{self, Map, Report, ADDR, REPORT_LEN};
@@ -75,7 +69,7 @@ static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
 /// review: 4 KB, never measured on the board).
 static STACK_LEFT: AtomicU32 = AtomicU32::new(0);
 /// The task's stack (bytes).
-const STACK: usize = 4096;
+use crate::board::TOUCH_STACK as STACK;
 
 /// `reports=… downs=… errors=… stale=… interrupts=…` for `status`.
 pub fn counters() -> String {
@@ -169,8 +163,8 @@ fn identify(rst: &mut PinDriver<'_, esp_idf_svc::hal::gpio::Output>) -> Option<u
 /// Starts the task; its gestures reach the main loop as [`Event::Touch`]. Returns the way to
 /// give it [`Cmd`]s.
 pub fn start(
-    int: Gpio5<'static>,
-    rst: Gpio11<'static>,
+    int: AnyIOPin<'static>,
+    rst: AnyIOPin<'static>,
     tx: Sender<Event>,
 ) -> anyhow::Result<Sender<Cmd>> {
     let (ctx, crx) = mpsc::channel::<Cmd>();
@@ -187,8 +181,8 @@ pub fn start(
 }
 
 fn run(
-    int: Gpio5<'static>,
-    rst: Gpio11<'static>,
+    int: AnyIOPin<'static>,
+    rst: AnyIOPin<'static>,
     tx: Sender<Event>,
     cmds: Receiver<Cmd>,
 ) -> anyhow::Result<()> {
@@ -211,7 +205,9 @@ fn run(
         crate::boot::soft("touch");
     }
     log::info!(
-        "touch: on the interrupt (GPIO 5), reset GPIO 11, map bits {} (chip {:?})",
+        "touch: on the interrupt (GPIO {}), reset GPIO {}, map bits {} (chip {:?})",
+        int.pin(),
+        rst.pin(),
         Map::BOARD.bits(),
         chip.map(|c| format!("{c:04x}"))
     );

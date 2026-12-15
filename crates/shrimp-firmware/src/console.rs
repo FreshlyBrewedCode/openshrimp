@@ -26,7 +26,7 @@
 //!   lines on stdout; the line itself is never logged or echoed (it carries the password).
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
 //!   battery), then `NUM|status_touch|…`, `NUM|status_boot|…` and `NUM|status_stack|…` (the
-//!   least stack each long-lived task has had left, `stack::marks`, #283).
+//!   least stack each long-lived task has had left, `stack::log_marks`, #283).
 //! - `tune key=value …`: the settings a person keeps (`speed`, `ease`, `dim_after`,
 //!   `off_after`, `bright`, `dim`, `fade`: `shrimp_core::settings`, saved in NVS, kept over a
 //!   reboot; `tune reset` goes back to the defaults) and drawing switches for measuring motion

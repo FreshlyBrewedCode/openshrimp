@@ -25,6 +25,7 @@ use super::{
     NVS_RUNNING, NVS_TRIED, NVS_TRIED_ID, NVS_WHY,
 };
 use crate::link::store::Store;
+use crate::time::Ms;
 
 // ---------------------------------------------------------------------------------------------
 // The running image's bytes
@@ -229,6 +230,53 @@ pub fn reported<S: Store>(s: &mut S) -> Result<(), S::Error> {
     s.remove(NVS_WHY)
 }
 
+/// How long the firmware waits before it tries to keep a proof again ([`Keeping`]).
+pub const KEEP_RETRY_MS: Ms = 10_000;
+
+/// Keeping this boot's proof (#283). An image that proved itself is marked valid with ESP-IDF
+/// first; then [`proved`] keeps its manifest as the running one and raises the floor. Until that
+/// has held, the hub does not hear the outcome: telling it means [`reported`], which forgets the
+/// try, and with the try gone no later boot could finish the proof ([`Kept::proof_to_finish`]):
+/// the device would judge offers by the image before's manifest and keep its floor. So while a
+/// keep is owed the report waits ([`Keeping::holds_report`]) and the firmware tries again every
+/// [`KEEP_RETRY_MS`] ([`Keeping::due`]); a write that fails, or no memory for the check's stack,
+/// is one more try later, never a report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keeping {
+    owed: bool,
+    next_at: Ms,
+}
+
+impl Keeping {
+    /// The image is valid (marked this boot, or found valid with [`Kept::proof_to_finish`]): a
+    /// keep is owed, due at once.
+    pub fn owe(&mut self) {
+        *self = Keeping {
+            owed: true,
+            next_at: Ms::MIN,
+        };
+    }
+
+    /// Whether to run [`proved`] now.
+    pub fn due(&self, now: Ms) -> bool {
+        self.owed && now >= self.next_at
+    }
+
+    /// What the try did: `kept` when [`proved`] ran and every write held.
+    pub fn tried(&mut self, kept: bool, now: Ms) {
+        if kept {
+            *self = Keeping::default();
+        } else {
+            self.next_at = now.saturating_add(KEEP_RETRY_MS);
+        }
+    }
+
+    /// While a keep is owed the report waits.
+    pub fn holds_report(&self) -> bool {
+        self.owed
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The words
 
@@ -411,6 +459,35 @@ mod tests {
             signature: [0; 64],
         };
         m.sign(k).unwrap().to_vec()
+    }
+
+    #[test]
+    fn a_proof_not_kept_holds_the_report_and_is_tried_again() {
+        let mut k = Keeping::default();
+        assert!(!k.due(0) && !k.holds_report());
+        k.owe();
+        assert!(k.due(-5) && k.holds_report());
+        // No memory for the check's stack, or a write that failed: later, and no report.
+        k.tried(false, 1_000);
+        assert!(!k.due(1_000) && !k.due(1_000 + KEEP_RETRY_MS - 1));
+        assert!(k.holds_report());
+        assert!(k.due(1_000 + KEEP_RETRY_MS));
+        k.tried(false, 1_000 + KEEP_RETRY_MS);
+        assert!(k.holds_report() && !k.due(1_000 + KEEP_RETRY_MS));
+        // Kept: the report may go, nothing more is due.
+        k.tried(true, 30_000);
+        assert!(!k.holds_report() && !k.due(i64::MAX));
+    }
+
+    #[test]
+    fn a_proof_not_kept_stays_to_finish_until_reported() {
+        // What the report must wait for: the try is what lets a later boot finish the proof.
+        let mut s = Map::default();
+        trying(&mut s, &manifest(NEW, 1, 0, "0.4.0", &key(0x40)), 7).unwrap();
+        let k = Kept::load(&s);
+        assert!(k.proof_to_finish(&NEW));
+        reported(&mut s).unwrap();
+        assert!(!Kept::load(&s).proof_to_finish(&NEW));
     }
 
     /// `proved` with what is kept now.

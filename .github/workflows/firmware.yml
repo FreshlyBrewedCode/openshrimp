@@ -150,8 +150,11 @@ jobs:
       # The stacks (#283), from the ELF, before any board boots it: main's own frame, what the
       # main task holds below it, no elliptic-curve arithmetic on it, each thread's stack
       # (stack-check.py says what it can and cannot see; docs/agents/firmware.md, "Stacks").
+      # First the checker on its own fixtures: a thread it cannot find fails, not passes.
       - name: The stacks
-        run: nix develop -c python3 stack-check.py target/riscv32imac-esp-espidf/release/shrimp-firmware
+        run: |
+          nix develop -c python3 stack-check.py --self-test
+          nix develop -c python3 stack-check.py target/riscv32imac-esp-espidf/release/shrimp-firmware
 
       # The app image a shrimp takes over the air (ADR 0015): its app description names the
       # project and carries no version, commit, date or path of the build machine; its size and

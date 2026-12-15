@@ -610,6 +610,22 @@ pub struct Receiver<F: Flash> {
     link_lost: bool,
 }
 
+/// No memory for the stack the device checks offer `id` on (its signature, #283): the offer is
+/// answered all the same. A transfer of that offer under way ends `failed`, `memory`; a transfer
+/// of another offer goes on, and offer `id` is refused `memory`. The hub may offer it again.
+pub fn no_room_to_check<F: Flash>(current: &mut Option<Receiver<F>>, id: u32) -> Out {
+    if let Some(r) = current.as_mut().filter(|r| r.id == id) {
+        let out = r.abandon(Reason::Memory);
+        if out != Out::None {
+            return out;
+        }
+    }
+    Out::Refused {
+        id,
+        reason: Reason::Memory,
+    }
+}
+
 /// What the firmware does with the hub's `update` (`current`: the transfer it keeps, if any).
 ///
 /// - No transfer, or one that is over: check the offer and start ([`Receiver::start`]).

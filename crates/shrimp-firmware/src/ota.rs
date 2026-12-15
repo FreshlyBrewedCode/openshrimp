@@ -68,10 +68,10 @@ use shrimp_core::splash::{Ask, Card, Choice, Progress, Under, PAUSED_MS};
 use shrimp_core::time::Ms;
 use shrimp_core::update::after::{self, Ended, Moments};
 use shrimp_core::update::ask::{self, Answered, Offered, Question, Stage};
-use shrimp_core::update::device::{self as dev, ImageEnd, Kept};
+use shrimp_core::update::device::{self as dev, ImageEnd, Keeping, Kept};
 use shrimp_core::update::{
-    self, assess, on_offer, power_holds, Ctx, Flash, HubRole, KeyId, Manifest, Offer, Out, Proof,
-    Reason, Receiver, Report, Running, TrustedKeys, Verdict, CHUNK_FRAME,
+    self, assess, no_room_to_check, on_offer, power_holds, Ctx, Flash, HubRole, KeyId, Manifest,
+    Offer, Out, Proof, Reason, Receiver, Report, Running, TrustedKeys, Verdict, CHUNK_FRAME,
 };
 
 use crate::keys::Nvs;
@@ -490,6 +490,8 @@ pub struct Ota {
     /// `done` went out: the main loop restarts once it has drawn "Restarting".
     restart: bool,
     t_start: i64,
+    /// This boot's proof is still to be kept (`dev::Keeping`, #283): the report waits.
+    keeping: Keeping,
 }
 
 // Every method is `#[inline(never)]` (#283): `main` calls them, and inlined their locals would
@@ -518,26 +520,17 @@ impl Ota {
         let p = running_part();
         let mut state = state_of(p);
         let pending = state == Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY);
-        let mut kept = kept;
+        let mut keeping = Keeping::default();
         match state {
             // Proven at an earlier boot: finish keeping that proof if a power cut cut it short
             // (the mark held, the manifest or floor may not have).
             Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID) => {
-                if let (Some(n), Some(s)) = (nvs.as_ref(), sha.as_ref()) {
+                if let (true, Some(s)) = (nvs.is_some(), sha.as_ref()) {
                     if kept.proof_to_finish(s) {
-                        let keys = trusted(Some(n), None);
-                        // The manifest's signature: on a stack of its own (#283).
-                        let k = &kept;
-                        let proved =
-                            crate::stack::deep("proof", || dev::proved(&mut Nvs(n), k, s, &keys));
-                        match proved {
-                            Some(Ok(floor)) => log::info!("NUM|ota|proof_finished|floor={floor}"),
-                            Some(Err(e)) => {
-                                log::warn!("ota: finishing the last proof failed: {e}")
-                            }
-                            None => log::warn!("ota: finishing the last proof: no memory"),
-                        }
-                        kept = Kept::load(&Nvs(n));
+                        // Kept below, once the state is built (`keep_proof`); the report
+                        // waits for it.
+                        log::info!("NUM|ota|proof_to_finish");
+                        keeping.owe();
                     }
                 }
             }
@@ -583,7 +576,7 @@ impl Ota {
         }
         // Built in its box here (#283): returned by value it would take its size in `main`'s
         // frame.
-        let o = Box::new(Ota {
+        let mut o = Box::new(Ota {
             nvs,
             kept,
             running,
@@ -607,7 +600,9 @@ impl Ota {
             splash_version,
             restart: false,
             t_start: 0,
+            keeping,
         });
+        o.keep_proof(None, now_us() / 1000);
         log::info!(
             "NUM|ota|boot|slot={}|state={}|pending={pending}|image={}|order={}|floor={}|hash_ms={hash_ms}|next_slot_bytes={}|report={:?}",
             o.slot,
@@ -1134,21 +1129,17 @@ impl Ota {
         out.to_json().into_iter().collect()
     }
 
-    /// No heap for the stack the offer's check runs on (#283): a transfer under way ends as on
-    /// a lost frame (`failed`, `memory`); otherwise offer `id` is refused `memory`. The hub may
-    /// offer it again.
+    /// No heap for the stack the offer's check runs on (#283): offer `id` is answered all the
+    /// same (`update::no_room_to_check`: its own transfer ends `failed`, `memory`; otherwise it
+    /// is refused `memory`, and a transfer of another offer goes on).
     #[inline(never)]
     fn no_deep_stack(&mut self, id: u32, pin: Option<&Pin>) -> Vec<String> {
-        let msgs = self.out_of_memory(pin);
-        if !msgs.is_empty() {
-            return msgs;
-        }
-        log::warn!("NUM|ota|refused|id={id}|reason=memory|stack=true");
-        let refused = Out::Refused {
-            id,
-            reason: Reason::Memory,
-        };
-        refused.to_json().into_iter().collect()
+        let out = no_room_to_check(&mut self.rx, id);
+        log::warn!("NUM|ota|no_stack_for_check|id={id}|out={out:?}");
+        self.ended(&out, now_us() / 1000);
+        self.drop_over();
+        self.publish(pin);
+        out.to_json().into_iter().collect()
     }
 
     /// The hub withdrew offer `id` (a question about it goes, unanswered).
@@ -1376,14 +1367,49 @@ impl Ota {
         if let Some(v) = self.proof.check(frames, now, safe) {
             self.decide(v, pin);
         }
+        self.keep_proof(pin, now);
         msgs
+    }
+
+    /// Keeps the proof of the image that runs (`dev::proved`: its manifest as the running one,
+    /// the floor) when a keep is owed and due (`dev::Keeping`, #283). The manifest's signature
+    /// is checked on a stack of its own; no memory for it, or a write that fails, is tried again
+    /// later, and the report to the hub (which forgets the try) waits until it held.
+    #[inline(never)]
+    fn keep_proof(&mut self, pin: Option<&Pin>, now: Ms) {
+        if !self.keeping.due(now) {
+            return;
+        }
+        // Without storage nothing is kept, and there is nothing to report either.
+        let Some(n) = self.nvs.as_ref() else {
+            self.keeping.tried(true, now);
+            return;
+        };
+        let keys = trusted(Some(n), pin);
+        let (kept, sha) = (&self.kept, &self.running.sha256);
+        let r = crate::stack::deep("proof", || dev::proved(&mut Nvs(n), kept, sha, &keys));
+        match &r {
+            Some(Ok(floor)) => log::info!("NUM|ota|proof_kept|floor={floor}"),
+            Some(Err(e)) => log::warn!(
+                "NUM|ota|proof_not_kept|why=write|err={e}|retry_ms={}",
+                dev::KEEP_RETRY_MS
+            ),
+            None => log::warn!(
+                "NUM|ota|proof_not_kept|why=memory|retry_ms={}",
+                dev::KEEP_RETRY_MS
+            ),
+        }
+        self.keeping.tried(matches!(r, Some(Ok(_))), now);
+        self.kept = Kept::load(&Nvs(n));
+        self.running = self.kept.running_image(self.running.sha256);
+        self.release = self.kept.release(&self.running.sha256);
     }
 
     /// The report the hub is owed, once the image that runs is not pending and the encrypted
     /// link to the pinned hub is up (`live`). The main loop sends it, then [`Ota::reported`].
     #[inline(never)]
     pub fn report_due(&self, live: bool) -> Option<String> {
-        if !live || self.proof.pending() {
+        if !live || self.proof.pending() || self.keeping.holds_report() {
             return None;
         }
         self.report.as_ref().map(Report::to_json)
@@ -1429,24 +1455,11 @@ impl Ota {
                     self.proof.failed(Reason::Write);
                     return self.decide(Verdict::Invalid(Reason::Write), pin);
                 }
-                let keys = trusted(self.nvs.as_ref(), pin);
-                // The manifest's signature: on a stack of its own (#283). Not kept (no memory
-                // for that stack, or a write that failed): the next boot finishes it
-                // (`proof_to_finish`).
-                let (kept, sha) = (&self.kept, &self.running.sha256);
-                let floor = match self.nvs.as_ref() {
-                    Some(n) => crate::stack::deep("proof", || {
-                        dev::proved(&mut Nvs(n), kept, sha, &keys).ok()
-                    })
-                    .flatten()
-                    .unwrap_or(self.kept.floor),
-                    None => self.kept.floor,
-                };
-                if let Some(n) = self.nvs.as_ref() {
-                    self.kept = Kept::load(&Nvs(n));
-                }
-                self.running = self.kept.running_image(self.running.sha256);
-                self.release = self.kept.release(&self.running.sha256);
+                // Its manifest and floor kept now, or tried again from `tick` until they are;
+                // the report waits for that (`dev::Keeping`, #283).
+                self.keeping.owe();
+                self.keep_proof(pin, since_boot_ms);
+                let floor = self.kept.floor;
                 self.state = Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID);
                 // Only an image tried by an update says so (not one the proof ran for after a
                 // cable flash: `report` names it).

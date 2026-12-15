@@ -1081,7 +1081,17 @@ fn main() -> anyhow::Result<()> {
                     boot::soft("keys");
                     net = None;
                 }
-                keys::Keys::none().expect("keys: no seed from the RNG")
+                match keys::Keys::none() {
+                    Ok(k) => k,
+                    // No key at all, not even one for this boot (no seed the check took, or no
+                    // memory for the check's stack, #283): nothing could name the device. A panic,
+                    // not a clean restart: the boot record counts a fault reset (three in a row end
+                    // in safe mode), and an update not yet proven goes back to the image before.
+                    Err(e) => {
+                        log::error!("keys: no key for this boot ({e}); restarting by a panic");
+                        panic!("keys: no key for this boot: {e}");
+                    }
+                }
             }
         }
     });
@@ -1158,7 +1168,7 @@ fn main() -> anyhow::Result<()> {
         mode.off()
     );
     // The stacks after start-up (#283): the least each task had left so far (bytes).
-    log::info!("NUM|stack|up|{}", stack::marks());
+    stack::log_marks("stack|up");
     // Healthy once: the loop drew a frame and a minute has passed (`shrimp_core::boot`).
     let mut healthy = false;
     // The link thread of the current version 3 connection, what the connection's end means
@@ -1823,7 +1833,7 @@ fn main() -> anyhow::Result<()> {
             healthy = true;
             boot::mark_healthy(redraws + os_frames);
             // The stacks after the first minute (#283): the least each task had left so far.
-            log::info!("NUM|stack|healthy|{}", stack::marks());
+            stack::log_marks("stack|healthy");
         }
         // Updates (ADR 0015): a transfer the hub left, this image's proof (it may restart into
         // the slot before here), and the report the hub is owed, on the encrypted link to the
@@ -2288,7 +2298,7 @@ fn main() -> anyhow::Result<()> {
                         touch::counters()
                     );
                     log::info!("NUM|status_boot|{}|audio={audio_on}", boot::fields());
-                    log::info!("NUM|status_stack|{}", stack::marks());
+                    stack::log_marks("status_stack");
                     continue;
                 }
                 // Safe mode (#105): a press wakes the screen and does nothing else; left and

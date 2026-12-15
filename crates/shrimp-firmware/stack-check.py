@@ -16,8 +16,8 @@ and the direct calls between functions. Then checks, and fails (exit 1) when one
    this cannot see.
 3. `main` reaches no elliptic-curve arithmetic by direct calls (the keys, the sign-in, an
    update's signature, the link's handshakes): that runs on a thread of its own (`stack::deep`).
-4. Each of our threads' stacks (read from the sources) holds the deepest chain below its body
-   plus THREAD_RESERVE.
+4. Each of our threads' stacks (read from the sources) holds the deepest chain below its start
+   plus its reserve (set in THREADS from what the board measured).
 
 What it cannot see: calls through pointers (trait objects, `fmt` and `log`'s formatting, fn
 pointers, ESP-IDF callbacks), so RESERVE stands for them; recursion (a cycle counts once); and
@@ -25,6 +25,10 @@ paths that never run in practice (it counts the deepest one, which may be on a p
 happen: then it errs on the safe side). Panics and aborts are left out (the device restarts).
 The high-water marks on the device (`NUM|stack|…`, the console's `status`) are the measurement;
 this is the guard that runs without a board. docs/agents/firmware.md, "Stacks".
+
+It fails closed: a thread of ours whose body it cannot find in the ELF fails the check (unless
+it is in OPTIONAL), and so does a thread it finds whose closure no entry in THREADS claims.
+`--self-test` checks the checker itself on a small disassembly written here (CI runs it first).
 """
 
 import os
@@ -41,20 +45,39 @@ STARTUP = 512
 # What the call graph cannot see on the main task: formatting and the logger (through trait
 # objects), ESP-IDF's callbacks.
 RESERVE = 3072
-THREAD_RESERVE = 1024
-
-# Our threads: (name, what their body's name starts with, where its stack size is written, a
-# regex for it).
+# Our threads: (name, what their closure's name starts with, where its stack size is written, a
+# regex for it, the reserve on top of the deepest direct chain). Each reserve is set from the
+# board (#283): what the thread used at its high-water mark beyond its chain, times 1.5,
+# at least 1,024 (and in 256s).
+#   deep: 7,260 used at most (the proof; the keys 6,804) of a 7,600 chain
+#   link: 10,052 used (`NUM|link|thread_end|stack_used`) of a 7,632 chain: 2,420 beyond
+#   console: 1,812 used of a 2,672 chain; touch: 1,068 of 2,160
+#   buttons: 1,308 used of a 1,696 chain (before #283's follow-up this found only its 112 B
+#     shim: its `!` body is reached through catch_unwind's pointer, now through
+#     `__rust_begin_short_backtrace`)
+#   audio: 3,540 used (`NUM|capture|stack`) of a 2,560 chain: 980 beyond
 THREADS = [
-    ("deep", "shrimp_firmware::stack::deep<", "src/stack.rs", r"pub const DEEP: usize = ([0-9_* ]+);"),
-    ("link", "shrimp_firmware::link::start::", "src/link.rs", r"pub const STACK: usize = ([0-9_* ]+);"),
-    ("console", "shrimp_firmware::console::start::", "src/console.rs", r"\.stack_size\(([0-9_* ]+)\)"),
-    ("buttons", "shrimp_firmware::buttons::start::", "src/buttons.rs", r"\.stack_size\(([0-9_* ]+)\)"),
-    ("touch", "shrimp_firmware::touch::start::", "src/touch.rs", r"const STACK: usize = ([0-9_* ]+);"),
-    ("audio", "<shrimp_firmware::audio::Capture>::start::", "src/audio.rs", r"pub const STACK: usize = ([0-9_* ]+);"),
+    ("deep", "shrimp_firmware::stack::deep<", "src/stack.rs", r"pub const DEEP: usize = ([0-9_* ]+);", 1024),
+    ("link", "shrimp_firmware::link::start::", "src/link.rs", r"pub const STACK: usize = ([0-9_* ]+);", 3840),
+    ("console", "shrimp_firmware::console::start::", "src/console.rs", r"\.stack_size\(([0-9_* ]+)\)", 1024),
+    ("buttons", "shrimp_firmware::buttons::start::", "src/buttons.rs", r"\.stack_size\(([0-9_* ]+)\)", 1024),
+    ("touch", "shrimp_firmware::touch::start::", "src/touch.rs", r"const STACK: usize = ([0-9_* ]+);", 1024),
+    ("audio", "<shrimp_firmware::audio::Capture>::start::", "src/audio.rs", r"pub const STACK: usize = ([0-9_* ]+);", 1536),
 ]
-# A thread's body: std's start of it, called through a pointer.
-BODY = re.compile(r"^<std::thread::lifecycle::spawn_unchecked<(.*) as core::ops::function::FnOnce<\(\)>>::call_once")
+# Threads that may be missing from a build (behind a feature): none today, every one is built.
+OPTIONAL = set()
+# A thread's start, by std's functions around its closure X (any of them is evidence; each
+# found is followed and the deepest counts): `<spawn_unchecked<X, R>::{closure#1} as
+# FnOnce<()>>::call_once` (its body, called through a pointer), `spawn_unchecked<X, R>::
+# {closure#1}` itself, and `__rust_begin_short_backtrace<X, R>`. Names are compared with
+# `::<` written `<` (demanglers differ on it).
+STARTS = [
+    re.compile(r"^<std::thread::(?:\w+::)*spawn_unchecked<(.*) as core::ops::function::FnOnce<\(\)>>::call_once"),
+    re.compile(r"^std::thread::(?:\w+::)*spawn_unchecked<(.*)>::\{closure#1\}$"),
+    re.compile(r"^std::sys::(?:\w+::)*__rust_begin_short_backtrace<(.*)>$"),
+]
+# A closure that is ours: then some entry in THREADS must claim it.
+OURS = re.compile(r"^<?shrimp_firmware::")
 
 MAIN = "shrimp_firmware::main"
 # Elliptic-curve arithmetic, by the crate it is defined in (dropping a key only zeroes it).
@@ -173,39 +196,37 @@ def short(sym, n=90):
     return sym if len(sym) <= n else sym[: n - 1] + "…"
 
 
-def main():
-    verbose = "-v" in sys.argv
-    args = [a for a in sys.argv[1:] if a != "-v"]
-    elf = args[0] if args else os.path.join(
-        HERE, "target/riscv32imac-esp-espidf/release/shrimp-firmware"
-    )
-    dis = subprocess.run(
-        ["riscv32-esp-elf-objdump", "-d", "-C", "--no-show-raw-insn", elf],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+def started(name):
+    """The closure a thread-start function of std's runs (None: it is not one)."""
+    name = name.replace("::<", "<")
+    for rx in STARTS:
+        if m := rx.match(name):
+            return m.group(1)
+    return None
+
+
+def check(dis, source, stack, verbose=False):
+    """(lines to print, failures) for a disassembly, `source(path)` giving a source file's text
+    and the main task's stack size."""
     names, frames, calls = parse(dis)
     depth = deepest(frames, calls)
-    fails = []
+    out, fails = [], []
 
     mains = [f for f in calls if names[f] == MAIN]
     if len(mains) != 1:
-        sys.exit(f"stack-check: shrimp_firmware::main not found once in {elf} ({len(mains)})")
+        return out, [f"{MAIN} not found once ({len(mains)})"]
     root = mains[0]
-    sdk = open(os.path.join(HERE, "sdkconfig.defaults")).read()
-    stack = int(re.search(r"^CONFIG_ESP_MAIN_TASK_STACK_SIZE=(\d+)$", sdk, re.M).group(1))
     own = frames[root]
     below, chain = max((depth(g) for g in calls[root]), default=(0, []), key=lambda d: d[0])
     total = STARTUP + own + below
-    print(f"main task: stack {stack} B")
-    print(f"  main's own frame {own} B (budget {MAIN_FRAME})")
-    print(f"  deepest direct chain below main {below} B:")
+    out.append(f"main task: stack {stack} B")
+    out.append(f"  main's own frame {own} B (budget {MAIN_FRAME})")
+    out.append(f"  deepest direct chain below main {below} B:")
     for f in chain:
         if frames.get(f, 0) >= 128:
-            print(f"    {frames[f]:5d}  {short(names[f])}")
-    print(f"  start {STARTUP} + main {own} + chain {below} = {total} B; left for what this "
-          f"cannot see {stack - total} B (needs {RESERVE})")
+            out.append(f"    {frames[f]:5d}  {short(names[f])}")
+    out.append(f"  start {STARTUP} + main {own} + chain {below} = {total} B; left for what this "
+               f"cannot see {stack - total} B (needs {RESERVE})")
     if own > MAIN_FRAME:
         fails.append(f"main's own frame is {own} B, over its budget of {MAIN_FRAME} B")
     if total + RESERVE > stack:
@@ -221,26 +242,124 @@ def main():
             fails.append("main reaches elliptic-curve arithmetic: " + " < ".join(path[:6]))
             break
 
-    for name, sym, src, rx in THREADS:
-        text = open(os.path.join(HERE, src)).read()
-        m = re.search(rx, text)
+    starts = {f: c for f in calls if (c := started(names[f])) is not None}
+    claimed = set()
+    for name, sym, src, rx, reserve in THREADS:
+        text = source(src)
+        m = re.search(rx, text) if text is not None else None
         if not m:
             fails.append(f"thread {name}: its stack size is not found in {src}")
             continue
         size = size_of(m.group(1))
-        bodies = [f for f in calls if (b := BODY.match(names[f])) and b.group(1).startswith(sym)]
+        bodies = [f for f, c in starts.items() if c.startswith(sym)]
+        claimed.update(bodies)
         if not bodies:
-            print(f"thread {name}: stack {size} B, body not found (not built in?)")
+            line = f"thread {name}: stack {size} B, body not found"
+            if name in OPTIONAL:
+                out.append(line + " (optional: not built in)")
+            else:
+                fails.append(line + " (renamed or moved? update THREADS)")
             continue
         need, chain = max((depth(b) for b in bodies), key=lambda d: d[0])
-        print(f"thread {name}: stack {size} B, deepest direct chain {need} B (+{THREAD_RESERVE})")
+        out.append(f"thread {name}: stack {size} B, deepest direct chain {need} B (+{reserve}), "
+                   f"{len(bodies)} start(s) found")
         if verbose:
             for f in chain:
                 if frames.get(f, 0) >= 128:
-                    print(f"    {frames[f]:5d}  {short(names[f])}")
-        if need + THREAD_RESERVE > size:
-            fails.append(f"thread {name} needs {need} B + {THREAD_RESERVE} B, over its {size} B")
+                    out.append(f"    {frames[f]:5d}  {short(names[f])}")
+        if need + reserve > size:
+            fails.append(f"thread {name} needs {need} B + {reserve} B, over its {size} B")
+    for f, c in sorted(starts.items()):
+        if f not in claimed and OURS.match(c):
+            fails.append(f"a thread of ours that THREADS does not list: {short(c)}")
+    return out, fails
 
+
+def fixture(threads, main_calls="42000100", extra=""):
+    """A small disassembly in objdump's form: main, a deep chain, the threads named."""
+    fn = lambda a, n, body: f"\n{a} <{n}>:\n" + "".join(f"{a}:\t{i}\n" for i in body)
+    dis = fn("42000000", MAIN, ["addi\tsp,sp,-2048", f"jal\t{main_calls} <x>"])
+    # Two functions of the same name at two addresses (two versions of one crate): one small,
+    # one large (lui/addi/sub prologue).
+    dis += fn("42000100", "dup::f", ["addi\tsp,sp,-16", "jal\t42000200 <dup::f>"])
+    dis += fn("42000200", "dup::f", ["lui\tt0,0x1", "addi\tt0,t0,-96", "sub\tsp,sp,t0", "ret"])
+    dis += fn("42000300", "curve25519_dalek::field::mul", ["addi\tsp,sp,-64", "ret"])
+    for i, (prefix, frame) in enumerate(threads):
+        a = f"{0x42001000 + i * 0x100:08x}"
+        b = f"{0x42001000 + i * 0x100 + 0x80:08x}"
+        dis += fn(a, f"<std::thread::lifecycle::spawn_unchecked<{prefix}{{closure#0}}, ()>"
+                     f"::{{closure#1}} as core::ops::function::FnOnce<()>>::call_once::{{shim:vtable#0}}",
+                  ["addi\tsp,sp,-32", f"jal\t{b} <x>"])
+        dis += fn(b, f"std::sys::backtrace::__rust_begin_short_backtrace::<{prefix}{{closure#0}}, ()>",
+                  [f"addi\tsp,sp,-{frame}", "ret"])
+    return dis + extra
+
+
+def self_test():
+    """The checker on fixtures: frames, calls by address, thread starts, failing closed."""
+    sizes = {src: re.sub(r"\(\[0-9_\* \]\+\)", "8192", rx).replace("\\", "")
+             for _, _, src, rx, _ in THREADS}
+    # Each thread's source, as the line its regex finds, with a stack of 8192.
+    source = lambda src: sizes.get(src)
+    ok = [(sym, 1000) for _, sym, _, _, _ in THREADS]
+    problems = []
+
+    def expect(what, dis, want_fails, stack=16384):
+        out, fails = check(dis, source, stack)
+        missing = [w for w in want_fails if not any(w in f for f in fails)]
+        extra = fails if not want_fails else []
+        if missing or extra:
+            problems.append(f"{what}: wanted {want_fails}, got {fails}")
+        return out
+
+    out = expect("a good build", fixture(ok), [])
+    if "  deepest direct chain below main 4016 B:" not in out:
+        problems.append(f"frames or calls by address: {out[:3]}")
+    expect("main's frame over budget", fixture(ok).replace("sp,sp,-2048", f"sp,sp,-{MAIN_FRAME + 16}"),
+           ["main's own frame"])
+    expect("main reaching the curve", fixture(ok, main_calls="42000300"), ["elliptic-curve"])
+    expect("a missing thread", fixture(ok[1:]), [f"thread {THREADS[0][0]}: stack 8192 B, body not found"])
+    expect("a thread nobody lists", fixture(ok + [("shrimp_firmware::new_thing::start::", 64)]),
+           ["THREADS does not list: shrimp_firmware::new_thing::start::"])
+    expect("a thread over its stack", fixture([(s, 8000 if i == 0 else f) for i, (s, f) in enumerate(ok)]),
+           [f"thread {THREADS[0][0]} needs"])
+    expect("the main task over its stack", fixture(ok), ["the main task needs"], stack=4096)
+    out, fails = check(fixture(ok), lambda src: None if src == THREADS[1][2] else source(src), 16384)
+    if not any(f"{THREADS[1][2]}" in f for f in fails):
+        problems.append(f"a stack size not in its source: got {fails}")
+    if problems:
+        for p in problems:
+            print(f"stack-check self-test: FAIL: {p}")
+        sys.exit(1)
+    print("stack-check self-test: ok")
+
+
+def main():
+    if "--self-test" in sys.argv:
+        return self_test()
+    verbose = "-v" in sys.argv
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    elf = args[0] if args else os.path.join(
+        HERE, "target/riscv32imac-esp-espidf/release/shrimp-firmware"
+    )
+    dis = subprocess.run(
+        ["riscv32-esp-elf-objdump", "-d", "-C", "--no-show-raw-insn", elf],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    sdk = open(os.path.join(HERE, "sdkconfig.defaults")).read()
+    stack = int(re.search(r"^CONFIG_ESP_MAIN_TASK_STACK_SIZE=(\d+)$", sdk, re.M).group(1))
+
+    def source(src):
+        try:
+            return open(os.path.join(HERE, src)).read()
+        except OSError:
+            return None
+
+    out, fails = check(dis, source, stack, verbose)
+    for line in out:
+        print(line)
     for f in fails:
         print(f"stack-check: FAIL: {f}")
     if fails:

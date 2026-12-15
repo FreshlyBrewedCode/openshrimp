@@ -10,8 +10,9 @@
 //! arithmetic by direct calls, or whose frames on the main task are over their budget
 //! (docs/agents/firmware.md, "Stacks").
 //!
-//! [`marks`]: the least stack each long-lived task has had left since boot (FreeRTOS's
-//! high-water mark, bytes), for `status`, the line after start-up and the line once healthy.
+//! [`log_marks`]: the least stack each long-lived task has had left since boot (FreeRTOS's
+//! high-water mark, bytes), for `status`, the line after start-up and the line once healthy,
+//! with a warning for any task with less than [`LOW`] left.
 
 use std::sync::Mutex;
 
@@ -37,6 +38,9 @@ pub fn deep<T: Send>(what: &'static str, f: impl FnOnce() -> T + Send) -> Option
         match spawned {
             // panic = abort: a panic on that thread never comes back as an error.
             Ok(h) => h.join().ok().map(|(r, left)| {
+                if left < LOW {
+                    log::warn!("NUM|stack|low|task=deep-{what}|left={left}|at=deep");
+                }
                 log::info!(
                     "NUM|stack|deep|what={what}|used={}|stack={DEEP}|us={}",
                     DEEP.saturating_sub(left as usize),
@@ -77,7 +81,7 @@ const OURS: [&str; 3] = ["console", "buttons", "touch"];
 /// thread that ends ([`Registered`]'s drop) is never read after it is gone.
 static HANDLES: Mutex<[usize; 3]> = Mutex::new([0; 3]);
 
-/// Keeps a long-lived thread in [`marks`] until it is dropped (before the thread ends).
+/// Keeps a long-lived thread in [`log_marks`] until it is dropped (before the thread ends).
 pub struct Registered(Option<usize>);
 
 impl Drop for Registered {
@@ -98,24 +102,39 @@ pub fn register(name: &str) -> Registered {
     Registered(i)
 }
 
-/// `main=…|sys_evt=…|…`: the least stack left (bytes) of every long-lived task since boot.
-pub fn marks() -> String {
+/// Less stack left than this (bytes) at a high-water mark is reported as a warning,
+/// `NUM|stack|low|…`: ESP-IDF's own tasks are checked by nothing else (`stack-check.py` sees
+/// only our code).
+pub const LOW: u32 = 512;
+
+/// The least stack left (bytes) of every long-lived task since boot, by name.
+fn all() -> Vec<(&'static str, u32)> {
     let mut out = Vec::new();
     for (name, task) in IDF_TASKS {
         let h = unsafe { sys::xTaskGetHandle(task.as_ptr()) };
         if !h.is_null() {
-            out.push(format!("{name}={}", unsafe {
-                sys::uxTaskGetStackHighWaterMark(h)
-            }));
+            out.push((name, unsafe { sys::uxTaskGetStackHighWaterMark(h) }));
         }
     }
     if let Ok(handles) = HANDLES.lock() {
         for (name, &h) in OURS.iter().zip(handles.iter()) {
             if h != 0 {
-                let left = unsafe { sys::uxTaskGetStackHighWaterMark(h as sys::TaskHandle_t) };
-                out.push(format!("{name}={left}"));
+                out.push((*name, unsafe {
+                    sys::uxTaskGetStackHighWaterMark(h as sys::TaskHandle_t)
+                }));
             }
         }
     }
-    out.join("|")
+    out
+}
+
+/// Logs `NUM|<what>|main=…|sys_evt=…|…` (the least stack left of every long-lived task since
+/// boot), and a warning `NUM|stack|low|task=…|left=…|at=<what>` for each with less than [`LOW`].
+pub fn log_marks(what: &str) {
+    let all = all();
+    let line: Vec<String> = all.iter().map(|(n, left)| format!("{n}={left}")).collect();
+    log::info!("NUM|{what}|{}", line.join("|"));
+    for (name, left) in all.iter().filter(|(_, left)| *left < LOW) {
+        log::warn!("NUM|stack|low|task={name}|left={left}|at={what}");
+    }
 }

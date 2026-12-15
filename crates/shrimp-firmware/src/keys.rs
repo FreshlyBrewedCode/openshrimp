@@ -161,12 +161,18 @@ impl Keys {
             let mut seed = random_seed();
             let r = from_seed(&seed);
             seed.fill(0);
-            match r? {
-                Ok(id) => {
+            match r {
+                Ok(Ok(id)) => {
                     result = Ok(id);
                     break;
                 }
-                Err(e) => log::warn!("keys: seed {attempt} refused ({e:?}), drawing again"),
+                Ok(Err(e)) => log::warn!("keys: seed {attempt} refused ({e:?}), drawing again"),
+                // No memory for the check's stack: no key now (the entropy source is switched
+                // off below all the same).
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
             }
         }
         if !radio_on {

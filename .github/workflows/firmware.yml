@@ -3,8 +3,8 @@ name: firmware
 # The firmware crate is outside the root workspace (it needs the ESP toolchain: its own nightly
 # and ESP-IDF, from crates/shrimp-firmware/flake.nix), so the gate in ci.yml never builds it.
 # The `build` job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf,
-# and the app image for updates over the air (image.sh), and that the release checks refuse the
-# TEST release key. ESP-IDF comes patched (patches/, ADR 0015).
+# the stacks' check (stack-check.py, #283), the app image for updates over the air (image.sh),
+# and that the release checks refuse the TEST release key. ESP-IDF comes patched (patches/, ADR 0015).
 # Separate from `check`, so the main gate's time stays the same, and only when something the
 # firmware is built from changes: the firmware, its path dependency shrimp-core, or this file.
 #
@@ -146,6 +146,12 @@ jobs:
           nix develop -c cargo build --locked --release "$@"
           ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
           df -h /
+
+      # The stacks (#283), from the ELF, before any board boots it: main's own frame, what the
+      # main task holds below it, no elliptic-curve arithmetic on it, each thread's stack
+      # (stack-check.py says what it can and cannot see; docs/agents/firmware.md, "Stacks").
+      - name: The stacks
+        run: nix develop -c python3 stack-check.py target/riscv32imac-esp-espidf/release/shrimp-firmware
 
       # The app image a shrimp takes over the air (ADR 0015): its app description names the
       # project and carries no version, commit, date or path of the build machine; its size and

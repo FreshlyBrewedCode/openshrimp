@@ -1718,6 +1718,55 @@ image. To check it yourself: build in two checkouts (each with its own `target/`
 `image.sh`'s SHA-256. CI's `repro` job ([releases.md](releases.md#firmware-builds)) does the same
 on GitHub's runners.
 
+## Stacks (#283)
+
+Every task has a fixed stack, taken from the heap when it starts. Too small, and the board stops
+with `Guru Meditation Error: … (Stack protection fault)` and the task's name, then restarts; on a
+new image's first boot the bootloader goes back to the image before (#283: the main task, in the
+keys' elliptic-curve arithmetic, about 4 s into the first boot).
+
+**The rules:**
+
+- **No deep crypto on the main task.** The keys (`Identity::from_seed`: a signature and its strict
+  check, about 6.4 KB of frames), the sign-in (`Identity::sign`) and an update's signed manifest
+  (`Manifest::verify`, through `update::assess`, `on_offer`, `device::proved`) run on a stack of
+  their own: `stack::deep` starts a thread with a 10 KB stack (heap: 10 KB plus the task's few
+  hundred bytes, while it runs, a few ms; freed after), waits for it and logs
+  `NUM|stack|deep|what=…|used=…`. No heap for it: the caller fails soft (the key: offline this
+  boot; the sign-in: the attempt ends and the next one follows; an offer: refused `memory`).
+- **`main`'s frame stays small.** It lives as long as the device, so all `main` calls has the rest
+  of the main task's 16 KB. State that lives as long as the loop and is larger than a few dozen
+  bytes goes in a `Box`, built in its box (`boxed(…)`, or a constructor that returns
+  `Box<Self>`, like `Ota::boot`): `Box::new(x)` in `main` would still keep `x` in its frame. The
+  methods `main` calls once per event and that do real work are `#[inline(never)]` (every method
+  of `Ota`): inlined, their locals land in `main`'s frame.
+- **No stable sort in what draws.** `sort`/`sort_by` take a 4 KB scratch on the stack for more
+  than 20 items; the core's drawing code sorts unstably on (key, place) instead (same order).
+
+**The budgets** (checked by `stack-check.py` in CI's firmware job, from the ELF, before any board
+boots it): `main`'s own frame at most 6.5 KB (5,920 B after #283; 10,544 B in the image that
+overflowed, 8,576 B in the one before); the main task's stack (16,384 B) holds the start (512),
+`main`'s frame, the deepest chain of direct calls below it and 3 KB for what the check cannot
+see; `main` reaches no elliptic-curve arithmetic by direct calls; each thread's stack (read from
+the sources) holds its deepest chain plus 1 KB. Run it yourself after a build:
+
+```sh
+nix develop -c python3 stack-check.py -v   # -v: each thread's deepest chain too
+```
+
+It cannot see calls through pointers (trait objects, formatting and the logger, fn pointers,
+ESP-IDF's callbacks: the reserves stand for them), counts a recursion once, and may count a path
+that never runs (on the safe side). It is a guard, not a measurement.
+
+**The measurement** is FreeRTOS's high-water mark: the least stack a task has had left since boot,
+in bytes. `NUM|stack|up|main=…|sys_evt=…|tiT=…|wifi=…|ws=…|esp_timer=…|console=…|buttons=…|touch=…`
+after start-up, `NUM|stack|healthy|…` once the boot is healthy (a minute in), and
+`NUM|status_stack|…` with the console's `status`. The link thread logs its own at its end
+(`NUM|link|thread_end|stack_used=…`), the audio task at its (`NUM|capture|…|stack used`). Read
+`main=` after a busy minute (a full grid, an update): below about 2 KB is a finding, before a
+board ever overflows. Raising `CONFIG_ESP_MAIN_TASK_STACK_SIZE` costs its size in heap for good
+(the bar: 90 KB free with a full grid); make `main` smaller first.
+
 ## Run a hub for the board
 
 The board connects out to the hub's LAN listener (`--lan`, see [hub.md](hub.md)) and signs in;
@@ -1774,6 +1823,7 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `NUM\|link\|close\|by=…`, `NUM\|link\|send_fail\|…`, `NUM\|ws\|…`       | why a connection closed (the board's reason, Wi-Fi, or the socket), a sealed frame that did not go out, the client's error event and the hub's close frame ([Voice capture](#voice-capture-123), "When a send stalls")                                                                                                                                                                                                                                                                                                         |
 | `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack`                                                                                                                                                                                                           |
 | `NUM\|boot\|…`, `NUM\|halt\|…`, `NUM\|status_boot\|…`                   | safe mode (#105): the boot's decision, each stage, healthy, the serial commands; a halt every 30 s; the boot's part of `status` ([Safe mode](#safe-mode-105))                                                                                                                                                                                                                                                                                                                                                                  |
+| `NUM\|stack\|…`, `NUM\|status_stack\|…`                                 | the least stack each long-lived task has had left (bytes): after start-up (`up`), once healthy, in `status`; a deep call's own (`deep`: `used`, `stack`, `us`; `deep_refused`: no heap for it) ([Stacks](#stacks-283))                                                                                                                                                                                                                                                                                                         |
 | `NUM\|ota\|…`, `NUM\|firmware\|…`, `FW\|…`                              | updates over the air ([Updates over the air](#updates-over-the-air-186)): the boot's slot, state, image hash, order and floor; an offer, accepted or refused (the reason); `begin`, `progress` every 10 % (ms, the slowest write, heap), `transfer`, `end` (ESP-IDF's check), `restart`; `proven` or `rollback` (`rollback_refused`, `mark_valid_failed`: see the section); the report; `adopt` (a cable image made the `otadata` entry, valid); `proof_finished`; `tidy` (the spike's keys removed); the console's `firmware` |
 | `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `NUM\|setup\|…`, `NUM\|wifi\|join\|…`, `SETUP\|…`                       | setup over USB: where the Wi-Fi came from at boot, a command (never its values), saved, refused, a scan; the station joining new values; the replies for the host ([Setup over USB](#setup-over-usb))                                                                                                                                                                                                                                                                                                                          |

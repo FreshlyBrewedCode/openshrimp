@@ -518,8 +518,10 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         };
         panes.insert(at, leaving);
     }
-    // Peeks (rising, settling, sinking) draw over the panes.
-    panes.sort_by_key(|p| !p.is_pane());
+    // Peeks (rising, settling, sinking) draw over the panes, each group in its order (a stable
+    // partition: no sort's scratch on the device's stack, #283).
+    let (mut panes, peeks): (Vec<_>, Vec<_>) = panes.into_iter().partition(|p| p.is_pane());
+    panes.extend(peeks);
     Frame {
         layout: b.layout,
         direction,
@@ -567,16 +569,22 @@ pub fn corners_of(r: Rect) -> Corners {
 /// next one's start along the axis. Overlapping panes (a peek over the focused pane) have none.
 pub fn separators_of(f: &Frame) -> Vec<Rect> {
     let horizontal = f.direction == Some(Direction::Horizontal);
-    let mut rects: Vec<Rect> = f
+    let mut rects: Vec<(usize, Rect)> = f
         .panes
         .iter()
         .filter(|p| p.opacity >= 1.0 && p.rect.w > 0.0 && p.rect.h > 0.0)
         .map(|p| p.rect)
+        .enumerate()
         .collect();
-    rects.sort_by(|a, b| {
+    // By position, equal ones in pane order: a stable order without the stable sort's 4 KB
+    // scratch on the device's stack (#283).
+    rects.sort_unstable_by(|(i, a), (j, b)| {
         let (x, y) = if horizontal { (a.x, b.x) } else { (a.y, b.y) };
-        x.partial_cmp(&y).unwrap_or(core::cmp::Ordering::Equal)
+        x.partial_cmp(&y)
+            .unwrap_or(core::cmp::Ordering::Equal)
+            .then(i.cmp(j))
     });
+    let rects: Vec<Rect> = rects.into_iter().map(|(_, r)| r).collect();
     let mut out = Vec::new();
     for pair in rects.windows(2) {
         let (a, b) = (pair[0], pair[1]);

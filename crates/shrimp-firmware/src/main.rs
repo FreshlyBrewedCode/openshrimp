@@ -68,6 +68,7 @@ mod pmic;
 mod screen;
 mod screens;
 mod setup;
+mod stack;
 mod store;
 mod touch;
 
@@ -206,6 +207,14 @@ fn watch_main() {
         r == sys::ESP_OK,
         added == sys::ESP_OK
     );
+}
+
+/// `make()`'s value in a box, built here and not in `main` (#283): `main`'s frame stays on the
+/// main task's stack for as long as the device runs, and a value made there on its way into a
+/// box would keep its size in it.
+#[inline(never)]
+fn boxed<T>(make: impl FnOnce() -> T) -> Box<T> {
+    Box::new(make())
 }
 
 fn log_heap(tag: &str) {
@@ -839,7 +848,9 @@ fn main() -> anyhow::Result<()> {
     log_heap("screen");
     boot::enter(Stage::Splash);
 
-    let mut locals = Locals {
+    // Boxed (#283), like the other state that lives as long as the loop: on the main task's
+    // stack it would take room from everything `main` calls.
+    let mut locals = boxed(|| Locals {
         no_hub: (Why::Wifi, screens::no_hub(&Why::Wifi)),
         link: (Why::Hub, None, screens::link(&Why::Hub, None)),
         confirm: control::confirm_widget(),
@@ -852,7 +863,7 @@ fn main() -> anyhow::Result<()> {
         older: None,
         older_of: None,
         updated: None,
-    };
+    });
     // The title card (#147): the orange shrimp and the word, before anything is connected. In
     // safe mode its safe state (#105), for the whole boot.
     let safe_card = match mode {
@@ -986,7 +997,7 @@ fn main() -> anyhow::Result<()> {
     let mut sim_up: Vec<(Button, bool, i64)> = Vec::new();
     // The control centre, the confirm's frame, and the OS's "Off" after the power tile (until
     // the power-off) or after a dry power-off (until it returns to the scene), in ms.
-    let mut cc = Control::default();
+    let mut cc = boxed(Control::default);
     let confirm_frame = control::confirm_frame();
     let mut power_at: Option<i64> = None;
     let mut off_until: Option<i64> = None;
@@ -1057,20 +1068,23 @@ fn main() -> anyhow::Result<()> {
     // `Keys::load` switches the ADC entropy source on for the draw). Without storage, a key for
     // this boot only (it connects to nothing).
     let nvs_ota = nvs.clone();
-    let mut keys = match nvs
-        .filter(|_| net_on)
-        .map(|n| keys::Keys::load(n, net.is_some()))
-    {
-        Some(Ok(k)) => k,
-        other => {
-            if let Some(Err(e)) = other {
-                log::warn!("keys: not readable ({e}); offline this boot");
-                boot::soft("keys");
-                net = None;
+    let radio_on = net.is_some();
+    let mut keys = boxed(|| {
+        match nvs
+            .filter(|_| net_on)
+            .map(|n| keys::Keys::load(n, radio_on))
+        {
+            Some(Ok(k)) => k,
+            other => {
+                if let Some(Err(e)) = other {
+                    log::warn!("keys: not readable ({e}); offline this boot");
+                    boot::soft("keys");
+                    net = None;
+                }
+                keys::Keys::none().expect("keys: no seed from the RNG")
             }
-            keys::Keys::none().expect("keys: no seed from the RNG")
         }
-    };
+    });
     let fingerprint = keys.identity.fingerprint();
     let public_key = keys.identity.public_base64url();
     log_key(&keys);
@@ -1143,6 +1157,8 @@ fn main() -> anyhow::Result<()> {
         mode.name(),
         mode.off()
     );
+    // The stacks after start-up (#283): the least each task had left so far (bytes).
+    log::info!("NUM|stack|up|{}", stack::marks());
     // Healthy once: the loop drew a frame and a minute has passed (`shrimp_core::boot`).
     let mut healthy = false;
     // The link thread of the current version 3 connection, what the connection's end means
@@ -1154,7 +1170,7 @@ fn main() -> anyhow::Result<()> {
     let mut signed_for: Option<HubId> = None;
     let mut challenge_warned = false;
 
-    let mut hub = Hub::default();
+    let mut hub = boxed(Hub::default);
     let mut clock = clock::Clock::new();
     // The hub's time zone (minutes east of UTC, from `welcome`; None from an older hub): the
     // tiles' clock, and the time they show now.
@@ -1189,7 +1205,7 @@ fn main() -> anyhow::Result<()> {
     // The shrimp overlay (`shrimp_core::overlay`, #118): the hub's talk state drawn over the
     // dimmed scene, the double press of the middle button that opens it, and when its picture
     // changes next by itself (the shrimp rising, the dots, a page; monotonic ms).
-    let mut talk = Overlay::default();
+    let mut talk = boxed(Overlay::default);
     let mut double = DoublePress::default();
     // The shelf's pointed item when a single middle press began its window (#252): the press
     // brings back that item only, never one the pointer went to while it waited.
@@ -1213,7 +1229,7 @@ fn main() -> anyhow::Result<()> {
     let mut t_listen: Option<i64> = None;
     // Whether this device's listen hears speech: the room measured, speech above it
     // (`shrimp_core::audio::SpeechGate`); a new one for every listen.
-    let mut gate: Option<shrimp_core::audio::SpeechGate> = None;
+    let mut gate: Option<Box<shrimp_core::audio::SpeechGate>> = None;
     // Overlay events made while the hub's messages are handled (the hub turned this device's
     // exchange to listening): sent after them, like a press's.
     let mut talk_out: Vec<HubEvent> = Vec::new();
@@ -1228,7 +1244,7 @@ fn main() -> anyhow::Result<()> {
     // steps next (ms).
     let mut splash_since = t_boot;
     let mut handover: Option<Handover> = None;
-    let mut hello = Overlay::default();
+    let mut hello = boxed(Overlay::default);
     let mut hello_at: Option<i64> = None;
     let mut pair_qr: Option<Qr> = None;
     let mut qr_large = false;
@@ -1258,7 +1274,7 @@ fn main() -> anyhow::Result<()> {
     // way (the screen going off, something earlier in `shrimp_core::screen::Layer` taking the screen) it
     // shows again, at the step it had reached. The newest screen, the step, and the screen a Yes
     // was said on are the core's (`lifeline::OlderState`): an answer is about what showed.
-    let mut olders = lifeline::OlderState::default();
+    let mut olders = boxed(lifeline::OlderState::default);
     let mut older_shown = false;
     let mut older_told = false;
     // On the lifeline (a `lifeline` heard on this link): what may go out is the core's
@@ -1271,7 +1287,7 @@ fn main() -> anyhow::Result<()> {
     // What the screen shows at rest (or moves to), the frame drawn last, and a move under way.
     let mut target = empty_frame();
     let mut on_screen = target.clone();
-    let mut moving: Option<Move> = None;
+    let mut moving: Option<Box<Move>> = None;
     // Pane layouts from frame to frame (cleared whenever something may have changed a widget).
     let mut layouts = LayoutCache::default();
     let mut t_steady = now_us();
@@ -1358,7 +1374,7 @@ fn main() -> anyhow::Result<()> {
                 Shows::Paired => {
                     // The celebration, then the hand-over to the overlay's shrimp (#147).
                     handover = Some(Handover { at: t / 1000 });
-                    hello = Overlay::default();
+                    *hello = Overlay::default();
                     hello_at = Some(t / 1000);
                     Why::Paired(hub_name())
                 }
@@ -1500,7 +1516,9 @@ fn main() -> anyhow::Result<()> {
                 }
                 capture_held = false;
                 t_listen = Some(now_us());
-                gate = Some(shrimp_core::audio::SpeechGate::new(now_us() / 1000));
+                gate = Some(Box::new(shrimp_core::audio::SpeechGate::new(
+                    now_us() / 1000,
+                )));
                 let g = net.as_ref().map(|n| n.generation());
                 if let Some(g) = g {
                     if capture.start(audio::Sink::Link(g), None) {
@@ -1804,6 +1822,8 @@ fn main() -> anyhow::Result<()> {
         if !healthy && shrimp_core::boot::healthy(redraws + os_frames, (now - t_boot) / 1000) {
             healthy = true;
             boot::mark_healthy(redraws + os_frames);
+            // The stacks after the first minute (#283): the least each task had left so far.
+            log::info!("NUM|stack|healthy|{}", stack::marks());
         }
         // Updates (ADR 0015): a transfer the hub left, this image's proof (it may restart into
         // the slot before here), and the report the hub is owed, on the encrypted link to the
@@ -2021,7 +2041,7 @@ fn main() -> anyhow::Result<()> {
                     // measures the room (playtest 1: a fixed −52 dBFS took the desk's −50 for
                     // speech at 515 ms, and the listen never closed by itself); the codec's
                     // first 500 ms never count.
-                    let g = gate.get_or_insert_with(|| shrimp_core::audio::SpeechGate::new(ms));
+                    let g = gate.get_or_insert_with(|| Box::new(shrimp_core::audio::SpeechGate::new(ms)));
                     let was = g.speaking();
                     let speech = g.reading(*rms, ms);
                     let at = if speech { ms } else { g.last_speech().unwrap_or(ms) };
@@ -2268,6 +2288,7 @@ fn main() -> anyhow::Result<()> {
                         touch::counters()
                     );
                     log::info!("NUM|status_boot|{}|audio={audio_on}", boot::fields());
+                    log::info!("NUM|status_stack|{}", stack::marks());
                     continue;
                 }
                 // Safe mode (#105): a press wakes the screen and does nothing else; left and
@@ -2660,7 +2681,7 @@ fn main() -> anyhow::Result<()> {
                     let done = *done;
                     spoken = hello_version(done.hub_v);
                     // A new link: what the last one said about versions no longer holds.
-                    olders = lifeline::OlderState::default();
+                    *olders = lifeline::OlderState::default();
                     older_told = false;
                     on_lifeline = false;
                     if cc.older_open() {
@@ -3121,7 +3142,15 @@ fn main() -> anyhow::Result<()> {
                                 continue;
                             }
                             let t0 = now_us();
-                            let sig = keys.identity.sign(PROTOCOL_VERSION, &hub_id, &nonce);
+                            // Elliptic-curve arithmetic: on a stack of its own (#283).
+                            let identity = &keys.identity;
+                            let Some(sig) = stack::deep("sign", || {
+                                identity.sign(PROTOCOL_VERSION, &hub_id, &nonce)
+                            }) else {
+                                n.abandon(now_us(), "no-memory");
+                                link_ended!(n, t, Ending::Lost);
+                                continue;
+                            };
                             let sign_us = now_us() - t0;
                             let sent = n.send(&hello_json(
                                 PROTOCOL_VERSION,
@@ -4769,7 +4798,8 @@ fn main() -> anyhow::Result<()> {
                     snapshot,
                     &start,
                     &shown,
-                );
+                )
+                .map(Box::new);
                 if let Some(m) = &moving {
                     moves += 1;
                     morphs += m.morph.is_some() as u32;
@@ -4820,7 +4850,8 @@ fn main() -> anyhow::Result<()> {
                     )
                 } else {
                     Move::in_place(target.clone(), kept, None, &start, &shown)
-                };
+                }
+                .map(Box::new);
                 if moving.is_some() {
                     moves += 1;
                     morphs += 1;
@@ -5000,7 +5031,7 @@ fn main() -> anyhow::Result<()> {
                 hub: &hub,
                 locals: &locals,
             };
-            let list = match (moving.as_mut(), k) {
+            let list = match (moving.as_deref_mut(), k) {
                 (
                     Some(Move {
                         morph: Some(morph),

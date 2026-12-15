@@ -25,7 +25,8 @@
 //!   hub's address), `setup-status`, `wifi-scan`, `setup-clear`. Their replies are `SETUP|…`
 //!   lines on stdout; the line itself is never logged or echoed (it carries the password).
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
-//!   battery).
+//!   battery), then `NUM|status_touch|…`, `NUM|status_boot|…` and `NUM|status_stack|…` (the
+//!   least stack each long-lived task has had left, `stack::marks`, #283).
 //! - `tune key=value …`: the settings a person keeps (`speed`, `ease`, `dim_after`,
 //!   `off_after`, `bright`, `dim`, `fade`: `shrimp_core::settings`, saved in NVS, kept over a
 //!   reboot; `tune reset` goes back to the defaults) and drawing switches for measuring motion
@@ -106,6 +107,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
         .name("console".into())
         .stack_size(4096)
         .spawn(move || {
+            let _mark = crate::stack::register("console");
             let mut line = Vec::<u8>::new();
             // The line went over `LINE_MAX`: it is dropped when it ends.
             let mut overflow = false;

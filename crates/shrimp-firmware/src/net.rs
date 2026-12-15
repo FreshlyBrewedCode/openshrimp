@@ -592,7 +592,8 @@ impl Net {
                 }),
             }
         }
-        seen.sort_by_key(|s| std::cmp::Reverse(s.rssi));
+        // Strongest first (unstable: no stable sort's 4 KB scratch on the main task, #283).
+        seen.sort_unstable_by_key(|s| std::cmp::Reverse(s.rssi));
         seen.truncate(SCAN_MAX);
         seen
     }

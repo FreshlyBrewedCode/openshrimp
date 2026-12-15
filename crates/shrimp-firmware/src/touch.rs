@@ -178,6 +178,7 @@ pub fn start(
         .name("touch".into())
         .stack_size(STACK)
         .spawn(move || {
+            let _mark = crate::stack::register("touch");
             if let Err(e) = run(int, rst, tx, crx) {
                 log::warn!("touch: stopped ({e})");
             }

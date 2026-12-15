@@ -125,11 +125,13 @@ pub fn options(
     if hits.len() != 2 {
         return None;
     }
-    hits.sort_by(|a, b| {
-        (a.y, a.x)
-            .partial_cmp(&(b.y, b.x))
-            .unwrap_or(core::cmp::Ordering::Equal)
-    });
+    // Top to bottom, then left to right (two hits: a stable sort of two, without its scratch
+    // on the device's stack, #283).
+    if (hits[1].y, hits[1].x).partial_cmp(&(hits[0].y, hits[0].x))
+        == Some(core::cmp::Ordering::Less)
+    {
+        hits.swap(0, 1);
+    }
     let el = w.elements.get(first.element as usize)?;
     let (dx, dy) = (
         p.rect.x + (p.rect.w - size.w) / 2.0,

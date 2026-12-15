@@ -431,15 +431,23 @@ pub(crate) fn order(e: &El) -> isize {
         .map_or(-1, |i| i as isize)
 }
 
-/// The elements as shown, in the column's visual order (stable).
-pub(crate) fn shown_in_order(mut set: Vec<El>) -> Vec<Shown> {
-    set.sort_by_key(order);
-    set.into_iter()
-        .map(|e| Shown {
-            element: e.index,
-            form: e.form,
+/// The elements as shown, in the column's visual order (stable: equal orders keep their
+/// place). Unstable on (order, place) instead of a stable sort: the same order, without the
+/// stable sort's 4 KB scratch on the stack (the device draws on its main task, #283).
+pub(crate) fn shown_in_order(set: Vec<El>) -> Vec<Shown> {
+    let mut keyed: Vec<(isize, usize, Shown)> = set
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let shown = Shown {
+                element: e.index,
+                form: e.form,
+            };
+            (order(&e), i, shown)
         })
-        .collect()
+        .collect();
+    keyed.sort_unstable_by_key(|(o, i, _)| (*o, *i));
+    keyed.into_iter().map(|(_, _, s)| s).collect()
 }
 
 pub(crate) fn key(element: u8, part: Part) -> Key {

@@ -68,10 +68,10 @@ use shrimp_core::splash::{Ask, Card, Choice, Progress, Under, PAUSED_MS};
 use shrimp_core::time::Ms;
 use shrimp_core::update::after::{self, Ended, Moments};
 use shrimp_core::update::ask::{self, Answered, Offered, Question, Stage};
-use shrimp_core::update::device::{self as dev, ImageEnd, Kept};
+use shrimp_core::update::device::{self as dev, ImageEnd, Keeping, Kept};
 use shrimp_core::update::{
-    self, assess, on_offer, power_holds, Ctx, Flash, HubRole, KeyId, Manifest, Offer, Out, Proof,
-    Reason, Receiver, Report, Running, TrustedKeys, Verdict, CHUNK_FRAME,
+    self, assess, no_room_to_check, on_offer, power_holds, Ctx, Flash, HubRole, KeyId, Manifest,
+    Offer, Out, Proof, Reason, Receiver, Report, Running, TrustedKeys, Verdict, CHUNK_FRAME,
 };
 
 use crate::keys::Nvs;
@@ -490,12 +490,17 @@ pub struct Ota {
     /// `done` went out: the main loop restarts once it has drawn "Restarting".
     restart: bool,
     t_start: i64,
+    /// This boot's proof is still to be kept (`dev::Keeping`, #283): the report waits.
+    keeping: Keeping,
 }
 
+// Every method is `#[inline(never)]` (#283): `main` calls them, and inlined their locals would
+// sit in `main`'s frame, on the main task's stack, for as long as the device runs.
 impl Ota {
     /// At boot, once storage is up (`nvs`: None in safe mode without storage; nothing is kept
     /// or reported then, and the proof still runs).
-    pub fn boot(nvs: Option<EspDefaultNvsPartition>) -> Ota {
+    #[inline(never)]
+    pub fn boot(nvs: Option<EspDefaultNvsPartition>) -> Box<Ota> {
         if nvs.is_some() {
             tidy_spike_keys();
         }
@@ -515,19 +520,17 @@ impl Ota {
         let p = running_part();
         let mut state = state_of(p);
         let pending = state == Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY);
-        let mut kept = kept;
+        let mut keeping = Keeping::default();
         match state {
             // Proven at an earlier boot: finish keeping that proof if a power cut cut it short
             // (the mark held, the manifest or floor may not have).
             Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID) => {
-                if let (Some(n), Some(s)) = (nvs.as_ref(), sha.as_ref()) {
+                if let (true, Some(s)) = (nvs.is_some(), sha.as_ref()) {
                     if kept.proof_to_finish(s) {
-                        let keys = trusted(Some(n), None);
-                        match dev::proved(&mut Nvs(n), &kept, s, &keys) {
-                            Ok(floor) => log::info!("NUM|ota|proof_finished|floor={floor}"),
-                            Err(e) => log::warn!("ota: finishing the last proof failed: {e}"),
-                        }
-                        kept = Kept::load(&Nvs(n));
+                        // Kept below, once the state is built (`keep_proof`); the report
+                        // waits for it.
+                        log::info!("NUM|ota|proof_to_finish");
+                        keeping.owe();
                     }
                 }
             }
@@ -571,7 +574,9 @@ impl Ota {
             log::info!("NUM|ota|after|went_back|unsaid");
             moments.restore(t);
         }
-        let o = Ota {
+        // Built in its box here (#283): returned by value it would take its size in `main`'s
+        // frame.
+        let mut o = Box::new(Ota {
             nvs,
             kept,
             running,
@@ -595,7 +600,9 @@ impl Ota {
             splash_version,
             restart: false,
             t_start: 0,
-        };
+            keeping,
+        });
+        o.keep_proof(None, now_us() / 1000);
         log::info!(
             "NUM|ota|boot|slot={}|state={}|pending={pending}|image={}|order={}|floor={}|hash_ms={hash_ms}|next_slot_bytes={}|report={:?}",
             o.slot,
@@ -611,30 +618,36 @@ impl Ota {
 
     /// What `hello`, pairing and the tiles say the firmware is: `0.3.0+5c25cc2`, or the short
     /// hash alone for a cable image.
+    #[inline(never)]
     pub fn firmware(&self) -> String {
         dev::firmware_text(self.release.as_deref(), &self.running.sha256)
     }
 
     /// The image that runs (its SHA-256, zeros when it could not be read, and order).
+    #[inline(never)]
     pub fn running(&self) -> Running {
         self.running
     }
 
     /// The release its kept manifest names (None: a cable image).
+    #[inline(never)]
     pub fn release(&self) -> Option<&str> {
         self.release.as_deref()
     }
 
     /// The floor this device never goes below.
+    #[inline(never)]
     pub fn floor(&self) -> u32 {
         self.kept.floor
     }
 
+    #[inline(never)]
     fn state_name(&self) -> &'static str {
         state_name(self.state)
     }
 
     /// Writes the console's line (after anything that changes it). `pin`: for the hub's key.
+    #[inline(never)]
     pub fn publish(&self, pin: Option<&Pin>) {
         let keys = trusted(self.nvs.as_ref(), pin);
         let ids = |l: &[[u8; 32]]| {
@@ -681,6 +694,7 @@ impl Ota {
     }
 
     /// What the update's screen says now ([`Ota::refresh`] builds it only when this changes).
+    #[inline(never)]
     fn key(&self, now: Ms, s: &Around) -> Option<ViewKey> {
         let under = || {
             if now < self.paused_until {
@@ -729,6 +743,7 @@ impl Ota {
 
     /// Builds the update's screen when what it says changed: true then (the caller redraws).
     /// Cheap when nothing changed: a key compared, nothing allocated.
+    #[inline(never)]
     pub fn refresh(&mut self, now: Ms, s: &Around) -> bool {
         let key = self.key(now, s);
         if key == self.view_key {
@@ -795,6 +810,7 @@ impl Ota {
     }
 
     /// The update's screen as last built, and its count (it moves whenever the screen changes).
+    #[inline(never)]
     pub fn view(&self) -> Option<(&Card, u32)> {
         self.view.as_ref().map(|c| (c, self.view_gen))
     }
@@ -802,6 +818,7 @@ impl Ota {
     /// Its place in the order of who holds the screen: an update under way (progress,
     /// "Checking", "Restarting") above everything but safe mode; the question and "Plug me in"
     /// over the widgets only.
+    #[inline(never)]
     pub fn layer(&self) -> Option<Layer> {
         self.view_key.map(|k| match k {
             ViewKey::Question { .. } | ViewKey::Plug { .. } => Layer::Question,
@@ -812,12 +829,14 @@ impl Ota {
 
     /// An update under way shows (progress, "Checking", "Restarting"): presses and taps only
     /// say "Buttons pause for now" ([`Ota::pressed`]).
+    #[inline(never)]
     pub fn updating(&self) -> bool {
         self.layer() == Some(Layer::Updating)
     }
 
     /// A press or a tap while an update runs: the progress card says "Buttons pause for now"
     /// for [`PAUSED_MS`].
+    #[inline(never)]
     pub fn pressed(&mut self, now: Ms) {
         if self.updating() {
             self.paused_until = now + PAUSED_MS;
@@ -825,6 +844,7 @@ impl Ota {
     }
 
     /// True once, when a transfer's first chunk is written: the screen wakes.
+    #[inline(never)]
     pub fn take_started(&mut self) -> bool {
         let s = self.started && self.rx.as_ref().is_some_and(|r| r.written() > 0);
         if s {
@@ -834,6 +854,7 @@ impl Ota {
     }
 
     /// `done` went out: restart now (after drawing "Restarting" and closing the link).
+    #[inline(never)]
     pub fn restart_due(&self) -> bool {
         self.restart
     }
@@ -846,6 +867,7 @@ impl Ota {
     /// `now`: uptime ms; `day`: the local day when the device knows its clock and zone (for
     /// "Later", `shrimp_core::update::ask::local_day`).
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     pub fn offer(
         &mut self,
         offer: Offer,
@@ -891,7 +913,12 @@ impl Ota {
             .as_ref()
             .is_none_or(|r| r.over() || r.replaceable_by(&offer, HubRole::Own))
         {
-            let assessed = assess(&offer, &ctx, Slot::next().slot_size());
+            // The manifest's signature: on a stack of its own (#283).
+            let Some(assessed) =
+                crate::stack::deep("offer", || assess(&offer, &ctx, Slot::next().slot_size()))
+            else {
+                return self.no_deep_stack(offer.id, pin);
+            };
             let o = self.question.offered(&offer, &assessed, now, day);
             if matches!(o, Offered::Asking | Offered::Answer(_) | Offered::Approved) {
                 if let Some(r) = self.rx.take() {
@@ -948,7 +975,11 @@ impl Ota {
         // lingering capture for it). Not idle: refused `busy` without reserving.
         ctx.room = ctx.idle && room();
         let was = self.rx.as_ref().map(|r| r.id);
-        let out = on_offer(&mut self.rx, &offer, &ctx, Slot::next);
+        let rx = &mut self.rx;
+        let out = crate::stack::deep("offer", || on_offer(rx, &offer, &ctx, Slot::next));
+        let Some(out) = out else {
+            return self.no_deep_stack(offer.id, pin);
+        };
         match (&out, self.rx.as_ref()) {
             (Out::Pull { offset: 0, .. }, Some(r)) if was != Some(r.id) || r.written() == 0 => {
                 if let Ok(m) = Manifest::parse(&r.accepted.manifest) {
@@ -989,6 +1020,7 @@ impl Ota {
     /// after a dropped link a chunk of the old connection could only land at its offset, and the
     /// SHA-256 over every byte (checked against the signed manifest before the slot is chosen)
     /// fails a transfer that took a wrong one. Harmless, so not tracked.
+    #[inline(never)]
     pub fn chunk(&mut self, frame: &[u8], pin: Option<&Pin>) -> Vec<String> {
         if frame.first() != Some(&CHUNK_FRAME) {
             return Vec::new();
@@ -1030,6 +1062,7 @@ impl Ota {
     /// Every byte is in and "Checking" had its round to be drawn: the check (the SHA-256 the
     /// manifest signed, then ESP-IDF's own, about a second or two of flash reads) and the slot.
     /// Returns the messages to send; after `done` the restart is due ([`Ota::restart_due`]).
+    #[inline(never)]
     pub fn verify(&mut self, pin: Option<&Pin>) -> Vec<String> {
         if !std::mem::take(&mut self.verify_due) {
             return Vec::new();
@@ -1082,6 +1115,7 @@ impl Ota {
 
     /// A frame was lost for want of memory (`net`): a transfer under way ends `failed`,
     /// `memory` (the old image keeps running; the hub may offer again). Returns the messages.
+    #[inline(never)]
     pub fn out_of_memory(&mut self, pin: Option<&Pin>) -> Vec<String> {
         let out = self
             .rx
@@ -1095,7 +1129,21 @@ impl Ota {
         out.to_json().into_iter().collect()
     }
 
+    /// No heap for the stack the offer's check runs on (#283): offer `id` is answered all the
+    /// same (`update::no_room_to_check`: its own transfer ends `failed`, `memory`; otherwise it
+    /// is refused `memory`, and a transfer of another offer goes on).
+    #[inline(never)]
+    fn no_deep_stack(&mut self, id: u32, pin: Option<&Pin>) -> Vec<String> {
+        let out = no_room_to_check(&mut self.rx, id);
+        log::warn!("NUM|ota|no_stack_for_check|id={id}|out={out:?}");
+        self.ended(&out, now_us() / 1000);
+        self.drop_over();
+        self.publish(pin);
+        out.to_json().into_iter().collect()
+    }
+
     /// The hub withdrew offer `id` (a question about it goes, unanswered).
+    #[inline(never)]
     pub fn cancel(&mut self, id: u32, pin: Option<&Pin>) -> Vec<String> {
         if self.question.cancel(id) {
             log::info!("NUM|ota|question_cancelled|id={id}");
@@ -1111,6 +1159,7 @@ impl Ota {
 
     /// The link dropped: the transfer waits for its offer again (another offer from the hub may
     /// take its place).
+    #[inline(never)]
     pub fn link_lost(&mut self) {
         if let Some(r) = self.rx.as_mut() {
             r.link_lost();
@@ -1122,34 +1171,40 @@ impl Ota {
     // ---- the question "Update?" (round 10; `shrimp_core::update::ask`) ----
 
     /// The question's card wants the screen now (asking, wearing its check, "Plug me in").
+    #[inline(never)]
     pub fn question_on_screen(&self, now: Ms) -> bool {
         self.question.on_screen(now)
     }
 
     /// The question is due to open: `calm`, and nothing pressed or touched since `quiet_since`
     /// for `shrimp_core::update::ask::QUIET_MS`.
+    #[inline(never)]
     pub fn question_may_open(&self, now: Ms, calm: bool, quiet_since: Ms) -> bool {
         self.question.may_open(now, calm, quiet_since)
     }
 
     /// Not shown yet: its first showing may wake a dark screen.
+    #[inline(never)]
     pub fn question_fresh(&self) -> bool {
         self.question.fresh()
     }
 
     /// The panel went dark under it: seen again once it is lit (a waking press never answers).
+    #[inline(never)]
     pub fn question_unseen(&mut self) {
         self.question.unseen();
     }
 
     /// Anything of an update about (a transfer, a question, its screen): the battery is read
     /// once a second meanwhile.
+    #[inline(never)]
     pub fn active(&self) -> bool {
         self.rx.is_some() || self.question.stage().is_some() || self.view_key.is_some()
     }
 
     /// It opens (the caller checked it is its turn). True on its first showing: the screen
     /// wakes, as for an ask.
+    #[inline(never)]
     pub fn question_open(&mut self) -> bool {
         let first = self.question.open();
         log::info!(
@@ -1160,6 +1215,7 @@ impl Ota {
     }
 
     /// Something else takes the screen: it closes unanswered and comes back later.
+    #[inline(never)]
     pub fn question_close(&mut self, now: Ms, why: &str) {
         if self.question.shown() {
             log::info!("NUM|ota|question|steps_back|why={why}");
@@ -1168,11 +1224,13 @@ impl Ota {
     }
 
     /// The question is up to be answered.
+    #[inline(never)]
     pub fn question_shown(&self) -> bool {
         self.question.shown()
     }
 
     /// The question's card is on a lit panel from `at`: its guard counts from there.
+    #[inline(never)]
     pub fn question_seen(&mut self, at: Ms) {
         if matches!(self.question.stage(), Some(Stage::Shown { seen: None })) {
             log::info!("NUM|ota|question|seen_at={at}");
@@ -1183,6 +1241,7 @@ impl Ota {
     /// The person answers (a hold, or a tap with `tap`) with a press or touch begun at
     /// `began`. Returns the messages to send (Later: `refused` `approval`); nothing if the
     /// guard refuses it.
+    #[inline(never)]
     pub fn question_answer(
         &mut self,
         choice: Choice,
@@ -1205,6 +1264,7 @@ impl Ota {
 
     /// Every loop: the question's check ends (Later's card goes; Update's waits to start), and
     /// one its hub did not offer again after the link came back goes.
+    #[inline(never)]
     pub fn question_tick(&mut self, now: Ms) {
         let held = self.question.id();
         if self.question.tick(now) && self.question.stage().is_none() && held.is_some() {
@@ -1213,6 +1273,7 @@ impl Ota {
     }
 
     /// Update was chosen and its hub is there: the start waits for the power rule and idle.
+    #[inline(never)]
     pub fn question_due(&self) -> bool {
         self.question.due().is_some()
     }
@@ -1221,11 +1282,13 @@ impl Ota {
     /// to send until it went out ([`Ota::question_power_told`]): a `pull` of no chunks (the hub
     /// hears the Yes waits for the cable; a hub that has no such update answers
     /// `update-cancel`).
+    #[inline(never)]
     pub fn question_waits_for_power(&mut self, now: Ms) -> Option<String> {
         self.question.waits_for_power(now).to_json()
     }
 
     /// The `pull` of no chunks went out: said once.
+    #[inline(never)]
     pub fn question_power_told(&mut self) {
         log::info!(
             "NUM|ota|question|waits_for_power|id={:?}",
@@ -1236,6 +1299,7 @@ impl Ota {
 
     /// A press or a tap on "Plug me in": the card goes (the Yes stays; it shows again at the
     /// next wake). True if it was showing (the press does nothing else).
+    #[inline(never)]
     pub fn question_dismiss_plug(&mut self, now: Ms) -> bool {
         let d = self.question.dismiss_plug(now);
         if d {
@@ -1245,6 +1309,7 @@ impl Ota {
     }
 
     /// The screen woke: "Plug me in" again while the update waits for the cable.
+    #[inline(never)]
     pub fn question_woke(&mut self, now: Ms) {
         self.question.woke(now);
     }
@@ -1252,6 +1317,7 @@ impl Ota {
     /// Starts the update the person said Yes to (`origin` `approved`: the owner's Yes on the
     /// panel), with every check again: the power rule, idle, the memory (`room`, reserved by the
     /// caller). Returns the messages to send: the first `pull`, or why not.
+    #[inline(never)]
     pub fn question_start(
         &mut self,
         pin: Option<&Pin>,
@@ -1274,6 +1340,7 @@ impl Ota {
     /// `welcome` came over `NK` from the pinned hub (`encrypted`, `pinned`): the proof's last
     /// part. A full `welcome`: the hub has no lifeline-only answer yet (epic #174's task 5 adds
     /// it, and with it a `welcome` that does not count).
+    #[inline(never)]
     pub fn welcomed(&mut self, encrypted: bool, pinned: bool) {
         self.proof.welcomed(encrypted, pinned, true);
         // A question hidden by the dropped link: its own hub offers it again now, or has
@@ -1283,6 +1350,7 @@ impl Ota {
 
     /// Every loop: a transfer the hub left (`idle`), the proof. `frames`: frames drawn since
     /// boot; `safe`: safe mode. Returns the messages to send.
+    #[inline(never)]
     pub fn tick(&mut self, frames: u32, safe: bool, pin: Option<&Pin>) -> Vec<String> {
         let now: Ms = now_us() / 1000;
         let mut msgs = Vec::new();
@@ -1299,13 +1367,49 @@ impl Ota {
         if let Some(v) = self.proof.check(frames, now, safe) {
             self.decide(v, pin);
         }
+        self.keep_proof(pin, now);
         msgs
+    }
+
+    /// Keeps the proof of the image that runs (`dev::proved`: its manifest as the running one,
+    /// the floor) when a keep is owed and due (`dev::Keeping`, #283). The manifest's signature
+    /// is checked on a stack of its own; no memory for it, or a write that fails, is tried again
+    /// later, and the report to the hub (which forgets the try) waits until it held.
+    #[inline(never)]
+    fn keep_proof(&mut self, pin: Option<&Pin>, now: Ms) {
+        if !self.keeping.due(now) {
+            return;
+        }
+        // Without storage nothing is kept, and there is nothing to report either.
+        let Some(n) = self.nvs.as_ref() else {
+            self.keeping.tried(true, now);
+            return;
+        };
+        let keys = trusted(Some(n), pin);
+        let (kept, sha) = (&self.kept, &self.running.sha256);
+        let r = crate::stack::deep("proof", || dev::proved(&mut Nvs(n), kept, sha, &keys));
+        match &r {
+            Some(Ok(floor)) => log::info!("NUM|ota|proof_kept|floor={floor}"),
+            Some(Err(e)) => log::warn!(
+                "NUM|ota|proof_not_kept|why=write|err={e}|retry_ms={}",
+                dev::KEEP_RETRY_MS
+            ),
+            None => log::warn!(
+                "NUM|ota|proof_not_kept|why=memory|retry_ms={}",
+                dev::KEEP_RETRY_MS
+            ),
+        }
+        self.keeping.tried(matches!(r, Some(Ok(_))), now);
+        self.kept = Kept::load(&Nvs(n));
+        self.running = self.kept.running_image(self.running.sha256);
+        self.release = self.kept.release(&self.running.sha256);
     }
 
     /// The report the hub is owed, once the image that runs is not pending and the encrypted
     /// link to the pinned hub is up (`live`). The main loop sends it, then [`Ota::reported`].
+    #[inline(never)]
     pub fn report_due(&self, live: bool) -> Option<String> {
-        if !live || self.proof.pending() {
+        if !live || self.proof.pending() || self.keeping.holds_report() {
             return None;
         }
         self.report.as_ref().map(Report::to_json)
@@ -1313,6 +1417,7 @@ impl Ota {
 
     /// The report went out: the try is forgotten (a send that failed keeps it for the next
     /// `welcome`).
+    #[inline(never)]
     pub fn reported(&mut self, pin: Option<&Pin>) {
         let Some(r) = self.report.take() else { return };
         log::info!("NUM|ota|report|{r:?}");
@@ -1327,6 +1432,7 @@ impl Ota {
         self.publish(pin);
     }
 
+    #[inline(never)]
     fn decide(&mut self, v: Verdict, pin: Option<&Pin>) {
         let since_boot_ms = now_us() / 1000;
         match v {
@@ -1349,17 +1455,11 @@ impl Ota {
                     self.proof.failed(Reason::Write);
                     return self.decide(Verdict::Invalid(Reason::Write), pin);
                 }
-                let keys = trusted(self.nvs.as_ref(), pin);
-                let floor = match self.nvs.as_ref() {
-                    Some(n) => dev::proved(&mut Nvs(n), &self.kept, &self.running.sha256, &keys)
-                        .unwrap_or(self.kept.floor),
-                    None => self.kept.floor,
-                };
-                if let Some(n) = self.nvs.as_ref() {
-                    self.kept = Kept::load(&Nvs(n));
-                }
-                self.running = self.kept.running_image(self.running.sha256);
-                self.release = self.kept.release(&self.running.sha256);
+                // Its manifest and floor kept now, or tried again from `tick` until they are;
+                // the report waits for that (`dev::Keeping`, #283).
+                self.keeping.owe();
+                self.keep_proof(pin, since_boot_ms);
+                let floor = self.kept.floor;
                 self.state = Some(sys::esp_ota_img_states_t_ESP_OTA_IMG_VALID);
                 // Only an image tried by an update says so (not one the proof ran for after a
                 // cable flash: `report` names it).
@@ -1405,6 +1505,7 @@ impl Ota {
 
     /// A transfer or a start ended with `out`: an update the person saw says "Stopped" (what
     /// the hub sorts out by itself says nothing: `after::line`).
+    #[inline(never)]
     fn ended(&mut self, out: &Out, now: Ms) {
         let (id, ended, reason) = match *out {
             Out::Refused { id, reason } => (id, Ended::Refused, reason),
@@ -1424,6 +1525,7 @@ impl Ota {
     // ---- after an update (round 10, moments 3 and 4; `shrimp_core::update::after`) ----
 
     /// The splash's version on this boot ("Connected · 0.3.0"), when it follows an update.
+    #[inline(never)]
     pub fn splash_version(&self) -> Option<&str> {
         self.splash_version.as_deref()
     }
@@ -1431,16 +1533,19 @@ impl Ota {
     /// "Went back" or "Stopped" wants the screen: on it, or due and `calm` (a lit panel, the
     /// hub's scene with nothing of the device's own over it, the shelf closed, no button down,
     /// no finger on the glass).
+    #[inline(never)]
     pub fn after_wants(&self, now: Ms, calm: bool) -> bool {
         self.after.shown() || self.after.may_open(now, calm)
     }
 
     /// On screen.
+    #[inline(never)]
     pub fn after_shown(&self) -> bool {
         self.after.shown()
     }
 
     /// It is its turn (`after_wants` said so and the layer is first): it opens.
+    #[inline(never)]
     pub fn after_open(&mut self) {
         if !self.after.shown() {
             log::info!("NUM|ota|after|shows");
@@ -1449,6 +1554,7 @@ impl Ota {
     }
 
     /// Something higher up takes the screen: it goes, unanswered, and shows again after.
+    #[inline(never)]
     pub fn after_close(&mut self) {
         if self.after.shown() {
             log::info!("NUM|ota|after|steps_back");
@@ -1457,16 +1563,19 @@ impl Ota {
     }
 
     /// Its card is on a lit panel from `at`: its guard counts from there.
+    #[inline(never)]
     pub fn after_seen(&mut self, at: Ms) {
         self.after.seen(at);
     }
 
     /// The panel went dark: seen again once lit (a waking press never dismisses it).
+    #[inline(never)]
     pub fn after_unseen(&mut self) {
         self.after.unseen();
     }
 
     /// A press or a tap begun at `began` on the card: true if it went (never shown again).
+    #[inline(never)]
     pub fn after_press(&mut self, began: Ms) -> bool {
         let went_back = self.after.holds_went_back();
         let gone = self.after.press(began);
@@ -1483,22 +1592,26 @@ impl Ota {
 
     /// The strip's words ("Updated to 0.3.0", "Back on 0.2.0", "Now on 0.3.0") while it is to
     /// be shown.
+    #[inline(never)]
     pub fn strip(&self, now: Ms) -> Option<(Option<bool>, &str)> {
         self.after.strip(now)
     }
 
     /// The strip is on a lit panel from `at`: its six seconds run from there.
+    #[inline(never)]
     pub fn strip_seen(&mut self, at: Ms) {
         self.after.strip_seen(at);
     }
 
     /// Every round: true when the strip's time just ended (the caller redraws).
+    #[inline(never)]
     pub fn after_tick(&mut self, now: Ms) -> bool {
         self.after.tick(now)
     }
 
     /// Drops a transfer that is over; with none under way, its frame buffers go back to the
     /// heap (`net::frames`, reserved at the offer).
+    #[inline(never)]
     fn drop_over(&mut self) {
         if self.rx.as_ref().is_some_and(|r| r.over()) {
             self.rx = None;

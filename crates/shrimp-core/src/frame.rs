@@ -519,7 +519,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         panes.insert(at, leaving);
     }
     // Peeks (rising, settling, sinking) draw over the panes.
-    panes.sort_by_key(|p| !p.is_pane());
+    peeks_last(&mut panes);
     Frame {
         layout: b.layout,
         direction,
@@ -563,20 +563,38 @@ pub fn corners_of(r: Rect) -> Corners {
     }
 }
 
+/// The peeks after the panes, each group in its order: a stable partition in place (no sort's
+/// scratch on the device's stack and no allocation per frame, #283). Each pane moves up over the
+/// peeks before it, which keep their order.
+fn peeks_last(panes: &mut [FramePane]) {
+    let mut first_peek = 0;
+    for i in 0..panes.len() {
+        if panes[i].is_pane() {
+            panes[first_peek..=i].rotate_right(1);
+            first_peek += 1;
+        }
+    }
+}
+
 /// The separator lines between neighbouring panes: whatever lies between one pane's end and the
 /// next one's start along the axis. Overlapping panes (a peek over the focused pane) have none.
 pub fn separators_of(f: &Frame) -> Vec<Rect> {
     let horizontal = f.direction == Some(Direction::Horizontal);
-    let mut rects: Vec<Rect> = f
+    let mut rects: Vec<(usize, Rect)> = f
         .panes
         .iter()
         .filter(|p| p.opacity >= 1.0 && p.rect.w > 0.0 && p.rect.h > 0.0)
         .map(|p| p.rect)
+        .enumerate()
         .collect();
-    rects.sort_by(|a, b| {
+    // By position, equal ones in pane order: a stable order without the stable sort's 4 KB
+    // scratch on the device's stack (#283). `total_cmp`: a total order even for NaN (a sort
+    // may panic on one that is not, and a panic restarts the device).
+    rects.sort_unstable_by(|(i, a), (j, b)| {
         let (x, y) = if horizontal { (a.x, b.x) } else { (a.y, b.y) };
-        x.partial_cmp(&y).unwrap_or(core::cmp::Ordering::Equal)
+        x.total_cmp(&y).then(i.cmp(j))
     });
+    let rects: Vec<Rect> = rects.into_iter().map(|(_, r)| r).collect();
     let mut out = Vec::new();
     for pair in rects.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -610,6 +628,7 @@ pub fn separators_of(f: &Frame) -> Vec<Rect> {
 mod tests {
     use super::*;
     use crate::protocol::ScenePane;
+    use alloc::format;
     use alloc::vec;
 
     fn pane(widget: &str, size: Step, length: f32, surface: Surface) -> ScenePane {
@@ -633,6 +652,60 @@ mod tests {
             shelf: None,
             dots: None,
         }
+    }
+
+    /// #283 replaced stable sorts (4 KB of scratch on the device's stack past 20 items) with
+    /// unstable sorts on (key, place) and a partition in place: past 20 items, where the stable
+    /// sort took its own path, equal keys keep their order exactly as the stable sort kept it.
+    #[test]
+    fn past_twenty_equal_keys_keep_the_stable_order() {
+        let r = |x: f32, y: f32, h: f32| Rect { x, y, w: 100.0, h };
+        // Peeks after panes, each group in its order.
+        let mut panes: Vec<FramePane> = (0..27)
+            .map(|i| {
+                let mut p = FramePane::at_rest(&format!("w{i}"), r(0.0, 0.0, 10.0), Surface::Black);
+                if i % 4 == 1 {
+                    p.peek = Some(Edge::Bottom);
+                }
+                p
+            })
+            .collect();
+        let mut want = panes.clone();
+        want.sort_by_key(|p| !p.is_pane());
+        peeks_last(&mut panes);
+        assert_eq!(panes, want);
+        // Separators: rectangles at equal positions (and different heights, so the order
+        // shows in the result) in pane order, as the stable sort left them.
+        let panes: Vec<FramePane> = (0..25)
+            .map(|i| {
+                let y = (i / 3) as f32 * 40.0;
+                FramePane::at_rest(
+                    &format!("w{i}"),
+                    r(0.0, y, 10.0 + (i % 3) as f32 * 7.0),
+                    Surface::Black,
+                )
+            })
+            .rev()
+            .collect();
+        let f = Frame {
+            layout: FrameLayout::Stack,
+            direction: Some(Direction::Vertical),
+            panes,
+            overflow: 0,
+            shelf: 0,
+        };
+        let mut stable: Vec<Rect> = f.panes.iter().map(|p| p.rect).collect();
+        stable.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
+        let mut want = Vec::new();
+        for pair in stable.windows(2) {
+            let (start, end) = (pair[0].y + pair[0].h, pair[1].y);
+            if end - start > 0.01 {
+                want.push((start, end - start));
+            }
+        }
+        let got: Vec<(f32, f32)> = separators_of(&f).iter().map(|s| (s.y, s.h)).collect();
+        assert_eq!(got, want);
+        assert!(!want.is_empty());
     }
 
     #[test]

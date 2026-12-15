@@ -592,9 +592,12 @@ impl Net {
                 }),
             }
         }
-        seen.sort_by_key(|s| std::cmp::Reverse(s.rssi));
-        seen.truncate(SCAN_MAX);
-        seen
+        // Strongest first, equal ones in the order the scan gave them: the stable order, without
+        // the stable sort's 4 KB scratch on the main task (#283).
+        let mut keyed: Vec<(usize, Seen)> = seen.into_iter().enumerate().collect();
+        keyed.sort_unstable_by_key(|(i, s)| (std::cmp::Reverse(s.rssi), *i));
+        keyed.truncate(SCAN_MAX);
+        keyed.into_iter().map(|(_, s)| s).collect()
     }
 
     pub fn wifi_up(&self) -> bool {

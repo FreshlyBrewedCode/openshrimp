@@ -93,6 +93,7 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
         .name("buttons".into())
         .stack_size(3072)
         .spawn(move || {
+            let _mark = crate::stack::register("buttons");
             FreeRtos::delay_ms(20);
             // A button held now (KEY after the boot gesture) is pressed, but not a press.
             for p in pins.iter_mut() {

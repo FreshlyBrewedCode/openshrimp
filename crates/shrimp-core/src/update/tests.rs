@@ -1682,3 +1682,41 @@ fn nothing_auto_may_downgrade_only_the_owners_whole_hold_goes_back() {
     assert_eq!(cc.answer_from(1, 99, 900, &st), Effect::None);
     assert_eq!(cc.answer_from(1, 600, 1400, &st), Effect::GoBack(true));
 }
+
+#[test]
+fn no_memory_to_check_an_offer_answers_it_and_spares_another_transfer() {
+    // #283: the device checks an offer's signature on a stack of its own; without the memory
+    // for it the offer is still answered, and only its own transfer ends.
+    let img = image(4 * 4096);
+    let o = offer(manifest(&img, m(), Some(&hub_key())));
+    let k = keys();
+    let mut f = flash();
+    let mut none: Option<Receiver<&mut FakeFlash>> = None;
+    assert_eq!(
+        no_room_to_check(&mut none, 9),
+        Out::Refused {
+            id: 9,
+            reason: Reason::Memory
+        }
+    );
+    let (r, _) = Receiver::start(&o, &ctx(&k), &mut f).unwrap();
+    let mut current = Some(r);
+    // Another offer while transfer 7 runs: refused, and 7 goes on.
+    assert_eq!(
+        no_room_to_check(&mut current, 8),
+        Out::Refused {
+            id: 8,
+            reason: Reason::Memory
+        }
+    );
+    assert!(!current.as_ref().unwrap().over());
+    // Offer 7 again (after a dropped link): its own transfer ends `failed`, `memory`.
+    assert_eq!(
+        no_room_to_check(&mut current, 7),
+        Out::Failed {
+            id: 7,
+            reason: Reason::Memory
+        }
+    );
+    assert!(current.as_ref().unwrap().over());
+}

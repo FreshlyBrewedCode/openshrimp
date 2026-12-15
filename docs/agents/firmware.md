@@ -1399,8 +1399,12 @@ pending and it proves itself like an update.
 5. The new image boots pending and proves itself within 2 minutes (a frame drawn, healthy at 60 s
    (safe mode's rule) and a full `welcome` over `NK` from the pinned hub): `NUM|ota|proven`, marked
    valid (a mark that fails counts as failed: the rollback follows), then its manifest kept and
-   the floor raised (by a release only). A power cut between the mark and keeping the manifest
-   is finished at the next boot (`NUM|ota|proof_finished`). Otherwise at 120 s
+   the floor raised (by a release only): `NUM|ota|proof_kept`. Kept, not only marked, before the
+   report to the hub goes out (the hub forgets the try once it hears): a keep that fails (no
+   memory for the signature check's stack, a write) says `NUM|ota|proof_not_kept|why=…` and is
+   tried again every 10 s, the report waiting (`update::device::Keeping`). A power cut between
+   the mark and keeping the manifest is finished at the next boot (`NUM|ota|proof_to_finish`,
+   then `proof_kept`), the report waiting for it there too. Otherwise at 120 s
    `NUM|ota|rollback|reason=timeout` and the slot before boots; a crash, the watchdog or a reset
    before the proof makes the bootloader do the same (`reset`). An image that failed its proof
    never counts as proven. Should ESP-IDF refuse the rollback (no valid entry to go back to,
@@ -1718,6 +1722,76 @@ image. To check it yourself: build in two checkouts (each with its own `target/`
 `image.sh`'s SHA-256. CI's `repro` job ([releases.md](releases.md#firmware-builds)) does the same
 on GitHub's runners.
 
+## Stacks (#283)
+
+Every task has a fixed stack, taken from the heap when it starts. Too small, and the board stops
+with `Guru Meditation Error: … (Stack protection fault)` and the task's name, then restarts; on a
+new image's first boot the bootloader goes back to the image before (#283: the main task, in the
+keys' elliptic-curve arithmetic, about 4 s into the first boot).
+
+**The rules:**
+
+- **No deep crypto on the main task.** The keys (`Identity::from_seed`: a signature and its strict
+  check, about 6.4 KB of frames), the sign-in (`Identity::sign`) and an update's signed manifest
+  (`Manifest::verify`, through `update::assess`, `on_offer`, `device::proved`) run on a stack of
+  their own: `stack::deep` starts a thread with a 10 KB stack (heap: 10 KB plus the task's few
+  hundred bytes, while it runs, a few ms; freed after), waits for it and logs
+  `NUM|stack|deep|what=…|used=…`. No heap for it: the caller fails soft. The stored key: not
+  readable, so a key for this boot only and offline this boot (`keys: not readable`); no key at
+  all, not even that one: a panic (a fault reset, which the boot record counts and an unproven
+  update rolls back on; a clean restart would count for nothing). The sign-in: the attempt ends
+  and the next one follows. An offer: answered all the same (`update::no_room_to_check`: its own
+  transfer ends `failed`, `memory`; any other offer is refused `memory`, and a transfer under way
+  for another offer goes on; `NUM|ota|no_stack_for_check`). A proof: tried again (above, step 5
+  of the updates).
+- **`main`'s frame stays small.** It lives as long as the device, so all `main` calls has the rest
+  of the main task's 16 KB. State that lives as long as the loop and is larger than a few dozen
+  bytes goes in a `Box`, built in its box (`boxed(…)`, or a constructor that returns
+  `Box<Self>`, like `Ota::boot`): `Box::new(x)` in `main` would still keep `x` in its frame. The
+  methods `main` calls once per event and that do real work are `#[inline(never)]` (every method
+  of `Ota`): inlined, their locals land in `main`'s frame.
+- **No stable sort in what draws.** `sort`/`sort_by` take a 4 KB scratch on the stack for more
+  than 20 items; the core's drawing code sorts unstably on (key, place) instead (same order).
+
+**The budgets** (checked by `stack-check.py` in CI's firmware job, from the ELF, before any board
+boots it): `main`'s own frame at most 6.5 KB (5,920 B after #283; 10,544 B in the image that
+overflowed, 8,576 B in the one before); the main task's stack (16,384 B, as configured: ESP-IDF
+adds 512 B of its own, `TASK_EXTRA_STACK_SIZE` without newlib's nano format, and keeps the
+thread-local storage at its top, so the task's stack measured 16,880 B in the crash dump; the
+check counts only the 16,384) holds the start (512),
+`main`'s frame, the deepest chain of direct calls below it and 3 KB for what the check cannot
+see; `main` reaches no elliptic-curve arithmetic by direct calls; each thread's stack (read from
+the sources) holds its deepest chain plus its reserve (1 KB, more where the board measured more
+than the chain: the link 3.75 KB, the audio 1.5 KB; `THREADS` in the script says why). It fails
+closed: a thread of ours it cannot find in the ELF fails (unless it is listed as optional: none
+is), and so does a thread of ours it finds that its list does not name. `--self-test` checks
+the checker on a small disassembly of its own; CI runs it first. Run it yourself after a build:
+
+```sh
+nix develop -c python3 stack-check.py -v   # -v: each thread's deepest chain too
+python3 stack-check.py --self-test
+```
+
+It cannot see calls through pointers (trait objects, formatting and the logger, fn pointers,
+ESP-IDF's callbacks: the reserves stand for them), counts a recursion once, and may count a path
+that never runs (on the safe side). It sees only the firmware's own code: ESP-IDF's tasks
+(`sys_evt`, `tiT`, `wifi`, `websocket_task`, `esp_timer`) and their stacks are guarded by
+nothing but the high-water marks below. It is a guard, not a measurement.
+
+**The measurement** is FreeRTOS's high-water mark: the least stack a task has had left since boot,
+in bytes. `NUM|stack|up|main=…|sys_evt=…|tiT=…|wifi=…|ws=…|esp_timer=…|console=…|buttons=…|touch=…`
+after start-up, `NUM|stack|healthy|…` once the boot is healthy (a minute in), and
+`NUM|status_stack|…` with the console's `status`; each of those adds a warning
+`NUM|stack|low|task=…|left=…|at=…` for a task with less than 512 B left (and a `deep` call
+that had less, `at=deep`). The link thread logs its own at its end
+(`NUM|link|thread_end|stack_used=…`), the audio task at its (`NUM|capture|…|stack used`). Read
+`main=` after a busy minute (a full grid, an update): below about 2 KB is a finding, before a
+board ever overflows. Measured on the board with #283 (an update, its first boot, a grid of 12 of 32 agents): main
+7,648 B left at least (of 16 KB), the keys' own stack used 6,804 of 10,240 B, the proof's 7,260;
+sys_evt 1,080, tiT 2,656, wifi 4,008, ws 2,444, esp_timer 3,720, console 2,284, buttons 1,764,
+touch 3,028. Raising `CONFIG_ESP_MAIN_TASK_STACK_SIZE` costs its size in heap for good
+(the bar: 90 KB free with a full grid); make `main` smaller first.
+
 ## Run a hub for the board
 
 The board connects out to the hub's LAN listener (`--lan`, see [hub.md](hub.md)) and signs in;
@@ -1774,7 +1848,8 @@ Lines starting with `NUM|` carry the numbers (grep them out of the redacted log)
 | `NUM\|link\|close\|by=…`, `NUM\|link\|send_fail\|…`, `NUM\|ws\|…`       | why a connection closed (the board's reason, Wi-Fi, or the socket), a sealed frame that did not go out, the client's error event and the hub's close frame ([Voice capture](#voice-capture-123), "When a send stalls")                                                                                                                                                                                                                                                                                                         |
 | `NUM\|capture\|…`                                                       | voice capture: `open` (the I2S channel's heap, the codec's set-up), `settle` (the first blocks' RMS), `go`, `first_frame` (its header in hex), `end` (sink, why, blocks, frames sent, last sequence number, failed sends, overruns, read gaps and send times, level, stack used, lowest free heap), `close`, `stack`                                                                                                                                                                                                           |
 | `NUM\|boot\|…`, `NUM\|halt\|…`, `NUM\|status_boot\|…`                   | safe mode (#105): the boot's decision, each stage, healthy, the serial commands; a halt every 30 s; the boot's part of `status` ([Safe mode](#safe-mode-105))                                                                                                                                                                                                                                                                                                                                                                  |
-| `NUM\|ota\|…`, `NUM\|firmware\|…`, `FW\|…`                              | updates over the air ([Updates over the air](#updates-over-the-air-186)): the boot's slot, state, image hash, order and floor; an offer, accepted or refused (the reason); `begin`, `progress` every 10 % (ms, the slowest write, heap), `transfer`, `end` (ESP-IDF's check), `restart`; `proven` or `rollback` (`rollback_refused`, `mark_valid_failed`: see the section); the report; `adopt` (a cable image made the `otadata` entry, valid); `proof_finished`; `tidy` (the spike's keys removed); the console's `firmware` |
+| `NUM\|stack\|…`, `NUM\|status_stack\|…`                                 | the least stack each long-lived task has had left (bytes): after start-up (`up`), once healthy, in `status`; a deep call's own (`deep`: `used`, `stack`, `us`; `deep_refused`: no heap for it) ([Stacks](#stacks-283))                                                                                                                                                                                                                                                                                                         |
+| `NUM\|ota\|…`, `NUM\|firmware\|…`, `FW\|…`                              | updates over the air ([Updates over the air](#updates-over-the-air-186)): the boot's slot, state, image hash, order and floor; an offer, accepted or refused (the reason); `begin`, `progress` every 10 % (ms, the slowest write, heap), `transfer`, `end` (ESP-IDF's check), `restart`; `proven` or `rollback` (`rollback_refused`, `mark_valid_failed`: see the section); the report; `adopt` (a cable image made the `otadata` entry, valid); `proof_kept` etc; `tidy` (the spike's keys removed); the console's `firmware` |
 | `settings: …`                                                           | the kept `tune` settings loaded at boot                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `NUM\|setup\|…`, `NUM\|wifi\|join\|…`, `SETUP\|…`                       | setup over USB: where the Wi-Fi came from at boot, a command (never its values), saved, refused, a scan; the station joining new values; the replies for the host ([Setup over USB](#setup-over-usb))                                                                                                                                                                                                                                                                                                                          |
 | `KEY\|<key>\|fingerprint=…`, `keys: …`                                  | the public key (redacted to `<key>` by `flash.sh`), the fingerprint, the hub the board is bound to                                                                                                                                                                                                                                                                                                                                                                                                                             |

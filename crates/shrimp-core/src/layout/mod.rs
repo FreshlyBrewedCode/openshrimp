@@ -431,17 +431,61 @@ pub(crate) fn order(e: &El) -> isize {
         .map_or(-1, |i| i as isize)
 }
 
-/// The elements as shown, in the column's visual order (stable).
-pub(crate) fn shown_in_order(mut set: Vec<El>) -> Vec<Shown> {
-    set.sort_by_key(order);
-    set.into_iter()
-        .map(|e| Shown {
-            element: e.index,
-            form: e.form,
+/// The elements as shown, in the column's visual order (stable: equal orders keep their
+/// place). Unstable on (order, place) instead of a stable sort: the same order, without the
+/// stable sort's 4 KB scratch on the stack (the device draws on its main task, #283).
+pub(crate) fn shown_in_order(set: Vec<El>) -> Vec<Shown> {
+    let mut keyed: Vec<(isize, usize, Shown)> = set
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let shown = Shown {
+                element: e.index,
+                form: e.form,
+            };
+            (order(&e), i, shown)
         })
-        .collect()
+        .collect();
+    keyed.sort_unstable_by_key(|(o, i, _)| (*o, *i));
+    keyed.into_iter().map(|(_, _, s)| s).collect()
 }
 
 pub(crate) fn key(element: u8, part: Part) -> Key {
     Key { element, part }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// #283: the column's order sorts unstably on (order, place) instead of a stable sort (4 KB
+    /// of scratch on the device's stack past 20 items): past 20, where the stable sort took its
+    /// own path, equal orders keep their place exactly as before.
+    #[test]
+    fn past_twenty_equal_orders_keep_their_place() {
+        let kinds = [
+            Kind::Detail { parts: Vec::new() },
+            Kind::Label { text: "a".into() },
+            Kind::Other("Unknown".into()),
+            Kind::Other("Value".into()),
+        ];
+        let el = |i: u8| El {
+            index: i,
+            kind: &kinds[(i as usize * 7) % kinds.len()],
+            form: Form::Thin,
+        };
+        let mut want: Vec<u8> = (0..30).collect();
+        want.sort_by_key(|&i| order(&el(i)));
+        let got: Vec<u8> = shown_in_order((0..30).map(el).collect())
+            .iter()
+            .map(|s| s.element)
+            .collect();
+        assert_eq!(got, want);
+        assert_ne!(
+            want,
+            (0..30).collect::<Vec<u8>>(),
+            "the orders must differ to show it"
+        );
+    }
 }

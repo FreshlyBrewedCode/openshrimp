@@ -15,7 +15,7 @@ use esp_idf_svc::{
     sys,
 };
 use shrimp_core::link::store::{self, Pin, Store};
-use shrimp_core::sign_in::{HubId, Identity, HUB_ID_LEN};
+use shrimp_core::sign_in::{HubId, Identity, Weak, HUB_ID_LEN};
 
 const NAMESPACE: &str = store::NAMESPACE;
 const SEED: &str = store::SEED;
@@ -36,6 +36,14 @@ impl Store for Nvs<'_> {
         self.0.remove(key).map(|_| ())
     }
 }
+/// The key from its seed, checked (a signature and its strict verification): about 6.4 KB of
+/// elliptic-curve frames, so on a stack of its own (`stack::deep`, #283), never on the main
+/// task's. An error: no heap for that stack.
+fn from_seed(seed: &[u8; 32]) -> anyhow::Result<Result<Identity, Weak>> {
+    crate::stack::deep("keys", || Identity::from_seed(seed))
+        .ok_or_else(|| anyhow::anyhow!("keys: no memory for the key's stack"))
+}
+
 /// Fresh seeds tried before giving up (a working RNG never needs a second).
 const ATTEMPTS: usize = 8;
 
@@ -68,7 +76,7 @@ impl Keys {
         // NVS, and that error used to end `main`: a reboot, and the same at every boot.
         let stored = match nvs.blob_len(SEED)? {
             Some(32) => match nvs.get_blob(SEED, &mut buf)? {
-                Some(b) if b.len() == 32 => match Identity::from_seed(&buf) {
+                Some(b) if b.len() == 32 => match from_seed(&buf)? {
                     Ok(id) => Some(id),
                     Err(e) => {
                         log::warn!("keys: the stored seed is unusable ({e:?}); drawing a new key");
@@ -151,14 +159,20 @@ impl Keys {
         let mut result = Err(anyhow::anyhow!("keys: no usable seed from the RNG"));
         for attempt in 1..=ATTEMPTS {
             let mut seed = random_seed();
-            let r = Identity::from_seed(&seed);
+            let r = from_seed(&seed);
             seed.fill(0);
             match r {
-                Ok(id) => {
+                Ok(Ok(id)) => {
                     result = Ok(id);
                     break;
                 }
-                Err(e) => log::warn!("keys: seed {attempt} refused ({e:?}), drawing again"),
+                Ok(Err(e)) => log::warn!("keys: seed {attempt} refused ({e:?}), drawing again"),
+                // No memory for the check's stack: no key now (the entropy source is switched
+                // off below all the same).
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
             }
         }
         if !radio_on {

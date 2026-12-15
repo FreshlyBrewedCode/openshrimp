@@ -1764,7 +1764,10 @@ after start-up, `NUM|stack|healthy|…` once the boot is healthy (a minute in), 
 `NUM|status_stack|…` with the console's `status`. The link thread logs its own at its end
 (`NUM|link|thread_end|stack_used=…`), the audio task at its (`NUM|capture|…|stack used`). Read
 `main=` after a busy minute (a full grid, an update): below about 2 KB is a finding, before a
-board ever overflows. Raising `CONFIG_ESP_MAIN_TASK_STACK_SIZE` costs its size in heap for good
+board ever overflows. Measured on the board with #283 (an update, its first boot, a grid of 12 of 32 agents): main
+7,648 B left at least (of 16 KB), the keys' own stack used 6,804 of 10,240 B, the proof's 7,260;
+sys_evt 1,080, tiT 2,656, wifi 4,008, ws 2,444, esp_timer 3,720, console 2,284, buttons 1,764,
+touch 3,028. Raising `CONFIG_ESP_MAIN_TASK_STACK_SIZE` costs its size in heap for good
 (the bar: 90 KB free with a full grid); make `main` smaller first.
 
 ## Run a hub for the board

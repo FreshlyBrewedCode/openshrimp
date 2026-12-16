@@ -1219,10 +1219,10 @@ answer` drop, the local key, the secret store, the devices), and a shell command
 
 ### Talking to the brain (the talk flow)
 
-Code: `packages/hub/src/talk.ts` (#108). A sentence goes to the assistant's brain as one turn;
-what the user sees is the **talk state**, one per hub, sent to every device as the protocol's
-`talk` message ([packages/protocol/README.md](../../packages/protocol/README.md#talk)) and drawn
-by the shrimp overlay (epic #101; the simulator shows a plain bubble until then).
+In `packages/hub/src/talk.ts` (#108), a sentence goes to the assistant's brain as one turn.
+The hub keeps one **talk state** and sends each device its own view in the
+[`talk` message](../../packages/protocol/README.md#talk). The device draws that view
+in the shrimp overlay (epic #101).
 
 | State       | When                                                                           | Then                                                                                                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1262,17 +1262,19 @@ by the shrimp overlay (epic #101; the simulator shows a plain bubble until then)
 - **Who owns the exchange** (#100; the contract is the protocol README's
   [Who owns the exchange](../../packages/protocol/README.md#who-owns-the-exchange)): the talk
   flow keeps an owner for what shows (`TalkFlow.viewOwner`, a device's `TalkParty.who`: its key,
-  or its id when unsigned) and `Hub.setTalk(talk, owner)` sends every device its own `mine` and
-  the talk state's `rev`; `welcome` carries the same (`talk`, also idle). The device whose
-  listen, sentence or answer opens an exchange owns it; the API and the CLI open one nobody
-  owns. While it shows, only the owner's `listen-start`, audio, `listen-end`, `say` and Yes / No
-  count: another device's gets `stop busy` (with audio) and the calm bubble "I'm talking on your
+  or its id when unsigned). `Hub.setTalk` sends the conversation to the device whose listen,
+  sentence or answer took the exchange. Other devices receive `idle` on reconnect and
+  when a shared overlay becomes local. They get no intermediate updates. The API and CLI
+  open shared exchanges nobody owns. Once a device takes the exchange, only its
+  `listen-start`, audio, `listen-end`, `say` and Yes / No count. Another device gets
+  `stop busy` (with audio) and the calm bubble "I'm talking on your
   other shrimp." (`BUBBLES.elsewhere`, `Hub.talkNoteTo`), then the truth again after `noteMs(text)`
   (the device's own time for an error with those words: `errorMs` in `bubble-time.ts`, the rise
   and `showMs`, at least 3 s; checked against the core's vectors). Errors the talk flow shows
-  stay `errorTime` (that, and never less than older firmware's 5 s). **Any device that may talk may dismiss it** (the person may be at the other device;
-  the driver's call): voice then throws every open utterance away (`Voice.dropAll`), and the
-  owner's capture ends with its overlay. The brain's own `say` (or a turn of its own) goes to
+  stay `errorTime` (that, and never less than older firmware's 5 s). Only a device showing the exchange
+  can dismiss it. The hub filters out a dismiss from another device before `Voice.dropAll`
+  can discard the owner's audio. The brain's own `say` (or a turn of its own) stays shared
+  until a device acts. The hub gives ownership of that shared announcement to
   the device that spoke last within `OWNER_RECENT_MS` (15 min) and is connected, else the
   first trusted board (`Hub.firstTrustedBoard`: paired, encrypted, trusted, firmware not
   `lab…`), else nobody (the first device to act takes it). **Revisions:** a Yes / No naming a

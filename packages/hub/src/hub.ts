@@ -494,6 +494,10 @@ const questionKey = (t: Talk): string =>
 const talkKey = (who: DeviceIdentity): string =>
   who.key ? `key:${who.key}` : `device:${who.device}`;
 
+/** A device's conversation follows its identity across reconnects. */
+const seesTalk = (d: Session, localTo: string | null) =>
+  localTo === null || (d.who !== null && talkKey(d.who) === localTo);
+
 /** Ask widgets that left whose last `rev` is kept (`Hub.goneRevs`); the oldest go first. */
 const GONE_REVS_KEPT = 1024;
 
@@ -543,6 +547,8 @@ export class Hub {
   private talk: Talk = { t: "talk", state: "idle" };
   /** Who owns the exchange on show (`TalkParty.who`), or null: nobody (any device may answer). */
   private talkOwner: string | null = null;
+  /** Shared announcements can have a hub-picked owner before a device speaks. */
+  private talkLocalTo: string | null = null;
   /**
    * The talk state's revision: +1 for every state sent. It starts at a random point per run, so
    * an answer to a state from before a restart is stale here too.
@@ -1093,24 +1099,37 @@ export class Hub {
   // ---------- the talk overlay ----------
 
   /**
-   * The talk state (talk.ts) to every device, as its own message (the overlay ranks above the
-   * widget UI, so it is no widget). Sent on every change and after the full state of a `hello`
-   * when it is not idle. A device that does not know `talk` ignores it (packages/protocol).
+   * Device conversations show only on their owner. A hub-picked owner controls a
+   * shared announcement until a device takes the exchange. Widgets stay shared.
    */
-  setTalk(talk: Talk, owner: string | null = null) {
+  setTalk(talk: Talk, owner: string | null = null, picked = false) {
     if (talk.state === "idle") owner = null;
-    if (encode(talk) === encode(this.talk) && owner === this.talkOwner) return;
+    const localTo = picked ? null : owner;
+    const previous = this.talk;
+    const previousLocalTo = this.talkLocalTo;
+    if (
+      owner === this.talkOwner &&
+      localTo === previousLocalTo &&
+      encode(talk) === encode(previous)
+    )
+      return;
     this.talkRevision = (this.talkRevision + 1) % 0x1_0000_0000;
     if (this.talk.state === "idle" && talk.state !== "idle")
       this.exchangeRevision = this.talkRevision;
     this.talk = talk;
     this.talkOwner = owner;
-    for (const d of this.devices)
-      if (d.hello) {
-        d.cancelNote?.();
-        d.cancelNote = null;
-        this.send(d, this.talkFor(d));
-      }
+    this.talkLocalTo = localTo;
+    for (const d of this.devices) {
+      if (!d.hello) continue;
+      // Clear a shared bubble when a device takes it. Otherwise leave unrelated
+      // screens (including a busy note with its own timer) entirely alone.
+      const had = previous.state !== "idle" && seesTalk(d, previousLocalTo);
+      const has = talk.state !== "idle" && seesTalk(d, localTo);
+      if (!had && !has) continue;
+      d.cancelNote?.();
+      d.cancelNote = null;
+      this.send(d, this.talkFor(d));
+    }
   }
 
   /**
@@ -1118,6 +1137,8 @@ export class Hub {
    * Both additive: firmware before talk ownership ignores them.
    */
   private talkFor(d: Session): Talk {
+    if (!seesTalk(d, this.talkLocalTo))
+      return { t: "talk", state: "idle", mine: false, rev: this.talkRevision };
     const mine = this.talkOwner !== null && d.who !== null && talkKey(d.who) === this.talkOwner;
     return { ...this.talk, mine, rev: this.talkRevision };
   }
@@ -1944,7 +1965,11 @@ export class Hub {
       const pacing =
         e.kind === "talk" &&
         (e.answer === "shown" || e.answer === "hold" || e.answer === "unshown");
-      if (pacing && !mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) return;
+      if (
+        pacing &&
+        (!seesTalk(d, this.talkLocalTo) || !mayTalk(d.link, this.remoteTalk, d.who!.name !== null))
+      )
+        return;
       if (!mayTalk(d.link, this.remoteTalk, d.who!.name !== null)) {
         const what = { say: "sentence", talk: "talk answer" }[e.kind as string] ?? e.kind;
         // Once per kind and connection: a refused board double-pressing again and again is not
@@ -2032,6 +2057,10 @@ export class Hub {
         this.log(`talk: device ${device} dismissed an exchange that is over: its view only`);
         return this.talkTruthTo(d.id);
       }
+      // A late dismiss or a press on a busy note must never reach the owner's
+      // conversation or tell Voice to discard the owner's audio.
+      if (e.kind === "talk" && e.answer === "dismiss" && !seesTalk(d, this.talkLocalTo))
+        return this.talkTruthTo(d.id);
       if (e.kind === "listen-end" && !d.listening && !e.text && d.hello?.audio)
         // The hub's own `listening` (after a reply that awaits) on a device that never started
         // capture for it: nothing was recorded. The device starts capture itself (protocol

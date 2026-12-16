@@ -77,7 +77,7 @@ export function contextLine(time: string, spoken?: string): string {
  * (thinking) a new sentence or listen is still refused ("busy"): the person waits or dismisses.
  * A refused sentence from a device is never silent: that device gets a calm bubble.
  *
- * One exchange at a time, one talk state per hub. The state reaches every device as the
+ * One exchange at a time, one talk state per hub. Each device gets its own view in the
  * protocol's `talk` message (`Hub.setTalk`). The bubble's text comes from the `reply` and `say`
  * tools the hub offers only to its own brain (mcp.ts); plain text the model writes without them
  * is a fallback, cut at the limit.
@@ -97,9 +97,9 @@ export function contextLine(time: string, spoken?: string): string {
  * **Who owns an exchange** (talk ownership, #100; protocol README, "Who owns the exchange"):
  * every `talk` a device gets says whether it is the owner (`mine`). The device whose listen,
  * sentence or answer opened the exchange owns it; only the owner's listen, audio, sentences and
- * answers count while it is on show (another device's gets `stop busy` and a calm bubble, and
- * sees the exchange again). Any device that may talk may close it (`dismiss`): the person may be
- * at the other one. An exchange the brain opens by itself belongs to the device that spoke last
+ * answers count while it is on show. Another device gets `stop busy` and a calm bubble
+ * if it tries to join. Only the device showing the conversation can dismiss it.
+ * An exchange the brain opens by itself stays shared and belongs to the device that spoke last
  * within `OWNER_RECENT_MS` (if it is connected), else to the first trusted board, else to nobody
  * (shown everywhere; the first device to answer takes it; no microphone opens by itself). A
  * sentence from the hub's API or CLI opens one that nobody owns.
@@ -880,8 +880,10 @@ export class TalkFlow {
   }
 
   /** A device wanted to talk, but voice is not set up on this hub: a short error bubble. */
-  voiceUnavailable() {
+  voiceUnavailable(party?: Party) {
+    if (!this.mayAct(party)) return this.tellRefused(party, this.elsewhere(party), "listen");
     if ((this.busy && !this.following) || this.closed) return;
+    this.spoke(party);
     this.show(
       { t: "talk", state: "error", text: BUBBLES.voiceOff, note: BUBBLES.voiceSetup },
       errorTime(BUBBLES.voiceOff),
@@ -1052,7 +1054,7 @@ export class TalkFlow {
 
   /**
    * The overlay opened listening on a device (#118: the double press, or the middle button on
-   * a reply that awaits). The devices show `listening`; the hub closes it after `LISTEN_MS`
+   * a reply that awaits). The device shows `listening`; the hub closes it after `LISTEN_MS`
    * without a sentence (the device that opened it closes sooner, after its ~8 s without
    * speech, and says `dismiss`). Refused while the user's turn runs or an approval waits.
    */
@@ -1105,7 +1107,7 @@ export class TalkFlow {
     const x = this.turn;
     const a = x && !x.dismissed ? x.approval : null;
     if (!x || !a) return { ok: false, status: 409, error: "there is no question to answer" };
-    // Only the exchange's owner answers it (another device sees it, and may close it).
+    // Only the exchange's owner answers it.
     if (!this.mayAct(from.party)) return this.elsewhere(from.party);
     // An answer to what the device showed: a revision that is not the one on show answered
     // something that changed meanwhile. The question stays open (#100).
@@ -1162,8 +1164,8 @@ export class TalkFlow {
    * by itself once it is on the overlay (one that works unseen goes on).
    */
   dismiss(by: string, party?: Party): TalkResult {
-    // Any device that may talk may close what it sees (the person may be at the other one); the
-    // owner's listen then ends there with the overlay (the hub drops its audio).
+    // The hub filters out a dismiss from a device outside the conversation.
+    // A shared announcement can still be closed on another screen.
     if (party && this.viewOwner !== null && this.viewOwner !== party.who)
       this.log(`talk: ${by} closes an exchange another device holds`);
     this.clearTimer();
@@ -1766,7 +1768,11 @@ export class TalkFlow {
       this.holdCap = null;
       this.shownEarly = false;
     }
-    this.opts.hub.setTalk(talk.state === "reply" ? { ...talk, paced: true } : talk, this.viewOwner);
+    this.opts.hub.setTalk(
+      talk.state === "reply" ? { ...talk, paced: true } : talk,
+      this.viewOwner,
+      this.viewPicked,
+    );
     this.replyWords = words;
     if (fresh) this.replyFrom = words ? this.opts.hub.talkRev().now : null;
     if (closeAfter !== undefined && !this.closed) {

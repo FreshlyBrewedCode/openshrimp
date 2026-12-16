@@ -436,7 +436,10 @@ configured in `brain.json` in the config dir (no keys in it); no file means no b
 
 A sentence reaches the hub (`POST /api/say`, `openshrimp say`, a device's `say` event, or a
 device's voice, below, as its transcript), goes to the assistant's brain as one turn, and
-comes back as the **talk state**, one per hub, which every device gets as the `talk` message:
+comes back as the **talk state**, one per hub. The hub sends a device's conversation only
+to that device, including approvals and follow-up listening. Other screens keep their
+widgets. The phone can still answer approvals. Announcements the brain starts, and turns
+from the API or CLI, stay shared until a device takes them.
 
 ```
  idle ─listen-start─▶ listening ─listen-end (a sentence)─▶ thinking; (nothing said)─▶ idle
@@ -449,7 +452,7 @@ comes back as the **talk state**, one per hub, which every device gets as the `t
 ```
 
 - **The overlay on the device** (#118): a double press of the middle button opens it listening
-  at once (`listen-start`; the hub shows `listening` everywhere, 30 s at most); one middle press
+  at once (`listen-start`, 30 s at most); one middle press
   sends (`listen-end`, with the typed sentence in the simulator); left dismisses (`talk`
   `dismiss`). **Timers:** the device owns the short ones: the double press's window (250 ms),
   closing a listening overlay after 8 s without speech (only on the device that opened it or
@@ -528,8 +531,8 @@ leaves the hub and is never written to disk.
   file checked against its SHA-256; without it the hub says "voice is not set up" and everything
   else works.
 - **Listening the hub opens** (after a reply that awaits): the device that sent the sentence the
-  reply answers starts capture for it by itself (`listen-start`, as for a double press); every
-  other device shows the bubble and keeps its microphone shut. **The cap:** at 30 s of audio the
+  reply answers starts capture for it by itself (`listen-start`, as for a double press).
+  Other devices stay on their widgets with their microphones shut. **The cap:** at 30 s of audio the
   hub says `stop` (`cap`) and hears what it has at once, without the press; the brain is told the
   sentence was cut, and the device shows the cap coming (a bar fills in its last 5 s). The board keeps the
   first 500 ms of a listen out of the speech check (the codec settling) and sends nothing before

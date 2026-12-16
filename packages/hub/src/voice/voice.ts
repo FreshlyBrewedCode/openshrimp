@@ -121,10 +121,7 @@ export class Voice {
       this.opts.talk.quiet(`device ${i.device}`, "the device went away");
   }
 
-  /**
-   * Throw every open utterance and transcription away: the exchange was closed (also from
-   * another device than the one that listens: its listen ends with the overlay, #100).
-   */
+  /** Throw every open utterance and transcription away when the exchange closes. */
   dropAll(why: string) {
     this.hearing.clear();
     for (const c of [...this.open.keys()]) this.drop(c, why);
@@ -142,13 +139,13 @@ export class Voice {
     if (!i.format) return;
     const by = `device ${i.device}`;
     const speech = this.opts.speech;
+    const party = i.who ? { device: i.device, who: i.who, connection: i.connection } : undefined;
     if (!speech || speech.state() === "not-set-up") {
       this.log(`voice: ${by} wants to talk, but ${this.opts.notSetUp ?? "voice is not set up"}`);
       this.opts.stopAudio(i.connection, "unavailable");
-      this.opts.talk.voiceUnavailable();
+      this.opts.talk.voiceUnavailable(party);
       return;
     }
-    const party = i.who ? { device: i.device, who: i.who, connection: i.connection } : undefined;
     const r = this.opts.talk.listenFor(by, UTTERANCE_TIMEOUT_MS + 1000, party);
     if (!r.ok) {
       this.log(`voice: ${by} wants to talk, refused: ${r.error}`);

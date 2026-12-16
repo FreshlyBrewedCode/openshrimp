@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useHub, useLive } from "../hub/react.tsx";
 import { HubError, type Role } from "../hub/types.ts";
-import { useNav } from "../nav/router.tsx";
+import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
 import { useThisPhone } from "../phone/context.tsx";
+import { thisDevice } from "../phone/support.ts";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
@@ -14,18 +15,17 @@ const roleDetail = (r: Role) =>
 /** The brain per role, the secret store's line, what leaves the hub, the hub itself. */
 export function Settings() {
   const hub = useHub();
-  const nav = useNav();
   const info = useLive(hub.hub);
   const s = useLive(hub.settings);
   const phone = useThisPhone();
   const notes = useLive(hub.notifications);
-  const row = (alt: boolean, label: string, name: string, detail: string, onClick?: () => void) => (
+  const row = (alt: boolean, label: string, name: string, detail: string, to?: Route) => (
     <Pane
       key={label}
       alt={alt}
       minHeight={110}
-      onClick={onClick}
-      label={onClick ? `${label}: ${name}, ${detail}` : undefined}
+      to={to}
+      label={to ? `${label}: ${name}, ${detail}` : undefined}
     >
       <div className="col" style={{ padding: "14px 0" }}>
         <div className="lab">{label}</div>
@@ -34,22 +34,20 @@ export function Settings() {
         </div>
         <div className="d">{detail}</div>
       </div>
-      {onClick && <Icon name="chev" size={26} />}
+      {to && <Icon name="chev" size={26} />}
     </Pane>
   );
   return (
     <Screen kind="settings" name={info.name} title="Settings" strip={<Strip />}>
       {s.roles.map((r, i) =>
-        row(i % 2 === 0, r.title, r.provider, roleDetail(r), () =>
-          nav.push({ name: "role", id: r.id }),
-        ),
+        row(i % 2 === 0, r.title, r.provider, roleDetail(r), { name: "role", id: r.id }),
       )}
       {row(
         s.roles.length % 2 === 0,
         "Secrets are kept by",
         s.secrets.store,
         `${s.secrets.bound}${s.secrets.strongest ? " · strongest on this hub" : ""}`,
-        () => nav.push({ name: "secrets" }),
+        { name: "secrets" },
       )}
       <Pane alt={s.roles.length % 2 === 1} minHeight={96}>
         <div className="col" style={{ padding: "14px 0" }}>
@@ -69,7 +67,7 @@ export function Settings() {
               ? "Questions, with their text"
               : "Questions, without their text"
             : "Questions while the app is closed",
-          () => nav.push({ name: "notifications" }),
+          { name: "notifications" },
         )}
       {row(
         (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
@@ -80,10 +78,10 @@ export function Settings() {
       {phone &&
         row(
           (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 1,
-          "This phone",
+          `This ${thisDevice()}`,
           info.phone ?? phone.name,
           `Added to ${info.name}`,
-          () => nav.push({ name: "this-phone" }),
+          { name: "this-phone" },
         )}
     </Screen>
   );
@@ -180,8 +178,7 @@ export function Secrets() {
       </Pane>
       <Pane minHeight={96}>
         <div className="col d ink" style={{ padding: "14px 0" }}>
-          Your hub never sends a secret back to anyone, this phone included: it says only whether
-          one is set.
+          {`Your hub never sends a secret back to anyone, this ${thisDevice()} included: it says only whether one is set.`}
         </div>
       </Pane>
       {s.others.length > 0 && (
@@ -223,7 +220,7 @@ export function ForgetPhone() {
       <Screen
         kind="settings"
         name={name}
-        title="Forget this phone?"
+        title={`Forget this ${thisDevice()}?`}
         sub={`It forgets its key and ${info.name}. ${info.name} still lists it as ${name} until you remove it there:`}
         strip={
           <Strip inline>

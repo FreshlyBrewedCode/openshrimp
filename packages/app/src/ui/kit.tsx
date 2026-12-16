@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
 import { useHubMaybe, useLive } from "../hub/react.tsx";
 import type { HubClient, IconKind } from "../hub/types.ts";
+import { same } from "../nav/layout.ts";
 import { useNav } from "../nav/router.tsx";
+import type { Route } from "../nav/routes.ts";
+import { useColumn, useOpened, useUnderDrawn } from "./columns.tsx";
 import { Icon, KindIcon } from "./icons.tsx";
 
 /**
@@ -14,6 +17,9 @@ import { Icon, KindIcon } from "./icons.tsx";
  *   answers on). The panes scroll under it.
  * - `Seg`: the two-way control (Runs | Asks, On | Off). `Chips`: the filter chips.
  * - `Sheet`: a short flow over the place it came from.
+ *
+ * On a wide window two places stand side by side (`columns.tsx`): the list's strip has no back
+ * (the opened place's back goes up), and its pane that leads to the opened place is marked.
  */
 
 export interface ScreenProps {
@@ -47,8 +53,15 @@ export function Screen({
   children,
 }: ScreenProps) {
   const h = useRef<HTMLHeadingElement>(null);
-  // A new place: the screen reader starts at its headline.
-  useEffect(() => h.current?.focus({ preventScroll: true }), []);
+  const column = useColumn();
+  // A new place: the screen reader starts at its headline (the list beside an opened place
+  // leaves it to the opened one: `Columns`).
+  useEffect(() => {
+    if (column !== "list") h.current?.focus({ preventScroll: true });
+    // eslint-disable-next-line react/exhaustive-deps
+  }, []);
+  // One <main>: the opened place's. The list beside it is a plain region.
+  const Body = column === "list" ? "div" : "main";
   return (
     <div className={`screen${need ? " need" : ""}${strip === false ? " bare" : ""}`}>
       <header className="top">
@@ -64,7 +77,7 @@ export function Screen({
         )}
         {sub && <p className="sub">{sub}</p>}
       </header>
-      <main className="body">{children}</main>
+      <Body className="body">{children}</Body>
       {strip !== false && strip}
       {over}
     </div>
@@ -84,14 +97,19 @@ export function Strip({
   inline?: boolean;
 }) {
   const nav = useNav();
+  // Beside an opened place, the list leaves back and the link's state to it.
+  const list = useColumn() === "list";
   return (
-    <nav className={`strip${inline ? " inline" : ""}`} aria-label="Actions">
-      {back && (
+    <nav
+      className={`strip${inline ? " inline" : ""}`}
+      aria-label={list ? "List actions" : "Actions"}
+    >
+      {back && !list && (
         <button className="key round" type="button" aria-label="Back" onClick={onBack ?? nav.back}>
           <Icon name="back" />
         </button>
       )}
-      <LinkNote />
+      {list ? <div className="sp" /> : <LinkNote />}
       {children}
     </nav>
   );
@@ -145,11 +163,17 @@ export function Key({
   );
 }
 
-/** A pane; with `onClick` the whole pane is one button. */
+/**
+ * A pane; with `to` (the place it opens) or `onClick` the whole pane is one button. A pane with
+ * `to` is marked while its place (or `marks`, when it opens a sheet for that place) is open beside
+ * it (a wide window).
+ */
 export function Pane({
   alt,
   need,
   minHeight,
+  to,
+  marks,
   onClick,
   label,
   children,
@@ -158,15 +182,27 @@ export function Pane({
   alt?: boolean;
   need?: boolean;
   minHeight?: number;
+  to?: Route;
+  marks?: Route;
   onClick?: () => void;
   label?: string;
   children: ReactNode;
   style?: CSSProperties;
 }) {
+  const nav = useNav();
+  const opened = useOpened();
   const className = `pane${alt ? " alt" : ""}${need ? " need" : ""}`;
   const s = { minHeight, ...style };
-  return onClick ? (
-    <button type="button" className={className} style={s} onClick={onClick} aria-label={label}>
+  const go = to ? () => nav.push(to) : onClick;
+  return go ? (
+    <button
+      type="button"
+      className={className}
+      style={s}
+      onClick={go}
+      aria-label={label}
+      aria-current={to && same(marks ?? to, opened) ? "page" : undefined}
+    >
       {children}
     </button>
   ) : (
@@ -251,6 +287,18 @@ export function Sheet({
   short?: boolean;
 }) {
   const nav = useNav();
+  // On a wide window the columns under it are drawn already (`columns.tsx`).
+  const drawn = useUnderDrawn();
+  // What opened it gets the focus back when it closes (if it is still there: on a phone the
+  // place under it is drawn anew and its headline takes the focus).
+  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+  useEffect(() => {
+    const o = opener.current;
+    return () => {
+      if (o instanceof HTMLElement && o.isConnected && o !== document.body)
+        o.focus({ preventScroll: true });
+    };
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && nav.back();
     window.addEventListener("keydown", k);
@@ -258,7 +306,7 @@ export function Sheet({
   }, [nav]);
   return (
     <>
-      <div inert>{under}</div>
+      {!drawn && <div inert>{under}</div>}
       <div className="scrim" onClick={nav.back} aria-hidden="true" />
       <dialog open className={`sheet${short ? " short" : ""}`} aria-modal="true">
         {children}

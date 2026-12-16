@@ -10,6 +10,7 @@ import { clientFor, enrolPhone, enrolWords, type PhoneDeps } from "./phone/enrol
 import type { Marker, StoredPhone } from "./phone/store.ts";
 import { askToPersist, checkSupport, type Support } from "./phone/support.ts";
 import { Enrol, SignInReturned, Unsupported, type EnrolReason } from "./screens/enrol.tsx";
+import { Solo } from "./ui/columns.tsx";
 
 /**
  * The app on a real hub: which phone this is, and whether it is one yet.
@@ -113,27 +114,33 @@ export function PhoneApp(p: BootProps) {
     case "returned":
       return (
         <Router>
-          <SignInReturned handed={phase.handed} />
+          <Solo>
+            <SignInReturned handed={phase.handed} />
+          </Solo>
         </Router>
       );
     case "unsupported":
       return (
         <Router>
-          <Unsupported why={phase.why} />
+          <Solo>
+            <Unsupported why={phase.why} />
+          </Solo>
         </Router>
       );
     case "enrol":
       return (
         <Router>
-          <Enrol
-            key={phase.reason}
-            reason={phase.reason}
-            marker={phase.marker}
-            join={phase.join}
-            ios={p.ios}
-            installed={p.installed}
-            add={add}
-          />
+          <Solo>
+            <Enrol
+              key={phase.reason}
+              reason={phase.reason}
+              marker={phase.marker}
+              join={phase.join}
+              ios={p.ios}
+              installed={p.installed}
+              add={add}
+            />
+          </Solo>
         </Router>
       );
     case "ready":

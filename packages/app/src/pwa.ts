@@ -11,7 +11,7 @@ export function manifest(base: string) {
     name: "OpenShrimp",
     short_name: "OpenShrimp",
     description:
-      "Your shrimp, from your phone: pair it, connect what it may reach, answer what it asks.",
+      "Your shrimp, from your phone or computer: pair it, connect what it may reach, answer what it asks.",
     start_url: base,
     scope: base,
     display: "standalone",

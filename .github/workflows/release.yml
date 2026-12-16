@@ -14,13 +14,13 @@ name: release
 #             promote.yml on that artifact: the stable release stable.yml would make from it
 #             (the same files, re-stamped and with stable manifests), signed by a second
 #             throwaway key and checked as a hub on the stable channel checks it; the artifact
-#             stable-<version>. Proves the whole chain on every run, before any key exists.
+#             stable-<version>. Checks the whole chain without access to signing secrets.
 #   sign      after both dry runs, signs it again with the pre-release key (environment
 #             `prerelease`, a read-only token) and hands on only the signatures;
 #   publish   puts them onto the same files, checks them with the hub's keys and publishes
 #             (`contents: write`, no key). GATED (both): they run only on a push to main in
 #             this repository with the repository variable OPENSHRIMP_PUBLISH set to
-#             `prerelease`, which is not set. The gate is a setting, not a lock: anyone acting
+#             `prerelease`, which enables publishing. The gate is a setting, not a lock: anyone acting
 #             with an account that administers this repository (today the owner's, which agents
 #             use too) can set the variable, make or loosen the environment, or merge a change
 #             that runs inside `sign`. What they cannot supply is the seed. Whatever reaches
@@ -66,9 +66,6 @@ permissions: {}
 defaults:
   run:
     shell: bash
-
-env:
-  BOARD: c6-amoled-2.16
 
 jobs:
   plan:
@@ -186,7 +183,8 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       PREVIOUS_TAG: ${{ needs.plan.outputs.previous-prerelease }}
-      FIRMWARE_SHA256: ${{ needs.firmware.outputs.sha256 }}
+      C6_SHA256: ${{ needs.firmware.outputs.sha256_c6 }}
+      S3_SHA256: ${{ needs.firmware.outputs.sha256_s3 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -200,13 +198,28 @@ jobs:
           path: ${{ runner.temp }}/hub
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: firmware-${{ env.BOARD }}
-          path: ${{ runner.temp }}/firmware
+          name: firmware-c6-amoled-2.16
+          path: ${{ runner.temp }}/c6
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: firmware-s3-amoled-2.16
+          path: ${{ runner.temp }}/s3
 
-      - name: The image is the one the firmware job built
+      # Only accept the expected file from each artifact, checked against
+      # the digest from the build job, independent of the downloaded sidecar.
+      - name: Check both firmware images
         run: |
-          got=$(sha256sum "$RUNNER_TEMP/firmware/shrimp-firmware-$BOARD.bin" | cut -d' ' -f1)
-          [ "$got" = "$FIRMWARE_SHA256" ] || { echo "::error::the firmware artifact is not the image the build made"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/firmware"
+          check_image() {
+            local file="shrimp-firmware-$1-amoled-2.16.bin"
+            local src="$RUNNER_TEMP/$1/$file"
+            local got
+            got=$(sha256sum "$src" | cut -d' ' -f1)
+            [ -n "$2" ] && [ "$got" = "$2" ] || { echo "::error::$file differs from the build"; exit 1; }
+            cp "$src" "$src.sha256" "$RUNNER_TEMP/firmware/"
+          }
+          check_image c6 "$C6_SHA256"
+          check_image s3 "$S3_SHA256"
 
       # Bun's official zips, as flake.nix pins them: the index names their sizes (prepare checks
       # each against its pinned SHA-256). They are not part of the release: a hub downloads Bun
@@ -313,9 +326,9 @@ jobs:
     permissions:
       contents: read
 
-  # NOT EXERCISED YET: written to be reviewed, gated so that it cannot run. `sign` and `publish`
+  # The signing and publishing jobs
   # need a push to main in this repository AND the repository variable OPENSHRIMP_PUBLISH set to
-  # `prerelease`, which is not set. A job whose `if` is false is skipped before it is given to a
+  # `prerelease`. A job whose `if` is false is skipped before it is given to a
   # runner, so its `environment` is never looked at and never created (a job that names a missing
   # environment and runs creates it, unprotected). The gate is a setting, not a lock: whoever
   # administers the repository (today the owner's account, which agents use too) can open it,

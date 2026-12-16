@@ -1,6 +1,6 @@
 import { createHash, createPrivateKey, randomBytes, sign } from "node:crypto";
 import {
-  BOARD_C6,
+  CHIP_C6,
   encodeReleaseSignature,
   firmwareFiles,
   hubTarballFile,
@@ -10,6 +10,7 @@ import {
   releaseSignedBytes,
   releaseTag,
   type ReleaseChannel,
+  type ReleaseIndex,
 } from "@openshrimp/protocol";
 import { buildTestImage, checkImage } from "./image.ts";
 import { keyIdOf, manifestFor, publicKeyOf, signManifest } from "./manifest.ts";
@@ -57,6 +58,8 @@ export function makeRelease(o: {
   order: number;
   channel?: ReleaseChannel;
   key: FixtureKey;
+  /** A channel can keep a different first release and order for each chip. */
+  images?: { chip: number; version: string; order: number }[];
   /** Change the index after it is built (a test of what is refused). */
   edit?: (index: Record<string, unknown>) => void;
   /** The hub's tarball (default: a few bytes that are not one). */
@@ -68,13 +71,29 @@ export function makeRelease(o: {
 }): Record<string, Uint8Array> {
   const channel = o.channel ?? (o.version.includes("-pre.") ? "prerelease" : "stable");
   const tarball = o.tarball ?? new TextEncoder().encode(`the hub ${o.version}, packed`);
-  const image = buildTestImage({ body: new TextEncoder().encode(`firmware ${o.version}`) });
-  const checked = checkImage(image);
-  if (!checked.ok) throw new Error(checked.error);
-  const fields = manifestFor(checked.image, { version: o.version, order: o.order });
-  if (!fields.ok) throw new Error(fields.error);
-  const manifest = signManifest(fields.fields, o.key.seed);
-  const fw = firmwareFiles(BOARD_C6);
+  const firmware: ReleaseIndex["firmware"] = {};
+  const files: Record<string, Uint8Array> = {};
+  for (const { chip, version, order } of o.images ?? [
+    { chip: CHIP_C6, version: o.version, order: o.order },
+  ]) {
+    const image = buildTestImage({ chip, body: new TextEncoder().encode(`firmware ${version}`) });
+    const checked = checkImage(image);
+    if (!checked.ok) throw new Error(checked.error);
+    const fields = manifestFor(checked.image, { version, order });
+    if (!fields.ok) throw new Error(fields.error);
+    const { board } = fields.fields;
+    const fw = firmwareFiles(board);
+    files[fw.image] = image;
+    files[fw.manifest] = signManifest(fields.fields, o.key.seed);
+    firmware[board] = {
+      file: fw.image,
+      size: image.length,
+      sha256: sha(image),
+      manifest: fw.manifest,
+      firstShipped: version,
+      order,
+    };
+  }
   const index: Record<string, unknown> = {
     format: "openshrimp/hub-v1",
     version: o.version,
@@ -96,16 +115,7 @@ export function makeRelease(o: {
             },
       },
     },
-    firmware: {
-      [BOARD_C6]: {
-        file: fw.image,
-        size: image.length,
-        sha256: sha(image),
-        manifest: fw.manifest,
-        firstShipped: o.version,
-        order: o.order,
-      },
-    },
+    firmware,
   };
   o.edit?.(index);
   const bytes = new TextEncoder().encode(JSON.stringify(index, null, 2));
@@ -113,8 +123,7 @@ export function makeRelease(o: {
     [RELEASE_INDEX_FILE]: bytes,
     [RELEASE_SIG_FILE]: signIndex(bytes, o.key),
     [hubTarballFile(o.version)]: tarball,
-    [fw.image]: image,
-    [fw.manifest]: manifest,
+    ...files,
     ...o.served,
   };
 }

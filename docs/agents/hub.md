@@ -503,8 +503,8 @@ The hub **finds and checks releases** of OpenShrimp on GitHub (epic #227; how, i
 one Yes: the hub first, then every shrimp** (the system update, [below](#the-system-update);
 how it runs, in [releases.md](releases.md#the-system-update)).
 [`openshrimp hub install`](#installing-the-hub-from-a-release-openshrimp-hub-install) installs the
-hub alone, by hand. **No release key is built in yet**, so today every check says "No release key is built
-into this hub yet, so it trusts no release" and **calls nothing**.
+hub alone, by hand. The hub uses the [built-in keys](releases.md#the-keys-made) for the chosen
+channel. Once the hub is healthy it offers each device the firmware for its board.
 
 ```sh
 nix develop -c bun run hub update status                 # version, channel, daily check, what was found (local time)
@@ -2640,7 +2640,7 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   from `github.com` (its signed index and signature). No account, no cookie, nothing about
   you: the `User-Agent` is
   `openshrimp-hub/<version>`. On by default, off with `openshrimp update settings --check off`
-  (or the phone). **With no release key built in (today) it calls nothing.** Downloads go over
+  (or the phone). A build without a key for its channel calls nothing. Downloads go over
   https to GitHub's hosts only, with a size cap, and nothing is downloaded before the index
   verifies. `openshrimp voice setup` (never the hub itself) fetches the speech models.
 - MCP and the agents API need a bearer token; refusals are logged. The hub's own brain has a

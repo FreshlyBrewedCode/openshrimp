@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import {
+  BOARD_C6,
+  BOARD_S3,
   encode,
   parseHubMessage,
   type FirmwareTrust,
@@ -84,7 +86,12 @@ export class Shrimp {
     handle.receive(
       encode(
         signedHelloV3(this.key, hub.hubId, hash, {
-          device: "board",
+          device:
+            this.rx.board === BOARD_C6
+              ? "shrimp-c6"
+              : this.rx.board === BOARD_S3
+                ? "shrimp-s3"
+                : "board",
           firmware: `${rel}+${this.rx.running.sha256.slice(0, 7)}`,
           ...(this.saysOrder
             ? { image: this.rx.running.sha256, order: this.rx.running.order }

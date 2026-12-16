@@ -38,7 +38,7 @@ script passes them to the hub itself, so it never reaches the real ones.
 
 **On a phone, against a hub you run:** the app needs HTTPS away from the hub's computer. Serve
 the hub through `tailscale serve` (HTTPS on the tailnet name to the hub's port), start it with
-`--allow-host <name> --public-url https://<name>`, run `openshrimp phone` on its computer and
+`--allow-host <name> --public-url https://<name>`, run `openshrimp device invite` on its computer and
 scan the QR code. On an iPhone: open the address in Safari, Share › Add to Home Screen, open
 OpenShrimp from the Home Screen and scan the code (or type it) **inside the app**: the installed
 app has storage of its own.
@@ -133,7 +133,7 @@ tested; `src/ui/columns.tsx`; the `@media (min-width: 800px)` block at the end o
 - **Words:** a browser with a mouse and no touch calls itself a browser, not a phone
   (`thisDevice()`: "Add this browser", Settings › This browser, the notification texts).
   Enrolment is unchanged: the
-  browser is added with today's `openshrimp phone` link (opened in it) or its typed code.
+  browser is added with today's `openshrimp device invite` link (opened in it) or its typed code.
 - **Below 800 nothing changes:** every phone screenshot of `app:shots` (390 and 360 wide, larger
   text) compared pixel for pixel equal before and after this layout came in.
 
@@ -172,7 +172,7 @@ decides which phone this is:
 
 ### Adding this phone (`screens/enrol.tsx`, `phone/`)
 
-- **The first screen** says what to do in one line: run `openshrimp phone` on the hub's computer,
+- **The first screen** says what to do in one line: run `openshrimp device invite` on the hub's computer,
   scan the code it shows. The app's own scanner (`ui/viewfinder.tsx`, shared with pairing a
   shrimp: explained before the browser asks, started at once when the camera is allowed, a denied
   or missing camera says so and "Type it" becomes the action) reads the link; **Type it** takes
@@ -190,7 +190,7 @@ decides which phone this is:
   still there is an **evicted key**: "Add this phone again", naming `openshrimp device remove
 <name>` for the stale entry (the only place the command is named). `navigator.storage.persist()`
   is asked after every enrolment and a refusal is not mentioned.
-- **Failures** (`enrolWords`): `closed` (run out or used: run `openshrimp phone` again),
+- **Failures** (`enrolWords`): `closed` (run out or used: run `openshrimp device invite` again),
   `wrong-secret`, `wrong-hub`, `unreachable`, `timeout`, each a sentence on the screen.
 - **After enrolment** the app opens with "Added to <hub> as <name>." (hidden during the first
   run, where the shrimp's bubble is the only voice); a hub with no shrimp opens the first run,
@@ -294,7 +294,7 @@ DOM (`app.test.tsx`, happy-dom, test-only: what they say, what their buttons do,
 goes; adding this phone, an evicted key, a removed phone, the link's states, the paste sign-in).
 **`src/hub/real.test.ts` runs the real client against a real hub** (`scripts/hub-kit.ts`: `serve`
 in the test's process, temp dirs, port 0, a scripted brain, the simulator's own client as the
-shrimp, `openshrimp phone`'s own code): enrolment by link and by code, every topic, an ask
+shrimp, `openshrimp device invite`'s own code): enrolment by link and by code, every topic, an ask
 answered on the phone and one the shrimp answered first, apps, approvals, a role, pairing a
 shrimp (a wrong code, then its QR code), signing in at the fake provider with the pasted
 address, a request while the link is down, a removed phone, notifications on and off through the

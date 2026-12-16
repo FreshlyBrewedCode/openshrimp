@@ -21,7 +21,7 @@ import {
 
 /**
  * The phone app's real client against a real hub (#162): `serve` in this process (temp dirs,
- * port 0, a scripted brain), `openshrimp phone`'s own code for the enrolment, the simulator's own
+ * port 0, a scripted brain), `openshrimp device invite`'s own code for the enrolment, the simulator's own
  * client as the shrimp, the owner link over real sockets and the real link (WebAssembly in Bun).
  */
 
@@ -620,7 +620,7 @@ describe("the client without a hub", () => {
 
   test("the hub's refusals become sentences; an ask keeps its first and last answers", () => {
     expect(refusal("not-paired", "Home hub")).toMatchObject({ reason: "removed" });
-    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp phone");
+    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp device invite");
     expect(refusal("version", "Home hub").fix).toContain("too old");
     const a = toAsk({
       id: "widget:x",

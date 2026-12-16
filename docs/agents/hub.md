@@ -340,7 +340,7 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 `packages/lab/src/device/pair.test.ts`.
 
 - They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
-  only, nothing secret. The CLI writes it (`pair`, `add`, `remove`, `phone`) and, since the phone
+  only, nothing secret. The CLI writes it (`pair`, `add`, `remove`, `invite`) and, since the phone
   pairs and forgets shrimps, the hub does too; both read, change and replace it under
   `devices.json.lock`, so neither puts back a removed device or loses an added one. A running hub
   reads it on every sign-in and watches it (once a second), so changes work without a restart.
@@ -766,7 +766,7 @@ TimeoutStopSec=30
 ## Phones: enrolment and the owner role (ADR 0014)
 
 A phone is **a paired peer of kind `phone`**: its own Ed25519 key (WebCrypto, not extractable),
-enrolled by `openshrimp phone`, speaking the **owner role** inside the same encrypted link a
+enrolled by `openshrimp device invite`, speaking the **owner role** inside the same encrypted link a
 shrimp uses ([ADR 0014](../adr/0014-the-phone-app-and-the-hub.md); messages:
 [packages/protocol/README.md, "The owner role"](../../packages/protocol/README.md#the-owner-role)).
 A paired phone is a trusted device (the user's decision, #104).
@@ -779,7 +779,8 @@ nix develop -c bun run hub device list                            # phones show 
 nix develop -c bun run hub device remove pixel                    # its link closes at once (not-paired)
 ```
 
-- **`openshrimp phone`** reaches the running hub like `device pair` (loopback, the local key;
+- **`openshrimp device invite`** (the app on a phone or a browser; the old name `openshrimp phone`
+  still works for now and says the new one, #212) reaches the running hub like `device pair` (loopback, the local key;
   `POST /api/phone`, `GET /api/phone/events`, `POST /api/phone/name`, `DELETE /api/phone`;
   `phone-api.ts`, `cli-phone.ts`). The hub opens the **phone window** (its own pairing core,
   `accepts: ["join"]`: a shrimp asking to pair never takes it) and draws a 128-bit secret; the

@@ -240,8 +240,8 @@ export function ForgetPhone() {
           <code className="t">openshrimp device remove {name}</code>
         </div>
         <p className="d" style={{ padding: "14px 28px 8px" }}>
-          Other phones are added with openshrimp phone and listed with openshrimp device list, on
-          your hub's computer.
+          Other phones and browsers are added with openshrimp device invite and listed with
+          openshrimp device list, on your hub's computer.
         </p>
       </Screen>
     </Sheet>

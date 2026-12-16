@@ -54,7 +54,7 @@ export const PAIRED_LINGER_MS = 3_000;
 
 /**
  * What the user brought from the shrimp, or (a phone's enrolment, ADR 0014) the secret the hub
- * drew for `openshrimp phone`, which the phone brings.
+ * drew for `openshrimp device invite`, which the phone brings.
  */
 export type PairingSecret =
   | { via: "code"; digits: string }

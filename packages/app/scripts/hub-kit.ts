@@ -2,7 +2,7 @@
 // client's tests (src/hub/real.test.ts): `serve` in this process on 127.0.0.1, its dirs in temp
 // folders, a scripted brain (FakeBrain: no model, no Claude Code turn), a simulator paired as the
 // shrimp (the lab's own client, over the encrypted link), a connection that signs in at a fake
-// OAuth provider and one with tools, and `openshrimp phone`'s own code for the enrolment window.
+// OAuth provider and one with tools, and `openshrimp device invite`'s own code for the enrolment window.
 // Nothing here touches the real config, data or state dirs.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +63,7 @@ export interface Kit {
   /** The fake provider of the "mail" connection: `authorize(url)` plays the browser. */
   oauth: ReturnType<typeof serveFakeOAuth>;
   brain: FakeBrain;
-  /** Open the enrolment window (`openshrimp phone`'s code): the link, the code, its end. */
+  /** Open the enrolment window (`openshrimp device invite`'s code): the link, the code, its end. */
   phone(o?: { name?: string; qr?: boolean; out?: (l: string) => void }): Promise<{
     link: string;
     code: string;
@@ -259,7 +259,8 @@ export async function startKit(o: KitOptions = {}): Promise<Kit> {
       for (let i = 0; i < 400 && !out.some((l) => l.includes("#join=")); i++) await Bun.sleep(10);
       const link = out.find((l) => l.includes("#join="))?.trim();
       const code = /type this code in the app: (\S+)/.exec(out.join("\n"))?.[1];
-      if (!link || !code) throw new Error(`openshrimp phone did not open: ${out.join(" | ")}`);
+      if (!link || !code)
+        throw new Error(`openshrimp device invite did not open: ${out.join(" | ")}`);
       return { link, code, done };
     },
     waitingShrimp: simulator,

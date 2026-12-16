@@ -297,7 +297,7 @@ Two renderers on purpose ([ADR 0001](adr/0001-renderer.md)):
   for the owner's phone (pairing, connections and approvals, asks, settings). It draws a
   shrimp's screen with the lab's `SceneView` at thumbnail size and talks to the hub through one
   `HubClient` interface; today a mock stands behind it. The hub's side of the real link is built
-  (ADR 0014, #156): the phone is a paired peer of kind `phone`, enrolled by `openshrimp phone`
+  (ADR 0014, #156): the phone is a paired peer of kind `phone`, enrolled by `openshrimp device invite`
   (a QR code, a link and a code that work once), speaking the **owner role** inside the same
   encrypted link (`/device?v=3`; messages in `@openshrimp/protocol`, the client in
   `@openshrimp/owner-client`); the app's real `HubClient` on it comes next
@@ -629,7 +629,7 @@ agents domain is the first built-in one.
   in `devices.json` next to the tokens (the CLI and, for shrimps paired from the phone, the hub
   write it under its lock; the hub's last-seen times are in `devices-seen.json`). A phone is a
   record of kind `phone` ([ADR 0014](adr/0014-the-phone-app-and-the-hub.md)): it signs in with
-  the owner role only, and only from the hub's shell is one enrolled (`openshrimp phone`: a
+  the owner role only, and only from the hub's shell is one enrolled (`openshrimp device invite`: a
   128-bit secret, one use, ten minutes, the same SPAKE2 as a shrimp's QR path). The hub serves
   the phone app over HTTPS (a proxy's `X-Forwarded-Proto`) or loopback only. Paired by the six digits the device shows (`openshrimp device pair`, the
   pairing core, #125) or by hand (`device add`); `list` and `remove` cover both (removal closes

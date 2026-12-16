@@ -238,7 +238,7 @@ sections below keep the original text; where they disagree, this list wins.
   which the CLI takes too), naming the shrimp `shrimp`, `shrimp-2`, … (a key paired before keeps
   its name). The QR path checks that the key in `pair` is the one the QR code named.
 - **A third password in the PAKE seam:** `join:` · 16 bytes, a phone's enrolment secret drawn by
-  the hub (`openshrimp phone`). It runs only on the phone's own window (a second core, reached by
+  the hub (`openshrimp device invite`). It runs only on the phone's own window (a second core, reached by
   `/device?v=3&join`), so a shrimp asking to pair never meets it, and the reverse.
 
 **Setup over USB, as built (section 4; part of #103).**

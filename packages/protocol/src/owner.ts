@@ -96,7 +96,7 @@ export function decodeJoinCode(text: string): Uint8Array | null {
 export const APP_PATH = "/app/";
 
 /**
- * The enrolment link `openshrimp phone` prints and draws as a QR code:
+ * The enrolment link `openshrimp device invite` prints and draws as a QR code:
  * `<origin>/app/#join=<secret, base64url>&hub=<hub id, base64url>`. `origin` is the address the
  * phone should use for the hub (the tailnet name over HTTPS, or loopback on the hub's own
  * computer). The secret is in the **fragment**: a browser never sends it in a request, so it is

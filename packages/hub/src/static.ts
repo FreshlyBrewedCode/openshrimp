@@ -90,7 +90,7 @@ export function overHttps(headers: Headers): boolean {
 
 /** The page the app is refused with on plain HTTP: why, and what to open instead. */
 function insecurePage(): Response {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not a secure address</title></head><body style="font:17px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px"><h1 style="font-size:1.4rem">This address isn't secure</h1><p>OpenShrimp opens only over HTTPS, or on the hub's own computer. Open it through the address <code>openshrimp phone</code> gives you on the hub's computer.</p></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not a secure address</title></head><body style="font:17px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 16px"><h1 style="font-size:1.4rem">This address isn't secure</h1><p>OpenShrimp opens only over HTTPS, or on the hub's own computer. Open it through the address <code>openshrimp device invite</code> gives you on the hub's computer.</p></body></html>`;
   return new Response(html, {
     status: 403,
     headers: {

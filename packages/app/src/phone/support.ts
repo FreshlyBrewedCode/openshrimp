@@ -58,7 +58,7 @@ export async function askToPersist(): Promise<boolean> {
 
 /**
  * What the app calls the device it runs on: a phone, or a browser on a computer (a mouse, no
- * touch first). Only the words change: either is enrolled the same way, as `openshrimp phone`
+ * touch first). Only the words change: either is enrolled the same way, as `openshrimp device invite`
  * adds it.
  */
 export function thisDevice(

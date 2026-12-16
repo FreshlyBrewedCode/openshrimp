@@ -88,6 +88,20 @@ describe("the hub's update sessions", () => {
     expect(e.chunks).toHaveLength(10);
   });
 
+  test("how far it is, for the phone (#270): null before a chunk, then the share it has", () => {
+    const e = setup();
+    expect(e.updates.progress("desk")).toBeNull();
+    e.start();
+    expect(e.updates.progress("desk")).toBeNull();
+    e.updates.state(1, pull(0));
+    expect(e.updates.progress("desk")).toBeNull();
+    e.updates.state(1, pull(4 * 4096));
+    expect(e.updates.progress("desk")).toBe(Math.floor(((4 * 4096) / e.image.size) * 100));
+    e.updates.state(1, { t: "update-state", id: 7, state: "verifying" });
+    expect(e.updates.progress("desk")).toBe(100);
+    expect(e.updates.progress("bedside")).toBeNull();
+  });
+
   test("a device refusal or failure ends it with the device's reason, in words", () => {
     for (const [state, reason, phase] of [
       ["refused", "downgrade", "refused"],

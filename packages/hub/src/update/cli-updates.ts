@@ -163,12 +163,37 @@ export interface UpdateCommandOptions {
   err?: Out;
 }
 
-/** A time as this machine's local time, said so (the daily check's time is local too). */
-const when = (ms: number) => {
+/**
+ * A time as the hub's local time, said so: the daily check's time is the hub's, so `next` and the
+ * other times are shown in the hub's zone (`zone`), not this command line's (which may run with
+ * another `TZ`). Without a zone (an older hub, or read from the files here): this machine's.
+ */
+export function whenIn(ms: number, zone?: string): string {
   const d = new Date(ms);
+  let parts: Record<string, string> | null = null;
+  if (zone)
+    try {
+      parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-CA", {
+          timeZone: zone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+        })
+          .formatToParts(d)
+          .map((p) => [p.type, p.value]),
+      );
+    } catch {
+      parts = null;
+    }
+  if (parts)
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} the hub's time`;
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} local time`;
-};
+}
 
 /** A public key in hex (64 characters), or null. */
 export function parseKey(hex: string): Uint8Array | null {
@@ -178,12 +203,13 @@ export function parseKey(hex: string): Uint8Array | null {
 
 /** `update status` in lines. */
 export function statusLines(s: UpdatesState): string[] {
+  const when = (ms: number) => whenIn(ms, s.zone);
   const kind = s.current.kind;
   const channel = s.settings.channel === "stable" ? "stable" : "pre-release";
   const lines = [`openshrimp ${s.current.version} (${kind}), on the ${channel} channel`];
   lines.push(
     s.settings.check
-      ? `Daily check: on, at ${s.settings.at} local time${s.settings.atDefault ? " (the default: 04:00 and this hub's own minutes)" : ""}${s.next !== null ? `; next ${when(s.next)}` : ""}`
+      ? `Daily check: on, at ${s.settings.at} ${s.zone ? `the hub's time (${s.zone})` : "local time"}${s.settings.atDefault ? " (the default: 04:00 and this hub's own minutes)" : ""}${s.next !== null ? `; next ${when(s.next)}` : ""}`
       : "Daily check: off (openshrimp update settings --check on)",
   );
   lines.push(
@@ -263,7 +289,9 @@ export async function updateCommand(
     const r = o.hub ? await o.hub("", { method: "GET" }) : null;
     if (r?.status === 200) state = r.body as unknown as UpdatesState;
     else {
-      state = local("all").state();
+      // Read here: the times are this machine's, so they are said as local time.
+      const { zone: _zone, ...here } = local("all").state();
+      state = here;
       if (r)
         err(`(the hub did not answer: ${String(r.body.error ?? r.status)}; read from the files)`);
     }

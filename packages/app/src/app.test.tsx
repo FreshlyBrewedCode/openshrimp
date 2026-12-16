@@ -456,6 +456,218 @@ describe("notifications (#292)", () => {
   });
 });
 
+describe("updates (round 10, moment 8; #270)", () => {
+  const seg = (label: string, value: "on" | "off") =>
+    document.querySelector<HTMLInputElement>(
+      `fieldset[aria-label="${label}"] input[value="${value}"]`,
+    );
+  const panes = () => [...document.querySelectorAll("main > .pane, main > .done-line")];
+  afterEach(() => localStorage.clear());
+
+  test("the question on Home like any ask; opened: every device, its two versions, its turn", async () => {
+    await open("one", "/", { updates: "ask", updateStepMs: 20 });
+    expect(h1()).toBe("Needs you");
+    const first = panes()[0]!;
+    expect(first.classList.contains("need")).toBe(true);
+    expect(nameOf(first)).toBe("OpenShrimp asks: Update to 0.3.0? Hub + 2 shrimps. Open it.");
+    expect(text()).toContain("0.2.0 · update ready");
+    await click(/^OpenShrimp asks/);
+    expect(hash()).toBe("#/update");
+    expect(h1()).toBe("Update to 0.3.0?");
+    expect(document.querySelector(".screen")!.classList.contains("need")).toBe(true);
+    for (const t of [
+      "Home hub",
+      "0.2.0 → 0.3.0",
+      "goes first",
+      "then, about 2 minutes",
+      "at 34 %: when it is on the cable",
+      "Release notes",
+    ])
+      expect(text()).toContain(t);
+    const notes = document.querySelector<HTMLAnchorElement>("a[href*='/releases/tag/v0.3.0']");
+    expect(notes?.rel).toContain("noopener");
+    // The strip: back on the left, Later, Update on the right.
+    const keys = [...document.querySelectorAll(".strip button")].map(nameOf);
+    expect(keys).toEqual(["Back", "Later", "Update"]);
+    // The Yes: "Updating", a pane per device; the hub restarts and comes back; Desk counts.
+    await click("Update");
+    await until(() => h1() === "Updating", "updating");
+    await until(() => text().includes("restarting, back in a moment"), "the restart");
+    expect(document.querySelector(".strip .state")?.textContent).toBe("Hub restarting…");
+    expect(text()).not.toContain("Reconnecting");
+    await until(() => !!document.querySelector("progress.meter"), "Desk counts");
+    expect(text()).toContain("Keep it plugged in");
+    // Bedside is below the power rule: done but for it, said in one line.
+    await until(() => h1() === "Updated to 0.3.0", "done but for Bedside", 20_000);
+    expect(text()).toContain("Bedside waits for power");
+  });
+
+  test("Later goes back; the question leaves Home until it is asked again", async () => {
+    const m = await open("one", "/update", { updates: "ask" });
+    await click("Later");
+    await until(() => m.updates.get()!.later !== null, "later");
+    expect(h1()).toBe("All calm");
+    expect(text()).not.toContain("Update to 0.3.0?");
+  });
+
+  test("the hub restarting is part of the update, never 'Reconnecting'", async () => {
+    await open("one", "/", { updates: "restarting" });
+    await settle(10);
+    expect(h1()).toBe("Updating");
+    expect(text()).toContain("Restarting…");
+    expect(text()).not.toContain("Reconnecting");
+    expect(text()).not.toContain("Lost Home hub");
+    expect(text()).toContain("0.2.0 → 0.3.0 · restarting, back in a moment");
+  });
+
+  test("done: one calm line on Home, gone once Home was left", async () => {
+    await open("one", "/", { updates: "done" });
+    expect(h1()).toBe("All calm");
+    const line = document.querySelector("main > .done-line");
+    expect(line && nameOf(line)).toBe("Updated to 0.3.0. Open it.");
+    await click(/^Apps/);
+    await act(async () => history.back());
+    await until(() => hash() === "#/", "home again");
+    await settle(10);
+    expect(document.querySelector("main > .done-line")).toBeNull();
+  });
+
+  test("a shrimp went back: its plain words, what was not started; opened, Try again", async () => {
+    const m = await open("one", "/", { updates: "went-back", updateStepMs: 20 });
+    const pane = panes()[0]!;
+    expect(nameOf(pane)).toBe(
+      "Desk: Went back to 0.2.0. 0.3.0 lost the hub. Bedside was not started. Open it.",
+    );
+    expect(pane.classList.contains("need")).toBe(false);
+    await click(/^Desk: Went back/);
+    expect(h1()).toBe("Went back to 0.2.0");
+    expect(text()).toContain("Try again updates it, firmware only.");
+    await click("Try again");
+    await until(() => m.updates.get()!.run?.ended === null, "the rest runs");
+  });
+
+  test("Settings › Updates: the version, the daily check and its time, automatic, pre-releases, each shrimp", async () => {
+    const m = await open("one", "/settings", { updates: "current" });
+    await click(/^Updates/);
+    expect(hash()).toBe("#/settings/updates");
+    expect(h1()).toBe("Updates");
+    expect(text()).toContain("OpenShrimp 0.2.0");
+    expect(text()).toMatch(/Up to date · checked (today|yesterday) \d\d:\d\d/);
+    expect(text()).toContain("The hub's time (UTC)");
+    expect(document.querySelector<HTMLInputElement>("#update-at")!.value).toBe("03:00");
+    // Automatic updates: off by default; on is said.
+    expect(seg("Automatic updates", "off")!.checked).toBe(true);
+    await act(async () => seg("Automatic updates", "on")!.click());
+    await until(() => m.updates.get()!.settings.automatic, "automatic on");
+    expect(text()).toContain("installed at 03:00 without asking: the hub first, then the shrimps");
+    await act(async () => seg("Pre-releases", "on")!.click());
+    await until(() => m.updates.get()!.settings.channel === "prerelease", "pre-releases");
+    await act(async () => seg("The daily check", "off")!.click());
+    await until(() => !m.updates.get()!.settings.check, "check off");
+    expect(document.querySelector("#update-at")).toBeNull();
+    expect(text()).toContain("nothing runs by itself until it is on");
+    // Each shrimp with its version and hash; never the firmware key's Yes.
+    expect(text()).toContain("Desk0.2.0 · 9e41a07");
+    expect(text()).toContain("Bedside0.2.0 · 9e41a07");
+    expect(text()).toContain("that Yes is never given here");
+    await click("Check now");
+    await until(() => text().includes("Up to date: 0.2.0 is the newest"), "checked");
+  });
+
+  test("every shrimp carries its version; its page the hash too", async () => {
+    await open("one", "/", { updates: "done" });
+    await click(/^Shrimps/);
+    expect(text()).toContain("On your desk · 0.3.0");
+    expect(text()).toContain("By your bed · 0.3.0");
+    await click(/^Desk/);
+    expect(text()).toContain("0.3.0 · 5c25cc2");
+  });
+
+  test("a hub that does not update itself: no Update, and why", async () => {
+    await open("one", "/settings/updates", { updates: "off" });
+    expect(text()).toContain("update it your way");
+  });
+
+  test("a hub that has not come back from its restart: the link's words, and why", async () => {
+    await open("one", "/", { updates: "not-back" });
+    await settle(10);
+    expect(h1()).toBe("Reconnecting");
+    expect(text()).toContain("Home hub has not come back from its update.");
+    expect(text()).not.toContain("Restarting…");
+    expect(text()).toContain("not back from its restart");
+    await click(/^Settings/);
+    expect(document.querySelector(".strip .state")?.textContent).toBe("Reconnecting…");
+  });
+
+  test("after Later (here or on another phone): the update is still on offer, asked again", async () => {
+    await open("one", "/update", { updates: "later" });
+    expect(h1()).toBe("Update to 0.3.0");
+    expect(text()).toMatch(/Asked again (today|tomorrow|\d+ \w+) \d\d:\d\d\./);
+    expect(text()).not.toContain("Up to date");
+    expect([...document.querySelectorAll(".strip button")].map(nameOf)).toEqual(["Back", "Update"]);
+    expect(document.querySelector(".top")?.textContent).toContain("later");
+  });
+
+  test("after Later, Settings › Updates says when it is asked again, and opens it", async () => {
+    await open("one", "/settings/updates", { updates: "later" });
+    expect(text()).toMatch(/Update to 0\.3\.0, asked again/);
+    expect(text()).not.toMatch(/Up to date ·/);
+    await click(/^This hub and the app/);
+    expect(hash()).toBe("#/update");
+  });
+
+  test("the question's corner: 'again' only for the version put off before", async () => {
+    const m = await open("one", "/update", { updates: "ask" });
+    const corner = () => document.querySelector(".top")?.textContent ?? "";
+    expect(corner()).toContain("now");
+    const u = m.updates.get()!;
+    await act(async () => m.updates.set({ ...u, later: { version: "0.2.9", until: Date.now() } }));
+    expect(corner()).toContain("now");
+    await act(async () => m.updates.set({ ...u, later: { version: "0.3.0", until: Date.now() } }));
+    expect(corner()).toContain("again");
+  });
+
+  test("went back: to the shrimp's own earlier version, not the hub's", async () => {
+    const m = await open("one", "/", { updates: "went-back" });
+    await act(async () =>
+      m.shrimps.set(
+        m.shrimps
+          .get()
+          .map((s) => (s.id === "desk" ? { ...s, firmware: { version: "0.1.9", hash: null } } : s)),
+      ),
+    );
+    expect(nameOf(panes()[0]!)).toStartWith("Desk: Went back to 0.1.9.");
+  });
+
+  test("updates not arrived yet (right after a reload): nothing said until they are", async () => {
+    const m = await open("one", "/settings/updates", { updates: "current" });
+    const u = m.updates.get();
+    await act(async () => m.updates.set(null));
+    expect(h1()).toBe("Updates");
+    expect(text()).not.toContain("does not say anything about updates");
+    // A hub from before updates (its ops lack them) is said so.
+    (m as unknown as { can: (op: string) => boolean }).can = () => false;
+    await act(async () => m.updates.set(u));
+    await act(async () => m.updates.set(null));
+    expect(text()).toContain("does not say anything about updates");
+  });
+
+  const order = () =>
+    new Set(
+      [...document.querySelectorAll("fieldset")].map((f) =>
+        [...f.querySelectorAll("input")].map((i) => i.value).join(","),
+      ),
+    );
+  test("every switch reads On, then Off (one order in the app): Updates", async () => {
+    await open("one", "/settings/updates", { updates: "current" });
+    expect(order()).toEqual(new Set(["on,off"]));
+  });
+  test("every switch reads On, then Off (one order in the app): Notifications", async () => {
+    await open("one", "/settings/notifications", { notifications: { can: "yes", on: true } });
+    expect(order()).toEqual(new Set(["on,off"]));
+  });
+});
+
 describe("accessibility basics", () => {
   test("every button has a name; every screen one headline", async () => {
     for (const [f, route] of [

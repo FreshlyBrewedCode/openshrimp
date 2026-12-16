@@ -20,6 +20,7 @@ import {
   type ShrimpItem,
   type Topic,
 } from "@openshrimp/protocol";
+import { browserPush, PushRefused, type PushPort } from "../phone/push.ts";
 import { matchesRedirect, SIGN_IN_CHANNEL } from "./sign-in.ts";
 import {
   HubError,
@@ -34,6 +35,7 @@ import {
   type IconKind,
   type Live,
   type LinkState,
+  type Notifications,
   type PairingSession,
   type PairOutcome,
   type PairProof,
@@ -98,6 +100,8 @@ export interface RealOptions {
   visibility?: Visibility;
   /** Where a sign-in that lands on an address of the app's is handed over (default: a BroadcastChannel). */
   signInChannel?: { onmessage: ((e: { data: unknown }) => void) | null; close(): void } | null;
+  /** The browser's Web Push (#292; default: this browser's). */
+  push?: PushPort;
 }
 
 /** The kinds the app draws; anything else falls back. */
@@ -272,8 +276,16 @@ export class RealHubClient implements HubClient {
   readonly connections: Live<Connection[]>;
   readonly asks: Live<Ask[]>;
   readonly settings: Live<Settings>;
+  readonly notifications: Live<Notifications>;
 
   private readonly link: OwnerPort;
+  private readonly push: PushPort;
+  private pushKey: Promise<string> | null = null;
+  /** Bumped when the browser's side may have changed (a permission asked). */
+  private pushLocal = 0;
+  /** This run turned notifications off: the hub's push key changed and renewing needs a press. */
+  private pushLapsed = false;
+  private readonly pushListeners = new Set<() => void>();
   private readonly hubName: string;
   private readonly visibility: Visibility;
   private readonly screens = new Map<string, Live<ShrimpScreen | null>>();
@@ -304,6 +316,35 @@ export class RealHubClient implements HubClient {
     );
     this.asks = mapped(this.link.topic<AskItem[]>("asks"), (l) => l.map(toAsk), []);
     this.settings = mapped(this.link.topic<SettingsState>("settings"), toSettings, EMPTY_SETTINGS);
+    this.push = o.push ?? browserPush();
+    let pushMemo: { key: unknown[]; value: Notifications } | null = null;
+    this.notifications = {
+      get: () => {
+        const h = hubTopic.get();
+        const support = this.push.support();
+        const offered = h?.push !== undefined && this.can("push-subscribe");
+        const key = [h?.push, support, offered, this.pushLocal];
+        if (pushMemo && key.every((k, i) => k === pushMemo!.key[i])) return pushMemo.value;
+        const value: Notifications = !offered
+          ? { can: "hub", on: false, preview: false }
+          : {
+              can: support,
+              on: h!.push!.on,
+              preview: h!.push!.preview,
+              ...(this.pushLapsed && !h!.push!.on ? { lapsed: true } : {}),
+            };
+        pushMemo = { key, value };
+        return value;
+      },
+      subscribe: (fn) => {
+        this.pushListeners.add(fn);
+        const off = hubTopic.subscribe(fn);
+        return () => {
+          this.pushListeners.delete(fn);
+          off();
+        };
+      },
+    };
     this.hub = {
       get: () => {
         const st = this.link.state.get();
@@ -355,6 +396,7 @@ export class RealHubClient implements HubClient {
     for (const live of [this.hub, this.apps, this.settings]) this.offs.push(live.subscribe(noop));
     this.watchAsks();
     this.watchConnections();
+    this.watchPush(hubTopic);
     this.offs.push(
       this.link.on((e) => {
         if (e.kind === "pairing" && e.step === "closed")
@@ -585,6 +627,123 @@ export class RealHubClient implements HubClient {
     await this.req("set-role", { role, provider, model });
   }
 
+  // ---- notifications (Web Push, #292) ----------------------------------------------------------
+
+  /** The hub's VAPID key, asked once (asking turns nothing on). */
+  private vapidKey(onLink = false): Promise<string> {
+    this.pushKey ??= (onLink ? this.link.request("push-key", {}) : this.req("push-key", {})).then(
+      (r) => r.key,
+      (e: unknown) => {
+        this.pushKey = null;
+        throw e;
+      },
+    );
+    return this.pushKey;
+  }
+
+  /** The Notifications screen is open: fetch the key now, so a press waits for less. */
+  prepareNotifications(): void {
+    if (this.hub.get().link.kind === "connected" && this.can("push-key"))
+      void this.vapidKey().catch(() => {});
+  }
+
+  private pushChanged() {
+    this.pushLocal++;
+    for (const f of [...this.pushListeners]) f();
+  }
+
+  async setNotifications(on: boolean, preview: boolean): Promise<void> {
+    const info = this.hub.get();
+    // Checked before the permission is asked: never a prompt for a request that can't go out.
+    if (info.link.kind !== "connected")
+      throw new HubError(
+        "not-connected",
+        `Not connected to ${info.name}. This works again once the link is back.`,
+      );
+    if (!on) {
+      await this.req("push-unsubscribe", {});
+      await this.push.unsubscribe().catch(() => {});
+      this.pushChanged();
+      return;
+    }
+    this.pushLapsed = false;
+    let sub;
+    try {
+      sub = await this.push.subscribe(() => this.vapidKey());
+    } catch (e) {
+      this.pushChanged();
+      if (e instanceof HubError) throw e;
+      throw new HubError("refused", pushWords(e));
+    }
+    this.pushChanged();
+    await this.req("push-subscribe", { ...sub, preview });
+  }
+
+  async testNotification(): Promise<{ ok: boolean; text: string }> {
+    return this.req("push-test", {});
+  }
+
+  /**
+   * Keeps the browser and the hub telling the same story: once per run, when the hub says this
+   * phone is on, the browser's subscription is sent again (a browser may have replaced it; the
+   * hub says nothing when it is the same), or the hub is told it is off (the permission was taken
+   * back). A subscription made with a key the hub no longer has (its push key was lost or
+   * replaced: every push would fail) is made again with the present one; where the browser wants
+   * a press for that, the hub is told it is off and the screen says why (`lapsed`), rather than
+   * showing On while nothing arrives. And notifications of questions no longer open are closed
+   * whenever the asks change.
+   */
+  private async resyncPush(preview: boolean): Promise<void> {
+    const cur = await this.push.current();
+    if (!cur) {
+      await this.link.request("push-unsubscribe", {});
+      return;
+    }
+    let sub = cur.sub;
+    // A browser that doesn't tell the key: sent as it is (the hub keeps it as before).
+    if (cur.key !== null && this.can("push-key")) {
+      // Straight on the link, like the requests around it: this runs as the link comes up.
+      const key = await this.vapidKey(true);
+      if (cur.key !== key) {
+        try {
+          sub = await this.push.renew(key);
+        } catch {
+          await this.link.request("push-unsubscribe", {});
+          this.pushLapsed = true;
+          this.pushChanged();
+          return;
+        }
+      }
+    }
+    await this.link.request("push-subscribe", { ...sub, preview });
+  }
+
+  private watchPush(hubTopic: OwnerLive<HubState | null>) {
+    let synced = false;
+    this.offs.push(
+      hubTopic.subscribe(() => {
+        const h = hubTopic.get();
+        if (synced || !h?.push?.on || this.link.state.get().kind !== "connected") return;
+        synced = true;
+        void this.resyncPush(h.push.preview).catch(() => {});
+      }),
+    );
+    let last = "";
+    this.offs.push(
+      this.asks.subscribe(() => {
+        if (this.link.state.get().kind !== "connected") return;
+        const open = this.asks
+          .get()
+          .filter((a) => !a.answered)
+          .map((a) => a.id);
+        const now = open.join("\0");
+        if (now === last) return;
+        last = now;
+        void this.push.closeExcept(open).catch(() => {});
+      }),
+    );
+  }
+
   on(listener: (e: HubEvent) => void): () => void {
     this.events.add(listener);
     return () => this.events.delete(listener);
@@ -631,3 +790,18 @@ export class RealHubClient implements HubClient {
 }
 
 const noop = () => {};
+
+/** Why notifications could not be turned on, in words. */
+function pushWords(e: unknown): string {
+  const reason = e instanceof PushRefused ? e.reason : "failed";
+  switch (reason) {
+    case "denied":
+      return "Notifications are blocked for OpenShrimp. Allow them in your phone's settings, then try again.";
+    case "install":
+      return "On an iPhone, only the app on your Home Screen gets notifications: in Safari, Share › Add to Home Screen, then turn them on there.";
+    case "unsupported":
+      return "This browser can't show notifications from a web app.";
+    default:
+      return `This browser couldn't subscribe to notifications (${(e as Error).message}). Try again.`;
+  }
+}

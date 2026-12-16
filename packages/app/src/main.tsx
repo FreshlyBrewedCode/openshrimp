@@ -17,9 +17,10 @@ import "./styles.css";
  * The phone app. Served by a hub (a build) it is **the real app**: this phone's key, the owner
  * link to its hub (`boot.tsx`). With `?fixture=…`, and always in development (Vite), it runs on
  * **the mock**, which the query sets up for playtests and screenshots (`docs/agents/app.md`):
- * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds). Both take `theme` (light | dark),
- * `inset` (top,bottom px: the safe areas a phone would give) and `freeze` (time values stand
- * still).
+ * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`,
+ * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated). Both take
+ * `theme` (light | dark), `inset` (top,bottom px: the safe areas a phone would give) and
+ * `freeze` (time values stand still).
  */
 const q = new URLSearchParams(location.search);
 const num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined);
@@ -46,6 +47,7 @@ function mockApp() {
     askArrivesAfterMs: secs("arrive"),
     shrimpAnswersAfterMs: secs("shrimp"),
     signOutAfterMs: secs("expire"),
+    notifications: notifyFlags(q.get("notify")),
   });
   // For the console and the screenshot script: client.arriveAsk("send"), shrimpAnswers(id), …
   (window as unknown as { __mock: MockHubClient }).__mock = client;
@@ -56,6 +58,17 @@ function mockApp() {
       </Router>
     </HubProvider>
   );
+}
+
+function notifyFlags(v: string | null) {
+  const f = new Set((v ?? "").split(","));
+  const can = (["install", "blocked", "unsupported", "hub"] as const).find((c) => f.has(c));
+  return {
+    on: f.has("on"),
+    preview: f.has("preview"),
+    ...(f.has("lapsed") ? { lapsed: true } : {}),
+    ...(can ? { can } : {}),
+  };
 }
 
 function realApp() {
@@ -76,6 +89,13 @@ function realApp() {
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, {
     scope: import.meta.env.BASE_URL,
+  });
+// A tap on a notification while the app is open: the worker says where (a question).
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.addEventListener("message", (e: MessageEvent) => {
+    const m = e.data as { kind?: unknown; hash?: unknown } | null;
+    if (m?.kind === "open" && typeof m.hash === "string" && /^#\/(asks\/[^/]+)?$/.test(m.hash))
+      location.hash = m.hash;
   });
 
 // Layout measures text (the shrimp's screens), so the fonts load before the first render.

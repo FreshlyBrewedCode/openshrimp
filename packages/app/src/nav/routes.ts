@@ -20,6 +20,7 @@ export type Route =
   | { name: "settings" }
   | { name: "role"; id: "assistant" | "cheap" }
   | { name: "secrets" }
+  | { name: "notifications" }
   | { name: "this-phone" }
   | { name: "welcome"; step: 1 | 2 | 3 }
   | { name: "missing"; path: string };
@@ -54,6 +55,7 @@ export function parse(hash: string): Route {
   if (a === "settings") {
     if (!b) return { name: "settings" };
     if (b === "secrets" && p.length === 2) return { name: "secrets" };
+    if (b === "notifications" && p.length === 2) return { name: "notifications" };
     if (b === "phone" && p.length === 2) return { name: "this-phone" };
     if ((b === "assistant" || b === "cheap") && p.length === 2) return { name: "role", id: b };
   }
@@ -99,6 +101,8 @@ export function format(r: Route): string {
       return `/settings/${r.id}`;
     case "secrets":
       return "/settings/secrets";
+    case "notifications":
+      return "/settings/notifications";
     case "this-phone":
       return "/settings/phone";
     case "welcome":
@@ -125,6 +129,7 @@ export function parentOf(r: Route): Route {
       return { name: "connections" };
     case "role":
     case "secrets":
+    case "notifications":
     case "this-phone":
       return { name: "settings" };
     case "welcome":

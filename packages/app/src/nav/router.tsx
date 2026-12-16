@@ -20,6 +20,8 @@ export interface Nav {
   route: Route;
   /** How many of our entries are under this one. */
   depth: number;
+  /** The place of the entry under this one (null for a link opened cold): a sheet sits on it. */
+  below: Route | null;
   push(r: Route): void;
   replace(r: Route): void;
   back(): void;
@@ -37,6 +39,11 @@ export function useNav(): Nav {
 const depthOf = (): number => {
   const s = history.state as { depth?: unknown } | null;
   return typeof s?.depth === "number" ? s.depth : 0;
+};
+/** The entry below's address, kept in this entry's state (a replace keeps it). */
+const belowOf = (): string | undefined => {
+  const s = history.state as { below?: unknown } | null;
+  return typeof s?.below === "string" ? s.below : undefined;
 };
 
 let pendingReset: Route | null = null;
@@ -62,18 +69,23 @@ export function Router({ children }: { children: ReactNode }) {
 
   const route = parse(location.hash);
   const depth = depthOf();
+  const belowHash = belowOf();
+  const below = depth > 0 && belowHash !== undefined ? parse(belowHash) : null;
   const replace = useCallback((r: Route) => {
-    history.replaceState({ depth: depthOf() }, "", `#${format(r)}`);
+    history.replaceState({ depth: depthOf(), below: belowOf() }, "", `#${format(r)}`);
     window.scrollTo?.(0, 0);
     rerender();
   }, []);
   const push = useCallback((r: Route) => {
     // A wide window shows the list beside the place: a place beside the open one takes its
     // column (`openHow`), so back still goes to the list.
-    const how = openHow(parse(location.hash), r, isWide());
+    const b = belowOf();
+    const now = location.hash;
+    const how = openHow(parse(now), r, isWide(), depthOf() > 0 && b ? parse(b) : null);
     if (how === "none") return;
-    if (how === "replace") history.replaceState({ depth: depthOf() }, "", `#${format(r)}`);
-    else history.pushState({ depth: depthOf() + 1 }, "", `#${format(r)}`);
+    if (how === "replace")
+      history.replaceState({ depth: depthOf(), below: b }, "", `#${format(r)}`);
+    else history.pushState({ depth: depthOf() + 1, below: now }, "", `#${format(r)}`);
     window.scrollTo?.(0, 0);
     rerender();
   }, []);
@@ -91,6 +103,6 @@ export function Router({ children }: { children: ReactNode }) {
     },
     [replace],
   );
-  const nav: Nav = { route, depth, push, replace, back, reset };
+  const nav: Nav = { route, depth, below, push, replace, back, reset };
   return <Ctx.Provider value={nav}>{children}</Ctx.Provider>;
 }

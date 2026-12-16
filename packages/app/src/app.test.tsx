@@ -387,6 +387,75 @@ describe("settings", () => {
   });
 });
 
+describe("notifications (#292)", () => {
+  const seg = (label: string, value: "on" | "off") =>
+    document.querySelector<HTMLInputElement>(
+      `fieldset[aria-label="${label}"] input[value="${value}"]`,
+    );
+
+  test("off by default; one switch turns them on, then the question's text and a test", async () => {
+    const m = await open("one", "/settings");
+    expect(text()).toContain("Questions while the app is closed");
+    await click(/^Notifications/);
+    expect(hash()).toBe("#/settings/notifications");
+    expect(h1()).toBe("Notifications");
+    expect(text()).toContain("Off. Your hub sends nothing for it.");
+    expect(text()).toContain("never what it says");
+    // No test while off, no second switch.
+    expect(() => button("Send a test")).toThrow();
+    expect(seg("Show the question in the notification", "on")).toBeNull();
+    await act(async () => seg("Notifications for questions", "on")!.click());
+    await until(() => m.notifications.get().on, "on");
+    expect(m.notifications.get()).toEqual({
+      can: "yes",
+      on: true,
+      preview: false,
+    });
+    expect(text()).toContain("Only who asks, in general words");
+    await act(async () => seg("Show the question in the notification", "on")!.click());
+    await until(() => m.notifications.get().preview, "preview");
+    await click("Send a test");
+    await until(() => text().includes("Sent. It should show in a moment."), "the test");
+    await act(async () => seg("Notifications for questions", "off")!.click());
+    await until(() => !m.notifications.get().on, "off");
+  });
+
+  test("an iPhone's tab, a blocked permission, an older hub: why not, and no switch", async () => {
+    await open("one", "/settings/notifications", {
+      notifications: { can: "install" },
+    });
+    expect(text()).toContain("Share › Add to Home Screen");
+    expect(seg("Notifications for questions", "on")).toBeNull();
+    await act(async () => root!.unmount());
+    mock!.dispose();
+    await open("one", "/settings/notifications", {
+      notifications: { can: "blocked" },
+    });
+    expect(text()).toContain("Allow them in your phone's settings");
+    await act(async () => root!.unmount());
+    mock!.dispose();
+    await open("one", "/settings", { notifications: { can: "hub" } });
+    expect(text()).not.toContain("Notifications");
+  });
+
+  test("turned off because the hub's key changed: says so, and on again clears it", async () => {
+    const m = await open("one", "/settings/notifications", {
+      notifications: { lapsed: true },
+    });
+    expect(text()).toContain("has a new notification key");
+    expect(text()).not.toContain("Off. Your hub sends nothing for it.");
+    await act(async () => seg("Notifications for questions", "on")!.click());
+    await until(() => m.notifications.get().on, "on");
+    expect(m.notifications.get().lapsed).toBeUndefined();
+  });
+
+  test("a question opened cold waits for the asks before it says it is gone", async () => {
+    await open("one", "/asks/widget%3Agone");
+    expect(h1()).toBe("Opening the question…");
+    await until(() => h1() === "Already answered", "gone", 5000);
+  });
+});
+
 describe("accessibility basics", () => {
   test("every button has a name; every screen one headline", async () => {
     for (const [f, route] of [
@@ -398,6 +467,7 @@ describe("accessibility basics", () => {
       ["one", "/pair/code"],
       ["two", "/shrimps"],
       ["one", "/settings/cheap"],
+      ["one", "/settings/notifications"],
     ] as const) {
       await open(f, route);
       for (const b of document.querySelectorAll("button"))
@@ -647,6 +717,63 @@ describe("a wide window", () => {
     await click("Back");
     await until(() => hash() === "#/connections", "the list");
     expect(headlines()).toEqual(["Needs you", "Connections"]);
+  });
+
+  test("opened cold, a place beside the open one stacks: back goes to the one seen", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections/mail");
+    await click(/^Calendar:/);
+    expect(hash()).toBe("#/connections/calendar");
+    await click("Back");
+    await until(() => hash() === "#/connections/mail", "back on Mail");
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+  });
+
+  test("a sheet from a detail place stacks over it; Escape returns there, focus to its opener", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections");
+    await click(/^Mail:/);
+    // A browser focuses the button it clicks; happy-dom doesn't.
+    button(/^Something else/).focus();
+    await click(/^Something else/);
+    expect(hash()).toBe("#/connections/other");
+    // The columns behind it don't move: Mail's approvals stay.
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await until(() => hash() === "#/connections/mail", "back on Mail");
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    expect(nameOf(document.activeElement!)).toMatch(/^Something else/);
+  });
+
+  test("Sign in from a signed-out connection's approvals: the sheet over them, the pane marked", async () => {
+    wideWindow(1280);
+    await open("busy", "/connections/calendar");
+    expect(current()).toEqual(["Calendar"]);
+    await click("Sign in");
+    expect(hash()).toBe("#/connections/calendar/sign-in");
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await until(() => hash() === "#/connections/calendar", "back on Calendar");
+  });
+
+  test("the opened place's headline has the focus, after back too; one main, two named strips", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections");
+    await click(/^Mail:/);
+    expect(document.activeElement?.textContent).toBe("Approvals");
+    expect(document.querySelectorAll("main").length).toBe(1);
+    expect(document.querySelector(".column.main main")).not.toBeNull();
+    expect(
+      [...document.querySelectorAll("nav.strip")].map((n) => n.getAttribute("aria-label")),
+    ).toEqual(["List actions", "Actions"]);
+    await click("Back");
+    await until(() => hash() === "#/connections", "the list");
+    expect(document.activeElement?.textContent).toBe("Connections");
+    expect(document.activeElement?.closest(".column.main")).not.toBeNull();
   });
 
   test("a sheet is a dialog over both columns; Escape closes it", async () => {

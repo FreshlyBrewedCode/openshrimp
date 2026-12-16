@@ -78,8 +78,32 @@ describe("which places a window shows", () => {
   });
 });
 
+describe("a sheet over the place it was opened from", () => {
+  const over = (hash: string, below: string | null) => {
+    const p = planOf(at(hash), true, below ? at(below) : null);
+    return { list: f(p.list), main: f(p.main), sheet: f(p.sheet) };
+  };
+  test("the columns behind it stay as they were", () => {
+    expect(over("/connections/mail/sign-in", "/connections/mail")).toEqual({
+      list: "/connections",
+      main: "/connections/mail",
+      sheet: "/connections/mail/sign-in",
+    });
+    expect(over("/connections/other", "/connections/mail")).toEqual({
+      list: "/connections",
+      main: "/connections/mail",
+      sheet: "/connections/other",
+    });
+  });
+  test("opened cold, or over another sheet, it sits on its own place", () => {
+    expect(over("/connections/other", null).main).toBe("/connections");
+    expect(over("/connections/other", "/connections/mail/sign-in").main).toBe("/connections");
+  });
+});
+
 describe("how a place opens", () => {
-  const how = (from: string, to: string, wide = true) => openHow(at(from), at(to), wide);
+  const how = (from: string, to: string, wide = true, below?: string) =>
+    openHow(at(from), at(to), wide, below === undefined ? null : at(below));
 
   test("a phone always pushes", () => {
     expect(how("/connections/mail", "/connections/calendar", false)).toBe("push");
@@ -92,12 +116,26 @@ describe("how a place opens", () => {
     expect(how("/connections/mail", "/asks/ask-archive")).toBe("push");
   });
 
-  test("wide: a place beside the open one takes its column", () => {
-    expect(how("/connections/mail", "/connections/calendar")).toBe("replace");
-    expect(how("/apps", "/settings")).toBe("replace");
-    expect(how("/asks/a", "/asks/b")).toBe("replace");
-    expect(how("/settings/assistant", "/settings/secrets")).toBe("replace");
-    expect(how("/connections/mail", "/connections/other")).toBe("replace");
+  test("wide: a place beside the open one takes its column, when the list is the entry below", () => {
+    expect(how("/connections/mail", "/connections/calendar", true, "/connections")).toBe("replace");
+    expect(how("/apps", "/settings", true, "/")).toBe("replace");
+    expect(how("/asks/a", "/asks/b", true, "/")).toBe("replace");
+    expect(how("/settings/assistant", "/settings/secrets", true, "/settings")).toBe("replace");
+  });
+
+  test("wide: else it stacks, so back goes to the place the person saw", () => {
+    // Opened cold: nothing below.
+    expect(how("/connections/mail", "/connections/calendar")).toBe("push");
+    // An ask opened from Mail's approvals: Mail is below, not the home stack beside it.
+    expect(how("/asks/a", "/asks/b", true, "/connections/mail")).toBe("push");
+  });
+
+  test("wide: a sheet always stacks, from a detail place too", () => {
+    expect(how("/connections/mail", "/connections/other", true, "/connections")).toBe("push");
+    expect(how("/connections/mail", "/connections/mail/sign-in", true, "/connections")).toBe(
+      "push",
+    );
+    expect(how("/shrimps/desk", "/shrimps/desk/forget", true, "/shrimps")).toBe("push");
   });
 
   test("wide: the open place again does nothing; a flow is always pushed", () => {

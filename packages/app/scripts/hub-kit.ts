@@ -46,6 +46,8 @@ export interface KitOptions {
    * more, and a question then takes `QUESTION_TAKES_MS` before its answer counts (#220).
    */
   quick?: boolean;
+  /** Web Push (#292): the fake push service's `fetch` (tests, screenshots), a shorter delay. */
+  push?: { fetch?: typeof fetch; delayMs?: number };
 }
 
 /** The simulators' pauses with `quick` (as the lab's own pairing tests use). */
@@ -176,6 +178,7 @@ export async function startKit(o: KitOptions = {}): Promise<Kit> {
     makeBrain: () => brain,
     ...(o.allowHosts ? { allowHosts: o.allowHosts } : {}),
     ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}),
+    ...(o.push ? { push: o.push } : {}),
   });
   cleanups.push(() => serving.stop());
   await serving.ready;

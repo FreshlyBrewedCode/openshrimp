@@ -27,6 +27,7 @@ import { fingerprint, verifyEd25519, type DeviceDirectory } from "../device-auth
 import { isPhone, type DeviceStore } from "../devices.ts";
 import type { Clock, Hub, Log } from "../hub.ts";
 import type { Pairing } from "../pairing.ts";
+import type { PushService } from "../push/service.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { OwnerHandle, OwnerLinkIo, OwnerRole } from "../secure-link.ts";
 import type { TalkFlow } from "../talk.ts";
@@ -94,6 +95,8 @@ export interface OwnerServiceOptions {
   updates?: ReleaseChecks | null;
   /** The system update (#237: `updates-start`, `-later`, `-cancel`); null: none here. */
   system?: () => SystemUpdate | null;
+  /** Web Push for questions (#292); null: this hub doesn't offer it. */
+  push?: () => PushService | null;
   clock: Clock;
   log: Log;
   /** How long a failed sign-in waits before its answer (the hub's `signInFailDelayMs`). */
@@ -395,8 +398,13 @@ class OwnerSession {
   private data(topic: string): unknown {
     const st = this.svc.state;
     switch (topic) {
-      case "hub":
-        return st.hub(this.phone!.name);
+      case "hub": {
+        const push = this.o.push?.();
+        return {
+          ...st.hub(this.phone!.name),
+          ...(push?.available ? { push: push.state(this.phone!.key) } : {}),
+        };
+      }
       case "shrimps":
         return st.shrimps();
       case "apps":
@@ -771,6 +779,31 @@ class OwnerSession {
         if (!r.ok) return fail(r.code, r.text, r.text);
         this.say("cancelled the update");
         return ok({ text: r.text });
+      }
+      case "push-key":
+      case "push-subscribe":
+      case "push-unsubscribe":
+      case "push-test": {
+        const push = o.push?.() ?? null;
+        if (!push?.available)
+          return fail(
+            "unavailable",
+            "no push here",
+            "This hub can't send notifications: it runs without a data folder or secret store.",
+          );
+        const who = { key: phone.key, name: phone.name };
+        if (m.op === "push-key") return ok({ key: await push.publicKey() });
+        if (m.op === "push-unsubscribe") {
+          push.unsubscribe(who);
+          return ok({ on: false });
+        }
+        if (m.op === "push-test") {
+          this.say("asked for a test notification");
+          return ok(await push.test(who));
+        }
+        const r = await push.subscribe(who, m);
+        if (!r.ok) return fail(r.code, r.message, r.fix);
+        return ok({ on: true, preview: m.preview });
       }
       case "set-role": {
         const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);

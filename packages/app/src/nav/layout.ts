@@ -9,7 +9,8 @@
  * - A **flow** (pairing, the first run, a place that isn't there) is one column on its own: its
  *   steps follow each other, nothing to choose beside them.
  * - **Home** has nothing above it: it is the list, and the right side waits for a choice.
- * - A **sheet** stays a sheet: the two places it sits on are drawn under it.
+ * - A **sheet** stays a sheet over the place it was opened from (the history entry below it),
+ *   so nothing behind it moves and closing it returns there; opened cold, over `under`.
  */
 import { format, parentOf, under, type Route } from "./routes.ts";
 
@@ -40,11 +41,13 @@ export function isFlow(r: Route): boolean {
 export const same = (a: Route | null, b: Route | null): boolean =>
   !!a && !!b && format(a) === format(b);
 
-export function planOf(r: Route, wide: boolean): Plan {
+/** `below`: the place of the history entry under this one (null for a link opened cold). */
+export function planOf(r: Route, wide: boolean, below: Route | null = null): Plan {
   if (!wide) return { list: null, main: r, sheet: null };
   const base = under(r);
   const sheet = base ? r : null;
-  const place = base ?? r;
+  const from = below && !under(below) ? below : null;
+  const place = base ? (from ?? base) : r;
   if (isFlow(place)) return { list: null, main: place, sheet };
   if (place.name === "home") return { list: place, main: null, sheet };
   return { list: parentOf(place), main: place, sheet };
@@ -53,14 +56,22 @@ export function planOf(r: Route, wide: boolean): Plan {
 /**
  * How a place opens. On a wide window a place beside the open one (the same list: another
  * connection, another ask, Settings while Apps is open) takes its column instead of stacking on
- * it, so back still goes to the list; the open place again does nothing. A phone always pushes.
+ * it, but only when the entry below is that very list (`below`), so back always goes to the
+ * list the person saw. A sheet always stacks, so closing it returns to where it was opened. The
+ * open place again does nothing. A phone always pushes.
  */
-export function openHow(current: Route, target: Route, wide: boolean): "push" | "replace" | "none" {
+export function openHow(
+  current: Route,
+  target: Route,
+  wide: boolean,
+  below: Route | null = null,
+): "push" | "replace" | "none" {
   if (!wide) return "push";
   if (same(current, target)) return "none";
-  const place = under(current) ?? current;
-  if (place.name === "home" || isFlow(place) || isFlow(target)) return "push";
-  return same(parentOf(target), parentOf(place)) ? "replace" : "push";
+  if (under(target) || under(current)) return "push";
+  if (current.name === "home" || isFlow(current) || isFlow(target)) return "push";
+  const list = parentOf(current);
+  return same(parentOf(target), list) && same(below, list) ? "replace" : "push";
 }
 
 /** Whether this window is wide now (false without a window, as in a test's phone-sized DOM). */

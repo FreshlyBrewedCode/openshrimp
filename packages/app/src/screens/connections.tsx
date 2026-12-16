@@ -70,7 +70,14 @@ function ConnectionPane({ c, alt, to }: { c: Connection; alt: boolean; to: Route
         ? "Signed out: sign in again"
         : (c.problem ?? c.what);
   return (
-    <Pane alt={alt && !need} need={need} minHeight={78} to={to} label={`${c.name}: ${detail}`}>
+    <Pane
+      alt={alt && !need}
+      need={need}
+      minHeight={78}
+      to={to}
+      marks={{ name: "connection", id: c.id }}
+      label={`${c.name}: ${detail}`}
+    >
       <KindIcon kind={c.kind} size={34} cut={alt && !need ? "var(--bg2)" : "var(--bg)"} />
       <div className="col" style={{ padding: "12px 0" }}>
         <div className="n">{c.name}</div>

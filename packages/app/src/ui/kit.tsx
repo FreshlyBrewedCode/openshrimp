@@ -53,8 +53,15 @@ export function Screen({
   children,
 }: ScreenProps) {
   const h = useRef<HTMLHeadingElement>(null);
-  // A new place: the screen reader starts at its headline.
-  useEffect(() => h.current?.focus({ preventScroll: true }), []);
+  const column = useColumn();
+  // A new place: the screen reader starts at its headline (the list beside an opened place
+  // leaves it to the opened one: `Columns`).
+  useEffect(() => {
+    if (column !== "list") h.current?.focus({ preventScroll: true });
+    // eslint-disable-next-line react/exhaustive-deps
+  }, []);
+  // One <main>: the opened place's. The list beside it is a plain region.
+  const Body = column === "list" ? "div" : "main";
   return (
     <div className={`screen${need ? " need" : ""}${strip === false ? " bare" : ""}`}>
       <header className="top">
@@ -70,7 +77,7 @@ export function Screen({
         )}
         {sub && <p className="sub">{sub}</p>}
       </header>
-      <main className="body">{children}</main>
+      <Body className="body">{children}</Body>
       {strip !== false && strip}
       {over}
     </div>
@@ -93,7 +100,10 @@ export function Strip({
   // Beside an opened place, the list leaves back and the link's state to it.
   const list = useColumn() === "list";
   return (
-    <nav className={`strip${inline ? " inline" : ""}`} aria-label="Actions">
+    <nav
+      className={`strip${inline ? " inline" : ""}`}
+      aria-label={list ? "List actions" : "Actions"}
+    >
       {back && !list && (
         <button className="key round" type="button" aria-label="Back" onClick={onBack ?? nav.back}>
           <Icon name="back" />
@@ -155,13 +165,15 @@ export function Key({
 
 /**
  * A pane; with `to` (the place it opens) or `onClick` the whole pane is one button. A pane with
- * `to` is marked while its place is open beside it (a wide window).
+ * `to` is marked while its place (or `marks`, when it opens a sheet for that place) is open beside
+ * it (a wide window).
  */
 export function Pane({
   alt,
   need,
   minHeight,
   to,
+  marks,
   onClick,
   label,
   children,
@@ -171,6 +183,7 @@ export function Pane({
   need?: boolean;
   minHeight?: number;
   to?: Route;
+  marks?: Route;
   onClick?: () => void;
   label?: string;
   children: ReactNode;
@@ -188,7 +201,7 @@ export function Pane({
       style={s}
       onClick={go}
       aria-label={label}
-      aria-current={to && same(to, opened) ? "page" : undefined}
+      aria-current={to && same(marks ?? to, opened) ? "page" : undefined}
     >
       {children}
     </button>
@@ -276,6 +289,16 @@ export function Sheet({
   const nav = useNav();
   // On a wide window the columns under it are drawn already (`columns.tsx`).
   const drawn = useUnderDrawn();
+  // What opened it gets the focus back when it closes (if it is still there: on a phone the
+  // place under it is drawn anew and its headline takes the focus).
+  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+  useEffect(() => {
+    const o = opener.current;
+    return () => {
+      if (o instanceof HTMLElement && o.isConnected && o !== document.body)
+        o.focus({ preventScroll: true });
+    };
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && nav.back();
     window.addEventListener("keydown", k);

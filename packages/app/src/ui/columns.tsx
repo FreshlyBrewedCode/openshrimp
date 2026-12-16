@@ -1,4 +1,11 @@
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { WIDE_QUERY, planOf, type Plan } from "../nav/layout.ts";
 import { format, type Route } from "../nav/routes.ts";
 
@@ -37,14 +44,36 @@ export const useOpened = () => useContext(OpenedCtx);
 const UnderDrawnCtx = createContext(false);
 export const useUnderDrawn = () => useContext(UnderDrawnCtx);
 
-/** The route's places on a wide window: one or two columns, and the sheet over them. */
-export function Columns({ route, draw }: { route: Route; draw: (r: Route) => ReactNode }) {
-  const plan: Plan = planOf(route, true);
+/**
+ * The route's places on a wide window: one or two columns, and the sheet over them (on the place
+ * it was opened from, `below`). Whenever the opened place changes, its headline takes the focus
+ * (back included, where the place moves from the right column to the left one or stays drawn);
+ * a sheet gives the focus back to what opened it (`Sheet`).
+ */
+export function Columns({
+  route,
+  below,
+  draw,
+}: {
+  route: Route;
+  below: Route | null;
+  draw: (r: Route) => ReactNode;
+}) {
+  const plan: Plan = planOf(route, true, below);
   const cover = plan.sheet !== null;
+  const opened = plan.main ? format(plan.main) : "-";
+  const cols = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.querySelector("dialog.sheet")) return; // the sheet's headline has it
+    const c = cols.current;
+    const h =
+      c?.querySelector<HTMLElement>(".column.main h1") ?? c?.querySelector<HTMLElement>("h1");
+    h?.focus({ preventScroll: true });
+  }, [opened]);
   return (
     <>
       <OpenedCtx.Provider value={plan.main}>
-        <div className={`cols ${plan.list ? "two" : "one"}`}>
+        <div className={`cols ${plan.list ? "two" : "one"}`} ref={cols}>
           {plan.list && (
             <section
               key={format(plan.list)}

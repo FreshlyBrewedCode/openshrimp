@@ -1716,9 +1716,10 @@ fn main() -> anyhow::Result<()> {
                         Why::TooOld => control::Link::Refused("hub too old".into()),
                     }
                 };
-                // The tile Clear's counts (#255): the hub's last scene, while the link is live.
+                // The tile Clear's counts (#255): this connection's scene (one since the
+                // `welcome`), while the link is live.
                 let (shown, clearable) = control::Status::of_scene(
-                    hub.scene.as_ref().filter(|_| link == Link::Live),
+                    hub.live_scene().filter(|_| link == Link::Live),
                 );
                 control::Status {
                     percent,

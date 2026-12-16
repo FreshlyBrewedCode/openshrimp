@@ -701,9 +701,11 @@ control -- out.png` draws every screen on one board (the same lists the board dr
   64 / 128 / 191 / 255), saved at once and applied live; the step shown is the nearest to the
   kept value, so `tune` still sets any value.
 - **Clear** (design round 9, #255) took Speed's place: a cross and the number of widgets on
-  screen (the hub's last scene: `Scene::on_screen`, those waiting for room included); the line
-  says what it takes, "5 of 6" (the scene's `clearable`). Middle (or a tap) sends the hub
-  `clear` and closes the tiles; the hub puts everything away (finished: dismissed; alive: hidden;
+  screen (this connection's scene, one that came since the `welcome`: `Hub::live_scene`,
+  `Scene::on_screen`, those waiting for room included); the line says what it takes, "5 of 6"
+  (the scene's `clearable`). Middle (or a tap) sends the hub `clear` and closes the tiles (never
+  sent again after a reconnect, and dropped unacknowledged after 10 s, as a press:
+  `input::Outbox::resend`); the scene is shared, so it clears every shrimp's screen; the hub puts everything away (finished: dismissed; alive: hidden;
   an open question: spared). Without a live link, or from a hub whose scene carries no
   `clearable` (an older one, which would refuse the event), it is muted ("nothing to clear") and
   a press does nothing. **Speed** is no longer on the device: set it over USB with

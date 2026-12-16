@@ -1539,7 +1539,8 @@ describe("Clear, the control centre's tile (#255)", () => {
   const putAway = (o: ReturnType<typeof os>, widget: string) => o.do({ type: "put-away", widget });
 
   test("the scene counts what Clear takes: all but the open questions", () => {
-    // Round 9's board: two agents (one finished), a question, a timer, the weather, the mail.
+    // As round 9's board: two agents (one finished), a question, a timer and two standing
+    // widgets (the weather and the mail, calm here).
     const o = os()
       .add("api", "working")
       .add("firmware", "notice")

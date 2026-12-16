@@ -668,7 +668,8 @@ device's own screens are not touched. Its tile carries the number of widgets on 
 waiting for room included, since Clear takes them too) and the line under the tiles how many it
 takes ("Clear · 5 of 6"); a press clears and closes the tiles, no "are you sure". With nothing to
 clear (or a hub too old to say) the tile is muted, the line reads "nothing to clear" and a press
-does nothing ([the tile lit, "5 of 6", and muted, as the core draws them](builds/clear-tile.png)).
+does nothing. The scene is shared today, so **Clear on one shrimp clears every shrimp's
+screen** ([the tile lit, "5 of 6", and muted, as the core draws them](builds/clear-tile.png)).
 The control centre's rules and boards:
 [control-centre.md](rounds/control-centre.md#decided-and-built), round 7's
 [`R7Pair`](rounds/png/R7Pair.png), round 9's [`R9Clear`](rounds/png/R9Clear.png).

@@ -1834,8 +1834,13 @@ logged as "put on the shelf"; a question answers `invalid`. What is hidden lives
 "Clear") is `put_away` with `all`: the hub's `sweep()` (every live widget, the same selection the
 tool's `all` uses) through `putAway` as the hub itself, so the person on the device clears every
 owner's widgets; finished ones are dismissed, living ones hidden, open questions spared (logged
-"clear on device …: n dismissed, n hidden, n spared"). Owners hear what `put_away` tells them
-(`hidden`, `gone`), not the device dismissal's `dismiss`. Every scene carries `clearable` (from
+"clear on device …: n dismissed, n hidden, n spared"). **The scene is shared, so Clear on one
+shrimp takes the widgets off every shrimp.** Clear is the person acting on the device
+(`putAway`'s `onDevice`): a widget it dismisses tells its owner `dismiss` (then `gone`) as the
+device's own dismissal does, so an app's `on["<template>.dismiss"]` runs; a hidden one hears
+`hidden`. The assistant's `put_away` stays as it is (no `dismiss`, only `gone`). Every `putAway`
+is one change of the screen (`batch`): its inputs are reduced first and every device gets one
+scene at the end, so the panes leave together. Every scene carries `clearable` (from
 `sceneOf`: the widgets on screen or waiting for room that are not open questions; absent at 0 and
 on the open shelf): the tile's line ("5 of 6") and whether it is lit. A device sends `clear` only
 while the last scene carried it, so an older hub never gets the event; an older device ignores

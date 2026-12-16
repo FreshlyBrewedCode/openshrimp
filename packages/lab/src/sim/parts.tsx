@@ -318,7 +318,6 @@ export function TouchSurface({
   );
 }
 
-/** How touch works on the screen, and what the last gesture did. */
 /**
  * The control centre's tile "Clear" (#255), which the simulator has no tiles for: a button and
  * the line the device shows under the tiles ("5 of 6", or muted: "nothing to clear").
@@ -334,6 +333,7 @@ export function ClearRow({ tile, onClear }: { tile: ClearTile; onClear: () => vo
   );
 }
 
+/** How touch works on the screen, and what the last gesture did. */
 export function TouchHelp({ note }: { note: string }) {
   return (
     <p className="desc touch-help" data-touch-note={note}>

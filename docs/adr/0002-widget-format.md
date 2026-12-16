@@ -206,16 +206,23 @@ view's widget current from the agents it knows, and no integration knows views e
   (a session's subagents, a source, a project in the setting `each`) becomes its own grid, id
   `agents-v-` and a digest of the filter, stored beside the agents so it survives a restart.
   It stays current, leaves like any widget (dismissed, it ends), and once put away it never comes
-  back by itself: an agent that finishes or fails in it does not wake it. It ends when its last agent goes. A
-  filter that matches nothing is refused with the projects the hub knows, so a misspelling gets
-  a useful answer; a project's case is forgiven. In the setting `grid`, a filter of a project
-  alone is that project's grid, brought back if it was put away.
+  back by itself: an agent that finishes or fails in it does not wake it. It ends when its last
+  agent goes (a view of a session's subagents: when the session goes; between two subagents it
+  shows the session), and 24 hours after it was asked for. **At most 3**: a fourth replaces the
+  oldest, and the answer says so. They are a lens, not a second home for agents, so they must
+  never crowd out the projects (#307's review: twelve of them once took every place). A filter
+  that matches nothing is refused with the projects the hub knows, so a misspelling gets a
+  useful answer; a project's case is forgiven. An empty filter in the setting `grid` is refused
+  (the project grids show every agent). In the setting `grid`, a filter of a project alone is
+  that project's grid, brought back if it was put away.
 - **Ranking needs nothing new.** A grid's root status is its most urgent item's, so the OS's
   attention order ranks grids as it ranks widgets, and a grid with only agents at work is the
   first to wait when the screen is full: several projects do not push a question or a fresh
   notice off.
-- **One cap over all grids: 12 items shown in all.** Each grid first gets its most urgent agent
-  (asked views before projects), the rest go by attention; an agent past the cap is still known
+- **One cap over all grids: 12 items shown in all.** The asked views on the screen get their most
+  urgent agent first, then each project's grid its first, then the rest go by attention; a view
+  on the shelf takes no places (it keeps one agent, so it can be brought back, 3 at most); an
+  agent past the cap is still known
   and comes on when one leaves. The hub sends every live widget to the device, the shelf
   included, so grids add up in the ESP32-C6's heap: by ADR 0015's and #285's figures, four
   uncapped grids of 12 could leave 35 to 60 KB free at a burst's low, under the 90 KB the

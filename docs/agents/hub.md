@@ -2150,6 +2150,10 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
     minutes** is dropped on its own (a stop that never came: the Claude Code plugin reports
     each of its tool calls, and none runs that long). A finished one (`done`, `failed`) is
     forgotten after the done time (ten minutes);
+  - a subagent its integration stopped (`DELETE`) is remembered for **a minute**: a report for it
+    in that minute is `400` and changes nothing (the plugin sends in the background, so the stop
+    can overtake the subagent's last tool-call report, which would bring it back as a ghost in
+    the count);
   - in the data dir a subagent's document is **format 2** (`"v": 2`, with its `parent`): the
     release before reads format 1 only, so it skips such a document (and logs that a newer hub
     wrote it) instead of showing a subagent as an agent of its own; the top-level agents stay
@@ -2222,9 +2226,9 @@ like any widget, and every rule below holds **per grid**.
   agents at work, and when the screen is full the OS lets the lowest-ranked go to wait first (a
   grid of working agents before a question or a fresh notice; tested with eight projects).
 - **At most 12 agents over all grids together** (`GRID_SHOWN_MAX`, `allot`; see
-  [Memory](#memory-several-grids)): each grid first gets its most urgent agent (an asked view
-  before the projects, the projects by their most urgent), then the places left go by attention
-  over all grids. The others are still kept, timed and saved, and move in as places free up; with
+  [Memory](#memory-several-grids)): each asked view on the screen first gets its most urgent
+  agent, then each project's grid its first (by their most urgent), then the places left go by
+  attention over all grids. An asked view on the shelf takes none of them (it keeps one agent). The others are still kept, timed and saved, and move in as places free up; with
   more than 12 projects the least urgent wait whole. Their asks show either way.
   `GET /api/agents/:id` says `shown: false` for one waiting, and dismissing a grid puts away only
   the agents it showed. A grid of 12 is under 6 KB on the wire (every text at its limit in CJK).
@@ -2277,15 +2281,27 @@ session's agent id), "every Claude Code session" (`source`). It answers `Showing
 "agents-v-…"; the hub keeps it current.`
 
 - It **stays current** with every report, without a model call, under the same rules as a
-  project's grid (order, the shared cap, waking, patches).
+  project's grid (order, the shared cap, waking, patches). In the shared cap the views on the
+  screen get their first agent first, then **every project's grid its first** (by their most
+  urgent), and only then the rest by attention: a view never takes a project's grid off.
+- **At most 3 views.** A fourth takes the place of the oldest, and the answer says so (`It
+replaced the oldest view (project "api").`). A view **ends 24 hours after it was asked for**
+  (asked again: from then), restart or not.
 - The same filter again gives the same widget (brought back if it was put away). With the view
   `grid`, a filter of a project alone is that project's own grid, not a second one.
 - It **leaves like any widget**: dismissed, or when no agent is left in it; it is then over and
-  does not come back. Its agents are not touched (a lens, not their place).
+  does not come back. Its agents are not touched (a lens, not their place). A view of a
+  session's subagents (`parent`) lives as long as the session: between two subagents it shows
+  the session itself.
 - **Put away, it stays on the shelf** until it is brought back on purpose (`bring_back`, the
   shelf screen): while it is there it is never news and never a notice, so an agent finishing
-  does not bring it back. Brought back, it is a view on the screen again.
-- **An empty or misspelled filter** gets an honest refusal that names the projects with agents
+  does not bring it back. On the shelf it **takes none of the 12 places**: it keeps its most
+  urgent agent only, so it can be brought back (at most 3 items more). Brought back, it is a view
+  on the screen again.
+- **An empty filter** with the view `grid` is refused: the project grids already show every
+  agent (with `each`, it is one view of all top-level agents). A field of only blanks is
+  always refused.
+- **A misspelled filter** gets an honest refusal that names the projects with agents
   on the screen: `No agent matches project "gardn-notes". Projects with agents on the screen:
 garden-notes, openshrimp.` A project is matched without regard to case when no name matches
   exactly.

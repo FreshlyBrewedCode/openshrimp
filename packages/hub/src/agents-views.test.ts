@@ -12,6 +12,9 @@ import {
   GRID_SHOWN_MAX,
   gridWidget,
   projectGridId,
+  STOPPED_MS,
+  VIEW_TTL_MS,
+  VIEWS_MAX,
   viewId,
 } from "./agents.ts";
 import { MAX_AGENT_BYTES } from "./data.ts";
@@ -354,7 +357,14 @@ describe("a view an assistant asks for (#307)", () => {
       error:
         'No agent matches project "openshrimpp". Projects with agents on the screen: api, openshrimp.',
     });
+    // One widget per agent: all of them in one view is a view worth asking for.
     expect(agents.showView({})).toMatchObject({ ok: true, agents: 2 });
+    // A field of blanks is never a filter.
+    expect(agents.showView({ project: "  " })).toEqual({
+      ok: false,
+      error: "project: only blanks; name one or leave it out",
+    });
+    expect(agents.showView({ source: "" }).ok).toBe(false);
     expect(ok(agents.showView({ project: "OpenShrimp" })).id).toBe(
       viewId({ project: "openshrimp" }),
     );
@@ -415,5 +425,167 @@ describe("a view an assistant asks for (#307)", () => {
     // A watched token has no tools at all.
     const r = await callTool(hub, "show_agents", {}, { owner: "token:w", compose: false, agents });
     expect(r.isError).toBe(true);
+  });
+});
+
+describe("asked views, bounded (#307's review)", () => {
+  // Twelve views once took every place and removed the project grids; the 13th was "empty".
+  const many = (agents: Agents, project: string, n: number) => {
+    for (let i = 0; i < n; i++) ok(agents.report(`${project}${i}`, work(project)));
+  };
+
+  test("an empty filter with the view grid: refused, the project grids show every agent", () => {
+    const { agents, hub } = setup();
+    ok(agents.report("s1", work("openshrimp")));
+    for (const where of [{}, { project: " " }]) expect(agents.showView(where).ok).toBe(false);
+    expect(agents.showView({})).toEqual({
+      ok: false,
+      error:
+        "The project grids already show every agent. Name a project, a session (parent, for its subagents) or a source.",
+    });
+    expect(grids(hub)).toEqual([A]);
+  });
+
+  test("every project's grid gets its first agent before a view gets a second", () => {
+    const { hub, agents } = setup();
+    for (const p of ["a", "b", "c", "d", "e"])
+      for (let i = 0; i < 3; i++)
+        ok(agents.report(`${p}${i}`, { ...work(p), ...(p < "c" ? { source: "x" } : {}) }));
+    // A view over two projects' agents: its own grid, beside the five.
+    const x = ok(agents.showView({ source: "x" }));
+    const shown = (id: string) => ids(hub, id).length;
+    const all = [..."abcde"].map(projectGridId);
+    for (const id of all) expect(shown(id)).toBeGreaterThan(0);
+    expect(shown(x.id)).toBeGreaterThan(0);
+    expect([...all, x.id].reduce((n, id) => n + shown(id), 0)).toBe(GRID_SHOWN_MAX);
+  });
+
+  test("allot: views first, then each project its first, then the rest; the shelf takes none", () => {
+    const e = (id: string, since: number) => ({
+      id,
+      a: { state: "working", project: "p", since, place: since },
+      item: { id, name: "p", headline: "x", status: "working" },
+    });
+    const list = (pre: string, n: number) =>
+      Array.from({ length: n }, (_, i) => e(`${pre}${i}`, i));
+    const projects = Array.from({ length: 10 }, (_, i) => ({
+      g: { id: `p${i}`, by: "project" },
+      all: list(`p${i}-`, 3),
+    }));
+    const out = allot([
+      { g: { id: "v1", by: "asked" }, all: list("v1-", 12) },
+      { g: { id: "v2", by: "asked" }, all: list("v2-", 12), shelved: true },
+      ...projects,
+    ] as never);
+    // v1 one, ten projects one each: 11; one place left by attention. v2 on the shelf: its first,
+    // outside the twelve.
+    for (let i = 0; i < 10; i++) expect(out.get(`p${i}`)!.length).toBeGreaterThan(0);
+    expect(out.get("v2")!.map((x) => x.id)).toEqual(["v2-0"]);
+    const placed = [...out].filter(([k]) => k !== "v2").reduce((n, [, l]) => n + l.length, 0);
+    expect(placed).toBe(GRID_SHOWN_MAX);
+  });
+
+  test("a view on the shelf takes no places from the project grids", () => {
+    const { hub, agents } = setup();
+    for (let i = 0; i < 6; i++) ok(agents.report(`a${i}`, { ...work("a"), source: "s" }));
+    many(agents, "b", 6);
+    const view = ok(agents.showView({ source: "s" }));
+    expect(ids(hub, projectGridId("a")).length + ids(hub, projectGridId("b")).length).toBeLessThan(
+      12,
+    );
+    expect(hub.putAway([view.id], assistant, { named: true })).toMatchObject({ hidden: [view.id] });
+    expect(ids(hub, view.id).length).toBe(1);
+    expect(ids(hub, projectGridId("a")).length).toBe(6);
+    expect(ids(hub, projectGridId("b")).length).toBe(6);
+    // Still on the shelf, current, never back by itself.
+    ok(agents.report("a0", { ...done("a"), source: "s" }));
+    expect(hub.where(view.id)).toBe("shelf");
+    expect(ids(hub, view.id)).toEqual(["a0"]);
+  });
+
+  test(`at most ${VIEWS_MAX} views: a new one takes the place of the oldest, and says so`, async () => {
+    const { hub, agents, clock } = setup({ view: "each" });
+    const ps = ["p1", "p2", "p3", "p4"];
+    for (const p of ps) ok(agents.report(`s-${p}`, work(p)));
+    const vs = ps.slice(0, 3).map((p) => {
+      clock.advance(1000);
+      return ok(agents.showView({ project: p })).id;
+    });
+    // Asked again, the first is the newest now.
+    clock.advance(1000);
+    expect(ok(agents.showView({ project: "p1" }))).not.toHaveProperty("replaced");
+    clock.advance(1000);
+    const ctx = { owner: "token:assistant", compose: true, agents };
+    const r = await callTool(hub, "show_agents", { project: "p4" }, ctx);
+    expect((r.content[0] as { text: string }).text).toBe(
+      `Showing 1 agent as "${viewId({ project: "p4" })}"; the hub keeps it current. It replaced the oldest view (project "p2").`,
+    );
+    expect(hub.has(vs[1]!)).toBe(false);
+    expect(hub.has(vs[0]!)).toBe(true);
+    expect(hub.has(vs[2]!)).toBe(true);
+  });
+
+  test("a view ends a day after it was asked for, restart or not", () => {
+    const store = dir();
+    const clock = new ManualClock();
+    const a = setup({ store, view: "each" }, clock);
+    ok(a.agents.report("s1", work("openshrimp")));
+    ok(a.agents.report("s2", work("api")));
+    // The sessions go on working (they report every hour), the views have their day.
+    const pass = (agents: Agents, ms: number) => {
+      for (let t = 0; t < ms; t += 3_600_000) {
+        clock.advance(Math.min(3_600_000, ms - t));
+        ok(agents.report("s1", work("openshrimp")));
+        ok(agents.report("s2", work("api")));
+      }
+    };
+    const v1 = ok(a.agents.showView({ project: "openshrimp" })).id;
+    pass(a.agents, 3_600_000);
+    const v2 = ok(a.agents.showView({ project: "api" })).id;
+    pass(a.agents, VIEW_TTL_MS - 3_600_000 - 1000);
+    expect(a.hub.has(v1)).toBe(true);
+    pass(a.agents, 1000);
+    expect(a.hub.has(v1)).toBe(false);
+    expect(a.hub.has(v2)).toBe(true);
+    // Down for two hours (the agents are still known after): v2's day ended meanwhile.
+    a.stop();
+    clock.advance(2 * 3_600_000);
+    const b = setup({ store, view: "each" }, clock);
+    expect(b.hub.has("agent-s2")).toBe(true);
+    expect(b.hub.has(v2)).toBe(false);
+    expect(readdirSync(join(store, "agents")).filter((n) => n.startsWith("agents-v-"))).toEqual([]);
+  });
+
+  test("a session's subagents: between two of them the view shows the session; it ends with it", () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
+    const v = ok(agents.showView({ parent: "s1" })).id;
+    agents.remove("a1");
+    expect(ids(hub, v)).toEqual(["s1"]);
+    ok(agents.report("a2", { parent: "s1", state: "working", headline: "Plan" }));
+    expect(ids(hub, v)).toEqual(["a2"]);
+    agents.remove("s1");
+    expect(hub.has(v)).toBe(false);
+    // Asked for while none works: the session, for now.
+    ok(agents.report("s2", work("api")));
+    expect(ids(hub, ok(agents.showView({ parent: "s2" })).id)).toEqual(["s2"]);
+  });
+
+  test("a subagent's report that its stop overtook does not bring it back", () => {
+    const { hub, agents, clock, lines } = setup({ view: "each" });
+    const name = () => (hub.get("agent-s1")!.spec as Spec).elements.name!.props.text as string;
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
+    expect(name()).toBe("openshrimp +1");
+    agents.remove("a1");
+    const n = lines.length;
+    expect(agents.report("a1", { parent: "s1", state: "working", detail: "Read" }).ok).toBe(false);
+    expect(name()).toBe("openshrimp");
+    expect(lines.length).toBe(n);
+    // A minute later the id is free again.
+    clock.advance(STOPPED_MS);
+    ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
+    expect(name()).toBe("openshrimp +1");
   });
 });

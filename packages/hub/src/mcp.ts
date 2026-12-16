@@ -439,7 +439,7 @@ export interface McpContext extends Actor {
       project?: string;
       parent?: string;
       source?: string;
-    }): { ok: true; id: string; agents: number } | { ok: false; error: string };
+    }): { ok: true; id: string; agents: number; replaced?: string } | { ok: false; error: string };
   } | null;
 }
 
@@ -553,8 +553,9 @@ export async function callTool(
       if (!ctx.agents) return text("This hub reports no agents.", true);
       const r = ctx.agents.showView(a.data);
       if (!r.ok) return text(r.error, true);
+      const replaced = r.replaced ? ` It replaced the oldest view (${r.replaced}).` : "";
       return text(
-        `Showing ${r.agents} ${r.agents === 1 ? "agent" : "agents"} as "${r.id}"; the hub keeps it current.`,
+        `Showing ${r.agents} ${r.agents === 1 ? "agent" : "agents"} as "${r.id}"; the hub keeps it current.${replaced}`,
       );
     }
     case "bring_back": {

@@ -171,6 +171,17 @@ export const AGENT_TTL_MS = 6 * 60 * 60 * 1000;
  * minutes).
  */
 export const CHILD_TTL_MS = 30 * 60 * 1000;
+/**
+ * A subagent the integration stopped (its `DELETE`) is remembered this long, and reports for it
+ * are refused (#307's review): the plugin sends in the background, so a stop can overtake the
+ * subagent's last tool-call report, which would otherwise bring it back as a ghost in its
+ * parent's count until its silence ran out.
+ */
+export const STOPPED_MS = 60 * 1000;
+/** At most this many views an assistant asked for (`showView`); a new one replaces the oldest. */
+export const VIEWS_MAX = 3;
+/** An asked view ends this long after it was asked for (asked again: from then), restart or not. */
+export const VIEW_TTL_MS = 24 * 60 * 60 * 1000;
 /** A done or failed agent leaves this long after it finished (the notice has gone quiet by then). */
 export const DONE_AFTER_MS = 10 * 60 * 1000;
 /** A report that changes nothing else rewrites the agent's document at most this often. */
@@ -559,6 +570,11 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 export const projectGridId = (project: string) => `agents-p-${digest(project)}`;
 /** An asked view's widget id: `agents-v-` and a digest of its filter (the same filter, one id). */
 export const viewId = (where: AgentWhere) => `agents-v-${digest(whereKey(where))}`;
+/** A filter in words, for an answer: `project "openshrimp", source "claude-code"`. */
+export const describe = (where: AgentWhere) =>
+  Object.entries(where)
+    .map(([k, v]) => `${k} "${v}"`)
+    .join(", ") || "all agents";
 /** A grid of the agents: a project's, an asked view, or the single grid from before #307. */
 export const isGridId = (id: string) => id === GRID_ID || id.startsWith("agents-");
 
@@ -598,25 +614,29 @@ const newGrid = (id: string, where: AgentWhere, by: Grid["by"], at: number): Gri
 /**
  * Which agents each grid shows: **at most {@link GRID_SHOWN_MAX} items over all grids
  * together** (the device's memory: every grid's content is on the device, on the shelf and
- * waiting too; docs/agents/hub.md, "Memory"). Each grid first gets its most urgent agent (the
- * asked views first, then the projects by their most urgent), then the places left go by
- * attention over all grids (`gridOrder`). A grid past the places (more than 12 grids) waits.
- * Returns each grid's agents in its order.
+ * waiting too; docs/agents/hub.md, "Memory"). In this order: each asked view on the screen its
+ * most urgent agent (at most {@link VIEWS_MAX} of them), then each project's grid its most urgent
+ * one (by their most urgent), then the places left by attention over all of them (`gridOrder`).
+ * So every project's grid has its first item before an asked view gets a second. An asked view
+ * on the shelf takes none of the places: it keeps its most urgent agent, so it stays on the shelf
+ * to be brought back (at most {@link VIEWS_MAX} items more). A grid past the places (more than 12
+ * grids) waits. Returns each grid's agents in its order.
  */
 export function allot(
-  wanted: readonly { g: { id: string; by: string }; all: Entry[] }[],
+  wanted: readonly { g: { id: string; by: string }; all: Entry[]; shelved?: boolean }[],
   order: WidgetOrder = "attention",
 ): Map<string, Entry[]> {
   const out = new Map<string, Entry[]>();
   let left = GRID_SHOWN_MAX;
-  const firsts = gridOrder(
-    wanted
-      .filter((w) => w.all.length)
-      .map((w, i) => ({ ...w.all[0]!, w, i, asked: w.g.by === "asked" })),
-    order,
-  ).sort((x, y) => Number(y.asked) - Number(x.asked));
+  const live = wanted.filter((w) => w.all.length);
+  for (const w of live) if (w.shelved) out.set(w.g.id, [w.all[0]!]);
+  const firsts = (by: string) =>
+    gridOrder(
+      live.filter((w) => w.g.by === by && !w.shelved).map((w) => ({ ...w.all[0]!, w })),
+      order,
+    );
   const rest: (Entry & { gid: string })[] = [];
-  for (const f of firsts) {
+  for (const f of [...firsts("asked"), ...firsts("project")]) {
     if (left <= 0) break;
     left--;
     out.set(f.w.g.id, [f.w.all[0]!]);
@@ -807,6 +827,10 @@ export class Agents {
   private readonly asked = new Map<string, Grid>();
   /** The asked view being put away right now (`gridHidden`). */
   private hiding: string | null = null;
+  /** Each asked view's end, {@link VIEW_TTL_MS} after it was asked for. */
+  private readonly viewEnds = new Map<string, () => void>();
+  /** Subagents stopped just now ({@link STOPPED_MS}): until when their reports are refused. */
+  private readonly stopped = new Map<string, number>();
 
   constructor(
     private readonly hub: Hub,
@@ -910,6 +934,13 @@ export class Agents {
       return { ok: false, error: `${i.path.join(".") || "body"}: ${i.message}` };
     }
     const prev = this.known.get(id);
+    // A subagent stopped just now: a report it sent before its stop, overtaken (no log: a beat).
+    const stoppedUntil = this.stopped.get(id);
+    if (stoppedUntil !== undefined) {
+      if (stoppedUntil > this.clock.now())
+        return { ok: false, error: `subagent "${id}" stopped; reports sent before are ignored` };
+      this.stopped.delete(id);
+    }
     // A subagent (#306): its parent is fixed by its first report (a known agent never gains one
     // or changes it: its widget, its count and its removal hang on it) and is a top-level agent
     // (removal goes one level deep). It never asks on its own (the harness asks through its
@@ -1188,7 +1219,7 @@ export class Agents {
           this.drop(id);
 
     // The grids: one per project (the view `grid`), then the asked views.
-    const wanted: { g: Grid; all: Entry[] }[] = [];
+    const wanted: { g: Grid; all: Entry[]; shelved?: boolean }[] = [];
     if (this.view === "grid") {
       const byProject = new Map<string, Entry[]>();
       for (const e of entries)
@@ -1204,16 +1235,21 @@ export class Agents {
         wanted.push({ g, all: gridOrder(list, this.order) });
       }
     }
-    for (const g of this.asked.values())
-      wanted.push({
-        g,
-        all: gridOrder(
-          entries.filter((e) => matches(e.a, g.where)),
-          this.order,
-        ),
-      });
+    for (const g of this.asked.values()) {
+      let all = gridOrder(
+        entries.filter((e) => matches(e.a, g.where)),
+        this.order,
+      );
+      // A session's subagents between two of them: the session itself, while it lives.
+      if (!all.length && g.where.parent !== undefined) {
+        const p = entries.find((e) => e.id === g.where.parent);
+        if (p) all = [p];
+      }
+      wanted.push({ g, all, shelved: g.by === "asked" && this.onShelf(g) });
+    }
     const allotted = allot(wanted, this.order);
-    for (const { g } of wanted) fail(this.renderGrid(g, allotted.get(g.id) ?? [], now));
+    for (const { g, all } of wanted)
+      fail(this.renderGrid(g, allotted.get(g.id) ?? [], now, all.length));
     // A project's grid without agents leaves; so does any grid of the agents' this hub does not
     // keep (the single grid before #307, after a change of the view).
     for (const [id, g] of this.grids)
@@ -1237,13 +1273,16 @@ export class Agents {
    * Waking: a change is news only when an agent newly finished. An asked view put away stays on
    * the shelf (#307): while there it is never news and never a notice, which would bring it back.
    */
-  private renderGrid(g: Grid, ordered: Entry[], now: number): Result<object> {
+  private renderGrid(g: Grid, ordered: Entry[], now: number, matching: number): Result<object> {
     g.shows = new Set(ordered.map((e) => e.id));
     if (!ordered.length) {
       this.drop(g.id);
       g.newsShown = new Set();
-      // An asked view whose agents are all gone leaves like any widget: it is over.
-      if (g.by === "asked") this.endView(g);
+      // An asked view whose agents are all gone leaves like any widget: it is over. One of a
+      // session's subagents lives as long as the session (it may be put away for now).
+      const parent = g.where.parent;
+      if (g.by === "asked" && !matching && (parent === undefined || !this.known.has(parent)))
+        this.endView(g);
       return { ok: true };
     }
     const shelved = g.by === "asked" && this.onShelf(g);
@@ -1292,6 +1331,8 @@ export class Agents {
   /** An asked view is over (its widget gone, or nothing left to show): forgotten, with its document. */
   private endView(g: Grid) {
     if (!this.asked.delete(g.id)) return;
+    this.viewEnds.get(g.id)?.();
+    this.viewEnds.delete(g.id);
     this.drop(g.id);
     if (!this.store || this.closed) return;
     try {
@@ -1321,22 +1362,31 @@ export class Agents {
    * agent on the screen is refused with the known projects; a project is matched without regard
    * to case when no name matches exactly.
    */
-  showView(input: AgentWhere): Result<{ id: string; agents: number }> {
+  showView(input: AgentWhere): Result<{ id: string; agents: number; replaced?: string }> {
     const where: AgentWhere = {};
     for (const k of ["project", "parent", "source"] as const) {
-      const v = input[k]?.trim();
-      if (v) where[k] = v;
+      if (input[k] === undefined) continue;
+      const v = input[k].trim();
+      if (!v) return { ok: false, error: `${k}: only blanks; name one or leave it out` };
+      where[k] = v;
     }
+    if (!Object.keys(where).length && this.view === "grid")
+      return {
+        ok: false,
+        error:
+          "The project grids already show every agent. Name a project, a session (parent, for its subagents) or a source.",
+      };
     const projects = this.projects();
     if (where.project !== undefined && !projects.includes(where.project)) {
       const same = projects.find((p) => p.toLowerCase() === where.project!.toLowerCase());
       if (same) where.project = same;
     }
     const n = [...this.known.values()].filter((a) => matches(a, where)).length;
-    if (!n) {
-      const named = Object.entries(where)
-        .map(([k, v]) => `${k} "${v}"`)
-        .join(", ");
+    // A session's subagents: a view while the session is on the screen, also between two.
+    const session = where.parent !== undefined ? this.known.get(where.parent) : undefined;
+    const sessionOn = !!session && !session.hidden && session.parent === undefined;
+    if (!n && !sessionOn) {
+      const named = Object.keys(where).length ? describe(where) : "";
       const known = projects.length
         ? `Projects with agents on the screen: ${projects.join(", ")}.`
         : "No agent is on the screen now.";
@@ -1352,16 +1402,39 @@ export class Agents {
       return { ok: true, id: own, agents: n };
     }
     const id = viewId(where);
+    const now = this.clock.now();
     let g = this.asked.get(id);
+    let replaced: string | undefined;
     if (!g) {
-      this.asked.set(id, (g = newGrid(id, where, "asked", this.clock.now())));
-      this.saveView(g);
+      // At most VIEWS_MAX: a new one takes the place of the oldest.
+      if (this.asked.size >= VIEWS_MAX) {
+        const oldest = [...this.asked.values()].sort((x, y) => x.at - y.at)[0]!;
+        replaced = describe(oldest.where);
+        this.endView(oldest);
+      }
+      this.asked.set(id, (g = newGrid(id, where, "asked", now)));
     }
+    // Asked for (again): its day starts now.
+    g.at = now;
+    this.saveView(g);
+    this.endViewLater(g);
     g.shelved = false;
     const shown = this.render();
     if (!this.hub.has(id)) return shown.ok ? { ok: false, error: "the view is empty" } : shown;
     if (this.hub.where(id) !== "screen") this.hub.bringBack(id);
-    return { ok: true, id, agents: n };
+    return { ok: true, id, agents: n, ...(replaced !== undefined ? { replaced } : {}) };
+  }
+
+  /** The asked view ends {@link VIEW_TTL_MS} after it was asked for. */
+  private endViewLater(g: Grid) {
+    this.viewEnds.get(g.id)?.();
+    this.viewEnds.set(
+      g.id,
+      this.clock.later(Math.max(0, g.at + VIEW_TTL_MS - this.clock.now()), () => {
+        this.viewEnds.delete(g.id);
+        if (this.asked.get(g.id) === g) this.endView(g);
+      }),
+    );
   }
 
   private saveView(g: Grid) {
@@ -1395,8 +1468,15 @@ export class Agents {
         this.log(`agents: ${name} is not a view the hub saved; skipped`);
         continue;
       }
-      this.asked.set(name, newGrid(name, parsed.data.where, "asked", parsed.data.at));
+      const g = newGrid(name, parsed.data.where, "asked", parsed.data.at);
+      this.asked.set(name, g);
+      // Its day over while the hub was down: it ends (and its document goes) as it would have.
+      if (this.clock.now() - g.at >= VIEW_TTL_MS) this.endView(g);
     }
+    // Never more than VIEWS_MAX (documents from elsewhere): the newest stay.
+    const newest = [...this.asked.values()].sort((x, y) => y.at - x.at);
+    for (const g of newest.slice(VIEWS_MAX)) this.endView(g);
+    for (const g of newest.slice(0, VIEWS_MAX)) this.endViewLater(g);
   }
 
   /** Take one of its widgets off the screen; its `gone` is then not taken for the user's. */
@@ -1509,6 +1589,11 @@ export class Agents {
    */
   remove(id: string): boolean {
     const a = this.known.get(id);
+    if (a?.parent !== undefined) {
+      const now = this.clock.now();
+      for (const [k, until] of this.stopped) if (until <= now) this.stopped.delete(k);
+      this.stopped.set(id, now + STOPPED_MS);
+    }
     for (const [k, c] of [...this.known]) if (c.parent === id) this.removeOne(k);
     const shown = this.removeOne(id);
     if (a?.parent !== undefined) this.refreshParent(a.parent);
@@ -1554,8 +1639,10 @@ export class Agents {
       ...this.expiry.values(),
       ...this.leaving.values(),
       ...this.answering.values(),
+      ...this.viewEnds.values(),
     ])
       cancel();
+    this.viewEnds.clear();
     this.expiry.clear();
     this.leaving.clear();
     this.answering.clear();

@@ -134,7 +134,7 @@ export const TEST_RELEASE_KEY = new Uint8Array(
 /**
  * The project's release keys (public halves), as the firmware compiles them in
  * (`crates/shrimp-firmware/src/ota.rs`, `RELEASE_KEYS`): the stable release keys
- * (`release-keys.ts`, none yet) and the TEST key, that one only with [`TRUST_TEST_RELEASE_KEY`].
+ * (`release-keys.ts`: the primary and the spare) and the TEST key, that one only with [`TRUST_TEST_RELEASE_KEY`].
  */
 export const RELEASE_KEYS: readonly Uint8Array[] = [
   ...STABLE_RELEASE_KEYS,

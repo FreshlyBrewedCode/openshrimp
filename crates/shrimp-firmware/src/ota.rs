@@ -95,12 +95,27 @@ const TEST_RELEASE_KEY: [u8; 32] = [
     0x77, 0x80, 0x7e, 0x8a, 0xf2, 0xf4, 0x08, 0xc3, 0x05, 0xb1, 0x0c, 0x11, 0x3a, 0x1c, 0xc0, 0x61,
 ];
 
-/// The project's release keys, compiled in (ADR 0015, section 2). None yet but the TEST key, and
-/// that one only in a development build.
+/// The stable primary release key (key id `dbe1f727cdf35d68`): signs every stable release; its
+/// seed is in the `release` environment (docs/agents/releases.md, "Key setup with the owner").
+/// The same key as `STABLE_PRIMARY_KEY` in `packages/hub/src/update/release-keys.ts`.
+const STABLE_PRIMARY_KEY: [u8; 32] = [
+    0x6f, 0x17, 0x41, 0x08, 0x09, 0x02, 0x90, 0xd6, 0xf7, 0x26, 0xf9, 0xae, 0xd5, 0xaf, 0x62, 0x35,
+    0xc2, 0xc9, 0x0e, 0x4a, 0x0d, 0x49, 0x24, 0xf4, 0xe3, 0x22, 0x58, 0xc2, 0x55, 0x15, 0x94, 0xff,
+];
+/// The stable spare release key (key id `691c5b440f21e035`): kept offline by the owner, signs
+/// only after a rotation. The same key as `STABLE_SPARE_KEY` in `release-keys.ts`.
+const STABLE_SPARE_KEY: [u8; 32] = [
+    0xb6, 0xe2, 0x64, 0x1e, 0x51, 0xb7, 0xe2, 0x06, 0x5a, 0xfa, 0x36, 0x64, 0x1c, 0xea, 0x4c, 0x5f,
+    0xdc, 0x54, 0x4d, 0xe7, 0x1b, 0x12, 0x1d, 0x52, 0xa4, 0x59, 0xf3, 0x46, 0xce, 0x91, 0xc1, 0x45,
+];
+
+/// The project's release keys, compiled in (ADR 0015, section 2): the stable primary and spare,
+/// and the TEST key only in a development build. Never a pre-release key: a shrimp does not
+/// trust one (a hub signs a pre-release's firmware again with its own key).
 #[cfg(feature = "insecure-test-release-key")]
-pub static RELEASE_KEYS: &[[u8; 32]] = &[TEST_RELEASE_KEY];
+pub static RELEASE_KEYS: &[[u8; 32]] = &[STABLE_PRIMARY_KEY, STABLE_SPARE_KEY, TEST_RELEASE_KEY];
 #[cfg(not(feature = "insecure-test-release-key"))]
-pub static RELEASE_KEYS: &[[u8; 32]] = &[];
+pub static RELEASE_KEYS: &[[u8; 32]] = &[STABLE_PRIMARY_KEY, STABLE_SPARE_KEY];
 /// Release key ids this firmware no longer trusts (a lost or leaked key).
 pub static REVOKED: [KeyId; 0] = [];
 

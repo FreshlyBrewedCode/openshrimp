@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readManifest } from "../../packages/protocol/src/index.ts";
@@ -415,8 +416,14 @@ describe("the previous release's tags", () => {
 });
 
 describe("the hub's trusted keys", () => {
-  test("the built-in lists: none yet", () => {
-    expect(hubTrustedKeys()).toEqual([]);
+  test("the built-in lists: the keys made with the owner, each for its own channel", () => {
+    const id = (k: Uint8Array) => createHash("sha256").update(k).digest("hex").slice(0, 16);
+    const ids = hubTrustedKeys().map((k) => [id(k.public), k.channels]);
+    expect(ids).toEqual([
+      ["dbe1f727cdf35d68", ["stable"]],
+      ["691c5b440f21e035", ["stable"]],
+      ["28d601128a191949", ["prerelease"]],
+    ]);
   });
 
   test("both lists, each key for its own channel (a rotation keeps the old key beside the new)", () => {

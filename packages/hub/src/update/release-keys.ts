@@ -28,12 +28,17 @@ import { TEST_KEY_IDS, type ReleaseChannel, type ReleaseKey } from "@openshrimp/
  * in both lists: **a pre-release key is never a stable key**, so it can never sign for the
  * stable channel.
  */
-/** The stable primary key (signs; its seed is in the `release` environment). Empty: not made. */
-export const STABLE_PRIMARY_KEY: string = "";
-/** The stable spare key (offline; signs only after a rotation). Empty: not made. */
-export const STABLE_SPARE_KEY: string = "";
+/** The stable primary key (signs; its seed is in the `release` environment). Key id `dbe1f727cdf35d68`. */
+export const STABLE_PRIMARY_KEY: string =
+  "6f174108090290d6f726f9aed5af6235c2c90e4a0d4924f4e32258c2551594ff";
+/** The stable spare key (offline; signs only after a rotation). Key id `691c5b440f21e035`. */
+export const STABLE_SPARE_KEY: string =
+  "b6e2641e51b7e2065afa36641cea4c5fdc544de71b121d52a459f346ce91c145";
 /** The pre-release keys (more than one only while a key is rotated). */
-export const PRERELEASE_KEYS_HEX: readonly string[] = [];
+export const PRERELEASE_KEYS_HEX: readonly string[] = [
+  // Key id `28d601128a191949`, its seed in the `prerelease` environment.
+  "cd4fdbffe89d3e5bf67b96beb7f8323966b8eecfcadb921bf7b640cc63e485d8",
+];
 
 const fromHex = (hex: readonly string[]): Uint8Array[] =>
   hex.filter((h) => h !== "").map((h) => new Uint8Array(Buffer.from(h, "hex")));

@@ -833,6 +833,14 @@ impl Net {
         self.open = false;
         // The other senders' sends end before the client does (and the link with it).
         *SOCKET.lock().unwrap() = None;
+        // On S3 the WebSocket task can still be handling the disconnect on
+        // the other core. Drop tries a close frame with an unbounded send
+        // timeout, even on a dead transport. Stop it first on Wi-Fi loss.
+        // A client that has already stopped returns ESP_FAIL harmlessly.
+        #[cfg(esp32s3)]
+        if let Some(ws) = self.ws.as_ref().filter(|_| !self.wifi_up) {
+            unsafe { sys::esp_websocket_client_stop(ws.handle()) };
+        }
         if self.ws.take().is_some() {
             self.schedule_retry(now);
         }

@@ -1910,6 +1910,9 @@ and [examples](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16) befo
   on reconnect. Check `status` for internal RAM and stack minima. To exercise a reconnect
   with a paired board, send `wifi-drop 1`, wait for `NUM|internal|link_up`, then confirm
   `link=Live`, `encrypted=true`, `pinned=true` and increasing uptime in `status`.
+  Repeat several times. A watchdog reset once followed `NUM|link|close|by=wifi`.
+  On Wi-Fi loss the S3 stops the WebSocket client before dropping it, to avoid a
+  blocking close frame on the dead connection. The clean close before an update stays.
 - **First board (#286)** With the USB setup build the splash took 8.6 ms to render and
   24.6 ms to write, the main task had 11,156 bytes left at the 60 s healthy mark and the
   battery reported voltage, percentage and USB charging. USB setup joined Wi-Fi. Both the

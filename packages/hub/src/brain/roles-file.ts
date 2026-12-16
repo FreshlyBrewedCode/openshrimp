@@ -39,7 +39,7 @@ export function rolesTarget(file: string): { path: string; mode: number; problem
     return {
       path: to,
       mode: 0o600,
-      problem: `brain.json points to ${to}, which doesn't exist. Fix it on your hub's computer.`,
+      problem: `brain.json points to ${to}, which doesn't exist or is a loop of links. Fix it on your hub's computer.`,
     };
   }
   const path = realpathSync(file);
@@ -62,6 +62,14 @@ export class RolesReadOnly extends Error {}
 
 /** Write `brain.json` (or its symlink's target) atomically, keeping its mode. */
 export function writeRolesFile(file: string, text: string): void {
+  stageRolesFile(file, text).commit();
+}
+
+/**
+ * The new `brain.json` written beside its target, not yet in place: `commit` renames it there,
+ * `discard` removes it. So a caller can swap a brain only once the file is sure to follow.
+ */
+export function stageRolesFile(file: string, text: string): { commit(): void; discard(): void } {
   const target = rolesTarget(file);
   if (target.problem) throw new RolesReadOnly(target.problem);
   const dir = dirname(target.path);
@@ -79,14 +87,38 @@ export function writeRolesFile(file: string, text: string): void {
       closeSync(fd);
     }
     chmodSync(tmp, target.mode);
-    renameSync(tmp, target.path);
   } catch (e) {
+    drop(tmp);
+    throw readOnly(e, target.path);
+  }
+  return {
+    commit: () => {
+      try {
+        renameSync(tmp, target.path);
+      } catch (e) {
+        drop(tmp);
+        throw readOnly(e, target.path);
+      }
+    },
+    discard: () => drop(tmp),
+  };
+}
+
+/** A failed write as the phone's sentence when it is about permissions; else the error itself. */
+function readOnly(e: unknown, path: string): unknown {
+  const code = (e as NodeJS.ErrnoException).code;
+  return code === "EACCES" || code === "EPERM" || code === "EROFS"
+    ? new RolesReadOnly(
+        `Your hub can't change brain.json at ${path}. Change it there, or where that file is managed.`,
+      )
+    : e;
+}
+
+/** Remove a temp file, quietly: a folder that turned read-only must not hide the first error. */
+function drop(tmp: string) {
+  try {
     rmSync(tmp, { force: true });
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "EACCES" || code === "EPERM" || code === "EROFS")
-      throw new RolesReadOnly(
-        `Your hub can't change brain.json at ${target.path}. Change it there, or where that file is managed.`,
-      );
-    throw e;
+  } catch {
+    // Left behind: a dot file beside brain.json, never read.
   }
 }

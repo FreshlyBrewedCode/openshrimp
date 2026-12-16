@@ -1304,6 +1304,63 @@ describe("the owner role: limits and trust (the review of #161)", () => {
     chmodSync(real, 0o640);
   });
 
+  test("set-role from a phone set to not trusted: no cheap model that gets more of the prompt (#213)", async () => {
+    const h = await hub();
+    const api = { api: { baseUrl: "http://127.0.0.1:1/v1", model: "small" } };
+    const file = join(h.config, "brain.json");
+    writeFileSync(file, JSON.stringify({ ...BRAIN, cheap: api }));
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const before = readFileSync(file, "utf8");
+    // An API sends the first line by default, Claude Code the whole prompt: refused.
+    const more = await p.link
+      .request("set-role", { role: "cheap", provider: "claude-code", model: "haiku" })
+      .catch((e) => e);
+    expect((more as OwnerRequestError).code).toBe("refused");
+    expect((more as OwnerRequestError).fix).toContain("more of your prompt");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // Other changes stay allowed: the assistant's model.
+    expect(
+      await p.link.request("set-role", {
+        role: "assistant",
+        provider: "claude-code",
+        model: "opus",
+      }),
+    ).toEqual({ provider: "claude-code", model: "opus" });
+    // With the source named in brain.json, the provider changes nothing of what is sent.
+    const named = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...named, agentHeadlineSource: "first-line" }));
+    expect(
+      await p.link.request("set-role", { role: "cheap", provider: "claude-code", model: "haiku" }),
+    ).toEqual({ provider: "claude-code", model: "haiku" });
+  });
+
+  test("set-role: when brain.json can't be put in place, the brain goes back (#213)", async () => {
+    const elsewhere = temp("dotfiles");
+    let arm = false;
+    const h = await hub({
+      makeBrain: () => {
+        // The brain is swapped; then the folder turns read-only before the file follows.
+        if (arm) chmodSync(elsewhere, 0o500);
+        return new FakeBrain([]);
+      },
+    });
+    const real = join(elsewhere, "brain.json");
+    writeFileSync(real, JSON.stringify(BRAIN));
+    rmSync(join(h.config, "brain.json"));
+    symlinkSync(real, join(h.config, "brain.json"));
+    const p = await phone(h);
+    arm = true;
+    const r = await p.link
+      .request("set-role", { role: "assistant", provider: "claude-code", model: "opus" })
+      .catch((e) => e);
+    chmodSync(elsewhere, 0o700);
+    expect((r as OwnerRequestError).code).toBe("unavailable");
+    expect((r as OwnerRequestError).fix).toContain(`brain.json at ${real}`);
+    expect(JSON.parse(readFileSync(real, "utf8"))).toEqual(BRAIN);
+    expect(h.serving.brains.roles).toMatchObject({ roles: BRAIN });
+  });
+
   test("set-headlines refuses a broken brain.json and leaves it as it is (#213)", async () => {
     const h = await hub();
     const p = await phone(h);

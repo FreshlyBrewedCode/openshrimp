@@ -79,7 +79,7 @@ export type SetHeadlinesResult =
   | { ok: false; code: "invalid" | "unavailable" | "refused"; message: string; fix: string };
 
 /** How much of the prompt each source sends: off < the first line < the whole prompt. */
-const SENDS: Record<HeadlineSource, number> = { off: 0, "first-line": 1, prompt: 2 };
+export const SENDS: Record<HeadlineSource, number> = { off: 0, "first-line": 1, prompt: 2 };
 
 /**
  * The style as it is kept: cleaned as a report's text is (`cleanText`: no control, invisible or

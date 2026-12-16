@@ -825,7 +825,10 @@ class OwnerSession {
         return ok({ source: r.source, style: r.style, applies: r.applies });
       }
       case "set-role": {
-        const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);
+        const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model, {
+          name: phone.name,
+          trusted: this.trusted,
+        });
         if (!r.ok) return fail(r.code, r.message, r.fix);
         this.say(`set the ${m.role} to ${m.provider} ${m.model}`);
         return ok({ provider: r.provider, model: r.model });

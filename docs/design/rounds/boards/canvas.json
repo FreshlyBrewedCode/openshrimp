@@ -115,7 +115,19 @@
     "R10Trust.dc.html": {"h": 2898, "title": "Trusting the hub's firmware", "w": 920, "x": 4000, "y": 0, "page": "r10"},
     "R10Control.dc.html": {"h": 2760, "title": "The control centre: version and check", "w": 920, "x": 5000, "y": 0, "page": "r10"},
     "R10Phone.dc.html": {"h": 2300, "title": "The phone app's side", "w": 920, "x": 6000, "y": 0, "page": "r10"},
-    "R10Build.dc.html": {"h": 3610, "title": "The builders' sheet", "w": 920, "x": 7000, "y": 0, "page": "r10"}
+    "R10Build.dc.html": {"h": 3610, "title": "The builders' sheet", "w": 920, "x": 7000, "y": 0, "page": "r10"},
+    "R11Shape.dc.html": {"h": 2017, "title": "The shape: two directions", "w": 1240, "x": 0, "y": 0, "page": "r11"},
+    "R11Talk.dc.html": {"h": 3898, "title": "Talking", "w": 920, "x": 1320, "y": 0, "page": "r11"},
+    "R11Morph.dc.html": {"h": 1553, "title": "Talking: the two movements", "w": 1240, "x": 2320, "y": 0, "page": "r11"},
+    "R11TalkEdge.dc.html": {"h": 3320, "title": "Talking, when it does not work", "w": 920, "x": 3640, "y": 0, "page": "r11"},
+    "R11Sent.dc.html": {"h": 3497, "title": "A thing it sent", "w": 920, "x": 4640, "y": 0, "page": "r11"},
+    "R11Settings.dc.html": {"h": 4576, "title": "Settings", "w": 920, "x": 5640, "y": 0, "page": "r11"},
+    "R11Connect.dc.html": {"h": 3969, "title": "A new connection", "w": 920, "x": 6640, "y": 0, "page": "r11"},
+    "R11Apps.dc.html": {"h": 1635, "title": "Apps and lately", "w": 920, "x": 7640, "y": 0, "page": "r11"},
+    "R11Desktop.dc.html": {"h": 3946, "title": "A desktop window", "w": 920, "x": 8640, "y": 0, "page": "r11"},
+    "R11Dark.dc.html": {"h": 2268, "title": "Dark", "w": 920, "x": 9640, "y": 0, "page": "r11"},
+    "R11TrueHome.dc.html": {"h": 844, "title": "Home at real size", "w": 390, "x": 10640, "y": 0, "page": "r11"},
+    "R11TrueTalk.dc.html": {"h": 844, "title": "Talking at real size", "w": 390, "x": 11110, "y": 0, "page": "r11"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -238,8 +250,20 @@
     "R10Trust.dc.html",
     "R10Control.dc.html",
     "R10Phone.dc.html",
-    "R10Build.dc.html"
+    "R10Build.dc.html",
+    "R11Shape.dc.html",
+    "R11Talk.dc.html",
+    "R11Morph.dc.html",
+    "R11TalkEdge.dc.html",
+    "R11Sent.dc.html",
+    "R11Settings.dc.html",
+    "R11Connect.dc.html",
+    "R11Apps.dc.html",
+    "R11Desktop.dc.html",
+    "R11Dark.dc.html",
+    "R11TrueHome.dc.html",
+    "R11TrueTalk.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}, {"id": "r10", "name": "Round 10"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}, {"id": "r10", "name": "Round 10"}, {"id": "r11", "name": "Round 11"}],
   "title": "OpenShrimp UI Atlases"
 }

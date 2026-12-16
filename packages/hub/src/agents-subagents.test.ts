@@ -44,7 +44,7 @@ function setup(opts: { view?: AgentsView; store?: string } = {}, clock = new Man
   d.take();
   const stop = () => (agents.close(), hub.close());
   cleanups.push(stop);
-  return { clock, hub, agents, lines, d, stop };
+  return { clock, hub, agents, lines, d, stop, store };
 }
 const dir = () => {
   const d = mkdtempSync(join(tmpdir(), "openshrimp-subagents-"));
@@ -104,10 +104,55 @@ describe("source, project, parent (#306)", () => {
     ok(agents.report("s1", { ...session, source: `  claude-code\u0007${"x".repeat(80)}` }));
     expect(agents.status("s1")!.source!.length).toBe(40);
     expect(agents.report("a1", { ...sub("s1"), parent: "no spaces allowed" }).ok).toBe(false);
-    const self = agents.report("s1", { ...session, parent: "s1" });
+    const self = agents.report("s9", { ...session, parent: "s9" });
     expect(self).toEqual({ ok: false, error: "parent: an agent is not its own parent" });
     // Without a project and without a parent: refused as before.
     expect(agents.report("x", { state: "working" }).ok).toBe(false);
+  });
+
+  test("a known agent never gains a parent: its widget stays, its removal works", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", session));
+    ok(agents.report("s2", { ...session, project: "api" }));
+    expect(agents.report("s2", { ...session, parent: "s1" })).toEqual({
+      ok: false,
+      error: 'parent: "s2" is a top-level agent; a parent is said in an agent\'s first report',
+    });
+    expect(agents.status("s2")).not.toHaveProperty("parent");
+    expect(name(hub, "s1")).toBe("openshrimp");
+    expect(agents.remove("s2")).toBe(true);
+    expect(hub.ids()).toEqual(["agent-s1"]);
+  });
+
+  test("a subagent's parent does not change: both counts stay right", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", session));
+    ok(agents.report("s2", { ...session, project: "api" }));
+    ok(agents.report("a1", sub("s1")));
+    expect(agents.report("a1", sub("s2"))).toEqual({
+      ok: false,
+      error: 'parent: "a1"\'s parent is "s1"; it does not change',
+    });
+    expect(name(hub, "s1")).toBe("openshrimp +1");
+    expect(name(hub, "s2")).toBe("api");
+    // The same parent again, or none (the parent is kept, so is its project): fine.
+    ok(agents.report("a1", sub("s1")));
+    ok(agents.report("a1", { state: "working", detail: "Reading", project: "openshrimp" }));
+    expect(agents.status("a1")).toMatchObject({ parent: "s1" });
+  });
+
+  test("a parent that is a subagent is refused: removal goes one level deep", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", session));
+    ok(agents.report("a1", sub("s1")));
+    expect(agents.report("a2", sub("a1"))).toEqual({
+      ok: false,
+      error: 'parent: "a1" is a subagent; name the top-level agent ("s1")',
+    });
+    expect(agents.status("a2")).toBeNull();
+    agents.remove("s1");
+    expect(hub.ids()).toEqual([]);
+    expect(agents.status("a1")).toBeNull();
   });
 
   test("nameOf: the project cut first, the count always whole", () => {
@@ -288,6 +333,24 @@ describe("subagents across a restart", () => {
     expect(b.hub.ids()).toEqual(["agent-s1"]);
     expect(name(b.hub, "s1")).toBe("openshrimp +1");
     expect(b.agents.status("a1")).toMatchObject({ parent: "s1", state: "working" });
+    // The log counts widgets: the subagent is neither back nor kept off.
+    expect(b.lines).toContain(
+      "agents: 1 back on the screen, 0 kept off it, 0 silent for too long and dropped",
+    );
+  });
+
+  test("a subagent's identical reports write its document once (each view)", () => {
+    const clock = new ManualClock();
+    const { agents, store } = setup({ store: dir() }, clock);
+    ok(agents.report("s1", session));
+    const writes: string[] = [];
+    const set = store!.set.bind(store!);
+    store!.set = (n: string, v: unknown) => (writes.push(n), set(n, v));
+    for (let i = 0; i < 5; i++) {
+      ok(agents.report("a1", sub("s1")));
+      clock.advance(1000);
+    }
+    expect(writes.filter((n) => n === "agent-a1")).toEqual(["agent-a1"]);
   });
 
   test("a subagent whose parent did not come back is dropped; one silent too long too", () => {

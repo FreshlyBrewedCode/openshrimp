@@ -466,6 +466,36 @@ describe("hook script → hub", () => {
     expect(await status("a2")).toBeNull();
   });
 
+  test("subagents as Claude Code 2.1.346 sent them (captured, names and paths replaced)", async () => {
+    // Its own fields first, then tool_input: the script reads agent_id and agent_type only there.
+    const { serving, dir, env } = await setup();
+    const lines = readFileSync(
+      join(import.meta.dir, "fixtures/claude-code-2.1.346-subagent.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((l) => l.replaceAll('"cwd":"/home/user/src/example"', `"cwd":${JSON.stringify(dir)}`));
+    const sid = (JSON.parse(lines[0]!) as Event).session_id as string;
+    for (const l of lines) {
+      expect(l).toContain('"agent_id"');
+      if (l.includes('"tool_input"'))
+        expect(l.indexOf('"agent_id"')).toBeLessThan(l.indexOf('"tool_input"'));
+    }
+    const run = async (input: string | Event) =>
+      expect(await hook(input, env)).toMatchObject({ code: 0, out: "", err: "" });
+    await run({ ...event("UserPromptSubmit", { prompt: "Read a.txt" }, dir), session_id: sid });
+    await until(() => seen(serving, sid), "session");
+    const [start, tool, stop] = lines;
+    await run(start!);
+    await until(() => seen(serving, sid)?.project === "openshrimp +1", "count");
+    await run(tool!);
+    await until(() => seen(serving, sid)?.detail === "Read · a.txt", "detail");
+    expect(seen(serving, sid)?.project).toBe("openshrimp +1");
+    await run(stop!);
+    await until(() => seen(serving, sid)?.project === "openshrimp", "count gone");
+  });
+
   test("subagent reports carry no project, so a hub before #306 refuses them", async () => {
     const got: { method: string; path: string; body: string }[] = [];
     const server = Bun.serve({

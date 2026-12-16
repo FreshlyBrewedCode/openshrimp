@@ -159,7 +159,9 @@ event inside a subagent carries `agent_id` and `agent_type`; the main thread's c
 taken for them. SubagentStart carries the type, not the description or the prompt; a nested
 subagent's start names no outer subagent, so it counts on the session. An internal agent (no
 type: a prompt suggestion, `/btw`) is not reported. A background subagent works on after its
-session's turn ended: the session shows done with "+1" until it stops. A stop that never
+session's turn ended (Stop says done): its tool calls report on the session as all tool calls do,
+so the session is working again, "+1", while it works, and stays working until the session's next
+Stop (the end of the turn that takes the subagent's result). A stop that never
 came (the session interrupted, a crash) is covered by the hub: the subagent goes with its session
 (SessionEnd, six hours of silence), or after 30 minutes without a tool call of its own.
 

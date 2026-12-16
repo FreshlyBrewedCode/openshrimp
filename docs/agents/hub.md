@@ -2066,8 +2066,11 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
     name. Cut at 24 characters.
   - `source` (#306): the integration the agent comes from (`claude-code`). Kept once said (a
     report that leaves it out keeps it); cleaned and cut at 40 characters, never refused.
-  - `parent` (#306): the id of the agent that started this one: a **subagent** (below). Kept once
-    said. An id that is not one, or the agent's own, is `400`.
+  - `parent` (#306): the id of the agent that started this one: a **subagent** (below). Said in
+    the agent's first report and fixed then: a later report may leave it out, and one that names
+    another (or gives a top-level agent one) is `400`. The parent is a top-level agent (a
+    subagent's own subagents are reported on the session); an id that is not one, the agent's
+    own, or a subagent's is `400`.
   - `state` (required): `working` (grey), `needs-you` (orange, peeks in), `done` (white with the
     check badge; the OS lets it go quiet after five minutes) or `failed` (black with the cross).
   - `headline`: what the session is doing, in plain words ("Fix the login redirect"). Cut at a

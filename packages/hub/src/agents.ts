@@ -776,11 +776,26 @@ export class Agents {
       return { ok: false, error: `${i.path.join(".") || "body"}: ${i.message}` };
     }
     const prev = this.known.get(id);
-    // A subagent (#306): its parent is fixed once said. It never asks on its own (the harness
-    // asks through its parent's session): its needs-you is kept as working, without a question.
+    // A subagent (#306): its parent is fixed by its first report (a known agent never gains one
+    // or changes it: its widget, its count and its removal hang on it) and is a top-level agent
+    // (removal goes one level deep). It never asks on its own (the harness asks through its
+    // parent's session): its needs-you is kept as working, without a question.
+    if (prev && parsed.data.parent !== undefined && parsed.data.parent !== prev.parent)
+      return {
+        ok: false,
+        error:
+          prev.parent === undefined
+            ? `parent: "${id}" is a top-level agent; a parent is said in an agent's first report`
+            : `parent: "${id}"'s parent is "${prev.parent}"; it does not change`,
+      };
     const parent = parsed.data.parent ?? prev?.parent;
     if (parent === id) return { ok: false, error: "parent: an agent is not its own parent" };
     const parentKnown = parent !== undefined ? this.known.get(parent) : undefined;
+    if (!prev && parentKnown?.parent !== undefined)
+      return {
+        ok: false,
+        error: `parent: "${parent}" is a subagent; name the top-level agent ("${parentKnown.parent}")`,
+      };
     if (parent !== undefined && !parentKnown && parsed.data.project === undefined)
       return {
         ok: false,
@@ -843,7 +858,8 @@ export class Agents {
       hidden: false,
       heard: now,
       leaveAt: sameState ? prev?.leaveAt : undefined,
-      place: wasShown && prev ? prev.place : this.nextPlace,
+      // A subagent is never shown on its own: it keeps its place (and its document stays put).
+      place: prev && (wasShown || parent !== undefined) ? prev.place : this.nextPlace,
     };
     // The same ask repeated keeps its answer: any report while the answered ask is on the screen,
     // and one that does not carry the choices again after it left. A report that carries them
@@ -1438,6 +1454,7 @@ export class Agents {
     for (const [id, a] of loaded) if (kept.has(id)) this.known.set(id, a);
     let back = 0;
     let dropped = 0;
+    let children = 0;
     for (const [id, a] of loaded) {
       if (!kept.has(id)) {
         dropped++;
@@ -1461,7 +1478,8 @@ export class Agents {
         } else this.leaveLater(id, Math.min(a.leaveAt, now + Math.max(this.doneAfterMs, 0)));
       }
       if (a.parent !== undefined) {
-        // A subagent: its parent shows its count.
+        // A subagent: its parent shows its count (and it is not counted in the log's numbers).
+        children++;
       } else if (!a.hidden && this.view === "grid") back++;
       else if (!a.hidden) {
         const shown = this.hub.show(this.widgetFor(id, a), {
@@ -1483,7 +1501,7 @@ export class Agents {
     }
     if (loaded.length)
       this.log(
-        `agents: ${back} back on the screen, ${loaded.length - back - dropped} kept off it, ${dropped} silent for too long and dropped`,
+        `agents: ${back} back on the screen, ${loaded.length - back - dropped - children} kept off it, ${dropped} silent for too long and dropped`,
       );
   }
 }

@@ -1384,3 +1384,6 @@ The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R
 `R6rOpen`, `R6rTrueLight`, `R6rTrueDark`; the first pass's four directions `R6aEmber`,
 `R6bGlass`, `R6cMaterial`, `R6dHybrid` and `R6Screen1..5` as history;
 [round-6-mobile.md](rounds/round-6-mobile.md)).
+Drawn, **not decided yet**: round 12, an agent's question in the grid and answered (`R12Grid`,
+`R12Moments`, `R12Share`, `R12Open`, `R12Answer`, `R12After`, `R12Phone`, `R12True`;
+[round-12-questions.md](rounds/round-12-questions.md)).

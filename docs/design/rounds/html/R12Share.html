@@ -1,0 +1,470 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.cell{display:flex;flex-direction:column;gap:22px;width:240px}
+.dev{width:240px;height:240px;border-radius:46px;overflow:hidden;position:relative;background:#000;color:#F4EFE8;box-shadow:0 0 0 9px #0a0a0b,0 0 0 13px #fbfbfb,0 0 0 14px #bdbdbd;font-family:'Space Grotesk',sans-serif}
+.full{position:absolute;inset:0;box-sizing:border-box;padding:0 30px;display:flex;flex-direction:column;justify-content:center}
+.stack{position:absolute;inset:0;display:flex;flex-direction:column;gap:2px;background:#000}
+.pane{box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 30px;flex:none}
+.r{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 30px;flex:none}
+.k{font-size:15px;font-weight:600;line-height:1.25}
+.v{font-weight:700;letter-spacing:-0.03em}
+.lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:0.08em}
+.det{font-size:16px;line-height:22px;font-weight:500}
+.m{display:flex;align-items:center;gap:7px}
+.r .k,.r .v{white-space:nowrap}
+.el{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.btns{display:flex;gap:10px}
+.btn{flex:1;height:46px;box-sizing:border-box;border-radius:23px;border:2px solid;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:17px}
+.cap{font:600 13px/18px Inter,sans-serif;color:#161616}
+.cap span{font-weight:400;color:#5a5a5a}
+.tag{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A}
+.grid{display:grid;grid-template-columns:240px 240px;gap:52px 88px;padding:0 20px}
+.q{font:400 14px/20px Inter,sans-serif;color:#3a3a3a;margin:0}
+.q b{color:#111;font-weight:600}
+.nm{font-size:15px;line-height:19px;font-weight:600;white-space:nowrap;min-width:0}
+.tm{font-size:14px;line-height:18px;font-weight:500;white-space:nowrap;flex:none}
+.btn{white-space:nowrap}
+.sp{box-shadow:0 0 0 1px #0a0a0b;font-family:'Space Grotesk',sans-serif}
+.note{font:400 12px/16px Inter,sans-serif;color:#5a5a5a;width:240px;margin-top:7px;min-height:32px}
+.note b{font-weight:600;color:#161616}
+.rowlab{font:700 11px/15px Inter,sans-serif;letter-spacing:0.06em;color:#B23A0A;width:64px;flex:none;padding-top:4px}
+.rowlab span{display:block;font-weight:500;color:#5a5a5a;letter-spacing:0}
+.mx{display:flex;flex-direction:column;gap:16px}
+.mxr{display:flex;gap:32px;align-items:flex-start}
+.colh{font:700 12px/16px Inter,sans-serif;letter-spacing:0.06em;color:#161616;width:240px}
+.colh span{display:block;font-weight:400;letter-spacing:0;color:#5a5a5a}
+.h2{font:600 20px/26px 'Space Grotesk',sans-serif;color:#111;margin:0}
+.rules{display:flex;flex-direction:column;gap:8px}
+.wide{display:grid;gap:44px 40px}
+table.t{border-collapse:collapse;font:400 13px/18px Inter,sans-serif;color:#3a3a3a}
+table.t th{font-weight:600;color:#111;text-align:left;padding:6px 14px 6px 0;border-bottom:1px solid #bdbdbd}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid #d4d4d2;vertical-align:middle}
+.yes{font-weight:700;color:#111}.no{color:#a0a0a0}
+.tile{display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.gn{font-weight:700;letter-spacing:-0.02em;white-space:nowrap}
+.gt{font-weight:500;white-space:nowrap}
+table.t td{vertical-align:top}
+code{font:500 12px/18px ui-monospace,Menlo,monospace;color:#111}
+.cell .tag{min-height:32px;display:flex;align-items:flex-end}
+.keys{display:grid;grid-template-columns:90px 60px 90px;width:240px;margin:-8px 0 -6px;text-align:center;font:600 11px/13px Inter,sans-serif;color:#161616}
+.keys i{display:block;width:26px;height:5px;border-radius:3px;background:#161616;margin:0 auto 4px}
+.keys .n{color:#a6a6a3;font-weight:500}
+.keys .n i{background:#c4c4c2}
+.pairs{display:grid;grid-template-columns:1fr 1fr;gap:36px 32px;padding:0 20px;align-items:start}
+.hf h3{font:600 18px/24px 'Space Grotesk',sans-serif;color:#111;margin:26px 0 6px}
+table.rt-t{width:100%}
+.hf table.rt-t td:first-child{width:84px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.two table.t{width:100%}
+.tl{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+.tlr{display:flex;align-items:center;gap:14px}
+.tll{width:132px;flex:none;font:600 12px/16px Inter,sans-serif;color:#111}
+.tlb{flex:1;display:flex;gap:2px;min-width:0}
+.tls{height:40px;min-width:0;box-sizing:border-box;border-radius:5px;display:flex;align-items:center;justify-content:center;text-align:center;overflow:hidden;font:600 11px/13px Inter,sans-serif;background:#111;color:#F4EFE8;padding:0 4px}
+.tls.o{background:#FF6A3D;color:#000}
+.tls.w{background:#F4EFE8;color:#111;box-shadow:inset 0 0 0 1px #bdbdbd}
+.tls.g{background:#c9c9c6;color:#111}
+.tls.x{background:transparent;color:#5a5a5a;box-shadow:inset 0 0 0 1px #c4c4c2}
+.ph{width:390px;height:844px;border-radius:50px;overflow:hidden;position:relative;flex:none;box-shadow:0 0 0 8px #0a0a0b,0 0 0 9px #bdbdbd;-webkit-font-smoothing:antialiased;text-align:left}
+.phz{zoom:.62;width:390px;height:844px;margin:6px 0 0 0}
+.p-s{position:absolute;inset:0;font-family:'Space Grotesk',sans-serif;color:var(--fg);background:var(--bg);display:flex;flex-direction:column}
+.p-top{padding:66px 28px 0;flex:none}
+.p-by{display:flex;align-items:center;gap:10px;height:26px}
+.p-by b{font-size:17px;line-height:22px;font-weight:600;flex:1;white-space:nowrap}
+.p-by span{font-size:15px;line-height:22px;font-weight:500;color:var(--dim);white-space:nowrap}
+.p-h{font-size:44px;line-height:46px;font-weight:700;letter-spacing:-0.035em;margin:14px 0 0;white-space:nowrap}
+.p-body{flex:1;display:flex;flex-direction:column;margin-top:22px;min-height:0;overflow:hidden}
+.p-pane{box-sizing:border-box;padding:0 28px;display:flex;align-items:center;gap:16px;background:var(--bg);color:var(--fg);flex:none}
+.p-pane.alt{background:var(--bg2)}
+.p-need{--bg:#FF6A3D;--bg2:#C9502C;--fg:#000;--dim:#000;--off:#C9502C;--inv:#000;--oninv:#FF6A3D;background:#FF6A3D;color:#000}
+.p-n{font-size:26px;line-height:30px;font-weight:700;letter-spacing:-0.025em;white-space:nowrap}
+.p-d{font-size:16px;line-height:21px;font-weight:500;color:var(--dim)}
+.p-lab{font-size:12px;line-height:15px;font-weight:700;letter-spacing:.08em;color:var(--dim)}
+.p-t{font-size:18px;line-height:24px;font-weight:600;letter-spacing:-0.01em}
+.p-strip{flex:none;display:flex;align-items:center;gap:10px;padding:12px 24px 30px}
+.p-key{height:56px;min-width:56px;border-radius:28px;border:2px solid var(--fg);display:flex;align-items:center;justify-content:center;gap:8px;font-size:18px;font-weight:600;white-space:nowrap;flex:none}
+.p-key.fill{background:var(--inv);color:var(--oninv);border-color:var(--inv);padding:0 26px}
+.p-key.line{padding:0 22px}
+.p-sp{flex:1}
+.p-seg{display:flex;height:34px;border-radius:17px;border:2px solid var(--fg);padding:2px;flex:none;font-size:15px;line-height:20px;font-weight:600}
+.p-seg span{width:52px;display:flex;align-items:center;justify-content:center;border-radius:13px}
+.p-seg span.on{background:var(--inv);color:var(--oninv)}
+.p-disc{display:flex;align-items:center;justify-content:center;flex:none}
+.p-disc.fill{background:#000}
+</style>
+</head><body>
+
+<div style="width: 920px; height: 1436px; box-sizing: border-box; padding: 56px; background: #E8E8E6; font-family: Inter, sans-serif; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #B23A0A">ROUND 12 · QUESTIONS · 3 · MORE THAN ONE ASKS</div>
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 40px; line-height: 44px; color: #111">Two projects, an app, the assistant</h1>
+<p style="margin: 0; font-size: 16px; line-height: 22px; color: #4a4a4a">A grid is an ordinary widget, so several can ask at once, and other things ask too. The rule: who asks stands first, the oldest question on top, and only one is open at a time.</p>
+</div>
+<h2 class="h2">Two projects ask</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">1 · TWO GRIDS</div><div class="keys"><div><i></i>the lower</div><div><i></i>the oldest</div><div><i></i>the upper</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#FF6A3D;color:#000;height:119px;padding-top:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">webshop</div><div class="tm" style="color:#000">1 of 3</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Delete the old build<br>folder?</div><div style="height:9px"></div><div style="display:grid;grid-template-columns:repeat(6,30px);row-gap:5px;justify-items:center"><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:#000"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#80351F"/><path d="M14 25l7 7 13-15" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div></div></div><div class="pane" style="background:#FF6A3D;color:#000;height:119px;padding-bottom:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">haushaltsbuch…</div><div class="tm" style="color:#000">1m</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Doppelte Buchungen<br>zusammenführen?</div><div style="height:9px"></div><div style="display:grid;grid-template-columns:repeat(6,30px);row-gap:5px;justify-items:center"><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:#000"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#80351F"/><path d="M14 25l7 7 13-15" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div></div></div></div></div><div class="cap">Two halves <span>· both orange, a black line between them. The older question is on top</span></div></div>
+<div class="cell"><div class="tag">2 · TWO GRIDS AND A TIMER</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#FF6A3D;color:#000;height:168px;padding-top:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">webshop</div><div class="tm" style="color:#000">1 of 3</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Delete the old build<br>folder?</div><div style="height:9px"></div><div style="display:grid;grid-template-columns:repeat(6,30px);row-gap:5px;justify-items:center"><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:#000"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#80351F"/><path d="M14 25l7 7 13-15" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div></div></div><div class="r" style="background:#FF6A3D;color:#000;height:34px;position:relative;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm">haushaltsbuch-im…</div></div></div><div class="r" style="background:#000;color:#F4EFE8;height:34px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pasta</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">12:40</div></div></div></div><div class="cap">With a timer <span>· the older grid is open, the other is a strip that stays orange. The calm timer is last</span></div></div>
+<div class="cell"><div class="tag">3 · RIGHT</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="r" style="background:#FF6A3D;color:#000;height:34px;padding-top:8px"><div style="flex:1"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">webshop</div><div class="tm" style="color:#000">3 ask</div></div></div></div><div class="pane" style="background:#FF6A3D;color:#000;height:168px;padding-bottom:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">haushaltsbuch…</div><div class="tm" style="color:#000">1m</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Doppelte Buchungen<br>zusammenführen?</div><div style="height:9px"></div><div style="display:grid;grid-template-columns:repeat(6,30px);row-gap:5px;justify-items:center"><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:#000"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#80351F"/><path d="M14 25l7 7 13-15" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div></div></div><div class="r" style="background:#000;color:#F4EFE8;height:34px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;min-width:0"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#F4EFE8"/><circle cx="12" cy="13.6" r="8.6" fill="#F4EFE8"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm">Pasta</div></div><div class="v" style="font-size:15px;letter-spacing:-0.01em">12:40</div></div></div></div><div class="cap">One step to the right <span>· the other project opens. The folded one says how many: "3 ask"</span></div></div></div>
+<h2 class="h2">An app asks, or the assistant</h2>
+<div class="wide" style="grid-template-columns:repeat(3,240px);justify-content:space-between;padding:0 20px"><div class="cell"><div class="tag">1 · AN APP</div><div class="keys" style="visibility:hidden"><div><i></i>x</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#FF6A3D;color:#000;height:119px;padding-top:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">webshop</div><div class="tm" style="color:#000">2m</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Which database for<br>the orders?</div><div style="height:9px"></div><div style="display:grid;grid-template-columns:repeat(6,30px);row-gap:5px;justify-items:center"><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:#000"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#80351F"/><path d="M14 25l7 7 13-15" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#80351F" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#80351F" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#C9502C" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#C9502C" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div></div></div><div class="pane" style="background:#FF6A3D;color:#000;height:119px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:12px;height:36px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#000"/><circle cx="12" cy="13.6" r="8.6" fill="#000"/><path d="M12 9v5l3.2 2" stroke="#FF6A3D" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Time for a break?</div></div><div style="height:7px"></div><div class="btns" style="gap:10px"><div class="btn" style="height:40px;border-radius:20px;font-size:17px;gap:5px;border-color:#000">Stop</div><div class="btn" style="height:40px;border-radius:20px;font-size:17px;gap:5px;border-color:#000;background:#000;color:#FF6A3D">Break</div></div></div></div></div><div class="cap">An app asks beside it <span>· the app's question keeps its two buttons. The grid has none: you open it first</span></div></div>
+<div class="cell"><div class="tag">2 · RIGHT, RIGHT</div><div class="keys"><div><i></i>hold: Stop</div><div><i></i>full screen</div><div><i></i>hold: Break</div></div><div class="dev" style="background:#000;color:#F4EFE8;"><div class="stack"><div class="pane" style="background:#FF6A3D;color:#000;height:78.67px;padding-top:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#FF6A3D" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">webshop</div><div class="tm" style="color:#000">2m</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Which database for<br>the orders?</div></div><div class="pane" style="background:#FF6A3D;color:#000;height:159.3px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#000"/><circle cx="12" cy="13.6" r="8.6" fill="#000"/><path d="M12 9v5l3.2 2" stroke="#FF6A3D" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#FF6A3D"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">Pomodoro</div><div class="tm" style="color:#000">now</div></div><div style="height:6px"></div><div class="v" style="font-size:28px;line-height:29px;white-space:nowrap;">Time for a<br>break?</div><div style="height:9px"></div><div class="btns" style="gap:10px"><div class="btn" style="height:40px;border-radius:20px;font-size:17px;gap:5px;border-color:#000">Stop</div><div class="btn" style="height:40px;border-radius:20px;font-size:17px;gap:5px;border-color:#000;background:#000;color:#FF6A3D">Break</div></div></div></div></div><div class="cap">The app's question opened <span>· only an opened question takes a hold</span></div></div>
+<div class="cell"><div class="tag">3 · THE ASSISTANT</div><div class="keys"><div><i></i>No</div><div class="n"><i></i>nothing</div><div><i></i>Yes</div></div><div class="dev" style="background:#000;color:#7a7874;"><div class="stack"><div class="pane" style="background:#80351f;color:#000;height:119px;padding-top:8px"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#80351f" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#80351f"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#80351f" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div class="nm" style="flex:1">webshop</div><div class="tm" style="color:#000">2m</div></div><div style="height:3px"></div><div class="v" style="font-size:17px;line-height:18px;white-space:nowrap;letter-spacing:-0.01em">Which database for<br>the orders?</div><div style="height:9px"></div><div style="display:grid;grid-template-columns:repeat(6,30px);row-gap:5px;justify-items:center"><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#000" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#000" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#80351f" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="ask"><circle cx="24" cy="24" r="30" fill="#80351f"/><circle cx="24" cy="24" r="24" fill="#000"/><path d="M17.5 19a6.5 6.5 0 1 1 10 5.6c-2.3 1.4-3.5 2.6-3.5 5.2M24 37v.01" fill="none" stroke="#80351f" stroke-width="5.5" stroke-linecap="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:#000"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#401b10" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#401b10" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#80351f" stroke="none"/></svg><div style="position:absolute;right:-5.5px;bottom:-4.5px"><svg viewBox="-6 -6 60 60" width="15" height="15" style="flex:none;display:block" role="img" aria-label="check"><circle cx="24" cy="24" r="30" fill="#80351f"/><circle cx="24" cy="24" r="24" fill="#401b10"/><path d="M14 25l7 7 13-15" fill="none" stroke="#80351f" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#401b10" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#401b10" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#80351f" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#401b10" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#401b10" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#80351f" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 100 100" width="22" height="22" fill="none" stroke="#652816" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="36 326" transform="rotate(236 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="36 326" transform="rotate(274 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="36 326" transform="rotate(312 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="34 328" transform="rotate(350 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/>
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#652816" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
+<circle cx="23" cy="37" r="5" fill="#80351f" stroke="none"/></svg></div><div style="width:16px;height:3px;border-radius:2px;margin-top:6px;background:transparent"></div></div></div></div><div class="pane" style="background:#000;color:#7a7874;height:119px;position:relative;padding-bottom:8px;"><div style="display:flex;align-items:center;gap:9px;height:22px"><div style="position:relative;width:22px;height:22px;flex:none"><svg viewBox="0 0 24 24" width="22" height="22" style="flex:none;display:block" role="img" aria-label="timer"><rect x="9.2" y="1.2" width="5.6" height="3" rx="1.5" fill="#7a7874"/><circle cx="12" cy="13.6" r="8.6" fill="#7a7874"/><path d="M12 9v5l3.2 2" stroke="#000" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nm" style="flex:1">Pasta</div></div><div class="v" style="font-size:48px;line-height:50px;margin-top:3px;white-space:nowrap">12:40</div></div></div><div style="position:absolute;left:70px;bottom:-36px"><svg viewBox="0 -18 118 118" width="112" height="112" fill="none" stroke="#FF6A3D" style="display:block" role="img" aria-label="The assistant's shrimp">
+<circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="35 325" transform="rotate(236 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="35 325" transform="rotate(274 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="17" stroke-dasharray="35 325" transform="rotate(312 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="15" stroke-dasharray="33 327" transform="rotate(350 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="13" stroke-dasharray="30 330" transform="rotate(26 50 50)"/><circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
+<path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#FF6A3D" stroke="none"/>
+<path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="4" stroke-linecap="round"/><circle cx="23" cy="37" r="4.4" fill="#000"/></svg></div><div style="position:absolute;left:37px;bottom:72px;width:166px;height:64px"><svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:71px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16Z" fill="#F4EFE8" stroke="#000" stroke-width="6" stroke-linejoin="round"/></svg>
+<div style="position:absolute;inset:0;background:#F4EFE8;color:#000;border-radius:20px;box-shadow:0 0 0 3px #000;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif;white-space:nowrap"><div style="text-align:left">Send the mail to<br>Robin?</div></div>
+<svg viewBox="0 0 24 20" width="24" height="20" style="position:absolute;left:71px;bottom:-17px;overflow:visible"><path d="M2 0H22L12 16ZV-4H2Z" fill="#F4EFE8"/></svg></div><div style="position:absolute;left:32px;top:6px;width:56px;height:28px;box-sizing:border-box;border-radius:14px;border:2px solid #F4EFE8;background:#000;color:#F4EFE8;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif">No</div><div style="position:absolute;left:152px;top:6px;width:56px;height:28px;box-sizing:border-box;border-radius:14px;border:2px solid #F4EFE8;background:#F4EFE8;color:#000;display:flex;align-items:center;justify-content:center;font:600 17px/21px 'Space Grotesk',sans-serif">Yes</div></div><div class="cap">The assistant asks <span>· the shrimp stands over everything, because you are talking to it. The grid waits, dimmed</span></div></div></div>
+<div class="rules"><p class="q"><b>Never below first:</b> a widget that asks stands above every widget that does not. Among those who ask, the oldest question is on top. Today only the agents are sorted this way; a question from an app joins them.</p><p class="q"><b>With two questions on the screen a hold does nothing</b> until one of them is open. Today a hold answers the only question on the screen; an asking grid counts as a question here, so the app's buttons are never answered by a thumb that meant the grid.</p><p class="q"><b>Six at most, as today.</b> From the seventh widget on, calm ones wait off the screen. A widget that asks is never among them while a calm one is shown.</p></div>
+</div>
+</body></html>

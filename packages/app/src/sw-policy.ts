@@ -41,3 +41,76 @@ export function cacheKey(url: URL, scope: URL): string {
   const rel = url.pathname.slice(scope.pathname.length);
   return rel === "" || rel === "index.html" ? scope.href : url.origin + url.pathname;
 }
+
+// ---------- notifications (Web Push, #292) ----------
+
+/** What the worker shows for one push: the notification, and which questions are still open. */
+export interface Shown {
+  title: string;
+  body: string;
+  /** One notification per question (a newer push of the same question replaces it). */
+  tag: string;
+  /** The question a tap opens. */
+  ask?: string;
+  /** The questions still open when it was sent: the worker closes the others' notifications. */
+  open?: string[];
+}
+
+const text = (v: unknown, max: number): string | null =>
+  typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, max) : null;
+
+/**
+ * Reads a push's plaintext (`PushMessage`, from `@openshrimp/protocol`) into what is shown. Every
+ * push shows a notification (iOS takes the permission away from a page that receives one and
+ * shows nothing), so what can't be read still shows a plain one. Text only.
+ */
+export function shownFor(data: unknown): Shown {
+  const m = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const ask = typeof m.ask === "string" && m.ask.length <= 128 ? m.ask : undefined;
+  const open = Array.isArray(m.open)
+    ? m.open.filter((x): x is string => typeof x === "string").slice(0, 50)
+    : undefined;
+  return {
+    title: text(m.title, 80) ?? "OpenShrimp",
+    body: text(m.body, 200) ?? "Something is waiting for you.",
+    tag: ask ? `ask:${ask}` : m.kind === "test" ? "test" : "openshrimp",
+    ...(ask ? { ask } : {}),
+    ...(open ? { open } : {}),
+  };
+}
+
+/** The part of the worker's registration a push uses. */
+export interface PushRegistration {
+  showNotification(title: string, o: NotificationOptions): Promise<void>;
+  getNotifications(o?: { tag?: string }): Promise<{ data: unknown; close(): void }[]>;
+}
+
+/**
+ * Show one push: first close the notifications of questions answered or withdrawn since (best
+ * effort: if the list can't be had, they stay), then show this one, always (iOS punishes a push
+ * that shows nothing).
+ */
+export async function showPush(reg: PushRegistration, shown: Shown, icon: string): Promise<void> {
+  if (shown.open) {
+    const open = new Set(shown.open);
+    try {
+      for (const n of await reg.getNotifications()) {
+        const ask = (n.data as { ask?: unknown } | null)?.ask;
+        if (typeof ask === "string" && !open.has(ask) && ask !== shown.ask) n.close();
+      }
+    } catch {
+      /* the old ones stay; this one still shows */
+    }
+  }
+  await reg.showNotification(shown.title, {
+    body: shown.body,
+    tag: shown.tag,
+    data: shown.ask ? { ask: shown.ask } : {},
+    icon,
+  });
+}
+
+/** Where a tap on a notification goes: the question, or the app's home. */
+export function hashFor(ask: unknown): string {
+  return typeof ask === "string" && ask ? `#/asks/${encodeURIComponent(ask)}` : "#/";
+}

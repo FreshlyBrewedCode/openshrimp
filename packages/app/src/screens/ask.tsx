@@ -6,6 +6,9 @@ import { useNav } from "../nav/router.tsx";
 import { Icon } from "../ui/icons.tsx";
 import { ago, breakable, Key, Screen, Strip } from "../ui/kit.tsx";
 
+/** How long a cold-opened ask waits for the asks to arrive before it says the ask is gone. */
+export const ASKS_ARRIVE_MS = 1500;
+
 /**
  * An ask, opened: the device's ask at phone size. The orange pane grown to the whole screen, the
  * question as the headline, the detail the shrimp has no room for on the calm surface (text only),
@@ -26,7 +29,9 @@ export function AskScreen({ id }: { id: string }) {
   const [fix, setFix] = useState<string | null>(null);
   const a = live ?? seen;
   // Nothing is answerable while the link is down: the strip says so, the keys wait.
-  const up = useLive(hub.hub).link.kind === "connected";
+  const hubInfo = useLive(hub.hub);
+  const up = hubInfo.link.kind === "connected";
+  const hubName = hubInfo.name;
 
   // Our answer counted: hold it a second, then back.
   useEffect(() => {
@@ -35,8 +40,27 @@ export function AskScreen({ id }: { id: string }) {
     return () => clearTimeout(t);
   }, [mine, nav.back]);
 
+  // Opened cold (a tap on a notification): the asks arrive a moment after the link is up, so
+  // "gone" waits for that moment rather than say so before the list is there.
+  const [settledOn, setSettledOn] = useState<object | null>(null);
+  const link = hubInfo.link;
+  useEffect(() => {
+    if (!up) return;
+    const t = setTimeout(() => setSettledOn(link), ASKS_ARRIVE_MS);
+    return () => clearTimeout(t);
+  }, [up, link]);
+  const settled = up && settledOn === link;
+
   if (!a)
-    return (
+    return !settled ? (
+      <Screen
+        kind="agent"
+        name="Asks"
+        title="Opening the question…"
+        sub={up ? undefined : `Waiting for ${hubName}.`}
+        strip={<Strip />}
+      />
+    ) : (
       <Screen
         kind="agent"
         name="Asks"

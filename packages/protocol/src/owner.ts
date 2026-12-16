@@ -311,6 +311,27 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   /** Stop a system update: the shrimps not started yet are not started (the hub's own step,
    * once begun, runs to its restart). */
   req("updates-cancel", {}),
+  /**
+   * Web Push (#292): the hub's VAPID public key (`applicationServerKey`), made the first time it
+   * is asked for. Asking for it turns nothing on.
+   */
+  req("push-key", {}),
+  /**
+   * This phone's push subscription (`PushSubscription.toJSON()`): notifications for questions,
+   * to this phone only. It replaces the one this phone had; sent again to change `preview` (the
+   * question's text in the notification). The hub sends only to a known push service's
+   * `https://` address (Apple's, Google's, Mozilla's, Microsoft's).
+   */
+  req("push-subscribe", {
+    endpoint: z.string().min(1).max(1024),
+    p256dh: Base64url(65),
+    auth: Base64url(16),
+    preview: z.boolean(),
+  }),
+  /** Notifications off for this phone: the hub forgets its subscription. */
+  req("push-unsubscribe", {}),
+  /** One notification now, to this phone (at most one every 10 s). */
+  req("push-test", {}),
   /** A role's provider and model, among those set up at the hub. */
   req("set-role", {
     role: z.enum(["assistant", "cheap"]),
@@ -336,6 +357,13 @@ export interface HubState {
   version: string;
   /** This phone's name on the hub. */
   phone: string;
+  /**
+   * Notifications for questions on this phone (#292): `on` while the hub holds its push
+   * subscription (it drops it when the push service says it is gone), `preview` when they show
+   * the question's text. Absent: a hub that can't push (before #292, or without a data dir or
+   * secret store).
+   */
+  push?: { on: boolean; preview: boolean };
 }
 
 export interface ShrimpItem {
@@ -725,6 +753,11 @@ export interface OwnerResults {
   "sign-in-finish": { ok: boolean; text: string };
   "sign-in-cancel": Record<string, never>;
   "set-role": { provider: string; model: string };
+  /** The VAPID public key: an uncompressed P-256 point, base64url. */
+  "push-key": { key: string };
+  "push-subscribe": { on: true; preview: boolean };
+  "push-unsubscribe": { on: false };
+  "push-test": { ok: boolean; text: string };
   "updates-check": { ok: boolean; text: string };
   /** The settings as they are now, and one sentence on what the change means. */
   "updates-settings": { settings: UpdatesState["settings"]; said: string };
@@ -756,6 +789,25 @@ export type OwnerHubMessage =
   | OwnerSnapshot
   | OwnerChange
   | { t: "event"; event: OwnerEvent };
+
+// ---------- Web Push: what a notification carries (#292) ----------
+
+/**
+ * The plaintext of a push (encrypted for the phone, RFC 8291): what the service worker shows.
+ * Text only. `ask`: the question's id (a tap opens `#/asks/<id>`); `open`: the ids still open
+ * when it was sent (absent when there are many), so the worker closes notifications of questions
+ * answered meanwhile. A worker that doesn't know `kind` shows `title` and `body`.
+ */
+export type PushMessage =
+  | {
+      v: 1;
+      kind: "ask";
+      ask: string;
+      title: string;
+      body: string;
+      open?: string[];
+    }
+  | { v: 1; kind: "test"; title: string; body: string };
 
 // ---------- parsing ----------
 

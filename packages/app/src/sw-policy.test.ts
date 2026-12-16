@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cacheKey, keep } from "./sw-policy.ts";
+import { cacheKey, hashFor, keep, showPush, shownFor } from "./sw-policy.ts";
 
 const scope = new URL("https://hub.example/app/");
 const k = (path: string, method = "GET") => keep(new URL(path, scope), scope, method);
@@ -49,5 +49,71 @@ describe("the service worker keeps the shell only", () => {
     expect(cacheKey(new URL("/app/assets/a-1.js", scope), scope)).toBe(
       "https://hub.example/app/assets/a-1.js",
     );
+  });
+});
+
+describe("what a push shows (#292)", () => {
+  test("a question: its text, its tag, the open ones; a tap opens it", () => {
+    expect(
+      shownFor({
+        v: 1,
+        kind: "ask",
+        ask: "talk:7",
+        title: "An agent asks you something",
+        body: "Open OpenShrimp to answer.",
+        open: ["talk:7", "widget:a"],
+      }),
+    ).toEqual({
+      title: "An agent asks you something",
+      body: "Open OpenShrimp to answer.",
+      tag: "ask:talk:7",
+      ask: "talk:7",
+      open: ["talk:7", "widget:a"],
+    });
+    expect(hashFor("widget:w-1")).toBe("#/asks/widget%3Aw-1");
+    expect(hashFor(undefined)).toBe("#/");
+  });
+
+  test("anything else still shows a plain notification (iOS wants one per push), as text", () => {
+    expect(shownFor(null)).toEqual({
+      title: "OpenShrimp",
+      body: "Something is waiting for you.",
+      tag: "openshrimp",
+    });
+    expect(shownFor({ kind: "test", title: "OpenShrimp", body: "Works." }).tag).toBe("test");
+    const long = shownFor({ title: "x".repeat(500), body: "a\n\n b", ask: 5 });
+    expect(long.title.length).toBe(80);
+    expect(long.body).toBe("a b");
+    expect(long.ask).toBeUndefined();
+  });
+});
+
+describe("a push always shows", () => {
+  const reg = (list: () => Promise<{ data: unknown; close(): void }[]>) => {
+    const shown: string[] = [];
+    return {
+      shown,
+      reg: {
+        getNotifications: list,
+        showNotification: async (title: string) => {
+          shown.push(title);
+        },
+      },
+    };
+  };
+
+  test("the answered questions' notifications close, this one shows", async () => {
+    const closed: string[] = [];
+    const n = (ask: string) => ({ data: { ask }, close: () => closed.push(ask) });
+    const r = reg(async () => [n("a"), n("b"), n("c")]);
+    await showPush(r.reg, shownFor({ title: "Q", ask: "c", open: ["a"] }), "icon");
+    expect(closed).toEqual(["b"]);
+    expect(r.shown).toEqual(["Q"]);
+  });
+
+  test("even when the list of notifications can't be had", async () => {
+    const r = reg(() => Promise.reject(new Error("no list")));
+    await showPush(r.reg, shownFor({ title: "Q", ask: "c", open: ["a"] }), "icon");
+    expect(r.shown).toEqual(["Q"]);
   });
 });

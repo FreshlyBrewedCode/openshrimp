@@ -25,6 +25,7 @@ import {
   type HubEvent,
   type HubInfo,
   type Live,
+  type Notifications,
   type PairingSession,
   type PairOutcome,
   type PairProof,
@@ -68,6 +69,8 @@ export interface MockOptions {
    * computer). Unset: only the pasted address finishes it, as on the real hub.
    */
   signInMs?: number;
+  /** Notifications on this phone (#292, `?notify=`): what the phone allows, and on or not. */
+  notifications?: Partial<Notifications>;
 }
 
 /** How long an answered ask stays in `asks` (the device's "got it", `ANSWERED_MS`). */
@@ -89,6 +92,7 @@ export class MockHubClient implements HubClient {
   readonly connections: Value<Connection[]>;
   readonly asks: Value<Ask[]>;
   readonly settings: Value<Settings>;
+  readonly notifications: Value<Notifications>;
 
   private readonly screens = new Map<string, Value<ShrimpScreen | null>>();
   private readonly base = new Map<
@@ -134,6 +138,12 @@ export class MockHubClient implements HubClient {
     const mail = fixture === "ask" || fixture === "busy";
     this.connections = new Value(connections(mail));
     this.settings = new Value(structuredClone(SETTINGS));
+    this.notifications = new Value<Notifications>({
+      can: "yes",
+      on: false,
+      preview: false,
+      ...o.notifications,
+    });
     const asks: Ask[] = [];
     if (fixture === "ask") asks.push(ASKS.send(t - 5_000));
     if (fixture === "two-ask") asks.push(ASKS.trash(t - 120_000));
@@ -283,6 +293,27 @@ export class MockHubClient implements HubClient {
     }
     this.settle(id, { value, by: "phone" });
     return { counted: true };
+  }
+
+  async setNotifications(on: boolean, preview: boolean): Promise<void> {
+    const n = this.notifications.get();
+    if (on && n.can !== "yes")
+      throw new HubError(
+        "refused",
+        n.can === "blocked"
+          ? "Notifications are blocked for OpenShrimp. Allow them in your phone's settings, then try again."
+          : "This browser can't show notifications from a web app.",
+      );
+    await this.wait();
+    const { lapsed: _lapsed, ...rest } = n;
+    this.notifications.set({ ...rest, on, preview });
+  }
+
+  async testNotification(): Promise<{ ok: boolean; text: string }> {
+    await this.wait();
+    return this.notifications.get().on
+      ? { ok: true, text: "Sent. It should show in a moment." }
+      : { ok: false, text: "Notifications are off for this phone." };
   }
 
   async setRole(role: Role["id"], provider: string, model: string): Promise<void> {

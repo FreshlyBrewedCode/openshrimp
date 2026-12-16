@@ -64,6 +64,7 @@ The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 | `theme=light\|dark`    | pins the theme (otherwise the phone's setting)                                                                                          |
 | `inset=<top>,<bottom>` | the safe areas a phone would give (screenshots: `54,34`)                                                                                |
 | `freeze`               | time values stand still                                                                                                                 |
+| `notify=`              | Notifications (#292), comma-separated: `on`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub` |
 
 The mock's shrimp shows **482 916** first; a wrong code makes it show **250 731**, then
 **613 058**; the third wrong code pauses pairing (round 7: three tries). Any address of the
@@ -190,10 +191,48 @@ decides which phone this is:
 - **No secrets at rest** beyond the phone's own key; the service worker still caches the shell
   only (the link's WebAssembly is a hashed file of the shell, from the app's own origin).
 
+## Notifications (Web Push, #292)
+
+Settings › Notifications (`screens/notifications.tsx`, `#/settings/notifications`): one switch
+for questions, off by default; once on, **Show the text** (the asker and the question's headline
+in the notification; off: "An agent asks you something") and **Send a test**; "Who sees what"
+says the push service sees that a notification was sent and when, never what it says. The row in
+Settings is hidden when the hub can't push (an older hub: `can("push-subscribe")` false, or one
+without a data folder or secret store: no `push` in the `hub` topic). Decisions: ADR 0014's
+amendment of 2026-12-16.
+
+- **The browser's side** is `phone/push.ts` (`PushPort`): `support()` (`yes`, `install` for an
+  iPhone's Safari tab, `unsupported`, `blocked`), `subscribe(key)` (asks the permission **first,
+  inside the press**: iOS asks only then; then subscribes with the hub's VAPID key and
+  `userVisibleOnly`; a subscription for another key is replaced), `renew(key)` (the same
+  without a press, only when the permission is given; it throws where the browser wants a press),
+  `current()` (the subscription and the key it was made with), `unsubscribe()`, `closeExcept(open)`. The client takes it as `RealOptions.push` (tests give a fake).
+- **The client** (`real.ts`): `notifications` (`{can, on, preview}` from the `hub` topic's `push`
+  and the browser), `setNotifications(on, preview)` (checks the link before the permission is
+  asked, then `push-subscribe` / `push-unsubscribe`), `testNotification()` (`push-test`),
+  `prepareNotifications()` (fetches the hub's key when the screen opens, so the press waits for
+  less). Once per run, when the hub says this phone is on, it sends the browser's subscription
+  again (a browser may rotate it), or `push-unsubscribe` when the browser lost it. A subscription
+  made with another key than the hub's present one (`push-key`) is renewed; where that needs a
+  press, the client sends `push-unsubscribe` and `notifications.lapsed` makes the screen say the
+  hub has a new key and to turn them on again (`notify=lapsed` in the mock). Whenever the
+  open asks change while connected, the notifications of questions no longer open are closed.
+- **The service worker** shows one notification per push (`shownFor` and `showPush` in
+  `sw-policy.ts`: text only, a plain one when the push can't be read, since iOS wants one for
+  every push, and it shows even when the list of notifications can't be had), closes those of
+  questions no longer open (`open` in the push), and a tap opens `#/asks/<id>`: an
+  open app is told by a message (`main.tsx` moves there), else the worker opens the app there. It
+  keeps nothing of a push. A question opened cold says "Opening the question…" until the asks
+  have had a moment to arrive (`ASKS_ARRIVE_MS`), then "Already answered" if it is gone.
+- **Try it by hand:** `try-hub.ts` serves the app; on this computer (loopback is a secure context)
+  Chrome can subscribe, and the hub then really sends to Google's push service. Tests and
+  screenshots never do: `startKit({push: {fetch}})` takes the hub's fake push service
+  (`packages/hub/src/push/fake-push.ts`).
+
 ## The service worker and the policy
 
 `src/sw.ts` (built to `dist/sw.js`, so its scope is `/app/` and it can never take over the lab)
-caches the shell only: the page, the hashed files, the manifest and the icons
+shows the notifications of Web Push (above) and caches the shell only: the page, the hashed files, the manifest and the icons
 (`sw-policy.ts`, tested). It never stores anything under the hub's API, the device link, MCP or
 `/health`. Not registered in development. The hub serves `/app/` with a strict content security
 policy (`packages/hub/src/static.ts`, `APP_CSP`): everything from its own origin, no inline
@@ -213,7 +252,9 @@ in the test's process, temp dirs, port 0, a scripted brain, the simulator's own 
 shrimp, `openshrimp phone`'s own code): enrolment by link and by code, every topic, an ask
 answered on the phone and one the shrimp answered first, apps, approvals, a role, pairing a
 shrimp (a wrong code, then its QR code), signing in at the fake provider with the pasted
-address, a request while the link is down, a removed phone; and without a hub, the screen's
+address, a request while the link is down, a removed phone, notifications on and off through the
+hub's fake push service (a question pushed, its notification closed once answered, a test, the
+reason when the browser can't); and without a hub, the screen's
 subscription with the page hidden, the link's states, a hub of another vocabulary, the sign-in
 capture.
 

@@ -10,6 +10,7 @@ import {
 import { enrolUrl, linkUrl, type JoinInput } from "@openshrimp/protocol";
 import pkg from "../../package.json" with { type: "json" };
 import { RealHubClient, type Visibility } from "../hub/real.ts";
+import type { PushPort } from "./push.ts";
 import type { PhoneStore, StoredPhone } from "./store.ts";
 
 /** How the app names itself to the hub (its log, `devices.json`'s firmware field). */
@@ -25,6 +26,8 @@ export interface PhoneDeps {
   timeoutMs?: number;
   backoff?: readonly number[];
   visibility?: Visibility;
+  /** The browser's Web Push (#292; default: this browser's). */
+  push?: PushPort;
 }
 
 /**
@@ -67,6 +70,7 @@ export async function clientFor(p: StoredPhone, d: PhoneDeps): Promise<RealHubCl
     link,
     hubName: p.pin.name,
     ...(d.visibility ? { visibility: d.visibility } : {}),
+    ...(d.push ? { push: d.push } : {}),
   });
 }
 

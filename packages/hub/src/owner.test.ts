@@ -45,6 +45,8 @@ import { ManualClock } from "./test-kit.ts";
 import { OWNER_TICK_MS } from "./owner/service.ts";
 import { toolQuestion } from "./question.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./update/fake-github.ts";
+import { FakePushService } from "./push/fake-push.ts";
+import { PUSH_FILE } from "./push/service.ts";
 import type { UpdatesState } from "@openshrimp/protocol";
 
 /**
@@ -743,6 +745,68 @@ describe("the owner role: requests", () => {
     await p.link.request("pair-open", {});
     p.link.stop();
     await until(() => !h.serving.pairing.isOpen);
+  });
+});
+
+// ---------- Web Push (#292) ----------
+
+describe("the owner role: Web Push for questions", () => {
+  test("a phone turns it on, a question reaches it through the push service, removing it forgets it", async () => {
+    const fake = new FakePushService();
+    const h = await hub({ push: { fetch: fake.fetch, delayMs: 200 } });
+    const p = await phone(h);
+    const me = Buffer.from(p.identity.key).toString("base64url");
+    const info = await topic<HubState>(p.link, "hub");
+    expect(info.get()!.push).toEqual({ on: false, preview: false });
+    // Asking for the key turns nothing on, and nothing went out.
+    const { key } = await p.link.request("push-key", {});
+    expect(key.length).toBe(87);
+    expect(await h.secrets.list()).toEqual(["hub/push-vapid-key"]);
+    expect(fake.calls).toEqual([]);
+    // An address that is not a push service's is refused.
+    const s = fake.subscribe(key);
+    const refused = await p.link
+      .request("push-subscribe", {
+        ...s,
+        endpoint: "https://192.168.1.2/push",
+        preview: false,
+      })
+      .catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(OwnerRequestError);
+    expect((refused as OwnerRequestError).code).toBe("refused");
+    expect(await p.link.request("push-subscribe", { ...s, preview: false })).toEqual({
+      on: true,
+      preview: false,
+    });
+    await until(() => info.get()!.push?.on === true);
+    // An agent asks: one push, the question's id in it, its text not.
+    const shown = h.serving.hub.show(ASK, { owner: "token:test" });
+    const id = shown.ok ? shown.id : "";
+    await until(() => fake.received.length === 1);
+    expect(fake.messages(s.endpoint)[0]).toEqual({
+      v: 1,
+      kind: "ask",
+      ask: `widget:${id}`,
+      title: "An agent asks you something",
+      body: "Open OpenShrimp to answer.",
+      open: [`widget:${id}`],
+    });
+    expect(h.lines).toContain("push: to pixel: a question");
+    expect(await p.link.request("push-test", {})).toMatchObject({ ok: true });
+    expect(fake.received.length).toBe(2);
+    // Removed at the hub's computer: the subscription goes with the phone.
+    expect(deviceCommand(h.store, "remove", "pixel", [], () => {})).toBe(0);
+    await until(() => !h.serving.push.state(me).on);
+    expect(JSON.parse(readFileSync(join(h.data, PUSH_FILE), "utf8")).phones).toEqual({});
+  });
+
+  test("a hub without a secret store offers none: no push in the hub topic, the requests say why", async () => {
+    const h = await hub({ secrets: null });
+    const p = await phone(h);
+    const info = await topic<HubState>(p.link, "hub");
+    expect(info.get()!.push).toBeUndefined();
+    const e = await p.link.request("push-key", {}).catch((x: unknown) => x);
+    expect((e as OwnerRequestError).code).toBe("unavailable");
   });
 });
 

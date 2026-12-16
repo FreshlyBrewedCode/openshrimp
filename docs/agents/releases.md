@@ -1066,8 +1066,11 @@ anyway, and it does nothing on its own: hubs read only this repository's publish
 and publishing here is what the gate, the rulesets and `publishable` control (its order and tag
 are taken by the next release that publishes, after which it is "older").
 
-**A draft left behind.** Publishing makes a draft with every file, then publishes it by its id.
-A failed or cancelled job deletes its own draft (by that id). A runner that dies between the
+**A draft left behind.** `scripts/release/publish.ts` makes a draft, puts every file on it, then
+publishes it by its id. The id comes from the call that made the draft and is kept before
+anything else can fail; the draft is never looked up in the list of releases, which lags (the
+first publish, on 2026-12-16, found no draft a second after making it and failed). A failed or
+cancelled job deletes its own draft (by that id), or says that it could not. A runner that dies between the
 two leaves a draft; the next run refuses while any release or draft holds the tag ("delete a
 draft left behind by hand"), so the tag is never doubled. **No workflow names the stable key outside `release`, nor the
 pre-release key outside `prerelease`.**
@@ -1271,7 +1274,8 @@ files at the end. The owner keeps the only copies.
    and who holds them"), so the approval guards against accidents (a run started by mistake, the
    wrong pre-release), not against whoever acts with that account.
 7. **Pre-releases on:** the variable `OPENSHRIMP_PUBLISH` = `prerelease` (Settings → Variables).
-   The next merge that ships publishes `v0.4.0-pre.1`. Check: the GitHub pre-release exists, and
+   The next merge that ships publishes `v0.4.0-pre.1`; a run that had already started when the
+   variable was set does not publish (GitHub reads variables when a run starts). Check: the GitHub pre-release exists, and
    `openshrimp update check --channel prerelease` on a test hub (temp config, data and state
    dirs) verifies it.
 8. **The first stable release, when wanted:** the variable `OPENSHRIMP_PUBLISH_STABLE` = `stable`;

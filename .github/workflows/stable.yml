@@ -244,14 +244,10 @@ jobs:
           nix develop -c bun scripts/release/assemble.ts files "$RUNNER_TEMP/stable" \
             | grep "^$RUNNER_TEMP/stable/" > "$RUNNER_TEMP/files"
           mapfile -t files < "$RUNNER_TEMP/files"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+          nix develop -c bun scripts/release/publish.ts publish --latest \
             --target "$COMMIT" --title "OpenShrimp $VERSION" \
             --notes "A stable release: the files of the pre-release $FROM (commit $COMMIT), signed by the release workflow with the stable key." \
-            "${files[@]}" > /dev/null
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.tag_name == env.TAG and .draft) | .id')
-          [ "$(printf '%s\n' "$id" | grep -c .)" = 1 ] || { echo "::error::not one draft for $TAG: $id"; exit 1; }
-          echo "$id" > "$RUNNER_TEMP/draft-id"
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=false -f make_latest=true > /dev/null
+            "${files[@]}"
           echo "Published **$TAG** (stable, latest) from $FROM." >> "$GITHUB_STEP_SUMMARY"
 
       # Also when the job is cancelled or times out (a time-out counts as cancelled): the draft
@@ -260,9 +256,4 @@ jobs:
         if: failure() || cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          [ -s "$RUNNER_TEMP/draft-id" ] || exit 0
-          id=$(cat "$RUNNER_TEMP/draft-id")
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .draft 2>/dev/null)" = true ]; then
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
-          fi
+        run: nix develop -c bun scripts/release/publish.ts clean-up

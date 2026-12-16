@@ -1344,7 +1344,7 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
   scan) and at the hand-over that ends every pairing (it sinks off the phone in 640 ms, a 300 ms
   beat, then "Continue on your shrimp's screen"). With reduced motion it goes without moving.
 - **Adding this phone** (#162; not on the boards, drawn in their language): the first screen
-  while the app has no key is a step ("Add this phone", one line: run `openshrimp phone`, scan
+  while the app has no key is a step ("Add this phone", one line: run `openshrimp device invite`, scan
   its code), the scanner the pairing uses, "Type it" as the strip's action; the typed code in one
   calm field. No shrimp here: it comes after, in the first run. Its variants keep the layout:
   "Add this phone again" (the key was lost), "This phone was removed", "Add it in the app" (an

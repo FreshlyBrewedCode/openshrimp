@@ -115,6 +115,8 @@ export {
   decodeJoinCode,
   encodeJoinCode,
   enrolUrl,
+  HEADLINE_SOURCES,
+  HEADLINE_STYLE_MAX,
   JOIN_QUERY,
   JOIN_SECRET_BYTES,
   joinLink,
@@ -137,6 +139,8 @@ export {
   type AppItem,
   type AskItem,
   type ConnectionItem,
+  type HeadlineSource,
+  type HeadlinesState,
   type HubState,
   type JoinInput,
   type ListTopic,
@@ -167,6 +171,7 @@ export {
   type UpdatesState,
 } from "./owner.ts";
 export {
+  BOARD_BY_MODEL,
   BOARD_C6,
   BOARD_S3,
   CHIP_C6,

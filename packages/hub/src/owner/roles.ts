@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import type { Brains } from "../brain/index.ts";
 import { loadRoles, parseRoles, ROLES_FILE, type ProviderConfig } from "../brain/roles.ts";
-import { withLock, writeAtomic } from "../secrets/document.ts";
+import { RolesReadOnly, rolesTarget, stageRolesFile } from "../brain/roles-file.ts";
+import { headlineSource } from "../headlines.ts";
+import { SENDS } from "./headlines.ts";
+import { withLock } from "../secrets/document.ts";
 import { roleChoices } from "./state.ts";
 
 /**
@@ -27,6 +30,8 @@ export async function setRole(
   role: "assistant" | "cheap",
   provider: string,
   model: string,
+  /** The phone's trust (`device trust <name>`): a phone set to off may not send more (#213). */
+  who: { name: string; trusted: boolean } = { name: "", trusted: true },
 ): Promise<SetRoleResult> {
   const loaded = loadRoles(configDir);
   if (!loaded.ok)
@@ -75,7 +80,12 @@ export async function setRole(
   const file = join(configDir, ROLES_FILE);
   const outcome = await withLock(
     file,
-    async (): Promise<{ invalid: string } | { applied: "done" | "busy" | "no-data" }> => {
+    async (): Promise<
+      | { invalid: string }
+      | { readOnly: string }
+      | { refused: string }
+      | { applied: "done" | "busy" | "no-data" }
+    > => {
       const fresh = loadRoles(configDir);
       // The file's other settings (`agentHeadlines` and its kin, fields this hub does not know) stay.
       const roles = fresh.ok
@@ -94,11 +104,62 @@ export async function setRole(
         : { [role]: next };
       const checked = parseRoles(roles, file);
       if (!checked.ok) return { invalid: checked.error };
+      // With no `agentHeadlineSource`, the cheap role's provider decides how much of the prompt
+      // goes (an ACP agent: the whole prompt; an API: the first line). A phone set to not trusted
+      // may not loosen that by switching the provider (ADR 0014).
+      if (
+        !who.trusted &&
+        role === "cheap" &&
+        fresh.ok &&
+        checked.ok &&
+        fresh.agentHeadlineSource === undefined &&
+        SENDS[headlineSource(checked)] > SENDS[headlineSource(fresh)]
+      )
+        return {
+          refused: `This phone is set to not trusted for loosening, and this model would get more of your prompt for headlines (openshrimp device trust ${who.name} on).`,
+        };
+      // Before the brain is swapped: a file the hub can't write changes nothing. The new file is
+      // written first and put in place only once the brain took the change.
+      const target = rolesTarget(file);
+      if (target.problem) return { readOnly: target.problem };
+      let staged: ReturnType<typeof stageRolesFile>;
+      try {
+        staged = stageRolesFile(file, `${JSON.stringify(roles, null, 2)}\n`);
+      } catch (e) {
+        if (e instanceof RolesReadOnly) return { readOnly: e.message };
+        throw e;
+      }
+      const old = fresh.ok ? fresh.roles[role] : undefined;
       const applied = await brains.reconfigure(role, next);
-      if (applied === "done") writeAtomic(file, `${JSON.stringify(roles, null, 2)}\n`);
+      if (applied !== "done") {
+        staged.discard();
+        return { applied };
+      }
+      try {
+        staged.commit();
+      } catch (e) {
+        // The file did not follow: the brain goes back to what the file still says.
+        if (old) await brains.reconfigure(role, old);
+        if (e instanceof RolesReadOnly) return { readOnly: e.message };
+        throw e;
+      }
       return { applied };
     },
   );
+  if ("refused" in outcome)
+    return {
+      ok: false,
+      code: "refused",
+      message: "not trusted for loosening",
+      fix: outcome.refused,
+    };
+  if ("readOnly" in outcome)
+    return {
+      ok: false,
+      code: "unavailable",
+      message: "brain.json is read-only",
+      fix: outcome.readOnly,
+    };
   const invalid = "invalid" in outcome ? outcome.invalid : null;
   const applied = "applied" in outcome ? outcome.applied : "done";
   if (invalid) return { ok: false, code: "invalid", message: invalid, fix: "Pick another one." };

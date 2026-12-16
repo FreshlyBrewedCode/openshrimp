@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useHub, useLive } from "../hub/react.tsx";
+import { useHub, useLive, useNow } from "../hub/react.tsx";
 import { HubError, type Role } from "../hub/types.ts";
 import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -8,6 +8,11 @@ import { thisDevice } from "../phone/support.ts";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
+import { updatesDetail } from "./updates.tsx";
+
+/** The headline source in a few words: "From the first line". */
+const headlineWords = ({ source }: { source: string }) =>
+  source === "off" ? "Off" : source === "prompt" ? "From the whole prompt" : "From the first line";
 
 const roleDetail = (r: Role) =>
   r.address ? `${r.model} · ${r.address}` : `over ${r.via} · model ${r.model}`;
@@ -19,6 +24,10 @@ export function Settings() {
   const s = useLive(hub.settings);
   const phone = useThisPhone();
   const notes = useLive(hub.notifications);
+  const updates = useLive(hub.updates);
+  const now = useNow();
+  // The rows after "What leaves the hub" alternate from there.
+  const more = (notes.can !== "hub" ? 1 : 0) + (updates ? 1 : 0);
   const row = (alt: boolean, label: string, name: string, detail: string, to?: Route) => (
     <Pane
       key={label}
@@ -69,15 +78,23 @@ export function Settings() {
             : "Questions while the app is closed",
           { name: "notifications" },
         )}
+      {updates &&
+        row(
+          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+          "Updates",
+          `OpenShrimp ${updates.version}`,
+          updatesDetail(updates, now),
+          { name: "updates" },
+        )}
       {row(
-        (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+        (s.roles.length + more) % 2 === 0,
         "The hub",
         info.name,
         `Version ${info.version} · ${linkWords(info).right}`,
       )}
       {phone &&
         row(
-          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 1,
+          (s.roles.length + more) % 2 === 1,
           `This ${thisDevice()}`,
           info.phone ?? phone.name,
           `Added to ${info.name}`,
@@ -91,7 +108,9 @@ export function Settings() {
 export function RolePage({ id }: { id: Role["id"] }) {
   const hub = useHub();
   const say = useSay();
-  const r = useLive(hub.settings).roles.find((x) => x.id === id);
+  const settings = useLive(hub.settings);
+  const r = settings.roles.find((x) => x.id === id);
+  const headlines = settings.headlines;
   const [busy, setBusy] = useState<string | null>(null);
   if (!r) return <Screen kind="settings" name="Settings" title="Not here" strip={<Strip />} />;
   const pick = async (provider: string, model: string) => {
@@ -148,6 +167,26 @@ export function RolePage({ id }: { id: Role["id"] }) {
       <p className="d" style={{ padding: "18px 28px 0" }}>
         Other providers and models are set up on your hub's computer.
       </p>
+      {id === "cheap" && headlines && (
+        <Pane
+          alt
+          minHeight={110}
+          to={{ name: "headlines" }}
+          label={`Headlines: ${headlineWords(headlines)}`}
+          style={{ marginTop: 18 }}
+        >
+          <div className="col" style={{ padding: "14px 0" }}>
+            <div className="lab">Headlines</div>
+            <div className="n" style={{ marginTop: 5 }}>
+              {headlineWords(headlines)}
+            </div>
+            <div className="d">
+              {headlines.style ? `Your style: ${headlines.style}` : "No style of your own"}
+            </div>
+          </div>
+          <Icon name="chev" size={26} />
+        </Pane>
+      )}
     </Screen>
   );
 }
@@ -240,8 +279,8 @@ export function ForgetPhone() {
           <code className="t">openshrimp device remove {name}</code>
         </div>
         <p className="d" style={{ padding: "14px 28px 8px" }}>
-          Other phones are added with openshrimp phone and listed with openshrimp device list, on
-          your hub's computer.
+          Other phones and browsers are added with openshrimp device invite and listed with
+          openshrimp device list, on your hub's computer.
         </p>
       </Screen>
     </Sheet>

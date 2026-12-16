@@ -1,5 +1,5 @@
 // By hand (docs/agents/app.md, "Trying the owner role"): enrol a phone with the link or code
-// `openshrimp phone` printed, connect as that phone, print what the hub pushes, then leave.
+// `openshrimp device invite` printed, connect as that phone, print what the hub pushes, then leave.
 //   bun packages/owner-client/scripts/try.ts '<link or code>' [origin]
 import { linkSync } from "@openshrimp/link/bun";
 import { enrolUrl, linkUrl, parseJoin } from "@openshrimp/protocol";

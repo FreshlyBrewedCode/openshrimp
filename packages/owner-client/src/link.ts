@@ -71,11 +71,13 @@ const BACKOFF_MS = [500, 1000, 2000, 4000, 8000] as const;
 /** What the person reads when the hub ended the role for good. */
 const REFUSAL_FIX: Record<string, string> = {
   "not-paired":
-    "This phone isn't paired with the hub any more. Run openshrimp phone on your hub's computer.",
-  "not-a-phone": "This key is paired as a shrimp, not as a phone. Run openshrimp phone again.",
+    "This phone isn't paired with the hub any more. Run openshrimp device invite on your hub's computer.",
+  "not-a-phone":
+    "This key is paired as a shrimp, not as a phone. Run openshrimp device invite again.",
   version: "The app and the hub don't match. Reload the app.",
-  "sign-in": "The hub did not accept this phone's signature. Run openshrimp phone again.",
-  "wrong-hub": "Another hub answers at this address. Run openshrimp phone on the right one.",
+  "sign-in": "The hub did not accept this phone's signature. Run openshrimp device invite again.",
+  "wrong-hub":
+    "Another hub answers at this address. Run openshrimp device invite on the right one.",
 };
 
 interface Pending {

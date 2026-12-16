@@ -84,7 +84,7 @@ function rig(): Rig {
 /** A hub's check on the rig (a new one is a restart). */
 function open(
   r: Rig,
-  o: { version?: HubVersion; keys?: ReleaseKeyLists; scheduler?: boolean } = {},
+  o: { version?: HubVersion; keys?: ReleaseKeyLists; scheduler?: boolean; timeZone?: string } = {},
 ) {
   const scheduler =
     o.scheduler === false ? null : new Scheduler({ dir: r.data, clock: r.clock, timeZone: "UTC" });
@@ -98,6 +98,7 @@ function open(
     scheduler,
     keys: o.keys ?? KEYS,
     fetch: r.github.fetch,
+    ...(o.timeZone ? { timeZone: o.timeZone } : {}),
   });
   checks.start();
   scheduler?.start();
@@ -245,6 +246,54 @@ describe("what a check says", () => {
     expect((await pre(RELEASE).check("test3")).text).toBe(
       "Update available: 0.4.0-pre.3. One Yes updates the hub, then every shrimp: openshrimp update install, or Update in the phone app.",
     );
+  });
+
+  test("after the hub updated to what the last check found, nothing says it is available (#270)", async () => {
+    const r = rig();
+    publish(r, "0.4.0-pre.2", 2);
+    const before = open(r, { version: { version: "0.4.0-pre.1", order: 1, kind: "release" } });
+    before.checks.change({ channel: "prerelease" }, "test");
+    await before.checks.check("test");
+    expect(before.checks.state().summary).toStartWith("Update available: 0.4.0-pre.2.");
+    // The hub restarts into what it found: the stored sentence is no longer true.
+    await before.checks.stop();
+    const after = open(r, { version: RELEASE });
+    const st = after.checks.state();
+    expect(st.available).toBeNull();
+    expect(st.summary).toBe("Up to date: 0.4.0-pre.2 is the newest on the pre-release channel.");
+    expect(st.last?.text).toBe(st.summary);
+    // The zone the daily check runs in (the scheduler's).
+    expect(st.zone).toBe("UTC");
+    // A check that failed keeps its own words.
+    r.github.down = true;
+    r.clock.advance(CHECK_NOW_MS);
+    await after.checks.check("test2");
+    expect(after.checks.state().last?.text).toStartWith("The update check failed");
+  });
+
+  test("'Up to date' only for the channel that check looked at, and the version it found (#270)", async () => {
+    const r = rig();
+    publish(r, "0.4.0-pre.2", 2);
+    const before = open(r, { version: { version: "0.4.0-pre.1", order: 1, kind: "release" } });
+    before.checks.change({ channel: "prerelease" }, "test");
+    await before.checks.check("test");
+    const said = before.checks.state().last!.text;
+    await before.checks.stop();
+    // Switched to stable since: that check never looked at stable, so its words stay.
+    const switched = open(r, { version: RELEASE });
+    switched.checks.change({ channel: "stable" }, "test");
+    expect(switched.checks.state().last?.text).toBe(said);
+    await switched.checks.stop();
+    // Back on the pre-release channel, but the hub runs another version than the one found.
+    const other = open(r, { version: { version: "0.4.0-pre.3", order: 3, kind: "release" } });
+    other.checks.change({ channel: "prerelease" }, "test");
+    expect(other.checks.state().last?.text).toBe(said);
+  });
+
+  test("without a scheduler, the hub's time zone is the one it was given", () => {
+    const r = rig();
+    const { checks } = open(r, { scheduler: false, timeZone: "America/New_York" });
+    expect(checks.state().zone).toBe("America/New_York");
   });
 
   test("a checkout is compared by the release tag it is based on; with none, that is said", async () => {

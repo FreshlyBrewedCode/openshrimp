@@ -12,6 +12,9 @@ import { RealHubClient, refusal, toAsk, type OwnerPort, type Visibility } from "
 import { HubError, type HubEvent } from "./types.ts";
 import { FakePushService } from "../../../hub/src/push/fake-push.ts";
 import { newP256Pair } from "../../../hub/src/push/webpush.ts";
+import { FakeGitHub, fixtureKey, makeRelease } from "../../../hub/src/update/fake-github.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import {
   PushRefused,
   type PushPort,
@@ -21,7 +24,7 @@ import {
 
 /**
  * The phone app's real client against a real hub (#162): `serve` in this process (temp dirs,
- * port 0, a scripted brain), `openshrimp phone`'s own code for the enrolment, the simulator's own
+ * port 0, a scripted brain), `openshrimp device invite`'s own code for the enrolment, the simulator's own
  * client as the shrimp, the owner link over real sockets and the real link (WebAssembly in Bun).
  */
 
@@ -231,6 +234,43 @@ describe("notifications (Web Push, #292)", () => {
     expect(third.notifications.get().lapsed).toBeUndefined();
   });
 
+  test("a press while the renewal at start waits wins: the renewal does not undo it (#270)", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ push: { fetch: fake.fetch, delayMs: 100 } });
+    const browser = fakeBrowserPush(fake);
+    const { client, stored, store } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().can === "yes");
+    await client.setNotifications(true, false);
+    await until(() => client.notifications.get().on);
+    client.stop();
+    // The next start: the browser's subscription was made with a key the hub no longer has, so
+    // the client renews it; the browser is slow to, and meanwhile the person presses Off.
+    const old = Buffer.from(newP256Pair().pub).toString("base64url");
+    browser.state.sub = fake.subscribe(old);
+    browser.state.key = old;
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const renew = browser.port.renew;
+    let renewing = 0;
+    browser.port.renew = async (key) => {
+      renewing++;
+      await gate;
+      return renew(key);
+    };
+    const d = { ...deps(k, store), push: browser.port };
+    const c = await clientFor(stored, d);
+    c.start();
+    cleanups.push(() => c.stop());
+    await until(() => c.hub.get().link.kind === "connected" && renewing === 1);
+    await c.setNotifications(false, false);
+    await until(() => !c.notifications.get().on);
+    release();
+    await Bun.sleep(300);
+    // The renewal stopped at its next step: still off at the hub, nothing subscribed again.
+    expect(c.notifications.get().on).toBe(false);
+    expect(JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8")).phones).toEqual({});
+  });
+
   test("a browser that can't, or a blocked permission: no subscription, the reason said", async () => {
     const fake = new FakePushService();
     const k = await kit({ push: { fetch: fake.fetch } });
@@ -245,6 +285,104 @@ describe("notifications (Web Push, #292)", () => {
     expect((e as HubError).fix).toContain("Add to Home Screen");
     expect(client.notifications.get().on).toBe(false);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("updates (#270)", () => {
+  /** A release install on 0.4.0-pre.1, a fake GitHub with 0.4.0-pre.2; install and restart faked. */
+  async function updatingKit() {
+    const key = fixtureKey();
+    const github = new FakeGitHub();
+    github.add({
+      version: "0.4.0-pre.2",
+      prerelease: true,
+      files: makeRelease({ version: "0.4.0-pre.2", order: 2, key }),
+    });
+    const temp = (what: string) => {
+      const d = mkdtempSync(join(tmpdir(), `osh-app-${what}-`));
+      cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+      return d;
+    };
+    const state = { installs: [] as string[], restarts: 0 };
+    const k = await kit({
+      updates: {
+        stateDir: temp("updates"),
+        version: { version: "0.4.0-pre.1", order: 1, kind: "release" },
+        keys: { stable: [], prerelease: [key.public] },
+        fetch: github.fetch,
+        installRoot: temp("root"),
+        install: async (ix) => {
+          state.installs.push(ix.version);
+          return { ok: true, version: ix.version, from: "0.4.0-pre.1", trial: true, removed: [] };
+        },
+        restart: () => state.restarts++,
+      },
+    });
+    return { k, github, state };
+  }
+
+  test("the settings, Check now, the question, Later and the Yes, from the phone", async () => {
+    const { k, github, state } = await updatingKit();
+    const { client } = await phone(k);
+    await until(() => client.updates.get() !== null);
+    const u0 = client.updates.get()!;
+    expect(u0.version).toBe("0.4.0-pre.1");
+    expect(u0.settings).toMatchObject({ check: true, channel: "stable", automatic: false });
+    expect(u0.can.ok).toBe(true);
+    expect(u0.zone).toBeString();
+    expect(u0.question).toBeNull();
+    // The settings persist in the hub.
+    expect(await client.setUpdateSettings({ at: "03:00" })).toContain("03:00");
+    expect(await client.setUpdateSettings({ automatic: true })).toContain(
+      "Automatic updates are on",
+    );
+    await client.setUpdateSettings({ channel: "prerelease" });
+    await until(() => client.updates.get()!.settings.channel === "prerelease");
+    expect(k.serving.updates!.settings()).toMatchObject({
+      at: "03:00",
+      automatic: true,
+      channel: "prerelease",
+    });
+    await client.setUpdateSettings({ automatic: false });
+    // Check now: the release is found, verified, and asked about.
+    const checked = await client.checkUpdates();
+    expect(checked.ok).toBe(true);
+    expect(checked.text).toStartWith("Update available: 0.4.0-pre.2.");
+    expect(github.requests.length).toBeGreaterThan(0);
+    await until(() => client.updates.get()!.question?.version === "0.4.0-pre.2");
+    expect(client.updates.get()!.question!.scope.hub).toBe(true);
+    // Later: the question waits until tomorrow.
+    expect(await client.laterUpdate("0.4.0-pre.2")).toContain("tomorrow");
+    await until(() => client.updates.get()!.later?.version === "0.4.0-pre.2");
+    expect(client.updates.get()!.question).toBeNull();
+    // A Yes for something it was not shown: refused in words.
+    const stale = await client.startUpdate("0.4.0-pre.9").catch((e: unknown) => e);
+    expect(stale).toBeInstanceOf(HubError);
+    expect((stale as HubError).code).toBe("conflict");
+    // The Yes for what Later holds: the hub first; it restarts into the new release.
+    await client.startUpdate("0.4.0-pre.2");
+    await until(() => state.restarts === 1);
+    expect(state.installs).toEqual(["0.4.0-pre.2"]);
+    await until(() => client.updates.get()!.run?.phase === "restarting");
+    expect(client.updates.get()!.run).toMatchObject({
+      version: "0.4.0-pre.2",
+      from: "0.4.0-pre.1",
+      by: "owner",
+      ended: null,
+    });
+    // Cancel is refused during the hub's own step, in words.
+    const cancel = await client.cancelUpdate().catch((e: unknown) => e);
+    expect(cancel).toBeInstanceOf(HubError);
+  });
+
+  test("a hub that does not update itself: its updates say so, and Check now is refused", async () => {
+    const k = await kit();
+    const { client } = await phone(k);
+    await until(() => client.updates.get() !== null);
+    // The hub's `updates` topic of a hub that does not check: it never updates itself.
+    expect(client.updates.get()!.can.ok).toBe(false);
+    const e = await client.checkUpdates().catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(HubError);
   });
 });
 
@@ -345,6 +483,18 @@ describe("requests", () => {
     expect(file().calendar.tools.create_event).toBe("asks");
     await client.setRole("assistant", "claude-code", "opus");
     await until(() => client.settings.get().roles[0]?.model === "opus");
+    // Headlines (#213): the hub writes brain.json and the settings follow.
+    expect(client.settings.get().headlines?.sources.map((x) => x.id)).toEqual([
+      "off",
+      "first-line",
+      "prompt",
+    ]);
+    expect(await client.setHeadlines({ source: "off", style: "Say the kind first." })).toBe("now");
+    await until(() => client.settings.get().headlines?.source === "off");
+    expect(client.settings.get().headlines?.style).toBe("Say the kind first.");
+    const brain = JSON.parse(readFileSync(join(k.dirs.config, "brain.json"), "utf8"));
+    expect(brain.agentHeadlineStyle).toBe("Say the kind first.");
+    expect(brain.assistant.acp.model).toBe("opus");
     const bad = await client.setRole("assistant", "api", "gpt").catch((e) => e);
     expect(bad).toBeInstanceOf(HubError);
     expect((bad as HubError).code).toBe("invalid");
@@ -554,9 +704,20 @@ describe("the client without a hub", () => {
     // The same object until something changed (React's external store needs it).
     expect(c.hub.get()).toBe(c.hub.get());
     // Down, then connecting again: it says reconnecting, not connecting.
+    const before = Date.now();
     port.setState({ kind: "lost", retryInMs: 500 });
     port.setState({ kind: "connecting" });
-    expect(c.hub.get().link.kind).toBe("lost");
+    const down = c.hub.get().link;
+    expect(down.kind).toBe("lost");
+    // Since when it is away (#270: a hub restarting for its update is given six minutes), kept
+    // through the retries, and forgotten once it is up and synced again.
+    const since = down.kind === "lost" ? down.since! : 0;
+    expect(since).toBeGreaterThanOrEqual(before);
+    port.setState({ kind: "lost", retryInMs: 1000 });
+    expect(c.hub.get().link).toMatchObject({ kind: "lost", since });
+    port.setState({ kind: "connected", welcome });
+    port.set("shrimps", []);
+    expect(c.hub.get().link).toEqual({ kind: "connected" });
     c.stop();
   });
 
@@ -620,7 +781,7 @@ describe("the client without a hub", () => {
 
   test("the hub's refusals become sentences; an ask keeps its first and last answers", () => {
     expect(refusal("not-paired", "Home hub")).toMatchObject({ reason: "removed" });
-    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp phone");
+    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp device invite");
     expect(refusal("version", "Home hub").fix).toContain("too old");
     const a = toAsk({
       id: "widget:x",

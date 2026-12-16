@@ -35,6 +35,7 @@ import { SettingsError, type ReleaseChecks } from "../update/checks.ts";
 import type { SystemUpdate } from "../update/system.ts";
 import { OwnerAsks } from "./asks.ts";
 import { OwnerPairFlow } from "./pair-flow.ts";
+import { setHeadlines } from "./headlines.ts";
 import { setRole } from "./roles.ts";
 import { OwnerState } from "./state.ts";
 
@@ -44,7 +45,7 @@ import { OwnerState } from "./state.ts";
  * is in `packages/protocol` (owner.ts); this file decides who may speak it and what each request
  * does.
  *
- * - **Who:** a key whose record in `devices.json` is of kind `phone` (`openshrimp phone`), its
+ * - **Who:** a key whose record in `devices.json` is of kind `phone` (`openshrimp device invite`), its
  *   signature over this link's handshake hash; a shrimp's or a simulator's key gets
  *   `owner-error not-a-phone`, an unknown one `not-paired` (after the same short delay as a
  *   device's failed sign-in). A phone removed while connected (`device remove`) is closed with
@@ -97,6 +98,8 @@ export interface OwnerServiceOptions {
   system?: () => SystemUpdate | null;
   /** Web Push for questions (#292); null: this hub doesn't offer it. */
   push?: () => PushService | null;
+  /** How much of its image a shrimp being updated has (percent), for the phone's "Updating". */
+  progress?: (shrimp: string) => number | null;
   clock: Clock;
   log: Log;
   /** How long a failed sign-in waits before its answer (the hub's `signInFailDelayMs`). */
@@ -192,6 +195,7 @@ export class OwnerService implements OwnerRole {
     this.cancelTick = null;
     this.disconnectAll("the hub stops");
     this.asks.close();
+    this.state.close();
   }
 }
 
@@ -372,7 +376,7 @@ class OwnerSession {
       return this.refuse(
         "not-a-phone",
         `${rec.name} is paired as a device, not as a phone`,
-        `${rec.name} (${fp}) is not a phone: the owner role is for phones (openshrimp phone)`,
+        `${rec.name} (${fp}) is not a phone: the owner role is for phones (openshrimp device invite)`,
         delay,
       );
     this.cancelHello?.();
@@ -416,7 +420,10 @@ class OwnerSession {
       case "settings":
         return st.settings();
       case "updates":
-        return this.o.updates?.state() ?? noUpdates(this.o.hub.version);
+        return withProgress(
+          this.o.updates?.state() ?? noUpdates(this.o.hub.version),
+          this.o.progress,
+        );
       default:
         return st.screen(topic.slice("screen:".length));
     }
@@ -805,14 +812,44 @@ class OwnerSession {
         if (!r.ok) return fail(r.code, r.message, r.fix);
         return ok({ on: true, preview: m.preview });
       }
+      case "set-headlines": {
+        const r = await setHeadlines(o.configDir, o.brains, m, {
+          name: phone.name,
+          trusted: this.trusted,
+        });
+        if (!r.ok) return fail(r.code, r.message, r.fix);
+        // Never the style's words in the log: the source and its size only.
+        this.say(
+          `set the headlines to ${r.source}${r.style ? `, a style of ${r.style.length} characters` : ", no style"}${r.applies === "restart" ? " (at the next start)" : ""}`,
+        );
+        return ok({ source: r.source, style: r.style, applies: r.applies });
+      }
       case "set-role": {
-        const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);
+        const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model, {
+          name: phone.name,
+          trusted: this.trusted,
+        });
         if (!r.ok) return fail(r.code, r.message, r.fix);
         this.say(`set the ${m.role} to ${m.provider} ${m.model}`);
         return ok({ provider: r.provider, model: r.model });
       }
     }
   }
+}
+
+/** The run's shrimps with how far the one being updated is (the phone's "Updating", #270). */
+export function withProgress(
+  st: UpdatesState,
+  progress: ((shrimp: string) => number | null) | undefined,
+): UpdatesState {
+  const run = st.system?.run;
+  if (!progress || !run || run.ended !== null) return st;
+  const shrimps = run.shrimps.map((x) => {
+    if (x.step !== "updating") return x;
+    const p = progress(x.name);
+    return p === null ? x : { ...x, percent: p };
+  });
+  return { ...st, system: { ...st.system!, run: { ...run, shrimps } } };
 }
 
 /** The `updates` topic of a hub that does not check (started without a data dir, or tests). */

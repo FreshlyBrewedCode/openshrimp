@@ -17,7 +17,7 @@ import { withLockSync } from "./secrets/document.ts";
 /**
  * Paired devices (ADR 0009, step 1: pairing by hand) and phones (ADR 0014). Only public keys, no
  * secrets, in `<config dir>/devices.json` (mode 0600, written atomically next to `tokens.json`).
- * The CLI writes it (`openshrimp device add|pair|remove`, `openshrimp phone`), and since the phone
+ * The CLI writes it (`openshrimp device add|pair|remove`, `openshrimp device invite`), and since the phone
  * pairs and forgets shrimps (ADR 0014) the hub does too; both read, change and replace it under
  * its lock file (`devices.json.lock`), so neither puts back what the other just removed. A running
  * hub reads it on every sign-in and watches it, so a removed device is closed at once and an
@@ -56,7 +56,7 @@ const DeviceRecord = z.object({
    */
   trusted: z.boolean().optional(),
   /**
-   * What the key is (ADR 0014): `phone` for a phone enrolled by `openshrimp phone`, which signs
+   * What the key is (ADR 0014): `phone` for a phone enrolled by `openshrimp device invite`, which signs
    * in with the owner role only (and never as a device); absent: a device (a shrimp or the
    * simulator). Set by the enrolment window, never claimed by the key. An earlier hub skips it
    * (its schema strips unknown keys), so the file stays readable on a rollback.
@@ -80,7 +80,7 @@ export function isSimulator(d: { firmware?: string }): boolean {
   return d.firmware?.startsWith("lab") ?? false;
 }
 
-/** A phone (ADR 0014): enrolled by `openshrimp phone`, the owner role only. */
+/** A phone (ADR 0014): enrolled by `openshrimp device invite`, the owner role only. */
 export function isPhone(d: { kind?: string }): boolean {
   return d.kind === "phone";
 }
@@ -246,7 +246,7 @@ export class DeviceStore implements DeviceDirectory {
   }
 
   /**
-   * Store a phone that enrolled (`openshrimp phone`, ADR 0014): kind `phone`, set here by the
+   * Store a phone that enrolled (`openshrimp device invite`, ADR 0014): kind `phone`, set here by the
    * enrolment, never claimed by the key. No `via` (an earlier hub's schema knows only `code` and
    * `qr` there, and must still read the file). A key paired already (as anything) is refused: a
    * phone makes a new key for every enrolment.

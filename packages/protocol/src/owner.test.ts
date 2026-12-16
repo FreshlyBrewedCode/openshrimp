@@ -127,6 +127,7 @@ describe("owner messages", () => {
       { op: "sign-in-finish", attempt: "a", address: "http://127.0.0.1/oauth/callback?code=1" },
       { op: "sign-in-cancel", attempt: "a" },
       { op: "set-role", role: "assistant", provider: "claude-code", model: "opus" },
+      { op: "set-headlines", source: "first-line", style: "Name the kind of session first." },
       { op: "updates-check" },
       { op: "updates-settings", channel: "prerelease", at: null, check: true, automatic: false },
       { op: "updates-start", version: "0.4.0-pre.2" },
@@ -155,6 +156,9 @@ describe("owner messages", () => {
       { op: "pair-submit", session: "p", proof: { kind: "code", code: "12345" } },
       { op: "connection-add", url: "https://x" },
       { op: "set-approval", connection: "mail", tool: "send", mode: "always" },
+      // Headlines: the three sources, a style of at most 300 characters (#213).
+      { op: "set-headlines", source: "all" },
+      { op: "set-headlines", style: "x".repeat(301) },
       // The Yes names the release it was given for.
       { op: "updates-start" },
       { op: "updates-cancel", version: "0.4.0" },

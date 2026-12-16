@@ -47,8 +47,8 @@ export interface UpdatePeer {
   /** The device's public key: who it is across connections. */
   key: string;
   name: string;
-  /** A known ShrimpOS model from hello.device, for selecting a system update. */
-  board?: string;
+  /** The device's model from hello.device, independent of the paired name. */
+  model: string;
   /** What its `hello` said (for words only: images carry no version). */
   firmware: string;
   /**
@@ -530,6 +530,18 @@ export class Updates {
   running(name: string): Session | undefined {
     for (const s of this.byKey.values()) if (s.name === name && !s.over) return s;
     return undefined;
+  }
+
+  /**
+   * How much of the image the shrimp named `name` has, in percent (the phone's "Updating", #270):
+   * null before its first chunk and when no update runs for it; 100 once it checks or restarts.
+   */
+  progress(name: string): number | null {
+    const s = this.running(name);
+    if (!s) return null;
+    if (s.phase === "verifying" || s.phase === "restarting") return 100;
+    if (s.phase !== "sending" || s.have <= 0 || s.image.size <= 0) return null;
+    return Math.min(99, Math.floor((s.have / s.image.size) * 100));
   }
 
   /**

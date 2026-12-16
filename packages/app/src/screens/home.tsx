@@ -4,6 +4,8 @@ import type { Route } from "../nav/routes.ts";
 import { Icon, KindIcon } from "../ui/icons.tsx";
 import { ago, breakable, Pane, Screen } from "../ui/kit.tsx";
 import { Thumb } from "../ui/device.tsx";
+import { notBack, notBackWords, restarting } from "../hub/restart.ts";
+import { RESTARTING, settingsLine, UpdateHome, updateTitle } from "./updates.tsx";
 
 /** The byline's right side and the headline while the link is not up. */
 export function linkWords(h: HubInfo): { right: string; title: string | null; fix?: string } {
@@ -40,7 +42,14 @@ export function Home() {
   const conns = useLive(hub.connections);
   const settings = useLive(hub.settings);
   const now = useNow();
-  const link = linkWords(info);
+  const updates = useLive(hub.updates);
+  // The hub restarting into its update is part of the update, not a lost link; one that has not
+  // come back from it in time gets the link's own words, and why.
+  const link = restarting(updates, info, now)
+    ? { right: RESTARTING, title: null, fix: undefined }
+    : notBack(updates, info, now)
+      ? { ...linkWords(info), fix: notBackWords(info.name) }
+      : linkWords(info);
 
   const on = apps.filter((a) => a.on).length;
   const connected = conns.filter((c) => c.state !== "available");
@@ -56,10 +65,15 @@ export function Home() {
       kind="home"
       name={info.name}
       right={link.right}
-      title={link.title ?? (asks.length ? "Needs you" : "All calm")}
+      title={
+        updateTitle(updates, info, now) ??
+        link.title ??
+        (asks.length || updates?.question ? "Needs you" : "All calm")
+      }
       sub={link.fix}
       strip={false}
     >
+      <UpdateHome />
       {asks.map((a) => (
         <AskPane key={a.id} ask={a} now={now} />
       ))}
@@ -81,7 +95,10 @@ export function Home() {
       <Section
         kind="settings"
         name="Settings"
-        detail={`${assistant?.provider ?? "No assistant"} · ${settings.secrets.store.split(",")[0]}`}
+        detail={
+          settingsLine(updates) ??
+          `${assistant?.provider ?? "No assistant"} · ${settings.secrets.store.split(",")[0]}`
+        }
         to={{ name: "settings" }}
       />
     </Screen>
@@ -142,6 +159,7 @@ function ShrimpsPane({ shrimps }: { shrimps: Shrimp[] }) {
           <div className="n big">{s.name}</div>
           <div className="d" style={{ marginTop: 2 }}>
             {s.where}
+            {s.firmware && /^\d/.test(s.firmware.version) ? ` · ${s.firmware.version}` : ""}
             {s.battery !== undefined ? ` · ${s.battery}%` : ""}
           </div>
           <div

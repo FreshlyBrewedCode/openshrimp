@@ -20,6 +20,7 @@ import type { Hub } from "../hub.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { BackendInfo } from "../secrets/store.ts";
 import type { OwnerAsks } from "./asks.ts";
+import { headlinesState } from "./headlines.ts";
 
 /**
  * What the phone sees (ADR 0014, section 4): the state of each topic, built from the hub's parts
@@ -44,10 +45,42 @@ export interface StateSources {
   asks: OwnerAsks;
 }
 
-type Connected = DeviceIdentity & { profile: string; firmware: string; lifeline: boolean };
+type Connected = DeviceIdentity & {
+  profile: string;
+  firmware: string;
+  lifeline: boolean;
+};
+
+/**
+ * A shrimp's firmware in the phone's words (#270): its `hello`'s text (`0.4.0+5c25cc2`: the
+ * version and the short git commit it was built from) split in two. `hash` is always that
+ * commit, never the image's own SHA-256 (which a `hello` may also carry): one kind of hash, the
+ * one a release's notes name.
+ */
+export function firmwareOf(text: string): { version: string; hash: string | null } {
+  const plus = text.lastIndexOf("+");
+  const version = plus > 0 ? text.slice(0, plus) : text;
+  const tail = plus > 0 ? text.slice(plus + 1) : "";
+  const hash = /^[0-9a-f]{7,40}$/.test(tail) ? tail.slice(0, 7) : null;
+  return { version, hash };
+}
 
 export class OwnerState {
-  constructor(private readonly s: StateSources) {}
+  /**
+   * The firmware each shrimp said at its last sign-in while this hub ran (by name), heard at the
+   * sign-in itself, whether a phone looks or not. Not the pairing's record: that one is never
+   * updated, and an update changes what a shrimp runs.
+   */
+  private readonly firmware = new Map<string, { version: string; hash: string | null }>();
+  private readonly unhear: () => void;
+
+  constructor(private readonly s: StateSources) {
+    this.unhear = s.hub.onSignedIn((d) => this.firmware.set(d.name, firmwareOf(d.firmware)));
+  }
+
+  close() {
+    this.unhear();
+  }
 
   hub(phone: string): HubState {
     return { id: this.s.hubId, name: this.s.hubName, version: this.s.hub.version, phone };
@@ -85,6 +118,9 @@ export class OwnerState {
       .map((d): ShrimpItem => {
         const on = online.get(d.name);
         const sim = isSimulator(d);
+        const now = all.get(d.name);
+        if (now && !this.firmware.has(d.name)) this.firmware.set(d.name, firmwareOf(now.firmware));
+        const fw = this.firmware.get(d.name);
         const seen = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
         return {
           id: d.name,
@@ -96,6 +132,7 @@ export class OwnerState {
           brief: on ? brief : "",
           asks: on !== undefined && asks,
           ...(!on && Number.isFinite(seen) ? { lastSeen: seen } : {}),
+          ...(fw ? { firmware: fw } : {}),
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -247,6 +284,7 @@ export class OwnerState {
       leaves: assistant
         ? `What you say goes to ${describeProvider(assistant, "assistant")}; connections reach only the services you added.`
         : "Nothing leaves the hub: no brain is set up.",
+      headlines: headlinesState(b.roles),
     };
   }
 }
@@ -296,7 +334,7 @@ function appKind(widgets: Record<string, WidgetSpec> | undefined): string {
 }
 
 /** The host of an address, never its path or query (where a key could hide). */
-function siteOf(url: string): string {
+export function siteOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {

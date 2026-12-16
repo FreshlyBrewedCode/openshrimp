@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { linkSync } from "@openshrimp/link/bun";
@@ -39,10 +48,10 @@ import { deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import { writeTools } from "./connections/tools.ts";
 import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
-import { entitiesLine, storeWords } from "./owner/state.ts";
+import { entitiesLine, firmwareOf, storeWords } from "./owner/state.ts";
 import { gridWidget } from "./agents.ts";
 import { ManualClock } from "./test-kit.ts";
-import { OWNER_TICK_MS } from "./owner/service.ts";
+import { OWNER_TICK_MS, withProgress } from "./owner/service.ts";
 import { toolQuestion } from "./question.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./update/fake-github.ts";
 import { FakePushService } from "./push/fake-push.ts";
@@ -51,7 +60,7 @@ import type { UpdatesState } from "@openshrimp/protocol";
 
 /**
  * The phone and the hub (ADR 0014, #156) end to end: a real hub (`serve`, temp dirs, port 0),
- * `openshrimp phone`'s own code for the enrolment window, and the owner client
+ * `openshrimp device invite`'s own code for the enrolment window, and the owner client
  * (`@openshrimp/owner-client`, what the phone app runs) over real sockets and the real link.
  */
 
@@ -110,7 +119,7 @@ function seededPhone(k: DeviceKey = deviceKey()): OwnerIdentity & { device: Devi
   return { key: fromBase64url(k.key)!, sign: async (p) => k.sign(p), device: k };
 }
 
-/** `openshrimp phone`, its own code: returns the link it printed and the command's end. */
+/** `openshrimp device invite`, its own code: returns the link it printed and the command's end. */
 async function openPhoneWindow(h: TestHub, name = "pixel") {
   const out: string[] = [];
   const errs: string[] = [];
@@ -197,18 +206,26 @@ async function topic<T>(
 }
 
 /** A shrimp paired by code (devices.json) and connected over version 3. */
-async function shrimp(h: TestHub, name = "desk") {
-  const k = deviceKey();
-  h.store.pair(name, k.key, {
-    via: "code",
-    device: "board",
-    profile: "square-240",
-    firmware: "1.0",
-  });
+/** A shrimp signs in (paired first; `again`: the same shrimp, its key, once more). */
+async function shrimp(
+  h: TestHub,
+  name = "desk",
+  firmware?: string,
+  again?: ReturnType<typeof deviceKey>,
+) {
+  const k = again ?? deviceKey();
+  if (!again)
+    h.store.pair(name, k.key, {
+      via: "code",
+      device: "board",
+      profile: "square-240",
+      firmware: "1.0",
+    });
   const { device, verdict } = await SecureDevice.connect(
     `ws://127.0.0.1:${h.serving.port}/device`,
     h.serving.linkKey.public,
     k,
+    firmware ? { extra: { firmware } } : {},
   );
   expect(verdict?.t).toBe("welcome");
   cleanups.push(() => device.close());
@@ -240,7 +257,7 @@ const ASK = {
 
 // ---------- enrolment ----------
 
-describe("enrolling a phone (openshrimp phone)", () => {
+describe("enrolling a phone (openshrimp device invite)", () => {
   test("the link and the typed code enrol a phone of kind phone, which pins the hub", async () => {
     const h = await hub();
     const w = await openPhoneWindow(h);
@@ -1139,6 +1156,230 @@ describe("the owner role: limits and trust (the review of #161)", () => {
     expect(words).not.toContain("/");
   });
 
+  test("set-headlines: brain.json keeps everything else, the hub takes it at once (#213)", async () => {
+    const h = await hub();
+    const { token } = new TokenStore(h.config).create("hooks", { grants: [] });
+    const wanted = async () =>
+      (
+        (await (
+          await fetch(`${h.origin}/api/agents`, { headers: { authorization: `Bearer ${token}` } })
+        ).json()) as { headline: { source: string } }
+      ).headline.source;
+    // No cheap model: the first line is what the hooks send, by default.
+    expect(await wanted()).toBe("first-line");
+    // Edited by hand since the hub started: those edits stay, in their order.
+    const hand = { ...BRAIN, agentHeadlines: true, laterSetting: { a: 1 } };
+    writeFileSync(join(h.config, "brain.json"), JSON.stringify(hand, null, 2));
+    const p = await phone(h);
+    const settings = await topic<SettingsState>(p.link, "settings");
+    // The setting (the default without a cheap model) and, beside it, what that means now.
+    expect(settings.get()!.headlines).toMatchObject({
+      source: "prompt",
+      isDefault: true,
+      style: "",
+      styleMax: 300,
+    });
+    expect(settings.get()!.headlines!.note).toContain("No cheap model");
+    expect(settings.get()!.headlines!.sources.map((x) => x.id)).toEqual([
+      "off",
+      "first-line",
+      "prompt",
+    ]);
+    expect(
+      await p.link.request("set-headlines", { source: "off", style: "  Name the kind first.  " }),
+    ).toEqual({ source: "off", style: "Name the kind first.", applies: "now" });
+    const file = JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    expect(file).toEqual({
+      ...hand,
+      agentHeadlineSource: "off",
+      agentHeadlineStyle: "Name the kind first.",
+    });
+    expect(Object.keys(file)).toEqual([
+      ...Object.keys(hand),
+      "agentHeadlineSource",
+      "agentHeadlineStyle",
+    ]);
+    // At once, no restart: the hooks' next question, the phone's settings, the hub's job.
+    expect(await wanted()).toBe("off");
+    await until(() => settings.get()!.headlines!.source === "off");
+    expect(settings.get()!.headlines).toMatchObject({
+      isDefault: false,
+      style: "Name the kind first.",
+    });
+    expect(h.serving.brains.roles).toMatchObject({ agentHeadlineStyle: "Name the kind first." });
+    // The style's words never reach the log.
+    expect(
+      h.lines.some((l) => l.includes("set the headlines to off, a style of 20 characters")),
+    ).toBe(true);
+    expect(h.lines.some((l) => l.includes("Name the kind"))).toBe(false);
+    // Only what is given changes; an empty style removes it.
+    await p.link.request("set-headlines", { style: "" });
+    const after = JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    expect(after.agentHeadlineSource).toBe("off");
+    expect("agentHeadlineStyle" in after).toBe(false);
+    expect(after.laterSetting).toEqual({ a: 1 });
+    // The hub's own limits: never more than 300 characters.
+    const long = await p.link.request("set-headlines", { style: "x".repeat(301) }).catch((e) => e);
+    expect(long).toBeInstanceOf(OwnerRequestError);
+  });
+
+  test("set-headlines from a phone set to not trusted: less of the prompt, not more; the style (#213)", async () => {
+    const h = await hub();
+    writeFileSync(
+      join(h.config, "brain.json"),
+      JSON.stringify({ ...BRAIN, agentHeadlineSource: "first-line" }),
+    );
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const brain = () => JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    const more = await p.link.request("set-headlines", { source: "prompt" }).catch((e) => e);
+    expect((more as OwnerRequestError).code).toBe("refused");
+    expect((more as OwnerRequestError).fix).toContain("can send less of your prompt, not more");
+    expect(brain().agentHeadlineSource).toBe("first-line");
+    // Tightening, and the style, apply.
+    expect(
+      await p.link.request("set-headlines", { source: "off", style: "Verbs first." }),
+    ).toMatchObject({
+      source: "off",
+      style: "Verbs first.",
+    });
+    const back = await p.link.request("set-headlines", { source: "first-line" }).catch((e) => e);
+    expect((back as OwnerRequestError).code).toBe("refused");
+    expect(await p.link.request("set-headlines", { style: "Nouns first." })).toMatchObject({
+      source: "off",
+    });
+    // Trusted again: it loosens.
+    expect(deviceCommand(h.store, "trust", "pixel", ["on"], () => {})).toBe(0);
+    expect(await p.link.request("set-headlines", { source: "prompt" })).toMatchObject({
+      source: "prompt",
+    });
+  });
+
+  test("set-headlines keeps the style on one line, without control or direction characters (#213)", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const r = await p.link.request("set-headlines", {
+      style: " Fix\nfirst\u202e,\t\u0007then\u200bplan \r\n",
+    });
+    expect(r).toMatchObject({ style: "Fix first, thenplan" });
+    expect(JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8")).agentHeadlineStyle).toBe(
+      "Fix first, thenplan",
+    );
+  });
+
+  test("brain.json as a symlink: its target is written, its mode kept; a read-only one is refused (#213)", async () => {
+    const h = await hub();
+    const elsewhere = temp("dotfiles");
+    const real = join(elsewhere, "brain.json");
+    writeFileSync(real, JSON.stringify(BRAIN));
+    chmodSync(real, 0o640);
+    const link = join(h.config, "brain.json");
+    rmSync(link);
+    symlinkSync(real, link);
+    const p = await phone(h);
+    await p.link.request("set-headlines", { source: "off" });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8")).agentHeadlineSource).toBe("off");
+    expect(statSync(real).mode & 0o777).toBe(0o640);
+    // set-role writes the same way.
+    await p.link.request("set-role", { role: "assistant", provider: "claude-code", model: "opus" });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8"))).toMatchObject({
+      assistant: { acp: { model: "opus" } },
+      agentHeadlineSource: "off",
+    });
+    expect(statSync(real).mode & 0o777).toBe(0o640);
+    // A read-only file (a managed one): refused, saying where, and left as it is.
+    chmodSync(real, 0o440);
+    const before = readFileSync(real, "utf8");
+    const ro = await p.link.request("set-headlines", { source: "prompt" }).catch((e) => e);
+    expect((ro as OwnerRequestError).code).toBe("unavailable");
+    expect((ro as OwnerRequestError).fix).toContain(`read-only at ${real}`);
+    const role = await p.link
+      .request("set-role", { role: "assistant", provider: "claude-code", model: "sonnet" })
+      .catch((e) => e);
+    expect((role as OwnerRequestError).code).toBe("unavailable");
+    expect((role as OwnerRequestError).fix).toContain("read-only");
+    expect(readFileSync(real, "utf8")).toBe(before);
+    chmodSync(real, 0o640);
+  });
+
+  test("set-role from a phone set to not trusted: no cheap model that gets more of the prompt (#213)", async () => {
+    const h = await hub();
+    const api = { api: { baseUrl: "http://127.0.0.1:1/v1", model: "small" } };
+    const file = join(h.config, "brain.json");
+    writeFileSync(file, JSON.stringify({ ...BRAIN, cheap: api }));
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const before = readFileSync(file, "utf8");
+    // An API sends the first line by default, Claude Code the whole prompt: refused.
+    const more = await p.link
+      .request("set-role", { role: "cheap", provider: "claude-code", model: "haiku" })
+      .catch((e) => e);
+    expect((more as OwnerRequestError).code).toBe("refused");
+    expect((more as OwnerRequestError).fix).toContain("more of your prompt");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // Other changes stay allowed: the assistant's model.
+    expect(
+      await p.link.request("set-role", {
+        role: "assistant",
+        provider: "claude-code",
+        model: "opus",
+      }),
+    ).toEqual({ provider: "claude-code", model: "opus" });
+    // With the source named in brain.json, the provider changes nothing of what is sent.
+    const named = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...named, agentHeadlineSource: "first-line" }));
+    expect(
+      await p.link.request("set-role", { role: "cheap", provider: "claude-code", model: "haiku" }),
+    ).toEqual({ provider: "claude-code", model: "haiku" });
+  });
+
+  test("set-role: when brain.json can't be put in place, the brain goes back (#213)", async () => {
+    const elsewhere = temp("dotfiles");
+    let arm = false;
+    const h = await hub({
+      makeBrain: () => {
+        // The brain is swapped; then the folder turns read-only before the file follows.
+        if (arm) chmodSync(elsewhere, 0o500);
+        return new FakeBrain([]);
+      },
+    });
+    const real = join(elsewhere, "brain.json");
+    writeFileSync(real, JSON.stringify(BRAIN));
+    rmSync(join(h.config, "brain.json"));
+    symlinkSync(real, join(h.config, "brain.json"));
+    const p = await phone(h);
+    arm = true;
+    const r = await p.link
+      .request("set-role", { role: "assistant", provider: "claude-code", model: "opus" })
+      .catch((e) => e);
+    chmodSync(elsewhere, 0o700);
+    expect((r as OwnerRequestError).code).toBe("unavailable");
+    expect((r as OwnerRequestError).fix).toContain(`brain.json at ${real}`);
+    expect(JSON.parse(readFileSync(real, "utf8"))).toEqual(BRAIN);
+    expect(h.serving.brains.roles).toMatchObject({ roles: BRAIN });
+  });
+
+  test("set-headlines refuses a broken brain.json and leaves it as it is (#213)", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const broken = '{ "assistant": { "acp": { "agent": "claude-code" } }, ';
+    writeFileSync(join(h.config, "brain.json"), broken);
+    const r = await p.link.request("set-headlines", { source: "off" }).catch((e) => e);
+    expect((r as OwnerRequestError).code).toBe("unavailable");
+    expect((r as OwnerRequestError).fix).toContain("Fix it there");
+    expect(readFileSync(join(h.config, "brain.json"), "utf8")).toBe(broken);
+    // A file the hub would refuse at start (a key in it) is refused too, and kept.
+    const keyed = JSON.stringify({
+      cheap: { api: { baseUrl: "http://127.0.0.1:1/v1", model: "m", apiKey: "k" } },
+    });
+    writeFileSync(join(h.config, "brain.json"), keyed);
+    const k = await p.link.request("set-headlines", { source: "off" }).catch((e) => e);
+    expect((k as OwnerRequestError).code).toBe("unavailable");
+    expect(readFileSync(join(h.config, "brain.json"), "utf8")).toBe(keyed);
+  });
+
   test("set-role keeps a fence set at the hub: no other provider for a role with its own tools", async () => {
     const h = await hub();
     writeFileSync(
@@ -1207,6 +1448,96 @@ describe("the shrimp's line for a grid (entitiesLine)", () => {
       entitiesLine(grid([item("a", "needs-you"), item("b", "needs-you"), item("c")]))!.line,
     ).toBe("3 agents: 2 need you");
     expect(entitiesLine(ASK as never)).toBeNull();
+  });
+});
+
+describe("the owner role: what the phone's Updates need (#270)", () => {
+  test("a shrimp's firmware is heard at its sign-in, with no phone looking", async () => {
+    const h = await hub();
+    // It signs in, updates and comes back on the new firmware, and leaves: no phone saw it.
+    const before = await shrimp(h, "desk", "0.4.0-pre.2+5c25cc2");
+    before.device.close();
+    await until(() => !h.serving.hub.connectedDevices().some((d) => d.name === "desk"));
+    const after = await shrimp(h, "desk", "0.4.0-pre.3+9e41a07", before.key);
+    after.device.close();
+    await until(() => !h.serving.hub.connectedDevices().some((d) => d.name === "desk"));
+    const p = await phone(h);
+    const live = await topic<ShrimpItem[]>(p.link, "shrimps", (l) =>
+      l.some((x) => x.name === "desk"),
+    );
+    const desk = live.get()!.find((x) => x.name === "desk")!;
+    expect(desk.online).toBe(false);
+    expect(desk.firmware).toEqual({ version: "0.4.0-pre.3", hash: "9e41a07" });
+  });
+
+  test("each shrimp's firmware: its version and hash, kept once it goes away", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const s = await shrimp(h, "desk", "0.4.0-pre.2+5c25cc2");
+    const live = await topic<ShrimpItem[]>(p.link, "shrimps", (l) =>
+      l.some((x) => x.name === "desk" && x.online),
+    );
+    expect(live.get()!.find((x) => x.name === "desk")!.firmware).toEqual({
+      version: "0.4.0-pre.2",
+      hash: "5c25cc2",
+    });
+    s.device.close();
+    await until(() => live.get()!.some((x) => x.name === "desk" && !x.online));
+    // Away: what it said when it was last here (not the pairing's record).
+    expect(live.get()!.find((x) => x.name === "desk")!.firmware).toEqual({
+      version: "0.4.0-pre.2",
+      hash: "5c25cc2",
+    });
+  });
+
+  test("a shrimp's firmware in words, and how far an update under way is", () => {
+    expect(firmwareOf("0.4.0+5c25cc2")).toEqual({ version: "0.4.0", hash: "5c25cc2" });
+    expect(firmwareOf("0.0.0-dev+60e1b7c")).toEqual({ version: "0.0.0-dev", hash: "60e1b7c" });
+    // Always the git commit: never anything else after the "+".
+    expect(firmwareOf("0.4.0+not-a-hash")).toEqual({ version: "0.4.0", hash: null });
+    expect(firmwareOf("lab-1")).toEqual({ version: "lab-1", hash: null });
+    expect(firmwareOf("test")).toEqual({ version: "test", hash: null });
+    const base: UpdatesState = {
+      current: { version: "0.4.0", kind: "release" },
+      installs: true,
+      settings: { check: true, at: "03:00", atDefault: false, channel: "stable", automatic: false },
+      channels: [],
+      next: null,
+      checking: false,
+      last: null,
+      available: null,
+      summary: "",
+      system: {
+        question: null,
+        later: null,
+        can: { ok: true, text: "" },
+        run: {
+          id: "r",
+          version: "0.4.0",
+          from: "0.3.0",
+          by: "owner",
+          who: "phone pixel",
+          started: 1,
+          ended: null,
+          phase: "shrimps",
+          hub: "updated",
+          shrimps: [
+            { name: "desk", step: "updating", text: "" },
+            { name: "bedside", step: "waiting", text: "" },
+          ],
+          text: "",
+        },
+      },
+    };
+    const got = withProgress(base, (n) => (n === "desk" ? 42 : 7));
+    expect(got.system!.run!.shrimps).toEqual([
+      { name: "desk", step: "updating", text: "", percent: 42 },
+      { name: "bedside", step: "waiting", text: "" },
+    ]);
+    // Before its first chunk: no percent. An ended run: untouched.
+    expect(withProgress(base, () => null).system!.run!.shrimps[0]).not.toHaveProperty("percent");
+    const ended = { ...base, system: { ...base.system!, run: { ...base.system!.run!, ended: 2 } } };
+    expect(withProgress(ended, () => 42)).toBe(ended);
   });
 });
 

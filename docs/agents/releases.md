@@ -1070,9 +1070,12 @@ are taken by the next release that publishes, after which it is "older").
 publishes it by its id. The id comes from the call that made the draft and is kept before
 anything else can fail; the draft is never looked up in the list of releases, which lags (the
 first publish, on 2026-12-16, found no draft a second after making it and failed). A failed or
-cancelled job deletes its own draft (by that id), or says that it could not. A runner that dies between the
-two leaves a draft; the next run refuses while any release or draft holds the tag ("delete a
-draft left behind by hand"), so the tag is never doubled. **No workflow names the stable key outside `release`, nor the
+cancelled job deletes its own draft (by that id), or says that it could not. Once a call that
+publishes went out it deletes nothing, unless GitHub refused every such call (then it is surely
+still a draft): with the answer lost the release may be public, so the script reads it again, asks
+again for about four minutes, and otherwise says which release to look at. A runner that dies
+between the two leaves a draft; the next run refuses while any release or draft holds the tag
+("delete a draft left behind by hand"), so the tag is never doubled. **No workflow names the stable key outside `release`, nor the
 pre-release key outside `prerelease`.**
 
 **`scripts/release/workflow-guard.ts` pins this**, in `bun run lint` and tested by

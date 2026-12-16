@@ -78,6 +78,12 @@ export const Scene = z
      * are brought back. Absent at 0. The device draws the hint for it (and for `overflow`).
      */
     shelf: z.number().int().positive().optional(),
+    /**
+     * What the control centre's tile "Clear" takes (design round 9, point 3; #255): the widgets
+     * on screen or waiting for room that a `clear` puts away (all but the open questions).
+     * Absent at 0, and from an older hub: the tile is muted and the device sends no `clear`.
+     */
+    clearable: z.number().int().positive().optional(),
     /** Focus with two or more widgets: the position dots. Absent everywhere else. */
     dots: SceneDots.optional(),
   })

@@ -1,5 +1,5 @@
 //! `control <out.png>`: the control centre (#69) as the device draws it, every screen on one
-//! board (four across): the tiles with the ring on each, the states of the battery and the hub
+//! board (four across): the tiles with the ring on each, Clear with nothing to clear, the states of the battery and the hub
 //! tile, the details, the confirm with right held, the hold's screens, the hold mark over the
 //! tiles, an ask's option filling while left is held, and a peek over the tiles; then the
 //! firmware's own screens (`screens.rs`: the sign-in's refusals, the "Reconnecting" strip over
@@ -29,7 +29,9 @@ fn status() -> Status {
         percent: Some(83),
         charging: false,
         bright: 3,
-        speed: 2,
+        // Round 9's board: six widgets on screen, Clear takes five (the question stays).
+        shown: 6,
+        clearable: 5,
         link: Link::Hub,
         bars: 3,
         key: "21fe-31df-a154".into(),
@@ -63,6 +65,14 @@ fn main() {
         c.ring = ring;
         screens.push(control::compose(&c, &st, None, 0, &m, &mut cache));
     }
+    // Clear with nothing to clear (#255): muted.
+    c.ring = 3;
+    let nothing = Status {
+        shown: 1,
+        clearable: 0,
+        ..status()
+    };
+    screens.push(control::compose(&c, &nothing, None, 0, &m, &mut cache));
     c.ring = 1;
     let charging = Status {
         charging: true,

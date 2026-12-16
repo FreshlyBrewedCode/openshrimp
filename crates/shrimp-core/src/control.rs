@@ -7,9 +7,16 @@
 //! | Sleep      | moon                                | Sleep · screen off          | screen off, tiles closed    |
 //! | Battery    | battery, its level or bolt, percent | Battery · 83% / charging    | the detail                  |
 //! | Brightness | sun, four pips                      | Brightness · 75%            | one step on, round          |
-//! | Speed      | double chevron, three pips          | Speed · Normal              | one step on, round          |
+//! | Clear      | a cross, the widgets on screen      | Clear · 5 of 6              | clears, the tiles close     |
 //! | Hub        | Wi-Fi bars, a cross without the hub | Hub · connected / No hub …  | "This shrimp" (Back, Forget) |
 //! | Power off  | power                               | Power off · asks first      | the confirm                 |
+//!
+//! **Clear** (design round 9, point 3; #255) took the place of Speed (still `tune speed` over
+//! USB, the phone's later): it asks the hub to put everything away ([`Effect::Clear`], the event
+//! `clear`): what is finished is dismissed, what is alive hidden, an open question spared. Its
+//! counts are the scene's ([`Status::shown`], [`Status::clearable`]); with nothing to clear (or a
+//! hub that does not say, or none) the tile is muted and a press does nothing. No "are you sure":
+//! nothing it does ends a job.
 //!
 //! "This shrimp" (design round 7, #147) names the device (the name the hub gave it), its hub, key
 //! and version, with two buttons answered like an ask's: Back and **Forget** (on a shrimp that
@@ -70,12 +77,9 @@ use crate::widget::Widget;
 
 /// The tiles close after this long without a press.
 pub const CLOSE_AFTER_MS: Ms = 20_000;
-/// Brightness steps (percent), the panel level of each, and the speed steps.
+/// Brightness steps (percent) and the panel level of each.
 pub const BRIGHT_PERCENT: [u8; 4] = [25, 50, 75, 100];
 pub const BRIGHT_LEVEL: [u8; 4] = [64, 128, 191, 255];
-pub const SPEED_NAMES: [&str; 3] = ["Calm", "Normal", "Snappy"];
-/// The motion speed factor (`settings.speed`) of each speed step.
-pub const SPEED_FACTOR: [f32; 3] = [1.25, 2.0, 3.0];
 /// The id of the OS's own question "Power off?".
 pub const CONFIRM: &str = "~power-off";
 /// The id of the OS's own question "Forget <hub>?".
@@ -120,7 +124,7 @@ pub enum Tile {
     Sleep,
     Battery,
     Bright,
-    Speed,
+    Clear,
     Hub,
     Power,
 }
@@ -129,7 +133,7 @@ pub const TILES: [Tile; 6] = [
     Tile::Sleep,
     Tile::Battery,
     Tile::Bright,
-    Tile::Speed,
+    Tile::Clear,
     Tile::Hub,
     Tile::Power,
 ];
@@ -204,9 +208,12 @@ pub struct Status {
     /// The battery's percent (None: unknown) and whether it charges.
     pub percent: Option<u8>,
     pub charging: bool,
-    /// Steps 1…4 and 1…3.
+    /// Step 1…4.
     pub bright: u8,
-    pub speed: u8,
+    /// The widgets on screen and what Clear takes of them, from the hub's last scene
+    /// ([`Status::of_scene`]); both 0 without one.
+    pub shown: u32,
+    pub clearable: u32,
     pub link: Link,
     /// The Wi-Fi signal, 0…4 bars.
     pub bars: u8,
@@ -225,15 +232,32 @@ pub struct Status {
     pub hub: Option<String>,
 }
 
+impl Status {
+    /// The tile Clear's counts from the hub's scene (None: no hub, or none yet): the widgets on
+    /// screen ([`Scene::on_screen`]) and what Clear takes (`clearable`, 0 from an older hub).
+    pub fn of_scene(scene: Option<&Scene>) -> (u32, u32) {
+        scene.map_or((0, 0), |s| {
+            let shown = s.on_screen();
+            (shown, s.clearable.unwrap_or(0).min(shown))
+        })
+    }
+
+    /// Something to clear: the tile is lit and a press sends `clear`.
+    pub fn can_clear(&self) -> bool {
+        self.clearable > 0
+    }
+}
+
 /// What pressing the ringed tile asks the firmware to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     None,
     /// Screen off at once; the tiles close.
     Sleep,
-    /// Set the brightness step (1…4) and the speed step (1…3); saved.
+    /// Set the brightness step (1…4); saved.
     Bright(u8),
-    Speed(u8),
+    /// Clear (#255): send the hub `clear`; the tiles close.
+    Clear,
     /// "Power off?" answered "Turn off".
     PowerOff,
     /// "Forget <hub>?" answered "Forget": forget the pinned hub (#147).
@@ -288,11 +312,6 @@ impl Default for Control {
 /// The brightness step (1…4) nearest a panel level.
 pub fn bright_step(level: u8) -> u8 {
     nearest(&BRIGHT_LEVEL.map(|l| l as f32), level as f32)
-}
-
-/// The speed step (1…3) nearest a motion speed factor.
-pub fn speed_step(factor: f32) -> u8 {
-    nearest(&SPEED_FACTOR, factor)
 }
 
 fn nearest(steps: &[f32], v: f32) -> u8 {
@@ -567,7 +586,12 @@ impl Control {
                         Effect::None
                     }
                     Tile::Bright => Effect::Bright(st.bright % 4 + 1),
-                    Tile::Speed => Effect::Speed(st.speed % 3 + 1),
+                    // Muted with nothing to clear: a press does nothing.
+                    Tile::Clear if st.can_clear() => {
+                        self.close();
+                        Effect::Clear
+                    }
+                    Tile::Clear => Effect::None,
                     Tile::Hub => {
                         self.page = Page::Shrimp;
                         Effect::None
@@ -1055,11 +1079,12 @@ pub fn line(tile: Tile, st: &Status) -> (String, String, bool) {
             format!("{}%", BRIGHT_PERCENT[(st.bright.clamp(1, 4) - 1) as usize]),
             true,
         ),
-        Tile::Speed => (
-            "Speed".into(),
-            SPEED_NAMES[(st.speed.clamp(1, 3) - 1) as usize].into(),
+        Tile::Clear if st.can_clear() => (
+            "Clear".into(),
+            format!("{} of {}", st.clearable, st.shown.max(st.clearable)),
             true,
         ),
+        Tile::Clear => ("Clear".into(), "nothing to clear".into(), false),
         Tile::Hub => match &st.link {
             Link::Hub => ("Hub".into(), "connected".into(), false),
             Link::NoWifi => ("No hub".into(), "joining Wi-Fi".into(), false),
@@ -1108,10 +1133,22 @@ pub fn tiles(c: &Control, st: &Status, m: &dyn Measure) -> DisplayList {
                 glyph(&mut l, GlyphId::Sun, cx - 13.0, y + 9.0, 26.0, [W, W]);
                 pips(&mut l, cx, y + 40.0, 4, st.bright);
             }
-            Tile::Speed => {
-                glyph(&mut l, GlyphId::Speed, cx - 12.0, y + 10.0, 24.0, [W, W]);
-                pips(&mut l, cx, y + 40.0, 3, st.speed);
+            // A cross and the widgets on screen under it; muted (no number) with nothing to
+            // clear.
+            Tile::Clear if st.can_clear() => {
+                glyph(&mut l, GlyphId::Clear, cx - 12.0, y + 6.0, 24.0, [W, W]);
+                let n = format!("{}", st.shown.max(st.clearable));
+                let w = width(m, &n, 14.0, 700);
+                text(&mut l, m, &n, cx - w / 2.0, y + 31.0, 14.0, 700, W, false);
             }
+            Tile::Clear => glyph(
+                &mut l,
+                GlyphId::Clear,
+                cx - 13.0,
+                y + 14.0,
+                26.0,
+                [QUIET, QUIET],
+            ),
             Tile::Hub => {
                 let n = if st.link == Link::NoWifi { 0 } else { st.bars };
                 bars(&mut l, cx - 14.0, y + 13.0, 28.0, n);
@@ -1665,7 +1702,8 @@ mod tests {
             percent: Some(83),
             charging: false,
             bright: 3,
-            speed: 2,
+            shown: 6,
+            clearable: 5,
             link: Link::Hub,
             bars: 3,
             key: "21fe-31df-a154".into(),
@@ -1716,12 +1754,20 @@ mod tests {
         };
         assert_eq!(c.press(Button::Middle, 5, &s4), Effect::Bright(1));
         c.ring = 3;
-        assert_eq!(c.press(Button::Middle, 6, &s), Effect::Speed(3));
-        let s3 = Status {
-            speed: 3,
+        assert_eq!(c.press(Button::Middle, 6, &s), Effect::Clear);
+        assert!(!c.open, "Clear closes the tiles");
+        c.open(7);
+        c.ring = 3;
+        let nothing = Status {
+            clearable: 0,
             ..s.clone()
         };
-        assert_eq!(c.press(Button::Middle, 7, &s3), Effect::Speed(1));
+        assert_eq!(c.press(Button::Middle, 7, &nothing), Effect::None);
+        assert_eq!(
+            (c.open, c.page),
+            (true, Page::Tiles),
+            "muted: a press does nothing"
+        );
         c.ring = 4;
         c.press(Button::Middle, 8, &s);
         assert_eq!(c.page, Page::Shrimp);
@@ -1846,9 +1892,53 @@ mod tests {
         assert_eq!(bright_step(255), 4);
         assert_eq!(bright_step(48), 1);
         assert_eq!(bright_step(191), 3);
-        assert_eq!(speed_step(2.0), 2);
-        assert_eq!(speed_step(4.0), 3);
-        assert_eq!(speed_step(0.5), 1);
+    }
+
+    #[test]
+    fn clear_counts_come_from_the_scene_and_mute_the_tile_without_them() {
+        let m = FontMeasure;
+        let scene = |extra: &str| {
+            Scene::parse(&format!(
+                r#"{{"profile":"square-240","layout":"focus","panes":[
+                    {{"widget":"a","size":"full","length":240,"surface":"grey"}}],
+                    "dots":{{"at":0,"statuses":["working","needs-you","calm"]}}{extra}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(Status::of_scene(None), (0, 0));
+        assert_eq!(Status::of_scene(Some(&scene(r#","clearable":2"#))), (3, 2));
+        // An older hub says nothing: muted.
+        assert_eq!(Status::of_scene(Some(&scene(""))), (3, 0));
+        // Never more than is on screen.
+        assert_eq!(Status::of_scene(Some(&scene(r#","clearable":9"#))), (3, 3));
+        let words = |st: &Status| -> Vec<String> {
+            let mut c = Control::default();
+            c.open(0);
+            c.ring = 3;
+            tiles(&c, st, &m)
+                .cmds
+                .iter()
+                .filter_map(|c| match c {
+                    Cmd::Text(t) => Some(t.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let lit = words(&st());
+        assert!(
+            lit.contains(&"6".into()) && lit.contains(&"5 of 6".into()),
+            "{lit:?}"
+        );
+        let muted = words(&Status {
+            shown: 0,
+            clearable: 0,
+            ..st()
+        });
+        assert!(muted.contains(&"nothing to clear".into()), "{muted:?}");
+        assert!(
+            !muted.contains(&"0".into()),
+            "a muted tile carries no number: {muted:?}"
+        );
     }
 
     #[test]
@@ -1858,7 +1948,16 @@ mod tests {
         s.charging = true;
         assert_eq!(line(Tile::Battery, &s).1, "charging");
         assert_eq!(line(Tile::Bright, &s).1, "75%");
-        assert_eq!(line(Tile::Speed, &s).1, "Normal");
+        assert_eq!(
+            line(Tile::Clear, &s),
+            ("Clear".into(), "5 of 6".into(), true)
+        );
+        let nothing = Status {
+            shown: 2,
+            clearable: 0,
+            ..s.clone()
+        };
+        assert_eq!(line(Tile::Clear, &nothing).1, "nothing to clear");
         s.link = Link::NotPaired;
         assert_eq!(line(Tile::Hub, &s).0, "Not paired");
         assert_eq!(line(Tile::Hub, &s).1, "key 21fe");

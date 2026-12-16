@@ -1,6 +1,13 @@
 import { PANE_NAMES, profile, tokens, type PaneName, type SurfaceName } from "@openshrimp/schema";
 import { SHELF_WIDGET, type Scene, type ScenePane } from "@openshrimp/protocol";
-import { focusTarget, shelfPeek, visible, type OsState, type WidgetEntry } from "./state.ts";
+import {
+  focusTarget,
+  putAwayAs,
+  shelfPeek,
+  visible,
+  type OsState,
+  type WidgetEntry,
+} from "./state.ts";
 
 /**
  * The scene a state shows. Pure and cheap; the renderer animates between consecutive scenes by
@@ -15,8 +22,10 @@ import { focusTarget, shelfPeek, visible, type OsState, type WidgetEntry } from 
  * over the focused pane's edge. Focus with two or more widgets on screen carries the position
  * dots: the widgets left and right page through, by status, and which one is in view (#81).
  * `overflow` counts the widgets waiting for room, `shelf` those put away while alive (ADR 0017);
- * neither is drawn as a pane. The open shelf (#252) is `SHELF_WIDGET` alone full screen, on the
- * calm surface; it carries neither count (no hint is drawn on the shelf itself). Over it peeks
+ * neither is drawn as a pane. `clearable` counts what the control centre's tile "Clear" takes
+ * (#255): every widget on screen or waiting for room that is not an open question (`putAwayAs`).
+ * The open shelf (#252) is `SHELF_WIDGET` alone full screen, on the
+ * calm surface; it carries none of the counts (no hint is drawn on the shelf itself). Over it peeks
  * what rises over the screen underneath, else the most urgent open question there (`shelfPeek`):
  * a question never waits behind the shelf.
  */
@@ -32,10 +41,14 @@ export function sceneOf(s: OsState): Scene {
   const surfaces = surfacesOf(vis);
   const parked = s.widgets.filter((w) => w.parked).length;
   const shelf = s.widgets.filter((w) => w.hidden !== undefined).length;
+  const clearable = s.widgets.filter(
+    (w) => w.hidden === undefined && putAwayAs(w) !== "spare",
+  ).length;
   const base = {
     profile: s.profile,
     ...(parked > 0 ? { overflow: parked } : {}),
     ...(shelf > 0 ? { shelf } : {}),
+    ...(clearable > 0 ? { clearable } : {}),
   };
   const pane = (w: WidgetEntry, size: PaneName, length: number): ScenePane => ({
     widget: w.id,

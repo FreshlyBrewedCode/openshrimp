@@ -869,6 +869,26 @@ export class Hub {
   }
 
   /**
+   * The widgets a sweep puts away (`put_away` with `all`, and the control centre's tile "Clear",
+   * #255): every live widget, narrowed by the catalog's kind (default app) and by what putting it
+   * away would do (`putAwayOf`: finished is dismissed, alive is hidden). Open questions are in it
+   * and spared by `putAway`, so its answer can say so.
+   */
+  sweep(filter: { only?: "finished" | "alive"; kind?: string } = {}): string[] {
+    const { only, kind } = filter;
+    return this.snapshot()
+      .widgets.filter((w) => {
+        const root = w.spec.elements[w.spec.root]?.props as { kind?: string } | undefined;
+        if (kind && (root?.kind ?? "app") !== kind) return false;
+        const as = this.putAwayOf(w.id);
+        if (only === "finished" && as !== "dismiss") return false;
+        if (only === "alive" && as !== "hide") return false;
+        return true;
+      })
+      .map((w) => w.id);
+  }
+
+  /**
    * What putting a live widget away does, decided by the hub (ADR 0017): already on the shelf,
    * hidden; an open question spared; else `life` if the owner set it, else the OS's rule
    * (`putAwayAs`: a notice is dismissed, the rest hidden). The selection filters use it too.
@@ -2128,6 +2148,14 @@ export class Hub {
                       this.signIn.directory.lookup(d.who!.key)?.trusted === true,
                   },
                 },
+      );
+    }
+    // The control centre's tile "Clear" (#255): the sweep the assistant's `put_away` with `all`
+    // does, as the hub itself (the person on the device clears every owner's widgets).
+    if (e.kind === "clear") {
+      const r = this.putAway(this.sweep());
+      return this.log(
+        `clear on device ${describeDevice(d.who!)}: ${r.dismissed.length} dismissed, ${r.hidden.length} hidden, ${r.spared.length} spared`,
       );
     }
     const w = this.widgets.get(e.widget);

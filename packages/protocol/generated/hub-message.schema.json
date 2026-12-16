@@ -1460,6 +1460,11 @@
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
             },
+            "clearable": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
             "dots": {
               "type": "object",
               "properties": {

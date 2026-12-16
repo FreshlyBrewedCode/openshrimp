@@ -17,6 +17,7 @@ import type { ContentLayer } from "./motion.ts";
 import type { DotDraw } from "./dots.ts";
 import { FrameView, type WidgetInput } from "./SceneView.tsx";
 import { Recogniser, type Sample, type Touch } from "./touch.ts";
+import type { ClearTile } from "./clear.ts";
 
 /** Pieces both simulator sources (a local scenario, the hub) share. */
 
@@ -318,6 +319,21 @@ export function TouchSurface({
 }
 
 /** How touch works on the screen, and what the last gesture did. */
+/**
+ * The control centre's tile "Clear" (#255), which the simulator has no tiles for: a button and
+ * the line the device shows under the tiles ("5 of 6", or muted: "nothing to clear").
+ */
+export function ClearRow({ tile, onClear }: { tile: ClearTile; onClear: () => void }) {
+  return (
+    <div className="controls sim-clear">
+      <button type="button" disabled={tile.takes === 0} onClick={onClear}>
+        Clear
+      </button>
+      <span className="desc">the tile in the control centre: {tile.line}</span>
+    </div>
+  );
+}
+
 export function TouchHelp({ note }: { note: string }) {
   return (
     <p className="desc touch-help" data-touch-note={note}>

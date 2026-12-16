@@ -650,6 +650,7 @@ mod tests {
             peek: None,
             overflow: None,
             shelf: None,
+            clearable: None,
             dots: None,
         }
     }

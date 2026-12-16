@@ -514,21 +514,8 @@ export async function callTool(
       const a = PutAwayArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
       const { ids, only, kind } = a.data;
-      // A sweep (all) goes by the hub's own rules: the catalog's kind (default app) and what
-      // putting away would do (`putAwayOf`: finished is dismissed, alive is hidden).
-      const chosen =
-        ids ??
-        hub
-          .snapshot()
-          .widgets.filter((w) => {
-            const root = w.spec.elements[w.spec.root]?.props as { kind?: string } | undefined;
-            if (kind && (root?.kind ?? "app") !== kind) return false;
-            const as = hub.putAwayOf(w.id);
-            if (only === "finished" && as !== "dismiss") return false;
-            if (only === "alive" && as !== "hide") return false;
-            return true;
-          })
-          .map((w) => w.id);
+      // A sweep (all) goes by the hub's own rules (`sweep`), the same as the tile "Clear".
+      const chosen = ids ?? hub.sweep({ only, kind });
       return putAwayAnswer(hub.putAway(chosen, by, { named: ids !== undefined }));
     }
     case "bring_back": {

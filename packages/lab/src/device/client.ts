@@ -233,6 +233,13 @@ export class DeviceClient {
   openShelf() {
     this.send({ kind: "shelf" });
   }
+  /**
+   * The control centre's tile "Clear" (#255): the hub puts everything away. Only while the hub's
+   * scene carries `clearable` (an older hub would refuse the event).
+   */
+  clear() {
+    if (this.state.scene?.clearable) this.send({ kind: "clear" });
+  }
   /** A tap on a pane (touch, #145): the middle button on that pane. */
   tap(widget: string) {
     this.send({ kind: "tap", widget });

@@ -14,6 +14,7 @@ import {
   ContentMotionPicker,
   SceneInfo,
   TouchHelp,
+  ClearRow,
   Screens,
   SourceSwitch,
   useContentMotion,
@@ -21,6 +22,7 @@ import {
   type Source,
 } from "../sim/parts.tsx";
 import { dotsAt } from "../sim/dots.ts";
+import { clearOf } from "../sim/clear.ts";
 import { useMotion, type WidgetInput } from "../sim/SceneView.tsx";
 import { Overlay } from "../sim/Overlay.tsx";
 import { CardView, EmptyMark, PairView, Strip, UpdateCardView } from "../sim/Splash.tsx";
@@ -790,6 +792,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
           right is Yes. {talk.state !== "idle" ? `The shrimp: ${talk.state}.` : ""}
         </p>
         <TouchHelp note={touchNote} />
+        <ClearRow tile={clearOf(state.scene)} onClear={() => client.clear()} />
         <label className="sim-row">
           <span>Motion speed</span>
           <select

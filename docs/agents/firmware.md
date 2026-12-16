@@ -688,7 +688,7 @@ The middle button held 1 s opens it (#69, the design's `control-centre.md`, boar
 while not paired and over the pairing screens. `cargo run --release -p shrimp-render --bin
 control -- out.png` draws every screen on one board (the same lists the board draws).
 
-- **Six tiles** (54 units, 9 apart, from 30 / 54): Sleep, Battery, Brightness, Speed, Hub, Power
+- **Six tiles** (54 units, 9 apart, from 30 / 54): Sleep, Battery, Brightness, Clear, Hub, Power
   off. A ring of 3 marks one, the line under the grid names it and says how it stands. Left and
   right move the ring (round the ends), a short middle presses the tile. It always opens on
   Sleep.
@@ -697,10 +697,18 @@ control -- out.png` draws every screen on one board (the same lists the board dr
 - **Battery:** the tile carries the percent (or a bolt while charging); middle opens the
   detail (the percent at 72, "charging"); no time left (no estimate yet). Read from the PMIC when
   the tiles open and every 5 s while open.
-- **Brightness** 25 / 50 / 75 / 100 % and **speed** Calm / Normal / Snappy step round on middle
-  and are the kept settings (`bright` 64 / 128 / 191 / 255, `speed` 1.25 / 2 / 3), saved at once
-  and applied live; the steps shown are the nearest to the kept values, so `tune` still sets any
-  value.
+- **Brightness** 25 / 50 / 75 / 100 % steps round on middle and is the kept setting (`bright`
+  64 / 128 / 191 / 255), saved at once and applied live; the step shown is the nearest to the
+  kept value, so `tune` still sets any value.
+- **Clear** (design round 9, #255) took Speed's place: a cross and the number of widgets on
+  screen (the hub's last scene: `Scene::on_screen`, those waiting for room included); the line
+  says what it takes, "5 of 6" (the scene's `clearable`). Middle (or a tap) sends the hub
+  `clear` and closes the tiles; the hub puts everything away (finished: dismissed; alive: hidden;
+  an open question: spared). Without a live link, or from a hub whose scene carries no
+  `clearable` (an older one, which would refuse the event), it is muted ("nothing to clear") and
+  a press does nothing. **Speed** is no longer on the device: set it over USB with
+  `tune speed=<0.5…4>` (2 by default; the tiles' old steps were 1.25, 2 and 3) until the phone's
+  page for this shrimp can (#182).
 - **Hub:** Wi-Fi bars (RSSI ≥ −55, −65, −75 dBm: 4, 3, 2, else 1; none without Wi-Fi), a cross
   badge without the hub; the line says "Hub · connected", "No hub · joining Wi-Fi" / "looking for
   it", "Not paired · key 28c9". Middle opens "This shrimp": hub, Wi-Fi, the key's fingerprint, the

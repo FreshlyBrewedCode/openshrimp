@@ -659,9 +659,19 @@ shrimp"**, behind the hub tile, names the device as its headline, its hub, key a
 two buttons answered like an ask's: **Back** and **Forget** (a tap, or a hold of left or right;
 a short middle is Back). Forget asks first, the OS's own question on orange, "Forget <hub>?"
 (Cancel, Forget), and forgets only the device's side; on a shrimp that is not paired the second
-button reads **Pair**. The control centre's rules and boards:
+button reads **Pair**. **The tiles are** Sleep, Battery, Brightness, **Clear**, Hub and Power off
+(design round 9, point 3; #255): Clear took the place of Speed, which is set over USB
+(`tune speed`) until the phone's page for this shrimp can set it. Clear puts everything away at
+once, as "clear the screen" does by voice: what is finished is dismissed, what is alive is hidden
+(it runs on and comes back), an open question or a ringing timer is spared; the overlay and the
+device's own screens are not touched. Its tile carries the number of widgets on screen (those
+waiting for room included, since Clear takes them too) and the line under the tiles how many it
+takes ("Clear · 5 of 6"); a press clears and closes the tiles, no "are you sure". With nothing to
+clear (or a hub too old to say) the tile is muted, the line reads "nothing to clear" and a press
+does nothing ([the tile lit, "5 of 6", and muted, as the core draws them](builds/clear-tile.png)).
+The control centre's rules and boards:
 [control-centre.md](rounds/control-centre.md#decided-and-built), round 7's
-[`R7Pair`](rounds/png/R7Pair.png).
+[`R7Pair`](rounds/png/R7Pair.png), round 9's [`R9Clear`](rounds/png/R9Clear.png).
 
 **Short presses always navigate. Answering is a long press** on the widget you look at: the
 focused widget, the open pane of a stack, or the peek; in an even split (nothing open) the only

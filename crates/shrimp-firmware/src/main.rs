@@ -1716,11 +1716,16 @@ fn main() -> anyhow::Result<()> {
                         Why::TooOld => control::Link::Refused("hub too old".into()),
                     }
                 };
+                // The tile Clear's counts (#255): the hub's last scene, while the link is live.
+                let (shown, clearable) = control::Status::of_scene(
+                    hub.scene.as_ref().filter(|_| link == Link::Live),
+                );
                 control::Status {
                     percent,
                     charging,
                     bright: control::bright_step(settings.idle.bright),
-                    speed: control::speed_step(settings.speed),
+                    shown,
+                    clearable,
                     link: lk,
                     bars: bars(net.as_ref().and_then(|n| n.rssi())),
                     key: fingerprint.clone(),
@@ -1765,9 +1770,10 @@ fn main() -> anyhow::Result<()> {
                     idle.set(settings.idle, $ms);
                     save_settings!();
                 }
-                CcEffect::Speed(n) => {
-                    settings.speed = control::SPEED_FACTOR[(n.clamp(1, 3) - 1) as usize];
-                    save_settings!();
+                // Clear (#255): the hub puts everything away; the tiles closed.
+                CcEffect::Clear => {
+                    log::info!("control: Clear");
+                    to_hub_event!(HubEvent::Clear, $ms);
                 }
                 CcEffect::PowerOff => {
                     log::info!("control: Turn off: Off for 2 s, then the power goes");
@@ -4924,11 +4930,12 @@ fn main() -> anyhow::Result<()> {
                 let st = cc_status!();
                 let (name, state, _) = control::line(control::Tile::Hub, &st);
                 log::info!(
-                    "control: shows battery={:?} charging={} bright={} speed={} hub=\"{name} · {state}\" bars={}",
+                    "control: shows battery={:?} charging={} bright={} clear={}/{} hub=\"{name} · {state}\" bars={}",
                     st.percent,
                     st.charging,
                     st.bright,
-                    st.speed,
+                    st.clearable,
+                    st.shown,
                     st.bars
                 );
             }

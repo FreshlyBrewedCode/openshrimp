@@ -17,7 +17,13 @@ import { ReleaseChecks } from "./checks.ts";
 import { statusLines } from "./cli-updates.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./fake-github.ts";
 import { cleanEnv, installRelease } from "./install.ts";
-import { CURRENT, installedReleases, linkedRelease, readLaunch } from "./install-root.ts";
+import {
+  CURRENT,
+  installedReleases,
+  linkedRelease,
+  readLaunch,
+  readTrial,
+} from "./install-root.ts";
 import { verifyIndex } from "./verified.ts";
 
 // The whole way, in a temp install root: a fake GitHub with fixture keys, the installer, the
@@ -110,7 +116,8 @@ test("install, update, crash and go back, never healthy and go back, prune", asy
   });
   expect(linkedRelease(root, CURRENT)).toBe("0.4.0-pre.2");
   restart("0.4.0-pre.1");
-  await until(() => readLaunch(root) !== null, 10_000, "pre.2's trial");
+  // The launcher writes its record first and drops the trial after it: over once both are done.
+  await until(() => readLaunch(root) !== null && readTrial(root) === null, 10_000, "pre.2's trial");
   expect(readLaunch(root)).toMatchObject({ outcome: "updated", version: "0.4.0-pre.2" });
   expect(says("0.4.0-pre.2", 2).hubUpdate).toMatchObject({
     outcome: "updated",

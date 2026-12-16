@@ -142,11 +142,29 @@ first line it prints is the headline (cleaned and cut like a prompt); empty outp
 | PostToolUseFailure after an interrupt                                              | done          | detail `Interrupted`                                                                                                   |
 | Stop                                                                               | done          | the turn's headline with the check; leaves the screen ten minutes later                                                |
 | StopFailure (an API error ended the turn)                                          | **failed**    | black with the cross; detail `Error · rate limit`                                                                      |
-| SessionEnd                                                                         | removed       |                                                                                                                        |
+| SubagentStart (a subagent of the session starts; #306)                             | working       | the subagent, as an agent of its own with the session as its parent: its **type** as its headline (`Explore`)          |
+| PreToolUse inside a subagent                                                       | working       | also the subagent's: its tool as its detail (it is heard from, see below)                                              |
+| SubagentStop                                                                       | removed       | the subagent                                                                                                           |
+| SessionEnd                                                                         | removed       | the session, and its subagents with it                                                                                 |
 
-Subagents report under their session's id (their tool calls show as that session's detail);
-SubagentStop and PreCompact are not registered because they would not change what the screen
-says. Other notification types (`auth_success`, `quota_auto_resume_*`, …) are ignored.
+**Subagents** (#306): Claude Code's own (its Agent tool), in the foreground or the background,
+nested ones too. The screen shows them as a count in their session's byline, **"openshrimp · 2
+agents"**: how many work now. They never get a widget of their own, never wake the screen and
+never ask (a subagent's permission prompt or question is reported on the session, as before).
+Their tool calls still report to the session too, so its detail shows them as before. How the
+plugin tells them apart (checked against Claude Code 2.1.346 and its hooks reference): every
+event inside a subagent carries `agent_id` and `agent_type`; the main thread's carry no
+`agent_id`, also with `--agent` (which sets `agent_type` only). The script reads both only before
+`tool_input` (Claude Code writes its own fields first), so a tool argument with that name is never
+taken for them. SubagentStart carries the type, not the description or the prompt; a nested
+subagent's start names no outer subagent, so it counts on the session. An internal agent (no
+type: a prompt suggestion, `/btw`) is not reported. A background subagent works on after its
+session's turn ended: the session shows done with "· 1 agent" until it stops. A stop that never
+came (the session interrupted, a crash) is covered by the hub: the subagent goes with its session
+(SessionEnd, six hours of silence), or after 30 minutes without a tool call of its own.
+
+PreCompact is not registered because it would not change what the screen says. Other
+notification types (`auth_success`, `quota_auto_resume_*`, …) are ignored.
 
 A session that dies without a SessionEnd (a closed terminal, a crash) is dropped by the hub after
 six hours of silence. The hub's side is in [hub.md](hub.md#the-agents-api-for-harness-integrations).
@@ -155,7 +173,7 @@ six hours of silence. The hub's side is in [hub.md](hub.md#the-agents-api-for-ha
 
 Only to the hub on 127.0.0.1 (the script refuses any other URL, so the token cannot be sent
 elsewhere). Per hook one small JSON: the session id, the project directory's **name**, the state,
-the detail below and, once per turn, the **headline** (with where it came from: `title`,
+`"source":"claude-code"`, the detail below and, once per turn, the **headline** (with where it came from: `title`,
 `prompt` or `command`) and, **when the hub asks for it, your whole prompt**.
 
 **The headline is your words.** The session's title or the first line of your prompt (at most 40
@@ -203,6 +221,11 @@ The detail is deliberately thin:
   `*secret*`, `*token*`, `id_rsa`, keys, …); never the content or the directory.
 - **WebFetch**: the host only. **Search, Grep, Glob**: just the tool name. **Agent**: the subagent type.
 - **MCP tools**: `server · tool`.
+- **Subagents** (#306): Claude Code's id for the subagent, the session id as its parent, its
+  **type** (`Explore`, a plugin's `my-plugin:reviewer`) as its headline, and the detail above for
+  each of its tool calls. Never its description, its prompt or its result. The type goes out with
+  the headline off too: the detail `Agent · Explore` said it already. No project: a hub from
+  before #306 refuses such a report, so it never shows a subagent as a session of its own.
 
 Never sent: Claude's answers, file contents, tool results, paths, commands' arguments, the
 transcript; the prompt beyond its first line only when the hub asks for it (above). The token and
@@ -216,7 +239,8 @@ The hooks must never slow down or break a session, so `hooks/report.sh` is POSIX
 `awk` (nothing to install: no node, bun or jq). Every `awk` and `tr` runs with `LC_ALL=C`, so the
 user's locale changes nothing (#91: gawk under a UTF-8 locale rejected the script's byte range
 and the hook sent nothing); the tests run it under `C`, `C.UTF-8` and `en_US.UTF-8`. It exits 0 and prints nothing whatever happens
-(hub not running, no token, odd input), reads only the first 32 KB of the event (and at a prompt the transcript's last 256 KB, for the title), and sends in the
+(hub not running, no token, odd input), sends a subagent's report in the background as it does
+the session's, reads only the first 32 KB of the event (and at a prompt the transcript's last 256 KB, for the title), and sends in the
 background with a 1 s connect and 2 s total timeout (at a prompt the background part first asks the hub what to send, 1 s at most). Only SessionEnd waits (at most 1 s, while
 the session closes), so a late "done" can never undo the removal. Measured on a VM (100 runs, a real event): a hook takes about 5 ms wall time, about 2 ms more
 than an empty `sh -c true` costs there, whether the hub is running or not, and also with a 300 KB
@@ -270,6 +294,9 @@ the call is denied. The hook script's mapping is unit-tested without Claude Code
   `idle_prompt` notification (60 s) instead, or at once when the interrupt reaches a tool.
 - A sandboxed command's network-permission prompt shows "Needs you" only after about 6 s (it only
   has the notification).
+- A subagent's count changes as its reports arrive: a subagent that starts and stops within a
+  second may never show, and a start that arrives after its stop (a stalled hub) shows it until
+  its 30 minutes of silence or its session's end.
 - Reports are fire-and-forget. A hub with a data dir keeps the agents across a restart
   ([hub.md](hub.md#the-data-dir)); without one, an agent shows up again with its next event.
 - MCP tools add their descriptions to Claude's context (the `show` tool carries the design rules);

@@ -25,7 +25,8 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * integration gets the same look and stays a dumb shell script.
  *
  *   PUT    /api/agents/:id  { project, state: working | needs-you | done | failed, headline?,
- *                             headlineFrom?, prompt?, detail?, question?, choices?, startedAt? }
+ *                             headlineFrom?, prompt?, detail?, question?, choices?, startedAt?,
+ *                             source?, parent? }
  *   GET    /api/agents/:id  { widget, state, answer? }   (an ask's answer, once given)
  *   DELETE /api/agents/:id
  *   GET    /api/agents      { headline: { source, promptMax } }   (what to send: headlines.ts)
@@ -49,6 +50,25 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * A session that dies without saying goodbye (a killed terminal, a crash: no SessionEnd) would
  * stay on the screen for ever, so an agent the hub has not heard from for {@link AGENT_TTL_MS}
  * is removed. Every report, even an unchanged one, counts as hearing from it.
+ *
+ * **What an agent is** (epic #305, #306): an entity with fixed metadata, its `id`, `source` (the
+ * integration: `claude-code`), `project` and `parent` (the agent that started it), and live
+ * fields (state, headline, detail, question, since). The metadata is kept as the first report
+ * with it said (a report that leaves it out keeps it). A report from before #306 has no `source`
+ * or `parent`: a top-level agent, as before.
+ *
+ * **Subagents** (an agent with a `parent`; for now Claude Code's own, from its Agent tool) belong
+ * to their parent: they never have a widget or an item of their own (unless a view names their
+ * parent, #307), never wake the screen and never ask: a subagent's `needs-you` is kept as
+ * `working` without its question (the harness asks through the parent's session). The parent's
+ * byline says how many of them work (`workingCount`: "openshrimp · 2 agents"); a change of that
+ * count redraws the parent without news. They go with their parent (its removal, its silence),
+ * and a subagent silent for {@link CHILD_TTL_MS} is dropped on its own (a missed stop). A report
+ * with a `parent` may leave out the project (the parent's is taken); a hub before #306 refuses
+ * such a report for want of a project, so an integration's subagents never show there as agents
+ * of their own. A subagent whose parent the hub does not know (and with no project) is refused.
+ * Its document is format 2 (`STORED_FORMAT_CHILD`): the release before skips it (and says so)
+ * rather than show it as an agent.
  *
  * Agent widgets are owned by `agents` (see `Owner` in hub.ts), whichever token reported them:
  * the agents API changes only its own widgets, and an assistant (compose grant) may dismiss them.
@@ -143,6 +163,12 @@ const AS_AGENTS: Actor = { owner: AGENTS_OWNER, compose: false };
 
 /** Silence after which an agent is dropped: long enough for any real tool call or a night. */
 export const AGENT_TTL_MS = 6 * 60 * 60 * 1000;
+/**
+ * Silence after which a subagent is dropped (a stop that never came): Claude Code's plugin
+ * reports each of a subagent's tool calls, and no tool call runs this long (Bash stops at ten
+ * minutes).
+ */
+export const CHILD_TTL_MS = 30 * 60 * 1000;
 /** A done or failed agent leaves this long after it finished (the notice has gone quiet by then). */
 export const DONE_AFTER_MS = 10 * 60 * 1000;
 /** A report that changes nothing else rewrites the agent's document at most this often. */
@@ -207,10 +233,24 @@ const MAX_MS = 8.64e15;
 /** A start time or a document's time may be this far ahead of the hub's clock (clock skew). */
 const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
 
+/** The integration an agent comes from (`claude-code`): cleaned and cut, never refused. */
+const SOURCE_MAX = 40;
+const Source = z
+  .string()
+  .overwrite((s) => cleanText(s).trim().slice(0, SOURCE_MAX))
+  .transform((s) => s || undefined);
+
 export const AgentReport = z
   .object({
-    /** The project (no branch): the byline's name. Shortened to 24 characters. */
+    /**
+     * The project (no branch): the byline's name. Shortened to 24 characters. May be left out
+     * with a `parent`: the parent's.
+     */
     project: Text(200).min(1).optional(),
+    /** The integration (`claude-code`, #306): kept, said by `GET /api/agents/:id`. */
+    source: Source.optional(),
+    /** The agent that started this one (#306): a subagent, shown as its parent's count. */
+    parent: AgentId.optional(),
     /** Before #67: "project · branch". Read for one version when there is no `project`. */
     label: Text(200).min(1).optional(),
     state: z.enum(AGENT_STATES),
@@ -244,7 +284,7 @@ export const AgentReport = z
       .union([z.iso.datetime({ offset: true }), z.number().int().nonnegative()])
       .optional(),
   })
-  .refine((r) => r.project !== undefined || r.label !== undefined, {
+  .refine((r) => r.project !== undefined || r.label !== undefined || r.parent !== undefined, {
     message: 'say which project ("project")',
     path: ["project"],
   });
@@ -296,6 +336,16 @@ const isStateWord = (text: string) =>
       .replace(/[.!…]+$/, ""),
   );
 
+/**
+ * The byline's name: the project, and how many of its subagents work (#306) after it, "openshrimp
+ * · 2 agents". The project is cut first, so the count always shows whole.
+ */
+export function nameOf(project: string, working = 0): string {
+  if (working <= 0) return cut(project, NAME_MAX);
+  const count = ` · ${working} ${working === 1 ? "agent" : "agents"}`;
+  return `${cut(project, NAME_MAX - count.length)}${count}`;
+}
+
 /** "project · branch" (the label before #67) → the project. */
 const projectOf = (label: string) => label.split(" · ")[0]!.trim() || label;
 
@@ -306,6 +356,10 @@ const iso = (ms: number) =>
 export interface AgentView {
   state: AgentState;
   project: string;
+  /** The integration it comes from (`claude-code`); absent from reports before #306. */
+  source?: string;
+  /** The agent that started it: a subagent (#306). */
+  parent?: string;
   headline?: string;
   detail?: string;
   question?: string;
@@ -345,7 +399,7 @@ const settled = (a: AgentView) => finished(a.state) || isAnswered(a);
  * marks it seen like any finished agent, and it looks the same on every device and after a
  * restart. The device's own "got it" look shows for the second before (`ANSWERED_MS`).
  */
-export function agentWidget(a: AgentView): WidgetSpec {
+export function agentWidget(a: AgentView, working = 0): WidgetSpec {
   const ask = a.state === "needs-you" && a.question;
   const answered = isAnswered(a) ? a.answer!.label : undefined;
   const chosen = answered ? cutWords(answered, HEADLINE_MAX) : "";
@@ -399,7 +453,7 @@ export function agentWidget(a: AgentView): WidgetSpec {
             },
           }
         : {}),
-      name: { type: "Label", props: { text: cut(a.project, NAME_MAX) } },
+      name: { type: "Label", props: { text: nameOf(a.project, working) } },
       ...(detail ? { detail: { type: "Detail", props: { text: detail } } } : {}),
     },
   } as WidgetSpec;
@@ -416,8 +470,8 @@ export function entityId(id: string): string {
 }
 
 /** The agent as an item of the grid: its widget (`agentWidget`) folded to the item's fields. */
-export function gridItem(id: string, a: AgentView): EntityItem {
-  const el = agentWidget(a).elements as Record<string, { props: Record<string, unknown> }>;
+export function gridItem(id: string, a: AgentView, working = 0): EntityItem {
+  const el = agentWidget(a, working).elements as Record<string, { props: Record<string, unknown> }>;
   const root = el.widget!.props as Pick<EntityItem, "status" | "mark" | "since">;
   return {
     id: entityId(id),
@@ -514,10 +568,15 @@ const Str = z.string().max(400);
  * An agent's document in the data dir. Version 1; `place` came with #85's review (a document
  * without one is put back by `heard`, before the others).
  */
-/** The format of an agent's document this hub reads and writes. */
+/** The format of a (top-level) agent's document this hub writes. */
 const STORED_FORMAT = 1;
+/**
+ * A subagent's document (#306): format 2, so the release before (which reads 1) skips it
+ * instead of showing a subagent as an agent of its own. This hub reads both.
+ */
+const STORED_FORMAT_CHILD = 2;
 const Stored = z.object({
-  v: z.literal(STORED_FORMAT),
+  v: z.union([z.literal(STORED_FORMAT), z.literal(STORED_FORMAT_CHILD)]),
   state: z.enum(AGENT_STATES),
   project: z.string().min(1).max(200),
   headline: Str.optional(),
@@ -537,6 +596,10 @@ const Stored = z.object({
   short: z.string().max(HEADLINE_MAX).optional(),
   /** `"prompt"`: `short` was made from the turn's prompt (#209), which is not kept. */
   shortFrom: z.enum(["prompt", "headline"]).optional(),
+  /** The integration (#306); the release before drops it. */
+  source: z.string().max(SOURCE_MAX).optional(),
+  /** The parent of a subagent (#306): only in format 2. */
+  parent: AgentId.optional(),
 });
 
 const docName = (id: string) => `agent-${id}`;
@@ -557,9 +620,11 @@ function showable(a: AgentView): WidgetSpec | string {
 /** The document of an agent, its keys always in this order (so equal agents give equal text). */
 function docOf(a: Known): z.input<typeof Stored> {
   return {
-    v: STORED_FORMAT,
+    v: a.parent !== undefined ? STORED_FORMAT_CHILD : STORED_FORMAT,
     state: a.state,
     project: a.project,
+    ...(a.source !== undefined ? { source: a.source } : {}),
+    ...(a.parent !== undefined ? { parent: a.parent } : {}),
     ...(a.headline !== undefined ? { headline: a.headline } : {}),
     ...(a.detail !== undefined ? { detail: a.detail } : {}),
     ...(a.question !== undefined ? { question: a.question } : {}),
@@ -704,7 +769,26 @@ export class Agents {
       const i = parsed.error.issues[0]!;
       return { ok: false, error: `${i.path.join(".") || "body"}: ${i.message}` };
     }
-    const r = parsed.data;
+    const prev = this.known.get(id);
+    // A subagent (#306): its parent is fixed once said. It never asks on its own (the harness
+    // asks through its parent's session): its needs-you is kept as working, without a question.
+    const parent = parsed.data.parent ?? prev?.parent;
+    if (parent === id) return { ok: false, error: "parent: an agent is not its own parent" };
+    const parentKnown = parent !== undefined ? this.known.get(parent) : undefined;
+    if (parent !== undefined && !parentKnown && parsed.data.project === undefined)
+      return {
+        ok: false,
+        error: `parent: no agent "${parent}" is known; report it first, or say the project`,
+      };
+    const r =
+      parent === undefined
+        ? parsed.data
+        : {
+            ...parsed.data,
+            state: parsed.data.state === "needs-you" ? ("working" as const) : parsed.data.state,
+            question: undefined,
+            choices: undefined,
+          };
     const now = this.clock.now();
     const startedAt =
       r.startedAt === undefined
@@ -715,14 +799,13 @@ export class Agents {
     if (startedAt !== undefined && !(startedAt >= 0 && startedAt <= now + FUTURE_SLACK_MS))
       return { ok: false, error: "startedAt: from 1970 to a day from now" };
     const widget = Agents.widgetId(id);
-    const old = r.project === undefined;
+    const old = r.project === undefined && r.label !== undefined;
     if (old && !this.warnedOld.has(id)) {
       this.warnedOld.add(id);
       this.log(
         `agents: ${id} reports the shape from before catalog version 2 ("label", no "headline"); it works in this version only: update its integration (openshrimp connect claude-code)`,
       );
     }
-    const prev = this.known.get(id);
     const sameState = prev?.state === r.state;
     const wasShown = this.onScreen(id);
     // What of the prompt this hub takes (#209): a prompt it did not ask for is dropped here, and
@@ -735,7 +818,11 @@ export class Agents {
       r[k] === undefined && sameState ? prev[k] : r[k] || undefined;
     const next: Known = {
       state: r.state,
-      project: old ? projectOf(r.label!) : r.project!,
+      project: old
+        ? projectOf(r.label!)
+        : (r.project ?? parentKnown?.project ?? prev?.project ?? parent!),
+      ...((r.source ?? prev?.source) !== undefined ? { source: r.source ?? prev?.source } : {}),
+      ...(parent !== undefined ? { parent } : {}),
       // Before #67 the detail stood in for the headline; it still does for such a report.
       headline: old
         ? r.detail || (sameState ? prev.headline : undefined)
@@ -765,7 +852,8 @@ export class Agents {
     // headline goes with its job: kept while the turn stays, else from the cache.
     const source = sourceOf(next);
     let job: Job | null = null;
-    if (!old && this.headlines) {
+    // A subagent's headline is its type or a short description: no job for the cheap model.
+    if (!old && this.headlines && parent === undefined) {
       const fromHere =
         prompt !== undefined ? this.headlines.job("prompt", prompt, next.project) : null;
       const newTurn =
@@ -799,6 +887,16 @@ export class Agents {
     this.known.set(id, next);
     this.expireLater(id);
 
+    // A subagent: kept and timed, never shown on its own; its parent's count may change.
+    if (parent !== undefined) {
+      if (settled(next)) {
+        if (!sameState || !this.leaving.has(id)) this.leaveLater(id);
+      } else this.stayOn(id);
+      this.save(id);
+      this.refreshParent(parent);
+      return { ok: true, widget: this.widgetOf(parent) };
+    }
+
     // A finished agent that left stays away for another "done" (Claude Code's idle notification
     // after a Stop, a repeated hook).
     if (next.left && !wasShown) {
@@ -816,7 +914,8 @@ export class Agents {
     this.save(id);
     if (inBeat) return { ok: true, widget };
 
-    const shown = this.view === "grid" ? this.render() : this.showNow(id, next, spec);
+    const shown =
+      this.view === "grid" ? this.render() : this.showNow(id, next, this.widgetFor(id, next));
     // A text too long for the pane: ask for a short headline (never waited for; see headlines.ts).
     // Not while a question shows; a turn whose prompt job was not made (a cap, no device) keeps
     // the report's own text, since the prompt is gone. A headline job is asked for again.
@@ -831,8 +930,11 @@ export class Agents {
     return shown.ok ? { ok: true, widget: this.widgetOf(id) } : shown;
   }
 
-  /** Show an agent's widget unless the screen has exactly this one already. */
-  private showNow(id: string, a: Known, spec: WidgetSpec): Result<object> {
+  /**
+   * Show an agent's widget unless the screen has exactly this one already. `news: false`: only
+   * its subagents' count changed, which wakes nothing.
+   */
+  private showNow(id: string, a: Known, spec: WidgetSpec, news?: false): Result<object> {
     const widget = Agents.widgetId(id);
     const current = this.hub.get(widget);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec)) return { ok: true };
@@ -840,7 +942,34 @@ export class Agents {
       id: widget,
       owner: AGENTS_OWNER,
       ...(isAnswered(a) ? { quiet: true } : {}),
+      ...(news === false ? { news } : {}),
     });
+  }
+
+  /** How many subagents of an agent work (not finished): the count in its byline (#306). */
+  private workingCount(id: string): number {
+    let n = 0;
+    for (const a of this.known.values()) if (a.parent === id && !finished(a.state)) n++;
+    return n;
+  }
+
+  /** The agent's widget with its subagents' count. */
+  private widgetFor(id: string, a: AgentView): WidgetSpec {
+    return agentWidget(a, this.workingCount(id));
+  }
+
+  /**
+   * A subagent changed (came, finished, left): its parent's widget or item is drawn again when
+   * its count changed, as no news (a subagent never wakes the screen).
+   */
+  private refreshParent(parent: string) {
+    const p = this.known.get(parent);
+    if (!p || p.hidden || this.answering.has(parent) || !this.onScreen(parent)) return;
+    const shown =
+      this.view === "grid"
+        ? this.render()
+        : this.showNow(parent, p, this.widgetFor(parent, p), false);
+    if (!shown.ok) this.log(`agents: ${parent}'s count not shown: ${shown.error}`);
   }
 
   /**
@@ -861,13 +990,14 @@ export class Agents {
     const ids = new Set<string>();
     const byPlace = [...this.known].sort((x, y) => x[1].place - y[1].place);
     for (const [id, a] of byPlace) {
-      if (a.hidden) continue;
+      // Top-level agents only: a subagent is its parent's count (#306).
+      if (a.hidden || a.parent !== undefined) continue;
       const ask = Agents.widgetId(id);
       const beat = this.answering.has(id);
       if (a.state === "needs-you" && (!isAnswered(a) || beat)) {
         asks.add(ask);
         const current = this.hub.get(ask);
-        const spec = agentWidget(a);
+        const spec = this.widgetFor(id, a);
         // Shown unless the screen has exactly this one, and also then while it is held for its
         // dismissal (answered, then the agent worked, then asked the same again inside the
         // got-it second): shown again, it stays and is asked anew (`Hub.show`), else it would go.
@@ -883,7 +1013,7 @@ export class Agents {
           );
         }
       }
-      const item = gridItem(id, a);
+      const item = gridItem(id, a, this.workingCount(id));
       // Two agent ids with one item id (a long id's digest, or an id that looks like one).
       if (ids.has(item.id)) {
         this.log(`agents: ${id} has the grid id of another agent; it is left out of the grid`);
@@ -994,26 +1124,49 @@ export class Agents {
     this.save(id);
     // Hidden, or the answered ask's got-it beat (its settled look comes with `settleLater`).
     if (a.hidden || !this.onScreen(id) || this.answering.has(id)) return;
-    const shown = this.view === "grid" ? this.render() : this.showNow(id, a, spec);
+    const shown = this.view === "grid" ? this.render() : this.showNow(id, a, this.widgetFor(id, a));
     if (!shown.ok) this.log(`agents: ${id}'s short headline not shown: ${shown.error}`);
   }
 
   /** What `GET /api/agents/:id` answers: null for an agent the hub does not know. */
-  status(
-    id: string,
-  ): { widget: string; state: AgentState; shown: boolean; answer?: Known["answer"] } | null {
+  status(id: string): {
+    widget: string;
+    state: AgentState;
+    shown: boolean;
+    answer?: Known["answer"];
+    source?: string;
+    parent?: string;
+  } | null {
     const a = this.known.get(id);
     if (!a) return null;
+    // A subagent shows as its parent's count: its parent's widget, shown as its parent is.
+    const on = a.parent ?? id;
     return {
-      widget: this.widgetOf(id),
+      widget: this.widgetOf(on),
       state: a.state,
-      shown: this.shownNow(id),
+      shown: this.known.has(on) && this.shownNow(on),
       ...(a.answer ? { answer: a.answer } : {}),
+      ...(a.source !== undefined ? { source: a.source } : {}),
+      ...(a.parent !== undefined ? { parent: a.parent } : {}),
     };
   }
 
+  /**
+   * Remove an agent (its integration said goodbye, or it was silent too long), and with it its
+   * subagents (#306: they go with their parent). A subagent's parent is drawn again with its new
+   * count. Returns whether the screen showed it.
+   */
   remove(id: string): boolean {
-    const wasShown = this.shownNow(id);
+    const a = this.known.get(id);
+    for (const [k, c] of [...this.known]) if (c.parent === id) this.removeOne(k);
+    const shown = this.removeOne(id);
+    if (a?.parent !== undefined) this.refreshParent(a.parent);
+    return shown;
+  }
+
+  private removeOne(id: string): boolean {
+    const child = this.known.get(id)?.parent !== undefined;
+    const wasShown = !child && this.shownNow(id);
     this.known.delete(id);
     this.headlines?.forget(id);
     this.forget(id);
@@ -1022,6 +1175,7 @@ export class Agents {
     this.expiry.delete(id);
     this.stayOn(id);
     this.cancelSettle(id);
+    if (child) return false;
     if (this.view === "grid") {
       this.render();
       return wasShown;
@@ -1066,7 +1220,7 @@ export class Agents {
           this.save(id);
           return;
         }
-        const shown = this.hub.show(agentWidget(a), {
+        const shown = this.hub.show(this.widgetFor(id, a), {
           id: widget,
           owner: AGENTS_OWNER,
           quiet: true,
@@ -1083,13 +1237,18 @@ export class Agents {
     this.answering.delete(id);
   }
 
-  /** (Re)start the silence timer of an agent: {@link AGENT_TTL_MS} after it was last heard. */
+  /**
+   * (Re)start the silence timer of an agent: {@link AGENT_TTL_MS} after it was last heard
+   * ({@link CHILD_TTL_MS} for a subagent).
+   */
   private expireLater(id: string) {
     this.expiry.get(id)?.();
-    const heard = this.known.get(id)?.heard ?? this.clock.now();
+    const a = this.known.get(id);
+    const heard = a?.heard ?? this.clock.now();
+    const ttl = a?.parent !== undefined ? CHILD_TTL_MS : AGENT_TTL_MS;
     this.expiry.set(
       id,
-      this.clock.later(Math.max(0, heard + AGENT_TTL_MS - this.clock.now()), () => this.remove(id)),
+      this.clock.later(Math.max(0, heard + ttl - this.clock.now()), () => this.remove(id)),
     );
   }
 
@@ -1103,10 +1262,18 @@ export class Agents {
     if (this.doneAfterMs <= 0 || !a) return;
     a.leaveAt = at ?? this.clock.now() + this.doneAfterMs;
     const go = () => {
+      // A finished subagent: nothing of it shows; it is forgotten.
+      if (this.known.get(id)?.parent !== undefined) {
+        this.leaving.delete(id);
+        this.remove(id);
+        return;
+      }
       const widget = this.view === "grid" ? GRID_ID : Agents.widgetId(id);
       // Grid: only its last agent waits (its leaving takes the grid away); the others leave the
       // grid under the user's eyes, as items come and go anyway.
-      const last = this.view === "each" || ![...this.known].some(([k, o]) => k !== id && !o.hidden);
+      const last =
+        this.view === "each" ||
+        ![...this.known].some(([k, o]) => k !== id && !o.hidden && o.parent === undefined);
       if (last && this.hub.fullScreen() === widget) {
         // The user is reading it: it leaves when they move on.
         this.leaving.set(id, this.clock.later(LOOKING_POLL_MS, go));
@@ -1194,9 +1361,9 @@ export class Agents {
     }
     if (doc === undefined) return null;
     // A newer hub's document (this one went back to the release before): never set aside.
-    const newer = newerFormat(doc, STORED_FORMAT);
+    const newer = newerFormat(doc, STORED_FORMAT_CHILD);
     if (newer !== null) {
-      this.log(`agents: ${newerWords(name, doc, newer, STORED_FORMAT)}, skipped`);
+      this.log(`agents: ${newerWords(name, doc, newer, STORED_FORMAT_CHILD)}, skipped`);
       return null;
     }
     const parsed = Stored.safeParse(doc);
@@ -1250,10 +1417,23 @@ export class Agents {
       if (a) loaded.push([name.slice("agent-".length), a]);
     }
     loaded.sort((x, y) => x[1].place - y[1].place || x[1].heard - y[1].heard);
+    // Silent too long, or a subagent whose parent did not come back (#306: it goes with it).
+    const ttl = (a: Known) => (a.parent !== undefined ? CHILD_TTL_MS : AGENT_TTL_MS);
+    const kept = new Set(loaded.filter(([, a]) => now - a.heard < ttl(a)).map(([id]) => id));
+    for (let more = true; more;) {
+      more = false;
+      for (const [id, a] of loaded)
+        if (kept.has(id) && a.parent !== undefined && !kept.has(a.parent)) {
+          kept.delete(id);
+          more = true;
+        }
+    }
+    // All of them known before any is shown: a parent's widget counts its subagents (#306).
+    for (const [id, a] of loaded) if (kept.has(id)) this.known.set(id, a);
     let back = 0;
     let dropped = 0;
     for (const [id, a] of loaded) {
-      if (now - a.heard >= AGENT_TTL_MS) {
+      if (!kept.has(id)) {
         dropped++;
         this.forget(id);
         continue;
@@ -1274,9 +1454,11 @@ export class Agents {
           a.leaveAt = undefined;
         } else this.leaveLater(id, Math.min(a.leaveAt, now + Math.max(this.doneAfterMs, 0)));
       }
-      if (!a.hidden && this.view === "grid") back++;
+      if (a.parent !== undefined) {
+        // A subagent: its parent shows its count.
+      } else if (!a.hidden && this.view === "grid") back++;
       else if (!a.hidden) {
-        const shown = this.hub.show(agentWidget(a), {
+        const shown = this.hub.show(this.widgetFor(id, a), {
           id: Agents.widgetId(id),
           owner: AGENTS_OWNER,
           since: Math.min(a.since, now),

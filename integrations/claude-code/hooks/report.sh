@@ -9,6 +9,16 @@
 #                                     "detail":"…","question":"…"}
 #   DELETE /api/agents/<session id>  (SessionEnd)
 #   GET    /api/agents               (at a prompt: what the hub wants of it, see below)
+#   PUT    /api/agents/<agent id>    {"parent":"<session id>","state":"working","source":"claude-code",
+#                                     "headline":"<agent type>","headlineFrom":"type" | "detail":"…"}
+#   DELETE /api/agents/<agent id>    (a subagent: SubagentStart, its tool calls, SubagentStop)
+#
+# A subagent (Claude Code's Agent tool, #306) is reported as an agent with the session as its
+# parent: at SubagentStart with its type ("Explore") as the headline, at each of its own tool
+# calls (PreToolUse; the event's agent_id says it is the subagent's) with the tool's detail, so a
+# missed stop is noticed, and removed at SubagentStop. It never sends a project: a hub from before
+# #306 refuses such a report, so subagents never show there as sessions of their own. The
+# subagent's events also report to the session as before (its detail, needs you).
 #
 # Rules this script keeps, always:
 #   - It exits 0 and prints nothing, whatever happens (hub down, no token, odd input).
@@ -140,6 +150,17 @@ out=$(
     }
     return ""
   }
+  # A top-level field: one that comes before the tool input (Claude Code writes its own fields
+  # first), so a tool argument of the same name is never taken for it.
+  function head(key,   t) {
+    t = J
+    if (match(t, /"tool_input"[ \t]*:/)) t = substr(t, 1, RSTART - 1)
+    if (!match(t, "\"" key "\"[ \t]*:[ \t]*\"[^\"]*\"")) return ""
+    t = substr(t, RSTART, RLENGTH)
+    sub(/^"[^"]*"[ \t]*:[ \t]*"/, "", t)
+    sub(/"$/, "", t)
+    return t
+  }
   function has(key, val) {
     return match(J, "\"" key "\"[ \t]*:[ \t]*" val) > 0
   }
@@ -227,6 +248,12 @@ out=$(
     sid = str("session_id")
     if (sid !~ /^[A-Za-z0-9._-]+$/ || length(sid) > 57) exit
     method = "PUT"; state = "working"; detail = ""; what = ""; text = ""
+    # In a subagent (#306): its id and type, when they read as such (an internal agent has no
+    # type: not reported).
+    aid = head("agent_id"); atype = head("agent_type")
+    if (aid !~ /^[A-Za-z0-9._-]+$/ || length(aid) > 57 || aid == sid) aid = ""
+    if (atype !~ /^[A-Za-z0-9_.:-]+$/ || length(atype) > 40) aid = ""
+    child = ""; cmode = ""
     if (ev == "UserPromptSubmit") { detail = "Thinking"; what = "prompt"; text = line1("prompt") }
     else if (ev == "PostToolUse") detail = "Thinking"
     else if (ev == "PostToolUseFailure") {
@@ -239,7 +266,10 @@ out=$(
         state = "needs-you"; detail = needs(t)
         if (t == "AskUserQuestion") { what = "question"; text = line1("question") }
       }
-      else detail = tool(t)
+      else {
+        detail = tool(t)
+        if (aid != "") { child = aid; cmode = "beat" }
+      }
     }
     else if (ev == "PermissionRequest") { state = "needs-you"; detail = needs(str("tool_name")) }
     else if (ev == "Notification") {
@@ -260,9 +290,14 @@ out=$(
       detail = e ~ /^[a-z ]+$/ ? "Error · " e : "Error"
     }
     else if (ev == "SessionEnd") method = "DELETE"
+    else if (ev == "SubagentStart" || ev == "SubagentStop") {
+      if (aid == "") exit
+      method = "NONE"; child = aid; cmode = ev == "SubagentStart" ? "start" : "stop"
+    }
     else exit
     print method; print sid; print state; print detail; print str("cwd")
     print str("transcript_path"); print what; print text
+    print child; print cmode; print atype
   }'
 )
 [ -n "$out" ] || exit 0
@@ -283,6 +318,9 @@ take && cwd=$field
 take && transcript=$field
 take && what=$field
 take && text=$field
+take && child=$field
+take && cmode=$field
+take && atype=$field
 
 # The session's project: the directory's name; in a git worktree the main repository's name.
 # Read straight from .git (no git process). The directory is where Claude Code was started (not
@@ -474,12 +512,12 @@ elif [ "$what" = prompt ]; then
   send_headline=1
 fi
 
-# One call to the hub. The config comes on stdin through a pipe from printf (a shell builtin,
+# One call to the hub, for $target. The config comes on stdin through a pipe from printf (a shell builtin,
 # so no process gets it as arguments, and no here-document: bash writes those to a temp file),
 # so neither the token nor the body (the prompt) shows up in `ps` or on disk; -q skips ~/.curlrc
 # and noproxy keeps a configured proxy out of a loopback call.
 send() {
-  printf '%s\n' "url = \"$url/api/agents/$sid\"" "request = \"$method\"" \
+  printf '%s\n' "url = \"$url/api/agents/$target\"" "request = \"$method\"" \
     "header = \"Authorization: Bearer $token\"" 'header = "Content-Type: application/json"' \
     "$body" silent 'output = "/dev/null"' 'noproxy = "*"' 'connect-timeout = 1' \
     "max-time = $maxtime" | curl -q -K - >/dev/null 2>&1
@@ -488,6 +526,30 @@ send() {
 field() { [ -n "$2" ] && printf ',\\"%s\\":\\"%s\\"' "$1" "$2"; }
 body=
 maxtime=2
+target=$sid
+
+# A subagent (#306): its own report, in the background, beside the session's (if any). Its type
+# is the headline at its start (the detail "Agent · <type>" says it already); no project.
+if [ -n "$child" ]; then
+  (
+    target=$child
+    if [ "$cmode" = stop ]; then
+      method=DELETE
+      body=
+    else
+      method=PUT
+      if [ "$cmode" = start ]; then
+        extra="$(field headline "$atype")$(field headlineFrom type)"
+      else
+        extra=$(field detail "$detail")
+      fi
+      body="data-binary = \"{\\\"parent\\\":\\\"$sid\\\",\\\"state\\\":\\\"working\\\",\\\"source\\\":\\\"claude-code\\\"$extra}\""
+    fi
+    send
+  ) </dev/null >/dev/null 2>&1 &
+fi
+[ "$method" = NONE ] && exit 0
+
 if [ "$method" = PUT ]; then
   (
     hl=
@@ -521,7 +583,7 @@ if [ "$method" = PUT ]; then
       fi
       [ "$source" = prompt ] && [ "$from" != command ] && prompt=$(prompt_text "$max")
     fi
-    body="data-binary = \"{\\\"project\\\":\\\"$name\\\",\\\"state\\\":\\\"$state\\\"$(field headline "$hl")$(field headlineFrom "$from")$(field prompt "$prompt")$(field question "$question")$(field detail "$detail")}\""
+    body="data-binary = \"{\\\"project\\\":\\\"$name\\\",\\\"state\\\":\\\"$state\\\",\\\"source\\\":\\\"claude-code\\\"$(field headline "$hl")$(field headlineFrom "$from")$(field prompt "$prompt")$(field question "$question")$(field detail "$detail")}\""
     send
   ) </dev/null >/dev/null 2>&1 &
 else

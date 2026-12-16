@@ -535,7 +535,18 @@ export function serve(opts: ServeOptions): Serving {
     file: opts.dataDir ? join(opts.dataDir, PUSH_FILE) : null,
     secrets: opts.secrets ?? null,
     lock: join(stateDir(), VAPID_LOCK),
-    phones: { lookup: (key) => directory.lookup(key) },
+    phones: {
+      lookup: (key) => directory.lookup(key),
+      // `lookup` fails closed; a `devices.json` that can't be read must not drop every phone.
+      readable: () => {
+        try {
+          directory.names?.();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    },
     clock,
     log,
     ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}),

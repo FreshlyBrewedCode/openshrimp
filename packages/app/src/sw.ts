@@ -1,4 +1,12 @@
-import { CACHE_PREFIX, cacheKey, hashFor, keep, PRECACHE, shownFor } from "./sw-policy.ts";
+import {
+  CACHE_PREFIX,
+  cacheKey,
+  hashFor,
+  keep,
+  PRECACHE,
+  showPush,
+  shownFor,
+} from "./sw-policy.ts";
 
 /**
  * The app's service worker: installable, and the shell opens offline (it then says it cannot
@@ -113,24 +121,7 @@ sw.addEventListener("push", (e) => {
     /* not JSON: a plain notification still shows */
   }
   const shown = shownFor(data);
-  e.waitUntil(
-    (async () => {
-      // Questions answered or withdrawn since: their notifications go.
-      if (shown.open) {
-        const open = new Set(shown.open);
-        for (const n of await sw.registration.getNotifications()) {
-          const ask = (n.data as { ask?: unknown } | null)?.ask;
-          if (typeof ask === "string" && !open.has(ask) && ask !== shown.ask) n.close();
-        }
-      }
-      await sw.registration.showNotification(shown.title, {
-        body: shown.body,
-        tag: shown.tag,
-        data: shown.ask ? { ask: shown.ask } : {},
-        icon: new URL("icons/icon-192.png", scope()).href,
-      });
-    })(),
-  );
+  e.waitUntil(showPush(sw.registration, shown, new URL("icons/icon-192.png", scope()).href));
 });
 
 sw.addEventListener("notificationclick", (e) => {

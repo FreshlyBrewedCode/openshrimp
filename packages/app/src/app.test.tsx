@@ -436,6 +436,17 @@ describe("notifications (#292)", () => {
     expect(text()).not.toContain("Notifications");
   });
 
+  test("turned off because the hub's key changed: says so, and on again clears it", async () => {
+    const m = await open("one", "/settings/notifications", {
+      notifications: { lapsed: true },
+    });
+    expect(text()).toContain("has a new notification key");
+    expect(text()).not.toContain("Off. Your hub sends nothing for it.");
+    await act(async () => seg("Notifications for questions", "on")!.click());
+    await until(() => m.notifications.get().on, "on");
+    expect(m.notifications.get().lapsed).toBeUndefined();
+  });
+
   test("a question opened cold waits for the asks before it says it is gone", async () => {
     await open("one", "/asks/widget%3Agone");
     expect(h1()).toBe("Opening the question…");

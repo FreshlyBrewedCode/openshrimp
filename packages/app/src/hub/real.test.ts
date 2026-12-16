@@ -11,7 +11,13 @@ import { parsePairingAddress } from "../qr/address.ts";
 import { RealHubClient, refusal, toAsk, type OwnerPort, type Visibility } from "./real.ts";
 import { HubError, type HubEvent } from "./types.ts";
 import { FakePushService } from "../../../hub/src/push/fake-push.ts";
-import type { PushPort, PushSupport, SubscriptionJson } from "../phone/push.ts";
+import { newP256Pair } from "../../../hub/src/push/webpush.ts";
+import {
+  PushRefused,
+  type PushPort,
+  type PushSupport,
+  type SubscriptionJson,
+} from "../phone/push.ts";
 
 /**
  * The phone app's real client against a real hub (#162): `serve` in this process (temp dirs,
@@ -42,19 +48,35 @@ const deps = (k: Kit, store = memoryStore()): PhoneDeps & { store: typeof store 
 function fakeBrowserPush(fake: FakePushService, support: PushSupport = "yes") {
   const state = {
     sub: null as SubscriptionJson | null,
+    /** The VAPID key the subscription was made with. */
+    key: null as string | null,
     closed: [] as string[][],
     asked: 0,
+    /** `renew` works without a press (Chrome); false: it needs one (refused). */
+    renews: true,
+    renewed: 0,
+  };
+  const make = (key: string) => {
+    state.key = key;
+    state.sub = fake.subscribe(key);
+    return state.sub;
   };
   const port: PushPort = {
     support: () => support,
     subscribe: async (key) => {
       state.asked++;
-      state.sub = fake.subscribe(await key());
-      return state.sub;
+      const k = await key();
+      return state.sub && state.key === k ? state.sub : make(k);
     },
-    current: async () => state.sub,
+    renew: async (key) => {
+      if (!state.renews) throw new PushRefused("denied", "needs a press");
+      state.renewed++;
+      return make(key);
+    },
+    current: async () => (state.sub ? { sub: state.sub, key: state.key } : null),
     unsubscribe: async () => {
       state.sub = null;
+      state.key = null;
     },
     closeExcept: async (open) => {
       state.closed.push([...open]);
@@ -155,6 +177,58 @@ describe("notifications (Web Push, #292)", () => {
     await until(() => !client.notifications.get().on);
     expect(browser.state.sub).toBeNull();
     expect(JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8")).phones).toEqual({});
+  });
+
+  test("a subscription made with a key the hub no longer has is made again, or turned off and said", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ push: { fetch: fake.fetch, delayMs: 100 } });
+    const browser = fakeBrowserPush(fake);
+    const { client, stored, store } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().can === "yes");
+    await client.setNotifications(true, false);
+    await until(() => client.notifications.get().on);
+    const key = browser.state.key!;
+    // The hub's push key was lost and made anew: the browser's subscription (and the one the hub
+    // keeps) were made with the old one, so the push service refuses every push.
+    const old = Buffer.from(newP256Pair().pub).toString("base64url");
+    const stale = fake.subscribe(old);
+    browser.state.sub = stale;
+    browser.state.key = old;
+    client.stop();
+    const restart = async () => {
+      const d = { ...deps(k, store), push: browser.port };
+      const c = await clientFor(stored, d);
+      c.start();
+      cleanups.push(() => c.stop());
+      await until(() => c.hub.get().link.kind === "connected");
+      return c;
+    };
+    // Chrome: subscribing again needs no press. Made with the hub's key, and the hub has it.
+    const again = await restart();
+    await until(() => browser.state.renewed === 1);
+    expect(browser.state.key).toBe(key);
+    const pushFile = () =>
+      JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8")).phones as Record<
+        string,
+        { endpoint: string }
+      >;
+    await until(() => Object.values(pushFile())[0]?.endpoint === browser.state.sub!.endpoint);
+    k.ask();
+    await until(() => fake.messages(browser.state.sub!.endpoint).length === 1);
+    expect(again.notifications.get()).toMatchObject({ on: true });
+    again.stop();
+    // A browser that wants a press for it: off at the hub, and the screen says why.
+    browser.state.sub = fake.subscribe(old);
+    browser.state.key = old;
+    browser.state.renews = false;
+    const third = await restart();
+    await until(() => third.notifications.get().lapsed === true);
+    expect(third.notifications.get()).toMatchObject({ on: false, lapsed: true });
+    expect(pushFile()).toEqual({});
+    // Turning them on again (a press) clears it.
+    await third.setNotifications(true, false);
+    await until(() => third.notifications.get().on);
+    expect(third.notifications.get().lapsed).toBeUndefined();
   });
 
   test("a browser that can't, or a blocked permission: no subscription, the reason said", async () => {

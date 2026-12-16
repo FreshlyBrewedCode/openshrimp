@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cacheKey, hashFor, keep, shownFor } from "./sw-policy.ts";
+import { cacheKey, hashFor, keep, showPush, shownFor } from "./sw-policy.ts";
 
 const scope = new URL("https://hub.example/app/");
 const k = (path: string, method = "GET") => keep(new URL(path, scope), scope, method);
@@ -85,5 +85,35 @@ describe("what a push shows (#292)", () => {
     expect(long.title.length).toBe(80);
     expect(long.body).toBe("a b");
     expect(long.ask).toBeUndefined();
+  });
+});
+
+describe("a push always shows", () => {
+  const reg = (list: () => Promise<{ data: unknown; close(): void }[]>) => {
+    const shown: string[] = [];
+    return {
+      shown,
+      reg: {
+        getNotifications: list,
+        showNotification: async (title: string) => {
+          shown.push(title);
+        },
+      },
+    };
+  };
+
+  test("the answered questions' notifications close, this one shows", async () => {
+    const closed: string[] = [];
+    const n = (ask: string) => ({ data: { ask }, close: () => closed.push(ask) });
+    const r = reg(async () => [n("a"), n("b"), n("c")]);
+    await showPush(r.reg, shownFor({ title: "Q", ask: "c", open: ["a"] }), "icon");
+    expect(closed).toEqual(["b"]);
+    expect(r.shown).toEqual(["Q"]);
+  });
+
+  test("even when the list of notifications can't be had", async () => {
+    const r = reg(() => Promise.reject(new Error("no list")));
+    await showPush(r.reg, shownFor({ title: "Q", ask: "c", open: ["a"] }), "icon");
+    expect(r.shown).toEqual(["Q"]);
   });
 });

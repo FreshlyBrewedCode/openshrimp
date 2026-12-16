@@ -51,6 +51,11 @@ export interface Notifications {
   on: boolean;
   /** The question's text shows in the notification (off: only who asks, in general words). */
   preview: boolean;
+  /**
+   * They were on, and this app turned them off: the browser's subscription was made with a key
+   * the hub no longer has (its push key was lost or replaced), and a new one needs a press.
+   */
+  lapsed?: boolean;
 }
 
 /** A paired shrimp. `showing` is the hub's one line for what is on its screen. */

@@ -29,12 +29,23 @@ export interface SubscriptionJson {
   auth: string;
 }
 
+/** The browser's subscription and the VAPID key it was made with (null: the browser won't say). */
+export interface CurrentSubscription {
+  sub: SubscriptionJson;
+  key: string | null;
+}
+
 export interface PushPort {
   support(): PushSupport;
   /** Ask for the permission (first, inside the press), then subscribe with the hub's key. */
   subscribe(key: () => Promise<string>): Promise<SubscriptionJson>;
+  /**
+   * Subscribe again with this key, without a press: only when the permission is already given,
+   * and only where the browser allows it outside one. Throws `PushRefused` when it can't.
+   */
+  renew(key: string): Promise<SubscriptionJson>;
   /** The subscription the browser holds now, if any. */
-  current(): Promise<SubscriptionJson | null>;
+  current(): Promise<CurrentSubscription | null>;
   unsubscribe(): Promise<void>;
   /** Close the notifications of questions that are no longer open. */
   closeExcept(open: readonly string[]): Promise<void>;
@@ -68,6 +79,23 @@ const toJson = (s: PushSubscription): SubscriptionJson => ({
   p256dh: b64url(s.getKey("p256dh")),
   auth: b64url(s.getKey("auth")),
 });
+
+/** The subscription for key `k`: one made with it is kept, one made with another is replaced. */
+async function withKey(r: ServiceWorkerRegistration, k: string): Promise<SubscriptionJson> {
+  const had = await r.pushManager.getSubscription();
+  const hadKey = had?.options.applicationServerKey ?? null;
+  if (had && hadKey && b64url(hadKey) === k) return toJson(had);
+  if (had) await had.unsubscribe().catch(() => false);
+  try {
+    const sub = await r.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: fromB64url(k),
+    });
+    return toJson(sub);
+  } catch (e) {
+    throw new PushRefused("failed", (e as Error).message);
+  }
+}
 
 /** The real browser's. */
 export function browserPush(): PushPort {
@@ -104,26 +132,20 @@ export function browserPush(): PushPort {
       if (permission !== "granted")
         throw new PushRefused("denied", "Notifications were not allowed.");
       const [r, k] = await Promise.all([registration(), key()]);
-      const had = await r.pushManager.getSubscription();
-      // One made for this hub's key is kept; one made for another key (another hub) is replaced.
-      const hadKey = had?.options.applicationServerKey ?? null;
-      if (had && hadKey && b64url(hadKey) === k) return toJson(had);
-      if (had) await had.unsubscribe().catch(() => false);
-      try {
-        const sub = await r.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: fromB64url(k),
-        });
-        return toJson(sub);
-      } catch (e) {
-        throw new PushRefused("failed", (e as Error).message);
-      }
+      return withKey(r, k);
+    },
+    async renew(key) {
+      if (support() !== "yes" || Notification.permission !== "granted")
+        throw new PushRefused("denied", "The permission is not given.");
+      return withKey(await registration(), key);
     },
     async current() {
       if (support() === "unsupported" || support() === "install") return null;
       const r = await navigator.serviceWorker.getRegistration();
       const s = await r?.pushManager.getSubscription();
-      return s ? toJson(s) : null;
+      if (!s) return null;
+      const k = s.options.applicationServerKey;
+      return { sub: toJson(s), key: k ? b64url(k) : null };
     },
     async unsubscribe() {
       const r = await navigator.serviceWorker?.getRegistration();
@@ -146,6 +168,7 @@ export function browserPush(): PushPort {
 export const noPush: PushPort = {
   support: () => "unsupported",
   subscribe: () => Promise.reject(new PushRefused("unsupported", "No Web Push here.")),
+  renew: () => Promise.reject(new PushRefused("unsupported", "No Web Push here.")),
   current: async () => null,
   unsubscribe: async () => {},
   closeExcept: async () => {},

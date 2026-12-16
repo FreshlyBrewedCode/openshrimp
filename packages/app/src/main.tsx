@@ -18,9 +18,9 @@ import "./styles.css";
  * link to its hub (`boot.tsx`). With `?fixture=…`, and always in development (Vite), it runs on
  * **the mock**, which the query sets up for playtests and screenshots (`docs/agents/app.md`):
  * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`,
- * `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated). Both take `theme` (light | dark),
- * `inset` (top,bottom px: the safe areas a phone would give) and `freeze` (time values stand
- * still).
+ * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated). Both take
+ * `theme` (light | dark), `inset` (top,bottom px: the safe areas a phone would give) and
+ * `freeze` (time values stand still).
  */
 const q = new URLSearchParams(location.search);
 const num = (k: string) => (q.has(k) ? Number(q.get(k)) : undefined);
@@ -66,6 +66,7 @@ function notifyFlags(v: string | null) {
   return {
     on: f.has("on"),
     preview: f.has("preview"),
+    ...(f.has("lapsed") ? { lapsed: true } : {}),
     ...(can ? { can } : {}),
   };
 }

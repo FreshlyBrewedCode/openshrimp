@@ -305,7 +305,8 @@ export class MockHubClient implements HubClient {
           : "This browser can't show notifications from a web app.",
       );
     await this.wait();
-    this.notifications.set({ ...n, on, preview });
+    const { lapsed: _lapsed, ...rest } = n;
+    this.notifications.set({ ...rest, on, preview });
   }
 
   async testNotification(): Promise<{ ok: boolean; text: string }> {

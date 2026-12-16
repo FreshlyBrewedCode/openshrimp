@@ -1,13 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AskItem } from "@openshrimp/protocol";
-import { MemorySecretStore } from "../secrets/index.ts";
+import { MemorySecretStore, type SecretStore } from "../secrets/index.ts";
 import { ManualClock, waitFor } from "../test-kit.ts";
 import { FakePushService } from "./fake-push.ts";
 import { checkEndpoint, sendPush } from "./sender.ts";
 import {
+  fitted,
   messageFor,
   PAD_TO,
   PUSH_DELAY_MS,
@@ -47,22 +56,33 @@ const ask = (id: string, extra: Partial<AskItem> = {}): AskItem => ({
   ...extra,
 });
 
-function setup(o: { dir?: string; phones?: Record<string, string> } = {}) {
+function setup(
+  o: { dir?: string; phones?: Record<string, string>; secrets?: SecretStore | null } = {},
+) {
   const dir = o.dir ?? temp();
+  // The manual clock is the monotonic one; the wall clock is it plus `wall.shift` (a change of
+  // the system's time).
   const clock = new ManualClock(Date.now());
-  const fake = new FakePushService(clock.now);
+  const wall = { shift: 0 };
+  const wallNow = () => clock.now() + wall.shift;
+  const fake = new FakePushService(wallNow);
   const lines: string[] = [];
   let asks: AskItem[] = [];
   const phones = new Map(Object.entries(o.phones ?? { "key-pixel": "pixel", "key-ipad": "ipad" }));
+  const devices = { readable: true };
   const secrets = new MemorySecretStore();
   const push = new PushService({
     file: join(dir, PUSH_FILE),
-    secrets,
+    secrets: o.secrets === undefined ? secrets : o.secrets,
     lock: join(dir, "push-key.lock"),
     phones: {
-      lookup: (k) => (phones.has(k) ? { name: phones.get(k)!, phone: true } : null),
+      // Like the device store: an unreadable devices.json pairs nobody.
+      lookup: (k) =>
+        devices.readable && phones.has(k) ? { name: phones.get(k)!, phone: true } : null,
+      readable: () => devices.readable,
     },
-    clock,
+    clock: { now: wallNow, later: clock.later },
+    mono: clock.now,
     log: (l) => lines.push(l),
     fetch: fake.fetch,
   });
@@ -82,6 +102,8 @@ function setup(o: { dir?: string; phones?: Record<string, string> } = {}) {
   return {
     dir,
     clock,
+    wall,
+    devices,
     fake,
     lines,
     push,
@@ -395,5 +417,153 @@ describe("the push service", () => {
     expect((await t.push.test(who)).ok).toBe(false);
     t.clock.advance(TEST_GAP_MS);
     expect((await t.push.test(who)).ok).toBe(true);
+  });
+});
+
+describe("the push service, when things go wrong (review of #298)", () => {
+  test("a secret store that refuses the key fails the request at once (no endless redraw)", async () => {
+    const store = new MemorySecretStore();
+    store.set = async () => {
+      throw new Error("the keyring is locked");
+    };
+    const t = setup({ secrets: store });
+    const r = await Promise.race([
+      t.push.publicKey().then(
+        () => "made",
+        (e: Error) => e.message,
+      ),
+      Bun.sleep(500).then(() => "hung"),
+    ]);
+    expect(r).toBe("the keyring is locked");
+  });
+
+  test("a push.json that can't be written: logged, the change holds in memory, nothing thrown", async () => {
+    const t = setup();
+    const a = await t.on("key-pixel");
+    await t.on("key-ipad");
+    const unhandled: unknown[] = [];
+    const catcher = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", catcher);
+    cleanups.push(() => process.off("unhandledRejection", catcher));
+    // The atomic write's temporary file can't be made (a full disk fails the same way).
+    mkdirSync(join(t.dir, `${PUSH_FILE}.${process.pid}.tmp`));
+    // A 410 from the push service drops the phone (from a look, a promise nobody awaits)…
+    t.fake.answer(a.endpoint, 410);
+    await t.step(PUSH_LOOK_MS);
+    t.setAsks([ask("widget:a")]);
+    await t.step(PUSH_DELAY_MS + PUSH_LOOK_MS);
+    await waitFor(() => !t.push.state("key-pixel").on, "pixel dropped");
+    // …and so does a removed phone, from the hub's file watch.
+    t.phones.delete("key-ipad");
+    expect(() => t.push.prune()).not.toThrow();
+    expect(t.push.state("key-ipad").on).toBe(false);
+    await Bun.sleep(30);
+    expect(unhandled).toEqual([]);
+    expect(t.lines.filter((l) => l.includes("could not be written")).length).toBe(2);
+    // The file still says what it said before.
+    expect(Object.keys(JSON.parse(readFileSync(join(t.dir, PUSH_FILE), "utf8")).phones)).toEqual([
+      "key-pixel",
+      "key-ipad",
+    ]);
+  });
+
+  test("an unreadable devices.json drops no notifications; a removed phone still is", async () => {
+    const t = setup();
+    const a = await t.on("key-pixel");
+    t.devices.readable = false;
+    t.push.prune();
+    expect(t.push.state("key-pixel").on).toBe(true);
+    // A look while it is unreadable sends nothing and drops nothing.
+    await t.step(PUSH_LOOK_MS);
+    t.setAsks([ask("widget:a")]);
+    await t.step(PUSH_DELAY_MS + PUSH_LOOK_MS);
+    expect(t.push.state("key-pixel").on).toBe(true);
+    expect(Object.keys(JSON.parse(readFileSync(join(t.dir, PUSH_FILE), "utf8")).phones)).toEqual([
+      "key-pixel",
+    ]);
+    t.devices.readable = true;
+    await t.step(PUSH_LOOK_MS);
+    await waitFor(() => t.fake.messages(a.endpoint).length === 1, "pushed once readable");
+    t.phones.delete("key-pixel");
+    t.push.prune();
+    expect(t.push.state("key-pixel").on).toBe(false);
+  });
+
+  test("the delay and the gap follow a monotonic clock, not the wall clock", async () => {
+    const t = setup();
+    const s = await t.on();
+    await t.step(PUSH_LOOK_MS);
+    t.setAsks([ask("widget:a")]);
+    await t.step(PUSH_DELAY_MS + PUSH_LOOK_MS);
+    expect(t.fake.messages(s.endpoint).length).toBe(1);
+    // The wall clock jumps back an hour (an NTP fix): the next question still goes out on time.
+    t.wall.shift = -3_600_000;
+    t.setAsks([ask("widget:a"), ask("widget:b")]);
+    await t.step(PUSH_GAP_MS + PUSH_LOOK_MS);
+    await waitFor(() => t.fake.messages(s.endpoint).length === 2, "second push after the gap");
+    // It jumps forward a day: no question goes out before its delay, nor inside the gap.
+    t.wall.shift = 86_400_000;
+    t.setAsks([ask("widget:a"), ask("widget:b"), ask("widget:c")]);
+    await t.step(PUSH_LOOK_MS);
+    await t.step(PUSH_LOOK_MS);
+    expect(t.fake.messages(s.endpoint).length).toBe(2);
+  });
+
+  test("no secret store: a subscription left in push.json runs no timer and calls nobody", async () => {
+    const t = setup();
+    await t.on("key-pixel");
+    t.push.close();
+    const again = setup({ dir: t.dir, secrets: null });
+    expect(again.push.available).toBe(false);
+    again.setAsks([ask("widget:a")]);
+    expect(again.clock.nextTimer()).toBeUndefined();
+    await again.step(PUSH_DELAY_MS + PUSH_GAP_MS);
+    expect(again.fake.calls).toEqual([]);
+  });
+
+  test("nothing is written after close", async () => {
+    const t = setup();
+    await t.on("key-pixel");
+    const before = readFileSync(join(t.dir, PUSH_FILE), "utf8");
+    t.push.close();
+    t.push.unsubscribe({ key: "key-pixel", name: "pixel" });
+    expect(readFileSync(join(t.dir, PUSH_FILE), "utf8")).toBe(before);
+  });
+
+  test("every question push has the same length, however long the text", async () => {
+    const t = setup();
+    const s = await t.on("key-pixel", true);
+    await t.step(PUSH_LOOK_MS);
+    // Short, long and long-in-bytes (each control character is six bytes of JSON).
+    const nasty = "\u0001".repeat(400);
+    const asks = [
+      ask("widget:a", { from: "x", headline: "Yes?" }),
+      ask("widget:b", { from: nasty, headline: nasty }),
+      ask("widget:c", { from: "日本".repeat(40), headline: "日本語".repeat(100) }),
+    ];
+    for (let i = 0; i < asks.length; i++) {
+      t.setAsks(asks.slice(0, i + 1));
+      await t.step(PUSH_DELAY_MS + PUSH_GAP_MS);
+    }
+    await waitFor(() => t.fake.messages(s.endpoint).length === 3, "three pushes");
+    expect(new Set(t.fake.received.map((r) => r.bytes)).size).toBe(1);
+    // The one that could not fit says so in general words, never cut mid-question.
+    expect(t.fake.messages(s.endpoint)[1]!.title).toBe("OpenShrimp");
+    const long = messageFor(asks[1]!, 0, true, ["widget:a", "widget:b"]);
+    expect(fitted(long)).not.toHaveProperty("open");
+  });
+
+  test("a corrupt push.json is set aside without quoting it in the log", async () => {
+    const t = setup();
+    t.push.close();
+    writeFileSync(
+      join(t.dir, PUSH_FILE),
+      '{"v":1,"phones":{"k":{"endpoint":"https://secret.example',
+    );
+    const broken = setup({ dir: t.dir });
+    const line = broken.lines.find((l) => l.includes("set aside"))!;
+    expect(line).toBeDefined();
+    expect(line).not.toContain("secret.example");
+    expect(line).not.toMatch(/JSON Parse|Unexpected|Unterminated/);
   });
 });

@@ -858,14 +858,22 @@ requests).
 answered 410): dropped`. Never the question, never the endpoint's path.
 - **The VAPID key** is the secret `hub/push-vapid-key` (the secret store; its 32-byte P-256
   scalar), made at the first `push-key` under `<state dir>/push-key.lock`. Like the firmware key,
-  `openshrimp secret` neither sets nor removes it. Removing it by hand makes every phone's
-  subscription useless (the push service refuses another key): those phones turn notifications
-  off and on again.
+  `openshrimp secret` neither sets nor removes it. A secret store that refuses to keep it fails
+  the request (`unavailable`), never a loop. Losing or replacing it makes every phone's
+  subscription useless (the push service refuses another key): at its next start the app sees
+  that its subscription was made with another key and subscribes again with the present one
+  (Chrome does that without a press); where the browser wants a press for it, the app turns
+  notifications off at the hub and says why ("Turn them on again"), never showing On while
+  nothing arrives.
 - **Subscriptions** are in `<data dir>/push.json` (`{"v": 1, "phones": {<phone key>: {endpoint,
 p256dh, auth, preview, since}}}`, mode 0600, written atomically): one per phone. `device remove`
   drops a phone's (the file watch; every send checks again), as does a 404 or 410 from the push
-  service. A broken file is set aside as `push.json.corrupt-<time>`; a newer format is left alone
-  and push is off for that run.
+  service, but only while `devices.json` can be read: a broken or unreadable one pairs nobody,
+  and that is not taken as "every phone removed" (nothing is dropped, nothing sent, until it reads
+  again). A write that fails (a full disk) is logged and the change holds until the hub restarts;
+  nothing is written after the hub stops. A broken file is set aside as `push.json.corrupt-<time>`
+  (the log never quotes it: it holds the push addresses); a newer format is left alone and push
+  is off for that run. A `push.json` without a secret store runs nothing.
 - **Where a push may go:** only `https://` on port 443 to a known push service by name
   (`PUSH_SERVICES`: `push.apple.com`, `fcm.googleapis.com`, `android.googleapis.com`,
   `push.services.mozilla.com`, `notify.windows.com`, and names under them); no IP address, no
@@ -873,14 +881,19 @@ p256dh, auth, preview, since}}}`, mode 0600, written atomically): one per phone.
   never followed, the answer's body is never read. A refused subscription answers `refused`.
 - **What it says:** without the phone's "Show the text" only the kind of asker ("An agent asks
   you something" / "Open OpenShrimp to answer."); with it, the asker (40 characters) and the
-  question's headline (140). Every payload is padded to 1 KB before it is encrypted. Nothing is
+  question's headline (140). Every payload is padded to 1 KB before it is encrypted; one that
+  would not fit (a question in many-byte characters) drops the open ids, then says "Something is
+  asking you" instead, so every question push has the same length. The 5 s and the 30 s run on a
+  monotonic clock (a change of the system's time moves neither); the wall clock is for VAPID's
+  `exp` and a subscription's `since` only. Nothing is
   pushed when a question is answered or withdrawn (iOS punishes silent pushes); the next push
   carries the ids still open and the phone closes the rest.
 - **Tests** never reach a real push service: `push/fake-push.ts` is one (it subscribes like a
   browser, checks the VAPID token against the key the subscription was made with, and opens the
   message with the browser's key); `serve({push: {fetch, delayMs}})` takes it.
   `push/webpush.test.ts` (RFC 8291's Appendix A, VAPID), `push/service.test.ts` (the addresses,
-  the timing, bursts, preview, removal, 410, the file), `owner.test.ts` ("Web Push for questions":
+  the timing, bursts, preview, removal, 410, the file, and what goes wrong: a store that refuses
+  the key, a full disk, an unreadable `devices.json`, the system's time jumping), `owner.test.ts` ("Web Push for questions":
   a phone turns it on over the owner role and a real question reaches the fake service).
 
 ## The encrypted link (protocol version 3)

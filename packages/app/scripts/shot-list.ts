@@ -159,6 +159,13 @@ export const SHOTS_LIST: Shot[] = [
     steps: `window.__mock.notifications.set({ can: "yes", on: true, preview: false });`,
   },
   {
+    name: "notifications-lapsed",
+    caption: "Notifications: off, the hub's key changed",
+    fixture: "one",
+    route: "/settings/notifications",
+    steps: `window.__mock.notifications.set({ can: "yes", on: false, preview: false, lapsed: true });`,
+  },
+  {
     name: "notifications-ios-tab",
     caption: "Notifications: an iPhone's tab",
     fixture: "one",

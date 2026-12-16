@@ -7,6 +7,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
@@ -85,6 +86,12 @@ const PushDoc = z.object({
 export interface PushPhones {
   /** The paired record for a key, or null; only `phone: true` records may hold a subscription. */
   lookup(key: string): { name: string; phone?: boolean } | null;
+  /**
+   * The paired devices could be read just now. `lookup` fails closed (an unreadable
+   * `devices.json` pairs nobody), which must not count as "every phone was removed": while this
+   * says false, nothing is dropped. Absent: always readable.
+   */
+  readable?(): boolean;
 }
 
 export interface PushServiceOptions {
@@ -100,6 +107,12 @@ export interface PushServiceOptions {
   fetch?: typeof fetch;
   /** Tests: `PUSH_DELAY_MS`. */
   delayMs?: number;
+  /**
+   * A monotonic clock (ms) for the delay and the gaps, so a change of the wall clock neither
+   * holds pushes back nor lets a burst through. Default `performance.now`. The wall clock
+   * (`clock.now`) is used only for VAPID's `exp` and a subscription's `since`.
+   */
+  mono?: () => number;
 }
 
 export type PushError = {
@@ -126,8 +139,11 @@ export class PushService {
   /** The asks as the phone sees them (`OwnerAsks.list`); none until `start`. */
   private asks: (() => AskItem[]) | null = null;
 
+  private readonly mono: () => number;
+
   constructor(private readonly o: PushServiceOptions) {
     this.file = o.file;
+    this.mono = o.mono ?? (() => performance.now());
     this.load();
     this.prune();
   }
@@ -170,18 +186,12 @@ export class PushService {
       k = await withLockFile(this.o.lock, async () => {
         const now = await kept();
         if (now) return now;
-        // A scalar below the curve's order: 32 random bytes are, but for a 2^-32 chance.
-        for (;;) {
-          const d = new Uint8Array(randomBytes(32));
-          try {
-            const pair = p256PairFrom(d);
-            await store.set(VAPID_SECRET, toBase64url(d));
-            this.o.log("push: made this hub's push key (VAPID)");
-            return pair;
-          } catch {
-            /* out of range: draw again */
-          }
-        }
+        // A scalar below the curve's order: 32 random bytes are, but for a 2^-32 chance. Only
+        // that is drawn again; a store that refuses the key fails the request (`unavailable`).
+        const [d, pair] = drawP256();
+        await store.set(VAPID_SECRET, toBase64url(d));
+        this.o.log("push: made this hub's push key (VAPID)");
+        return pair;
       });
     this.vapid = k;
     return k;
@@ -261,6 +271,11 @@ export class PushService {
 
   /** Drop the subscriptions of keys that are no longer paired phones (`device remove`). */
   prune() {
+    if (this.subs.size === 0) return;
+    if (this.o.phones.readable && !this.o.phones.readable()) {
+      this.o.log("push: the paired devices can't be read just now; no notifications dropped");
+      return;
+    }
     let any = false;
     for (const key of [...this.subs.keys()])
       if (!this.o.phones.lookup(key)?.phone) {
@@ -280,7 +295,7 @@ export class PushService {
   async test(phone: { key: string; name: string }): Promise<{ ok: boolean; text: string }> {
     const sub = this.subs.get(phone.key);
     if (!sub) return { ok: false, text: "Notifications are off for this phone." };
-    const now = this.o.clock.now();
+    const now = this.mono();
     if (now - (this.lastTest.get(phone.key) ?? -Infinity) < TEST_GAP_MS)
       return {
         ok: false,
@@ -316,7 +331,8 @@ export class PushService {
   // ---------- the look at the questions ----------
 
   private arm() {
-    if (this.closed || this.cancelLook || this.subs.size === 0 || !this.asks) return;
+    if (this.closed || !this.available || this.cancelLook || this.subs.size === 0 || !this.asks)
+      return;
     // The baseline is what is open when the look starts (push turned on, or the hub started).
     if (this.seen === null) this.look();
     this.cancelLook = this.o.clock.later(PUSH_LOOK_MS, () => {
@@ -339,7 +355,7 @@ export class PushService {
 
   /** @internal (tests call it through the clock): one look at the questions. */
   look() {
-    const now = this.o.clock.now();
+    const now = this.mono();
     const open = (this.asks?.() ?? []).filter((a) => !a.answered);
     const ids = new Set(open.map((a) => a.id));
     if (this.seen === null) {
@@ -358,6 +374,8 @@ export class PushService {
       })
       .sort((a, b) => b.at - a.at);
     if (due.length === 0) return;
+    // Who is paired can't be read just now: wait (the questions stay due), drop nothing.
+    if (this.o.phones.readable && !this.o.phones.readable()) return;
     const openIds = open.length <= MAX_OPEN_IDS ? open.map((a) => a.id) : undefined;
     for (const [key, sub] of this.subs) {
       if (this.sending.has(key)) continue;
@@ -369,13 +387,17 @@ export class PushService {
       this.pushed.set(key, done);
       this.lastSent.set(key, now);
       const msg = messageFor(fresh[0]!, fresh.length - 1, sub.preview, openIds);
-      void this.send(key, sub, msg, "asks");
+      this.send(key, sub, msg, "asks").catch((e: unknown) =>
+        this.o.log(`push: not sent (${(e as Error).message})`),
+      );
     }
   }
 
   private async send(key: string, sub: Sub, msg: PushMessage, topic: string): Promise<SendResult> {
     const name = this.o.phones.lookup(key)?.name ?? "a phone";
     if (!this.o.phones.lookup(key)?.phone) {
+      if (this.o.phones.readable && !this.o.phones.readable())
+        return { kind: "failed", why: "the paired devices can't be read just now" };
       this.prune();
       return { kind: "gone", status: 0 };
     }
@@ -392,7 +414,7 @@ export class PushService {
           p256dh: fromBase64url(sub.p256dh, P256_PUBLIC_BYTES)!,
           auth: fromBase64url(sub.auth, AUTH_SECRET_BYTES)!,
         },
-        msg,
+        fitted(msg),
         {
           vapid,
           sub: VAPID_SUB,
@@ -425,7 +447,7 @@ export class PushService {
     try {
       const doc = PushDoc.parse(JSON.parse(readFileSync(file, "utf8")));
       this.subs = new Map(Object.entries(doc.phones));
-    } catch (e) {
+    } catch {
       const v = (() => {
         try {
           return (JSON.parse(readFileSync(file, "utf8")) as { v?: unknown }).v;
@@ -447,27 +469,74 @@ export class PushService {
       } catch {
         /* left where it is */
       }
+      // Never the parser's words: they quote the file, and it holds the push addresses.
       this.o.log(
-        `push: ${file} could not be read (${(e as Error).message.slice(0, 120)}): set aside as ${aside}`,
+        `push: ${file} is not readable or not in the expected shape: set aside as ${aside}`,
       );
     }
   }
 
+  /**
+   * Write the subscriptions (atomically, 0600). Never throws: a write that fails (a full disk) is
+   * logged, and the change holds in memory for this run. Nothing is written after `close`.
+   */
   private save() {
     const file = this.file;
-    if (!file) return;
+    if (!file || this.closed) return;
     const doc = { v: 1, phones: Object.fromEntries(this.subs) };
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.tmp`;
-    const fd = openSync(tmp, "w", 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(doc, null, 2)}\n`);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      const fd = openSync(tmp, "w", 0o600);
+      try {
+        writeSync(fd, `${JSON.stringify(doc, null, 2)}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, file);
+    } catch (e) {
+      this.o.log(
+        `push: ${file} could not be written (${(e as NodeJS.ErrnoException).code ?? "error"}); the change holds until the hub restarts`,
+      );
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        /* nothing left to clean */
+      }
     }
-    renameSync(tmp, file);
   }
+}
+
+/** A P-256 key from random bytes; a scalar out of range (a 2^-32 chance) is drawn again. */
+function drawP256(): [Uint8Array, P256Pair] {
+  for (;;) {
+    const d = new Uint8Array(randomBytes(32));
+    try {
+      return [d, p256PairFrom(d)];
+    } catch {
+      /* out of range: draw again */
+    }
+  }
+}
+
+const bytes = (m: unknown) => new TextEncoder().encode(JSON.stringify(m)).length;
+
+/**
+ * The message as it fits in `PAD_TO` bytes, so every push is padded to the same length and its
+ * length says nothing, however long the question: past it the open ids go first, then the
+ * question's words (general text instead). Only an absurdly long question id (they are short
+ * names, not words) is left longer, and then the length tells that id's length, nothing more.
+ */
+export function fitted(m: PushMessage): PushMessage {
+  if (bytes(m) <= PAD_TO || m.kind !== "ask") return m;
+  const { open: _open, ...noOpen } = m;
+  if (bytes(noOpen) <= PAD_TO) return noOpen;
+  return {
+    ...noOpen,
+    title: "OpenShrimp",
+    body: "Something is asking you. Open OpenShrimp to answer.",
+  };
 }
 
 const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`);

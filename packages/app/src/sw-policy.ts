@@ -79,6 +79,37 @@ export function shownFor(data: unknown): Shown {
   };
 }
 
+/** The part of the worker's registration a push uses. */
+export interface PushRegistration {
+  showNotification(title: string, o: NotificationOptions): Promise<void>;
+  getNotifications(o?: { tag?: string }): Promise<{ data: unknown; close(): void }[]>;
+}
+
+/**
+ * Show one push: first close the notifications of questions answered or withdrawn since (best
+ * effort: if the list can't be had, they stay), then show this one, always (iOS punishes a push
+ * that shows nothing).
+ */
+export async function showPush(reg: PushRegistration, shown: Shown, icon: string): Promise<void> {
+  if (shown.open) {
+    const open = new Set(shown.open);
+    try {
+      for (const n of await reg.getNotifications()) {
+        const ask = (n.data as { ask?: unknown } | null)?.ask;
+        if (typeof ask === "string" && !open.has(ask) && ask !== shown.ask) n.close();
+      }
+    } catch {
+      /* the old ones stay; this one still shows */
+    }
+  }
+  await reg.showNotification(shown.title, {
+    body: shown.body,
+    tag: shown.tag,
+    data: shown.ask ? { ask: shown.ask } : {},
+    icon,
+  });
+}
+
 /** Where a tap on a notification goes: the question, or the app's home. */
 export function hashFor(ask: unknown): string {
   return typeof ask === "string" && ask ? `#/asks/${encodeURIComponent(ask)}` : "#/";

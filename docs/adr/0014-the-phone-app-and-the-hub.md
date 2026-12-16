@@ -709,7 +709,7 @@ Task 1 (the spike) settles the first six.
 >   agent's) is pushed **once**, **5 s** after it appeared and only if it is still open then (one
 >   answered at the desk at once never buzzes the phone); to one phone **at most one push every
 >   30 s**, the questions that came meanwhile folded into the next ("2 more questions are
->   waiting"). Questions open before push was on, or when the hub started, are not pushed. A
+>   waiting"), both on a monotonic clock. Questions open before push was on, or when the hub started, are not pushed. A
 >   failed send is logged, not retried (the question is still on the shrimp and in the app). The
 >   push carries `Urgency: high`, `TTL` one hour (an older question is better read in the app), and
 >   `Topic: asks` (a phone that was off gets the latest, not a pile).
@@ -717,7 +717,9 @@ Task 1 (the spike) settles the first six.
 >   asks you something", "Open OpenShrimp to answer."), because a locked phone shows it to anyone
 >   who picks it up; a second switch, **Show the text**, adds the asker's name and the question's
 >   headline, cut to 40 and 140 characters. The push service sees neither: the payload is
->   encrypted for the phone and **padded to 1 KB**, so its length says nothing either. Text only.
+>   encrypted for the phone and **padded to 1 KB**, so its length says nothing either (a message
+>   that would not fit drops the open ids, then its words for the general ones: every question
+>   push has one length). Text only.
 > - **Answered or withdrawn:** iOS shows a notification for every push and takes the permission
 >   away from a page that receives one silently, so **nothing is pushed when a question is
 >   answered or withdrawn**. Instead each push carries the ids still open and the service worker
@@ -728,7 +730,10 @@ Task 1 (the spike) settles the first six.
 >   nothing (no cache entry, no storage); a notification's text lives in the phone's notification
 >   list only, and with the text switched off there is no question in it. The subscription is the
 >   browser's; the app re-sends it once per start (a browser may rotate it) and tells the hub it
->   is off when the browser lost it.
+>   is off when the browser lost it. One made with a key the hub no longer has (its secret lost
+>   or replaced) is made again with the present key where the browser allows that without a
+>   press; where it doesn't, the app turns it off at the hub and says so, rather than showing On
+>   while every push is refused.
 > - **Additive:** four new requests (`push-key`, `push-subscribe`, `push-unsubscribe`,
 >   `push-test`) and an optional `push {on, preview}` in the `hub` topic; the owner vocabulary
 >   stays version 1. An older hub lacks the ops (the app hides the switch; `can("push-subscribe")`);

@@ -283,6 +283,8 @@ export class RealHubClient implements HubClient {
   private pushKey: Promise<string> | null = null;
   /** Bumped when the browser's side may have changed (a permission asked). */
   private pushLocal = 0;
+  /** This run turned notifications off: the hub's push key changed and renewing needs a press. */
+  private pushLapsed = false;
   private readonly pushListeners = new Set<() => void>();
   private readonly hubName: string;
   private readonly visibility: Visibility;
@@ -325,7 +327,12 @@ export class RealHubClient implements HubClient {
         if (pushMemo && key.every((k, i) => k === pushMemo!.key[i])) return pushMemo.value;
         const value: Notifications = !offered
           ? { can: "hub", on: false, preview: false }
-          : { can: support, on: h!.push!.on, preview: h!.push!.preview };
+          : {
+              can: support,
+              on: h!.push!.on,
+              preview: h!.push!.preview,
+              ...(this.pushLapsed && !h!.push!.on ? { lapsed: true } : {}),
+            };
         pushMemo = { key, value };
         return value;
       },
@@ -623,8 +630,8 @@ export class RealHubClient implements HubClient {
   // ---- notifications (Web Push, #292) ----------------------------------------------------------
 
   /** The hub's VAPID key, asked once (asking turns nothing on). */
-  private vapidKey(): Promise<string> {
-    this.pushKey ??= this.req("push-key", {}).then(
+  private vapidKey(onLink = false): Promise<string> {
+    this.pushKey ??= (onLink ? this.link.request("push-key", {}) : this.req("push-key", {})).then(
       (r) => r.key,
       (e: unknown) => {
         this.pushKey = null;
@@ -659,6 +666,7 @@ export class RealHubClient implements HubClient {
       this.pushChanged();
       return;
     }
+    this.pushLapsed = false;
     let sub;
     try {
       sub = await this.push.subscribe(() => this.vapidKey());
@@ -679,8 +687,37 @@ export class RealHubClient implements HubClient {
    * Keeps the browser and the hub telling the same story: once per run, when the hub says this
    * phone is on, the browser's subscription is sent again (a browser may have replaced it; the
    * hub says nothing when it is the same), or the hub is told it is off (the permission was taken
-   * back). And notifications of questions no longer open are closed whenever the asks change.
+   * back). A subscription made with a key the hub no longer has (its push key was lost or
+   * replaced: every push would fail) is made again with the present one; where the browser wants
+   * a press for that, the hub is told it is off and the screen says why (`lapsed`), rather than
+   * showing On while nothing arrives. And notifications of questions no longer open are closed
+   * whenever the asks change.
    */
+  private async resyncPush(preview: boolean): Promise<void> {
+    const cur = await this.push.current();
+    if (!cur) {
+      await this.link.request("push-unsubscribe", {});
+      return;
+    }
+    let sub = cur.sub;
+    // A browser that doesn't tell the key: sent as it is (the hub keeps it as before).
+    if (cur.key !== null && this.can("push-key")) {
+      // Straight on the link, like the requests around it: this runs as the link comes up.
+      const key = await this.vapidKey(true);
+      if (cur.key !== key) {
+        try {
+          sub = await this.push.renew(key);
+        } catch {
+          await this.link.request("push-unsubscribe", {});
+          this.pushLapsed = true;
+          this.pushChanged();
+          return;
+        }
+      }
+    }
+    await this.link.request("push-subscribe", { ...sub, preview });
+  }
+
   private watchPush(hubTopic: OwnerLive<HubState | null>) {
     let synced = false;
     this.offs.push(
@@ -688,17 +725,7 @@ export class RealHubClient implements HubClient {
         const h = hubTopic.get();
         if (synced || !h?.push?.on || this.link.state.get().kind !== "connected") return;
         synced = true;
-        void this.push
-          .current()
-          .then(async (sub): Promise<unknown> =>
-            sub
-              ? this.link.request("push-subscribe", {
-                  ...sub,
-                  preview: h.push!.preview,
-                })
-              : this.link.request("push-unsubscribe", {}),
-          )
-          .catch(() => {});
+        void this.resyncPush(h.push.preview).catch(() => {});
       }),
     );
     let last = "";

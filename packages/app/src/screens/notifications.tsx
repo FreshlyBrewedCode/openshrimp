@@ -96,7 +96,9 @@ export function NotificationsPage() {
               ? "One moment…"
               : n.on
                 ? "On for this phone: an agent's, an app's or your assistant's question shows here once, a few seconds after it came, if nobody answered it at the desk."
-                : "Off. Your hub sends nothing for it."}
+                : n.lapsed
+                  ? `Off: ${info.name} has a new notification key, so this phone's subscription stopped working. Turn them on again.`
+                  : "Off. Your hub sends nothing for it."}
           </div>
           {cannot && (
             <div className="d ink" style={{ marginTop: 6 }}>

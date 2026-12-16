@@ -1384,6 +1384,6 @@ The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R
 `R6rOpen`, `R6rTrueLight`, `R6rTrueDark`; the first pass's four directions `R6aEmber`,
 `R6bGlass`, `R6cMaterial`, `R6dHybrid` and `R6Screen1..5` as history;
 [round-6-mobile.md](rounds/round-6-mobile.md)).
-Drawn, **not decided yet**: round 11, the phone app becomes useful (`R11Shape`, `R11Talk`,
-`R11TalkEdge`, `R11Sent`, `R11Settings`, `R11Connect`, `R11Apps`, `R11Desktop`, `R11Dark`,
+Decided, not built yet (the round says what the user decided): round 11, the phone app becomes
+useful (`R11Shape`, `R11Talk`, `R11Morph`, `R11TalkEdge`, `R11Sent`, `R11Settings`, `R11Connect`, `R11Apps`, `R11Desktop`, `R11Dark`,
 `R11TrueHome`, `R11TrueTalk`; [round-11-phone.md](rounds/round-11-phone.md)).

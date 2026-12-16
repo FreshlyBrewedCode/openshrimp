@@ -1215,9 +1215,15 @@ signed that the stable flow could not take.
 
 ## Key setup with the owner
 
-The checklist for the one session with the owner (epic #227; #238 and #277). **Agents do none of
-these steps.** Each needs the owner; a key's seed never passes through an agent, a chat, a
-repository, a clipboard or a command line.
+The checklist for the one session with the owner (epic #227; #238 and #277). **Each step needs
+the owner's yes**, given right before it; a key's seed never passes through an agent's context, a
+chat, a repository, a clipboard or a command line. **Who runs the steps is the owner's choice.**
+On 2026-12-15 the owner chose that an agent, in a session with them, runs them: it made the keys
+with `keygen.ts` into files it never read (in a folder held in memory only, as the machine had no
+removable drive; it saw only the key ids and public halves), the owner copied the files to
+their own offline backups, the agent put the two seeds into the environments' secrets from the
+files (`gh secret set … < file`) and checked only that the secrets exist, and it deleted the
+files at the end. The owner keeps the only copies.
 
 1. **This repository first (required, before any key exists):**
    - the stable flow merged (#277);
@@ -1283,8 +1289,9 @@ repository, a clipboard or a command line.
 
 ### The keys made
 
-Made on 2026-12-15 with the owner (`keygen.ts`, the seeds written straight to files that no one
-read, backed up offline by the owner, then deleted from the machine):
+Made on 2026-12-15 with the owner (`keygen.ts`, run by an agent at the owner's choice, the seeds
+written straight to files that no one read, backed up offline by the owner, put into the
+secrets from the files, then deleted from the machine on 2026-12-16):
 
 | Key            | Key id             | Public half in                                      | Seed                                               |
 | -------------- | ------------------ | --------------------------------------------------- | -------------------------------------------------- |

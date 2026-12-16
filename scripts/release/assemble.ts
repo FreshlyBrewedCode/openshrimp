@@ -140,7 +140,7 @@ export function stableKey(text: string): ReleaseKey | string {
 /**
  * The keys a hub compiles in (`release-keys.ts`), as a hub on the pre-release channel checks a
  * release with them: the stable keys for stable indexes, the pre-release keys for pre-release
- * indexes. Both lists are empty until the owner makes a key. During a key rotation both the old
+ * indexes. During a key rotation both the old
  * and the new key are in the list, so the previous release (signed by the old one) still reads.
  */
 export const hubTrustedKeys = (lists: ReleaseKeyLists = BUILT_IN_RELEASE_KEYS): ReleaseKey[] =>

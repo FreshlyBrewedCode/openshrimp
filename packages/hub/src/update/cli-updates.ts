@@ -12,7 +12,7 @@ import {
   type CheckResult,
 } from "./checks.ts";
 import { FETCH_TIMEOUT_MS, type FetchPolicy } from "./fetch-verify.ts";
-import { BUILT_IN_RELEASE_KEYS, trustedKeys } from "./release-keys.ts";
+import { BUILT_IN_RELEASE_KEYS, trustedKeys, type ReleaseKeyLists } from "./release-keys.ts";
 import { dirSource, findRelease, urlSource, verifyReleaseDir } from "./releases.ts";
 import type { SettingsPatch } from "./settings.ts";
 import { readPatch, UPDATES_PATH } from "./updates-api.ts";
@@ -157,6 +157,8 @@ export interface UpdateCommandOptions {
   };
   /** Tests: the fetch for the dev check from an address. */
   fetch?: FetchPolicy["fetch"];
+  /** The release keys trusted (default: the ones built in; tests give their own). */
+  keys?: ReleaseKeyLists;
   out?: Out;
   err?: Out;
 }
@@ -228,7 +230,7 @@ export async function updateCommand(
     return 2;
   }
   if (action === "verify-dir" && args.length === 1)
-    return verifyDir(args[0]!, f.key ?? [], out, err);
+    return verifyDir(args[0]!, f.key ?? [], o.keys ?? BUILT_IN_RELEASE_KEYS, out, err);
   if (devCheck && args.length === 0) {
     if (f.dirsGiven) {
       err(
@@ -252,6 +254,7 @@ export async function updateCommand(
       clock: { now: () => Date.now(), later: () => () => {} },
       log: () => {},
       scheduler: null,
+      ...(o.keys ? { keys: o.keys } : {}),
       ...(readOnly ? { readOnly } : {}),
     });
 
@@ -415,7 +418,13 @@ async function change(
   return 0;
 }
 
-async function verifyDir(dir: string, keyHex: string[], out: Out, err: Out): Promise<number> {
+async function verifyDir(
+  dir: string,
+  keyHex: string[],
+  lists: ReleaseKeyLists,
+  out: Out,
+  err: Out,
+): Promise<number> {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     err(`no such folder: ${dir}`);
     return 1;
@@ -429,7 +438,7 @@ async function verifyDir(dir: string, keyHex: string[], out: Out, err: Out): Pro
     }
     // A key given here is trusted for either channel: the index says which it is for.
     keys = parsed.map((k) => ({ public: k!, channels: ["stable", "prerelease"] }));
-  } else keys = trustedKeys("prerelease", BUILT_IN_RELEASE_KEYS);
+  } else keys = trustedKeys("prerelease", lists);
   const r = await verifyReleaseDir(dir, keys);
   for (const l of r.lines) out(l);
   for (const p of r.problems) err(p);

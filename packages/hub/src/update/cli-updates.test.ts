@@ -69,6 +69,8 @@ async function run(
     hub: o.hub ?? null,
     flags: o.flags ?? {},
     ...(o.fetch ? { fetch: o.fetch } : {}),
+    // A hub built without release keys: nothing here reaches GitHub.
+    keys: o.keys ?? { stable: [], prerelease: [] },
     out: (l) => out.push(l),
     err: (l) => err.push(l),
   });

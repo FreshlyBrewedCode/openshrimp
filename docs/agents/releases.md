@@ -3,8 +3,8 @@
 How OpenShrimp is released through GitHub (epic #227): one version for the hub, its firmware
 and the phone app, a pre-release on every merge to main that changes what ships, signed in CI,
 found and checked by the hub. This guide grows with the epic: each part has its own section.
-Nothing is published yet, and no release key exists: [Key setup with the owner](#key-setup-with-the-owner) lists what
-is left.
+The release keys exist since 2026-12-15 ([The keys made](#the-keys-made)); [Key setup with the
+owner](#key-setup-with-the-owner) lists the steps around them.
 
 **The decisions** behind it: [ADR 0015](../adr/0015-firmware-updates-over-the-air.md), sections 5
 and 6 and its [amendment of 2026-12-14](../adr/0015-firmware-updates-over-the-air.md#amended-2026-12-14-releases-the-keys-and-the-hubs-own-update)
@@ -113,9 +113,9 @@ refuses a stable index it signed; a stable key signs stable indexes only. A key 
 lists (`checkKeyLists`, run when the hub loads its keys and in the gate). **For the hub's
 check** ([below](#the-hubs-update-check)): the index has no expiry, so a replayed old one still
 verifies; it cannot downgrade a hub (the order decides) but can hold updates back, so the check
-compares with the newest index the hub has seen. **None exists yet**, and every key list
-(`packages/hub/src/update/release-keys.ts`) stays empty until the owner makes one. A key is never made, and no GitHub
-environment or secret is created, without the owner's yes.
+compares with the newest index the hub has seen. The keys' public halves are in
+`packages/hub/src/update/release-keys.ts` ([The keys made](#the-keys-made)). A key is never made,
+and no GitHub environment or secret is created, without the owner's yes.
 
 **Test keys never sign a release.** The test vectors (`packages/protocol/release-vectors.json`)
 use two made-up keys whose seeds are public on purpose (the ASCII text
@@ -960,7 +960,7 @@ run for the same reason.
   key's public half, `--stable-key <hex>` a stable key's (the dry runs' throwaway keys);
   `--trusted` takes the keys the hub compiles in (`release-keys.ts`), **both lists, each for its
   own channel**: `STABLE_RELEASE_KEYS` (the primary and the spare) for stable indexes,
-  `PRERELEASE_KEYS` for pre-releases (all empty today).
+  `PRERELEASE_KEYS` for pre-releases.
 - `publishable <dir>`: **in order, or not at all.** A run's artifact lives a day, and a run can
   be re-run within it: run A fails at `publish`, run B publishes a newer release, someone re-runs A. So
   `sign` before it signs, and `publish` again inside its group, list **every** release tag of
@@ -1280,6 +1280,17 @@ repository, a clipboard or a command line.
 10. **At the end of the sitting:** the seed files are deleted from the machine (and from the
     drive, once the offline backups are checked); the backups and the spare stay offline. Unset
     `OPENSHRIMP_PUBLISH` (or `…_STABLE`) to stop publishing; the dry runs go on.
+
+### The keys made
+
+Made on 2026-12-15 with the owner (`keygen.ts`, the seeds written straight to files that no one
+read, backed up offline by the owner, then deleted from the machine):
+
+| Key            | Key id             | Public half in                                      | Seed                                               |
+| -------------- | ------------------ | --------------------------------------------------- | -------------------------------------------------- |
+| pre-release    | `28d601128a191949` | `PRERELEASE_KEYS_HEX`                               | `PRERELEASE_SIGNING_KEY`, environment `prerelease` |
+| stable primary | `dbe1f727cdf35d68` | `STABLE_PRIMARY_KEY`, the firmware's `RELEASE_KEYS` | `STABLE_SIGNING_KEY`, environment `release`        |
+| stable spare   | `691c5b440f21e035` | `STABLE_SPARE_KEY`, the firmware's `RELEASE_KEYS`   | no secret: offline only                            |
 
 ### Rotating the pre-release key
 

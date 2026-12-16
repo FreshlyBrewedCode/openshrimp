@@ -27,18 +27,8 @@ mkdir -p "$(dirname "$log")"
 source "$(dirname "$0")/target.sh"
 out=$release_dir
 if [ "$monitor_only" = 0 ]; then
-  cfg=$(ls -t "$out"/build/esp-idf-sys/*/out/sdkconfig | head -1)
+  check_firmware_config
   bl="$(dirname "$cfg")/build/bootloader/bootloader.bin"
-  grep -Fxq "CONFIG_IDF_TARGET=\"$MCU\"" "$cfg" && grep -Fxq CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y "$cfg" || {
-    echo "flash.sh: wrong chip or rollback disabled in $cfg" >&2
-    exit 1
-  }
-  # Never flash anything that burns eFuses: secure boot and flash encryption must be off.
-  # (Exact options: the *_SUPPORTED and *_PREFERRED lines only say what the chip could do.)
-  if grep -E '^CONFIG_(BOOTLOADER_APP_ANTI_ROLLBACK|SECURE_BOOT|SECURE_FLASH_ENC_ENABLED|SECURE_SIGNED_APPS_NO_SECURE_BOOT|SECURE_SIGNED_ON_BOOT|SECURE_SIGNED_ON_UPDATE|SECURE_DISABLE_ROM_DL_MODE|SECURE_ENABLE_SECURE_ROM_DL_MODE|SECURE_BOOT_ALLOW_JTAG)=y' "$cfg"; then
-    echo "flash.sh: $cfg turns on secure boot or flash encryption; refusing to flash" >&2
-    exit 1
-  fi
   # This port may have changed boards. Detect independently before writing.
   info=$(espflash board-info --port "$port" --non-interactive 2>&1)
   if ! grep -Eiq "^Chip type:[[:space:]]+$MCU([[:space:]]|$)" <<<"$info"; then

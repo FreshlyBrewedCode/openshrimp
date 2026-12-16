@@ -48,6 +48,11 @@ export interface KitOptions {
   quick?: boolean;
   /** Web Push (#292): the fake push service's `fetch` (tests, screenshots), a shorter delay. */
   push?: { fetch?: typeof fetch; delayMs?: number };
+  /**
+   * The hub's updates (#270): its version, the release keys, a fake GitHub's `fetch`, a fake
+   * install and restart (`serve`'s `updates`). Absent: a hub that does not check.
+   */
+  updates?: Parameters<typeof serve>[0]["updates"];
 }
 
 /** The simulators' pauses with `quick` (as the lab's own pairing tests use). */
@@ -179,6 +184,7 @@ export async function startKit(o: KitOptions = {}): Promise<Kit> {
     ...(o.allowHosts ? { allowHosts: o.allowHosts } : {}),
     ...(o.publicUrl ? { publicUrl: o.publicUrl } : {}),
     ...(o.push ? { push: o.push } : {}),
+    ...(o.updates ? { updates: o.updates } : {}),
   });
   cleanups.push(() => serving.stop());
   await serving.ready;

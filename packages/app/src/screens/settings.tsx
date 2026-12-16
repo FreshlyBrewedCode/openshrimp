@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useHub, useLive } from "../hub/react.tsx";
+import { useHub, useLive, useNow } from "../hub/react.tsx";
 import { HubError, type Role } from "../hub/types.ts";
 import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -8,6 +8,7 @@ import { thisDevice } from "../phone/support.ts";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
+import { updatesDetail } from "./updates.tsx";
 
 /** The headline source in a few words: "From the first line". */
 const headlineWords = ({ source }: { source: string }) =>
@@ -23,6 +24,10 @@ export function Settings() {
   const s = useLive(hub.settings);
   const phone = useThisPhone();
   const notes = useLive(hub.notifications);
+  const updates = useLive(hub.updates);
+  const now = useNow();
+  // The rows after "What leaves the hub" alternate from there.
+  const more = (notes.can !== "hub" ? 1 : 0) + (updates ? 1 : 0);
   const row = (alt: boolean, label: string, name: string, detail: string, to?: Route) => (
     <Pane
       key={label}
@@ -73,15 +78,23 @@ export function Settings() {
             : "Questions while the app is closed",
           { name: "notifications" },
         )}
+      {updates &&
+        row(
+          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+          "Updates",
+          `OpenShrimp ${updates.version}`,
+          updatesDetail(updates, now),
+          { name: "updates" },
+        )}
       {row(
-        (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+        (s.roles.length + more) % 2 === 0,
         "The hub",
         info.name,
         `Version ${info.version} · ${linkWords(info).right}`,
       )}
       {phone &&
         row(
-          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 1,
+          (s.roles.length + more) % 2 === 1,
           `This ${thisDevice()}`,
           info.phone ?? phone.name,
           `Added to ${info.name}`,

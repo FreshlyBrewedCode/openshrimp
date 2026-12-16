@@ -10,6 +10,7 @@ import { Home } from "./screens/home.tsx";
 import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pair.tsx";
 import { ForgetPhone, RolePage, Secrets, Settings } from "./screens/settings.tsx";
 import { NotificationsPage } from "./screens/notifications.tsx";
+import { NewAppReload, UpdateScreen, UpdatesPage } from "./screens/updates.tsx";
 import { Forget, ShrimpPage, Shrimps } from "./screens/shrimps.tsx";
 import { Welcome } from "./screens/welcome.tsx";
 import { Columns, useWide } from "./ui/columns.tsx";
@@ -54,6 +55,10 @@ export function screenOf(r: Route) {
       return <Secrets />;
     case "notifications":
       return <NotificationsPage />;
+    case "update":
+      return <UpdateScreen />;
+    case "updates":
+      return <UpdatesPage />;
     case "this-phone":
       return <ForgetPhone />;
     case "welcome":
@@ -117,6 +122,7 @@ export function App({ greeting }: { greeting?: string } = {}) {
       <UndoProvider initial={greeting} quiet={r.name === "welcome"}>
         {wide ? <Columns route={r} below={nav.below} draw={screenOf} /> : screenOf(r)}
         <Announcer />
+        <NewAppReload />
       </UndoProvider>
     </PairingProvider>
   );

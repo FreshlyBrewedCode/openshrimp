@@ -533,6 +533,18 @@ export class Updates {
   }
 
   /**
+   * How much of the image the shrimp named `name` has, in percent (the phone's "Updating", #270):
+   * null before its first chunk and when no update runs for it; 100 once it checks or restarts.
+   */
+  progress(name: string): number | null {
+    const s = this.running(name);
+    if (!s) return null;
+    if (s.phase === "verifying" || s.phase === "restarting") return 100;
+    if (s.phase !== "sending" || s.have <= 0 || s.image.size <= 0) return null;
+    return Math.min(99, Math.floor((s.have / s.image.size) * 100));
+  }
+
+  /**
    * Start an update of the device named `name` (the CLI). The manifest must have been checked
    * against the image and the keys before (update-api.ts).
    */

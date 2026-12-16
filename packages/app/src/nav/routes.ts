@@ -17,7 +17,10 @@ export type Route =
   | { name: "sign-in"; id: string }
   | { name: "other" }
   | { name: "ask"; id: string }
+  /** The update, opened: the question, a run under way, or how the last one ended. */
+  | { name: "update" }
   | { name: "settings" }
+  | { name: "updates" }
   | { name: "role"; id: "assistant" | "cheap" }
   /** Agent headlines (#213), under the cheap model that writes them. */
   | { name: "headlines" }
@@ -54,10 +57,12 @@ export function parse(hash: string): Route {
     if (p.length === 2) return { name: "connection", id: b };
   }
   if (a === "asks" && b && p.length === 2) return { name: "ask", id: b };
+  if (a === "update" && p.length === 1) return { name: "update" };
   if (a === "settings") {
     if (!b) return { name: "settings" };
     if (b === "secrets" && p.length === 2) return { name: "secrets" };
     if (b === "notifications" && p.length === 2) return { name: "notifications" };
+    if (b === "updates" && p.length === 2) return { name: "updates" };
     if (b === "phone" && p.length === 2) return { name: "this-phone" };
     if ((b === "assistant" || b === "cheap") && p.length === 2) return { name: "role", id: b };
     if (b === "cheap" && c === "headlines" && p.length === 3) return { name: "headlines" };
@@ -98,8 +103,12 @@ export function format(r: Route): string {
       return "/connections/other";
     case "ask":
       return `/asks/${enc(r.id)}`;
+    case "update":
+      return "/update";
     case "settings":
       return "/settings";
+    case "updates":
+      return "/settings/updates";
     case "role":
       return `/settings/${r.id}`;
     case "headlines":
@@ -137,6 +146,7 @@ export function parentOf(r: Route): Route {
     case "role":
     case "secrets":
     case "notifications":
+    case "updates":
     case "this-phone":
       return { name: "settings" };
     case "welcome":

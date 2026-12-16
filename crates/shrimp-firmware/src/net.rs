@@ -226,6 +226,8 @@ impl Who {
 }
 
 static SOCKET: Mutex<Option<Socket>> = Mutex::new(None);
+/// The one live client's close frame, observed even while main waits to restart.
+static CLOSE_RECEIVED: AtomicBool = AtomicBool::new(false);
 
 fn connected(handle: usize) -> bool {
     unsafe { sys::esp_websocket_client_is_connected(handle as sys::esp_websocket_client_handle_t) }
@@ -394,6 +396,21 @@ pub struct Seen {
     pub open: bool,
 }
 
+/// Stop before esp-idf-svc's Drop calls close. In esp_websocket_client 1.8.0
+/// the close frame's send can wait forever on a full socket, even with Wi-Fi up.
+/// Keep this on the owner so every exit gets the same teardown on both boards.
+struct Client(EspWebSocketClient<'static>);
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // Finish any sender and retire its handle before stopping the task.
+        // The callback must be able to run while stop waits for the task.
+        *SOCKET.lock().unwrap() = None;
+        // Already stopped returns ESP_FAIL and is safe to drop too.
+        unsafe { sys::esp_websocket_client_stop(self.0.handle()) };
+    }
+}
+
 pub struct Net {
     wifi: EspWifi<'static>,
     /// The hub's device URL (None: nothing to connect to).
@@ -410,7 +427,7 @@ pub struct Net {
     /// The kept buffer frames are opened into (version 3).
     opened: Vec<u8>,
     _wifi_events: EspSubscription<'static, System>,
-    ws: Option<EspWebSocketClient<'static>>,
+    ws: Option<Client>,
     tx: Sender<Event>,
     /// The socket is open (between `Connected` and `Disconnected`).
     pub open: bool,
@@ -780,6 +797,7 @@ impl Net {
                 Ok(WebSocketEventType::Connected) => drop(tx.send(Event::Open(g, t))),
                 // The hub's close frame (its reason, when it gave one): the board did not close.
                 Ok(WebSocketEventType::Close(why)) => {
+                    CLOSE_RECEIVED.store(true, Ordering::Relaxed);
                     log::info!("NUM|ws|close_frame|g={g}|from=hub|code={why:?}")
                 }
                 Ok(WebSocketEventType::Disconnected) | Ok(WebSocketEventType::Closed) => {
@@ -809,7 +827,7 @@ impl Net {
             }
         };
         match EspWebSocketClient::new(url, &cfg, Duration::from_secs(5), cb) {
-            Ok(c) => self.ws = Some(c),
+            Ok(c) => self.ws = Some(Client(c)),
             Err(e) => {
                 log::warn!("ws: client start failed: {e}");
                 self.schedule_retry(now_us());
@@ -831,16 +849,6 @@ impl Net {
 
     fn drop_client(&mut self, now: i64) {
         self.open = false;
-        // The other senders' sends end before the client does (and the link with it).
-        *SOCKET.lock().unwrap() = None;
-        // On S3 the WebSocket task can still be handling the disconnect on
-        // the other core. Drop tries a close frame with an unbounded send
-        // timeout, even on a dead transport. Stop it first on Wi-Fi loss.
-        // A client that has already stopped returns ESP_FAIL harmlessly.
-        #[cfg(esp32s3)]
-        if let Some(ws) = self.ws.as_ref().filter(|_| !self.wifi_up) {
-            unsafe { sys::esp_websocket_client_stop(ws.handle()) };
-        }
         if self.ws.take().is_some() {
             self.schedule_retry(now);
         }
@@ -855,7 +863,7 @@ impl Net {
     /// The socket of client `g` opened; false if `g` is an old client.
     pub fn opened(&mut self, g: u32) -> bool {
         self.open = g == self.generation && self.ws.is_some();
-        if let Some(ws) = self.ws.as_ref().filter(|_| self.open) {
+        if let Some(Client(ws)) = self.ws.as_ref().filter(|_| self.open) {
             *SOCKET.lock().unwrap() = Some(Socket {
                 handle: ws.handle() as usize,
                 generation: g,
@@ -880,7 +888,7 @@ impl Net {
     /// `challenge`) waits there until more data arrives (10 s later, with the client's own
     /// ping; spike #9 saw this). The hub's pong is that data.
     pub fn ping(&mut self) {
-        let Some(ws) = self.ws.as_ref().filter(|_| self.open) else {
+        let Some(Client(ws)) = self.ws.as_ref().filter(|_| self.open) else {
             return;
         };
         let r = unsafe {
@@ -931,18 +939,52 @@ impl Net {
     /// the hub's echo of it says all of it arrived. Nothing is sealed on the socket after this.
     /// Waits at most `timeout_ms`; true when the hub answered in time.
     pub fn close_clean(&mut self, timeout_ms: u32) -> bool {
-        let Some(ws) = self.ws.as_ref().filter(|_| self.open) else {
+        let Some(Client(ws)) = self.ws.as_ref().filter(|_| self.open) else {
             return false;
         };
-        let handle = ws.handle();
-        // No sender seals another frame on it (the lock is not held while the close waits: the
-        // client's task needs it free to deliver the echo).
-        *SOCKET.lock().unwrap() = None;
+        let deadline = now_us() + i64::from(timeout_ms) * 1000;
         self.open = false;
-        let r = unsafe {
-            sys::esp_websocket_client_close(handle, timeout_ms) // ticks = ms (CONFIG_FREERTOS_HZ=1000)
+        // Only called immediately before restart. Do not wait past the deadline
+        // for an in-flight sender, and never hold SOCKET while waiting for a reply.
+        loop {
+            if let Ok(mut socket) = SOCKET.try_lock() {
+                *socket = None;
+                break;
+            }
+            if now_us() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // client_close uses portMAX_DELAY for the send and reports ESP_OK even
+        // when the echo times out. Send a single empty CLOSE with a finite timeout
+        // instead. Budget for the TX lock and both polls for writability
+        // (WebSocket framing and TCP header write). Ticks are 1 ms.
+        let ticks = (deadline - now_us()) / 3_000;
+        if ticks <= 0 {
+            return false;
+        }
+        CLOSE_RECEIVED.store(false, Ordering::Relaxed);
+        let sent = unsafe {
+            sys::esp_websocket_client_send_with_opcode(
+                ws.handle(),
+                sys::ws_transport_opcodes_WS_TRANSPORT_OPCODES_CLOSE,
+                core::ptr::null(),
+                0,
+                ticks as u32,
+            )
         };
-        r == sys::ESP_OK
+        if sent < 0 {
+            return false;
+        }
+        while now_us() < deadline {
+            if CLOSE_RECEIVED.load(Ordering::Relaxed) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
     }
 
     /// Whether the current socket carries the encrypted link.
@@ -992,7 +1034,7 @@ impl Net {
         if let Some(ok) = send_sealed(Some(self.generation), Kind::Text, text.as_bytes(), SEND_MS) {
             return ok;
         }
-        let Some(ws) = self.ws.as_mut() else {
+        let Some(Client(ws)) = self.ws.as_mut() else {
             return false;
         };
         match ws.send(FrameType::Text(false), text.as_bytes()) {

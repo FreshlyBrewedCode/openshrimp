@@ -203,13 +203,14 @@ describe("serve's construction order", () => {
    * (a device's input, a pairing, a request). A new one fails this test until it is moved or
    * reviewed and added.
    */
-  const REVIEWED: Record<string, string> = {
+  const REVIEWED: Record<string, string[]> = {
     // hub.onTalkInput's handler: a device's talk input, only once devices connect.
-    voice: "voice.dropAll",
-    // Pairing's onFirmwareKey: a shrimp pairing, only once the hub listens.
-    updates: "updates.trust",
+    voice: ["voice.dropAll"],
+    // Pairing's onFirmwareKey: a shrimp pairing, only once the hub listens. The owner's progress:
+    // a phone's `updates` topic, only once a phone connected.
+    updates: ["updates.trust", "updates.progress"],
     // The owner's and the connections' sign-in redirect, and request handlers: after listening.
-    port: "${port}",
+    port: ["${port}"],
   };
 
   test("no closure reads a binding declared later, except the reviewed ones", () => {
@@ -233,7 +234,7 @@ describe("serve's construction order", () => {
       }
     for (const e of early) {
       const name = e.split(":")[0]!;
-      expect([e, REVIEWED[name] !== undefined && e.includes(REVIEWED[name]!)]).toEqual([e, true]);
+      expect([e, (REVIEWED[name] ?? []).some((r) => e.includes(r))]).toEqual([e, true]);
     }
   });
 });

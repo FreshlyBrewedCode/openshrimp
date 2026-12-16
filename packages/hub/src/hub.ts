@@ -544,6 +544,7 @@ export class Hub {
   private readonly waiters = new Map<string, Set<(o: Outcome) => void>>();
   private readonly seen = new Map<string, number[]>();
   private readonly listeners = new Set<(e: WidgetEvent) => void>();
+  private readonly signedInListeners = new Set<(d: { name: string; firmware: string }) => void>();
   /** A pairing window is open (#132): version 2 devices hear it after `welcome` too. */
   private pairingOpen = false;
   private talk: Talk = { t: "talk", state: "idle" };
@@ -635,6 +636,26 @@ export class Hub {
   }
 
   // ---------- widgets ----------
+
+  /**
+   * Hear about every device that signs in (its `hello`, or its first message on the lifeline):
+   * its name and the firmware it said. Returns an unsubscribe.
+   */
+  onSignedIn(fn: (d: { name: string; firmware: string }) => void): () => void {
+    this.signedInListeners.add(fn);
+    return () => this.signedInListeners.delete(fn);
+  }
+
+  private signedIn(name: string | null, firmware: string) {
+    if (!name) return;
+    for (const fn of [...this.signedInListeners]) {
+      try {
+        fn({ name, firmware });
+      } catch (e) {
+        this.log(`a sign-in listener failed: ${(e as Error).message}`);
+      }
+    }
+  }
 
   /** Hear about device events on widgets and widgets leaving the screen. Returns an unsubscribe. */
   onWidgetEvent(fn: (e: WidgetEvent) => void): () => void {
@@ -1680,6 +1701,7 @@ export class Hub {
     d.version = head.v;
     d.who = verdict.who;
     this.replaceOlder(d);
+    this.signedIn(d.who.name, head.firmware);
     if (!again) {
       this.log(
         `device ${describeDevice(d.who)} is on the lifeline (connection #${d.id}, firmware ${printable(head.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}): ${versionWords(head.v)}`,
@@ -1820,6 +1842,7 @@ export class Hub {
     d.hello = m;
     d.who = verdict.who;
     this.replaceOlder(d);
+    this.signedIn(d.who.name, m.firmware);
     d.catalog1 = m.catalog === COMPAT_CATALOG ? { elements: m.elements } : null;
     d.support = d.catalog1
       ? catalog1Support(m.elements)

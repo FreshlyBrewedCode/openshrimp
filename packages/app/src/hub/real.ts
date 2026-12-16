@@ -616,6 +616,10 @@ export class RealHubClient implements HubClient {
     };
   }
 
+  async setHeadlines(patch: { source?: HeadlineSource; style?: string }) {
+    return (await this.req("set-headlines", patch)).applies;
+  }
+
   async setApproval(connection: string, tool: string, mode: ToolMode): Promise<void> {
     await this.req("set-approval", { connection, tool, mode });
   }
@@ -627,10 +631,6 @@ export class RealHubClient implements HubClient {
 
   async setRole(role: Role["id"], provider: string, model: string): Promise<void> {
     await this.req("set-role", { role, provider, model });
-  }
-
-  async setHeadlines(patch: { source?: HeadlineSource; style?: string }) {
-    return (await this.req("set-headlines", patch)).applies;
   }
 
   // ---- notifications (Web Push, #292) ----------------------------------------------------------

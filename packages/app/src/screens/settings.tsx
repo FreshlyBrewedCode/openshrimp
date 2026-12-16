@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useHub, useLive } from "../hub/react.tsx";
-import { HubError, type Headlines, type Role } from "../hub/types.ts";
+import { HubError, type Role } from "../hub/types.ts";
 import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
 import { useThisPhone } from "../phone/context.tsx";
@@ -10,12 +10,8 @@ import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
 
 /** The headline source in a few words: "From the first line". */
-const headlineWords = (h: Headlines) =>
-  h.source === "off"
-    ? "Off"
-    : h.source === "prompt"
-      ? "From the whole prompt"
-      : "From the first line";
+const headlineWords = ({ source }: { source: string }) =>
+  source === "off" ? "Off" : source === "prompt" ? "From the whole prompt" : "From the first line";
 
 const roleDetail = (r: Role) =>
   r.address ? `${r.model} · ${r.address}` : `over ${r.via} · model ${r.model}`;

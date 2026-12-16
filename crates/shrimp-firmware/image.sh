@@ -20,6 +20,7 @@
 set -euo pipefail
 out=${1:?usage: ./image.sh <out.bin>}
 source "$(dirname "$0")/target.sh"
+check_firmware_config
 elf="$release_dir/shrimp-firmware"
 checkout=$(git rev-parse --show-toplevel) || { echo "image.sh: cannot tell the checkout's path (git rev-parse --show-toplevel), so cannot check that it is not in the image" >&2; exit 1; }
 espflash save-image --chip "$MCU" --flash-size 16mb --partition-table partitions.csv "$elf" "$out" >/dev/null

@@ -32,7 +32,7 @@ export interface PhoneDeps {
 }
 
 /**
- * Add this phone to the hub with the one-time secret of `openshrimp phone` (a scanned or pasted
+ * Add this phone to the hub with the one-time secret of `openshrimp device invite` (a scanned or pasted
  * link, or the typed code): make the key (WebCrypto Ed25519, not extractable), run the
  * enrolment against this origin (`wss://<origin>/device?v=3&join`, the hub named in the link
  * must be the one that answers), keep the key and the pinned hub. The link's own origin is
@@ -78,14 +78,14 @@ export async function clientFor(p: StoredPhone, d: PhoneDeps): Promise<RealHubCl
 /** What the enrolment screen says when adding the phone failed. */
 export function enrolWords(e: unknown): string {
   if (!(e instanceof EnrolError))
-    return `Adding this ${thisDevice()} did not work. Run openshrimp phone again and use its new code.`;
+    return `Adding this ${thisDevice()} did not work. Run openshrimp device invite again and use its new code.`;
   switch (e.reason) {
     case "closed":
-      return "This code has run out or was used already. Run openshrimp phone again for a new one.";
+      return "This code has run out or was used already. Run openshrimp device invite again for a new one.";
     case "wrong-secret":
-      return "Your hub did not take this code. Check it, or run openshrimp phone again.";
+      return "Your hub did not take this code. Check it, or run openshrimp device invite again.";
     case "wrong-hub":
-      return "Another hub answered here than the one this code is for. Open the app at the address openshrimp phone gave you.";
+      return "Another hub answered here than the one this code is for. Open the app at the address openshrimp device invite gave you.";
     case "unreachable":
       return "Can't reach your hub at this address. Is it running?";
     case "timeout":

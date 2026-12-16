@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { loadLink } from "@openshrimp/link";
 import { App } from "./App.tsx";
 import { PhoneApp } from "./boot.tsx";
-import { FIXTURES, type Fixture } from "./hub/fixtures.ts";
+import { FIXTURES, UPDATE_STATES, type Fixture, type UpdateFixture } from "./hub/fixtures.ts";
 import { MockHubClient } from "./hub/mock.ts";
 import { browserStore } from "./phone/store.ts";
 import { isInstalled, isIos } from "./phone/support.ts";
@@ -18,7 +18,9 @@ import "./styles.css";
  * link to its hub (`boot.tsx`). With `?fixture=…`, and always in development (Vite), it runs on
  * **the mock**, which the query sets up for playtests and screenshots (`docs/agents/app.md`):
  * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`,
- * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated). Both take
+ * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated), `updates` (an
+ * update moment: `current`, `ask`, `hub`, `restarting`, `updating`, `done`, `waiting`,
+ * `went-back`, `off`). Both take
  * `theme` (light | dark), `inset` (top,bottom px: the safe areas a phone would give) and
  * `freeze` (time values stand still).
  */
@@ -48,6 +50,9 @@ function mockApp() {
     shrimpAnswersAfterMs: secs("shrimp"),
     signOutAfterMs: secs("expire"),
     notifications: notifyFlags(q.get("notify")),
+    ...((UPDATE_STATES as readonly string[]).includes(q.get("updates") ?? "")
+      ? { updates: q.get("updates") as UpdateFixture }
+      : {}),
   });
   // For the console and the screenshot script: client.arriveAsk("send"), shrimpAnswers(id), …
   (window as unknown as { __mock: MockHubClient }).__mock = client;

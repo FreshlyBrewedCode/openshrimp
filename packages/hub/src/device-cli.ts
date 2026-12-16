@@ -14,6 +14,10 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
   device pair [--name <name>] [--keep-open]
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
+  device invite [--url https://<name>[:port]] [--name <name>]
+                                 Add the OpenShrimp app on a phone or a browser: prints a link,
+                                 its QR code and a code to type (once, for 10 minutes). The old
+                                 name, openshrimp phone, still works for now
   device update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>]
                [--ask] [--no-wait]
                                  Update a paired shrimp's firmware over the air: the image from
@@ -36,7 +40,7 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
   device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--ask] [--no-wait] | update --cancel <name> | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | invite [--url https://<name>] [--name <name>] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--ask] [--no-wait] | update --cancel <name> | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(
@@ -59,10 +63,12 @@ export function deviceCommand(
   if (action === "list" && !arg) {
     const all = store.list();
     if (all.length === 0)
-      say("No paired devices. Pair one with: openshrimp device pair (a phone: openshrimp phone)");
+      say(
+        "No paired devices. Pair one with: openshrimp device pair (the app on a phone or a browser: openshrimp device invite)",
+      );
     for (const d of all) {
       // Paired by code: the encrypted link only (the old clear-text one is refused for its key).
-      // A phone: enrolled by openshrimp phone, the owner role on the encrypted link only.
+      // A phone: enrolled by openshrimp device invite, the owner role on the encrypted link only.
       const how = isPhone(d)
         ? `enrolled ${d.pairedAt ?? d.added}  owner role, encrypted link only`
         : d.via

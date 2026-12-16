@@ -96,7 +96,7 @@ export function decodeJoinCode(text: string): Uint8Array | null {
 export const APP_PATH = "/app/";
 
 /**
- * The enrolment link `openshrimp phone` prints and draws as a QR code:
+ * The enrolment link `openshrimp device invite` prints and draws as a QR code:
  * `<origin>/app/#join=<secret, base64url>&hub=<hub id, base64url>`. `origin` is the address the
  * phone should use for the hub (the tailnet name over HTTPS, or loopback on the hub's own
  * computer). The secret is in the **fragment**: a browser never sends it in a request, so it is
@@ -388,6 +388,11 @@ export interface ShrimpItem {
   battery?: number;
   /** When it was last connected (ms), when it is not now. */
   lastSeen?: number;
+  /**
+   * The firmware it said it runs at its last sign-in (#270): the version, and the short hash of
+   * its image (`5c25cc2`) when it said one. Absent: a hub before this field, or never said.
+   */
+  firmware?: { version: string; hash: string | null };
 }
 
 export interface AppItem {
@@ -515,6 +520,11 @@ export interface UpdatesState {
   /** The whole in one sentence ("Up to date: 0.4.0-pre.3."). */
   summary: string;
   /**
+   * The hub's time zone (IANA, "UTC", "America/New_York"): `settings.at` and the daily check are in it, so
+   * whoever shows `next` or `last.at` shows them in this zone too. Absent: a hub before this field.
+   */
+  zone?: string;
+  /**
    * A release install's last update of itself (the launcher's record): on trial now, updated,
    * went back (and why), in one sentence. Absent or null: none, or not a release install.
    */
@@ -607,7 +617,16 @@ export interface SystemUpdateState {
     ended: number | null;
     phase: SystemPhase;
     hub: SystemHubStep;
-    shrimps: { name: string; step: SystemShrimpStep; text: string }[];
+    /**
+     * `percent`: how much of the image a shrimp being updated has (`updating` only; absent before
+     * its first chunk, and from a hub before this field).
+     */
+    shrimps: {
+      name: string;
+      step: SystemShrimpStep;
+      text: string;
+      percent?: number;
+    }[];
     /** Where it is, in one sentence. */
     text: string;
   } | null;

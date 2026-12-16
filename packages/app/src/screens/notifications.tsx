@@ -91,8 +91,8 @@ export function NotificationsPage() {
                 label="Notifications for questions"
                 value={n.on ? "on" : "off"}
                 options={[
-                  { value: "off", label: "Off" },
                   { value: "on", label: "On" },
+                  { value: "off", label: "Off" },
                 ]}
                 onChange={(v) => !busy && set(v === "on", n.preview)}
               />
@@ -130,8 +130,8 @@ export function NotificationsPage() {
                 label="Show the question in the notification"
                 value={n.preview ? "on" : "off"}
                 options={[
-                  { value: "off", label: "Off" },
                   { value: "on", label: "On" },
+                  { value: "off", label: "Off" },
                 ]}
                 onChange={(v) => !busy && set(true, v === "on")}
               />

@@ -104,7 +104,7 @@ export class HubLinkSession {
        * asks every few seconds, so the hub keeps these to a line a minute.
        */
       pairRefusal?: Log;
-      /** The phone's enrolment core (`openshrimp phone`); absent: `?join` is always refused. */
+      /** The phone's enrolment core (`openshrimp device invite`); absent: `?join` is always refused. */
       phonePairing?: Pairing;
       /** The owner role; absent: `owner-hello` reaches the hub core, which refuses it. */
       owner?: OwnerRole;
@@ -207,7 +207,7 @@ export class HubLinkSession {
       accepted.free();
       return this.refuse(
         this.opts.socket.join
-          ? "pair mode (a phone): no enrolment is open (openshrimp phone), or another phone holds it"
+          ? "pair mode (a phone): no enrolment is open (openshrimp device invite), or another phone holds it"
           : "pair mode: no pairing window is open, or another shrimp holds it",
         this.opts.pairRefusal ?? this.opts.refusal,
       );

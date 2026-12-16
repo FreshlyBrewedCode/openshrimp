@@ -25,7 +25,7 @@ import { pinStore, simulatorSeed, type SeedStorage } from "./secure.ts";
 /**
  * Pairing a shrimp from the phone (ADR 0010's PWA flows, ADR 0014; #156): the simulator's own
  * client (what the page runs) is the shrimp; the phone is the owner client over the real link,
- * enrolled by `openshrimp phone`'s own code. The phone opens the window and relays what the
+ * enrolled by `openshrimp device invite`'s own code. The phone opens the window and relays what the
  * person scanned (the pairing address of the QR code) or typed (the six digits); the hub stores
  * the shrimp in `devices.json` itself. Real sockets on 127.0.0.1, port 0, temp dirs, no --dev.
  */
@@ -75,7 +75,7 @@ async function setup() {
   });
   cleanups.push(() => serving.stop());
   const origin = `http://127.0.0.1:${serving.port}`;
-  // The phone: `openshrimp phone`, then the app's enrolment with a WebCrypto key.
+  // The phone: `openshrimp device invite`, then the app's enrolment with a WebCrypto key.
   const out: string[] = [];
   const done = phoneCommand({
     port: serving.port,

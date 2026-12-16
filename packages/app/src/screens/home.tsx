@@ -4,6 +4,7 @@ import { useNav } from "../nav/router.tsx";
 import { Icon, KindIcon } from "../ui/icons.tsx";
 import { ago, breakable, Pane, Screen } from "../ui/kit.tsx";
 import { Thumb } from "../ui/device.tsx";
+import { RESTARTING, restarting, settingsLine, UpdateHome, updateTitle } from "./updates.tsx";
 
 /** The byline's right side and the headline while the link is not up. */
 export function linkWords(h: HubInfo): { right: string; title: string | null; fix?: string } {
@@ -41,7 +42,11 @@ export function Home() {
   const conns = useLive(hub.connections);
   const settings = useLive(hub.settings);
   const now = useNow();
-  const link = linkWords(info);
+  const updates = useLive(hub.updates);
+  // The hub restarting into its update is part of the update, not a lost link.
+  const link = restarting(updates, info)
+    ? { right: RESTARTING, title: null, fix: undefined }
+    : linkWords(info);
 
   const on = apps.filter((a) => a.on).length;
   const connected = conns.filter((c) => c.state !== "available");
@@ -57,10 +62,15 @@ export function Home() {
       kind="home"
       name={info.name}
       right={link.right}
-      title={link.title ?? (asks.length ? "Needs you" : "All calm")}
+      title={
+        updateTitle(updates, info) ??
+        link.title ??
+        (asks.length || updates?.question ? "Needs you" : "All calm")
+      }
       sub={link.fix}
       strip={false}
     >
+      <UpdateHome />
       {asks.map((a) => (
         <AskPane key={a.id} ask={a} now={now} onOpen={() => nav.push({ name: "ask", id: a.id })} />
       ))}
@@ -82,7 +92,10 @@ export function Home() {
       <Section
         kind="settings"
         name="Settings"
-        detail={`${assistant?.provider ?? "No assistant"} · ${settings.secrets.store.split(",")[0]}`}
+        detail={
+          settingsLine(updates) ??
+          `${assistant?.provider ?? "No assistant"} · ${settings.secrets.store.split(",")[0]}`
+        }
         onClick={() => nav.push({ name: "settings" })}
       />
     </Screen>
@@ -149,6 +162,7 @@ function ShrimpsPane({ shrimps }: { shrimps: Shrimp[] }) {
           <div className="n big">{s.name}</div>
           <div className="d" style={{ marginTop: 2 }}>
             {s.where}
+            {s.firmware && /^\d/.test(s.firmware.version) ? ` · ${s.firmware.version}` : ""}
             {s.battery !== undefined ? ` · ${s.battery}%` : ""}
           </div>
           <div

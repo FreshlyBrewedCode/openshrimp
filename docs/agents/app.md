@@ -54,22 +54,25 @@ Served by a hub (after `bun run app:build`, or `bun run demo`, which builds the 
 
 The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 
-| Flag                   | What it does                                                                                                                            |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `first-run` (no shrimp: the app opens on the first run) |
-| `latency=<ms>`         | every request waits this long (default 350); the link connects after it                                                                 |
-| `arrive=<s>`           | an ask ("Send mail to Robin?") arrives after this long                                                                                  |
-| `shrimp=<s>`           | the shrimp answers every open ask this long after it came (the race)                                                                    |
-| `expire=<s>`           | Calendar's sign-in runs out: it needs signing in again                                                                                  |
-| `theme=light\|dark`    | pins the theme (otherwise the phone's setting)                                                                                          |
-| `inset=<top>,<bottom>` | the safe areas a phone would give (screenshots: `54,34`)                                                                                |
-| `freeze`               | time values stand still                                                                                                                 |
-| `notify=`              | Notifications (#292), comma-separated: `on`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub` |
+| Flag                   | What it does                                                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `first-run` (no shrimp: the app opens on the first run)       |
+| `latency=<ms>`         | every request waits this long (default 350); the link connects after it                                                                       |
+| `arrive=<s>`           | an ask ("Send mail to Robin?") arrives after this long                                                                                        |
+| `shrimp=<s>`           | the shrimp answers every open ask this long after it came (the race)                                                                          |
+| `expire=<s>`           | Calendar's sign-in runs out: it needs signing in again                                                                                        |
+| `theme=light\|dark`    | pins the theme (otherwise the phone's setting)                                                                                                |
+| `inset=<top>,<bottom>` | the safe areas a phone would give (screenshots: `54,34`)                                                                                      |
+| `freeze`               | time values stand still                                                                                                                       |
+| `notify=`              | Notifications (#292), comma-separated: `on`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub`       |
+| `updates=`             | an update moment (#270; adds Bedside, on a battery): `current`, `ask`, `hub`, `restarting`, `updating`, `done`, `waiting`, `went-back`, `off` |
 
 The mock's shrimp shows **482 916** first; a wrong code makes it show **250 731**, then
 **613 058**; the third wrong code pauses pairing (round 7: three tries). Any address of the
 pairing format pairs by QR. In the console, `__mock` is the client: `__mock.arriveAsk("send")`,
-`__mock.shrimpAnswers("ask-send", "no")`, `__mock.signOut("mail")`, `__mock.dropLink()`.
+`__mock.shrimpAnswers("ask-send", "no")`, `__mock.signOut("mail")`, `__mock.dropLink()`,
+`__mock.moment("waiting")` (an update moment), `__mock.shrimpWentBack("Desk")`. Update, from the
+question, runs the whole update in the mock: the hub, its restart (the link drops), each shrimp.
 
 Example: `http://127.0.0.1:7973/app/?fixture=busy&shrimp=20#/`.
 
@@ -229,6 +232,35 @@ amendment of 2026-12-16.
   screenshots never do: `startKit({push: {fetch}})` takes the hub's fake push service
   (`packages/hub/src/push/fake-push.ts`).
 
+## Updates (#270)
+
+`screens/updates.tsx`, round 10's board (moment 8), on the `updates` topic (ADR 0015; the hub's
+side in [hub.md](hub.md#updates-openshrimp-update)):
+
+- **The question on Home** (`UpdateHome`), like any ask: "Update to 0.3.0?"; opened
+  (`#/update`), every device's two versions ("0.2.0 → 0.3.0"; the hub "goes first", a shrimp on a
+  battery waits for the cable), the release notes (the GitHub tag) and **Later** / **Update**.
+  A Yes for an older version than the one found is a conflict and says so.
+- **Updating:** one pane per device (the hub's step, then each shrimp with its percent from the
+  hub, `percent` in the run). **The hub restarts mid-update:** while the run is in its hub or
+  restarting phase the dropped link reads "Restarting…" and "Hub restarting…" (`kit.tsx`
+  `LinkState`), never "Reconnecting…". Once the hub's version changed the page reloads by itself
+  on a calm screen (Home, the update, Settings; `NewAppReload`), since the open page is the older
+  app; on a form it waits.
+- **Done** is one calm line on Home ("Updated to 0.3.0", "1 waits" for a shrimp on a battery);
+  it leaves once seen on Home and left (`openshrimp-updates-seen` in local storage). **A shrimp
+  that went back** or declined says so in plain words (Desk: "Went back to 0.2.0", "0.3.0 did not
+  start. Bedside was not started."), with Try again for the devices that did not update; it leaves once opened or
+  after a day. A shrimp whose firmware did not change is "already current" and is not flashed.
+- **Settings › Updates** (`#/settings/updates`): the version and the last check ("Check now"),
+  the daily check and its time (in the hub's time zone, `zone`), automatic updates (off by
+  default: hub first, then the shrimps), the pre-release channel, each shrimp with its version
+  and hash (`firmware` in the `shrimps` topic: what the shrimp said when it connected this run,
+  kept while it is offline). **The Yes for a hub's firmware key is never given on the phone**
+  (the page says so): it stays on the shrimp.
+- A hub that cannot update itself (a git checkout, a Nix build) says how to update it; Update is
+  not offered there.
+
 ## The service worker and the policy
 
 `src/sw.ts` (built to `dist/sw.js`, so its scope is `/app/` and it can never take over the lab)
@@ -254,7 +286,9 @@ answered on the phone and one the shrimp answered first, apps, approvals, a role
 shrimp (a wrong code, then its QR code), signing in at the fake provider with the pasted
 address, a request while the link is down, a removed phone, notifications on and off through the
 hub's fake push service (a question pushed, its notification closed once answered, a test, the
-reason when the browser can't); and without a hub, the screen's
+reason when the browser can't), a press racing the renewal at start, the updates (#270: settings
+kept, Check now against a fake GitHub, the question, Later, a stale Yes, the Yes leading to a
+fake install and restart, Cancel refused); and without a hub, the screen's
 subscription with the page hidden, the link's states, a hub of another vocabulary, the sign-in
 capture.
 

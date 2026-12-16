@@ -7,6 +7,7 @@ import { useThisPhone } from "../phone/context.tsx";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
+import { updatesDetail } from "./updates.tsx";
 
 const roleDetail = (r: Role) =>
   r.address ? `${r.model} · ${r.address}` : `over ${r.via} · model ${r.model}`;
@@ -19,6 +20,9 @@ export function Settings() {
   const s = useLive(hub.settings);
   const phone = useThisPhone();
   const notes = useLive(hub.notifications);
+  const updates = useLive(hub.updates);
+  // The rows after "What leaves the hub" alternate from there.
+  const more = (notes.can !== "hub" ? 1 : 0) + (updates ? 1 : 0);
   const row = (alt: boolean, label: string, name: string, detail: string, onClick?: () => void) => (
     <Pane
       key={label}
@@ -71,15 +75,23 @@ export function Settings() {
             : "Questions while the app is closed",
           () => nav.push({ name: "notifications" }),
         )}
+      {updates &&
+        row(
+          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+          "Updates",
+          `OpenShrimp ${updates.version}`,
+          updatesDetail(updates),
+          () => nav.push({ name: "updates" }),
+        )}
       {row(
-        (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+        (s.roles.length + more) % 2 === 0,
         "The hub",
         info.name,
         `Version ${info.version} · ${linkWords(info).right}`,
       )}
       {phone &&
         row(
-          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 1,
+          (s.roles.length + more) % 2 === 1,
           "This phone",
           info.phone ?? phone.name,
           `Added to ${info.name}`,

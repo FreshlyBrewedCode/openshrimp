@@ -104,10 +104,21 @@ function LinkNote() {
 }
 
 function LinkState({ hub }: { hub: HubClient }) {
-  const link = useLive(hub.hub).link;
+  const info = useLive(hub.hub);
+  const updates = useLive(hub.updates);
+  const link = info.link;
   if (link.kind === "connected") return <div className="sp" />;
-  const text =
-    link.kind === "connecting"
+  // The hub restarting into its update: part of the update, said so (round 10, #270).
+  const run = updates?.run;
+  const restarting =
+    link.kind !== "refused" &&
+    run !== undefined &&
+    run !== null &&
+    run.ended === null &&
+    (run.phase === "hub" || run.phase === "restarting");
+  const text = restarting
+    ? "Hub restarting…"
+    : link.kind === "connecting"
       ? "Connecting…"
       : link.kind === "lost"
         ? "Reconnecting…"

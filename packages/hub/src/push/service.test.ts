@@ -57,7 +57,13 @@ const ask = (id: string, extra: Partial<AskItem> = {}): AskItem => ({
 });
 
 function setup(
-  o: { dir?: string; phones?: Record<string, string>; secrets?: SecretStore | null } = {},
+  o: {
+    dir?: string;
+    phones?: Record<string, string>;
+    secrets?: SecretStore | null;
+    /** The hub's way: the paired phones' keys in one read (`phoneKeys`), each read counted. */
+    oneRead?: boolean;
+  } = {},
 ) {
   const dir = o.dir ?? temp();
   // The manual clock is the monotonic one; the wall clock is it plus `wall.shift` (a change of
@@ -70,6 +76,7 @@ function setup(
   let asks: AskItem[] = [];
   const phones = new Map(Object.entries(o.phones ?? { "key-pixel": "pixel", "key-ipad": "ipad" }));
   const devices = { readable: true };
+  const reads = { keys: 0, lookups: 0 };
   const secrets = new MemorySecretStore();
   const push = new PushService({
     file: join(dir, PUSH_FILE),
@@ -77,9 +84,19 @@ function setup(
     lock: join(dir, "push-key.lock"),
     phones: {
       // Like the device store: an unreadable devices.json pairs nobody.
-      lookup: (k) =>
-        devices.readable && phones.has(k) ? { name: phones.get(k)!, phone: true } : null,
+      lookup: (k) => {
+        reads.lookups++;
+        return devices.readable && phones.has(k) ? { name: phones.get(k)!, phone: true } : null;
+      },
       readable: () => devices.readable,
+      ...(o.oneRead
+        ? {
+            phoneKeys: () => {
+              reads.keys++;
+              return devices.readable ? new Set(phones.keys()) : null;
+            },
+          }
+        : {}),
     },
     clock: { now: wallNow, later: clock.later },
     mono: clock.now,
@@ -109,6 +126,7 @@ function setup(
     push,
     secrets,
     phones,
+    reads,
     on,
     step,
     setAsks: (a: AskItem[]) => {
@@ -487,6 +505,25 @@ describe("the push service, when things go wrong (review of #298)", () => {
     t.phones.delete("key-pixel");
     t.push.prune();
     expect(t.push.state("key-pixel").on).toBe(false);
+  });
+
+  test("prune decides from one read of the paired phones (#270's follow-up of #292)", async () => {
+    const t = setup({ oneRead: true });
+    await t.on("key-pixel");
+    await t.on("key-ipad");
+    t.phones.delete("key-ipad");
+    t.reads.keys = 0;
+    t.reads.lookups = 0;
+    t.push.prune();
+    expect(t.reads).toEqual({ keys: 1, lookups: 0 });
+    expect(t.push.state("key-ipad").on).toBe(false);
+    expect(t.push.state("key-pixel").on).toBe(true);
+    // Unreadable: that one read says so, and nothing is dropped.
+    t.devices.readable = false;
+    t.phones.delete("key-pixel");
+    t.push.prune();
+    expect(t.push.state("key-pixel").on).toBe(true);
+    expect(t.reads.lookups).toBe(0);
   });
 
   test("the delay and the gap follow a monotonic clock, not the wall clock", async () => {

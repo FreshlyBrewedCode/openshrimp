@@ -247,6 +247,29 @@ describe("what a check says", () => {
     );
   });
 
+  test("after the hub updated to what the last check found, nothing says it is available (#270)", async () => {
+    const r = rig();
+    publish(r, "0.4.0-pre.2", 2);
+    const before = open(r, { version: { version: "0.4.0-pre.1", order: 1, kind: "release" } });
+    before.checks.change({ channel: "prerelease" }, "test");
+    await before.checks.check("test");
+    expect(before.checks.state().summary).toStartWith("Update available: 0.4.0-pre.2.");
+    // The hub restarts into what it found: the stored sentence is no longer true.
+    await before.checks.stop();
+    const after = open(r, { version: RELEASE });
+    const st = after.checks.state();
+    expect(st.available).toBeNull();
+    expect(st.summary).toBe("Up to date: 0.4.0-pre.2 is the newest on the pre-release channel.");
+    expect(st.last?.text).toBe(st.summary);
+    // The zone the daily check runs in (the scheduler's).
+    expect(st.zone).toBe("UTC");
+    // A check that failed keeps its own words.
+    r.github.down = true;
+    r.clock.advance(CHECK_NOW_MS);
+    await after.checks.check("test2");
+    expect(after.checks.state().last?.text).toStartWith("The update check failed");
+  });
+
   test("a checkout is compared by the release tag it is based on; with none, that is said", async () => {
     const r = rig();
     publish(r, "0.4.0", 5);

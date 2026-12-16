@@ -544,7 +544,16 @@ export class ReleaseChecks {
           text: availableWords(avail, this.o.version),
         }
       : null;
-    const last = st.last ? { at: st.last.at, ok: st.last.ok, text: st.last.text } : null;
+    // The last check's sentence as it is now: once this hub runs what that check found (it
+    // updated since), "Update available" is no longer true, and nothing newer is on offer.
+    const followed = settings.channel === "stable" ? [st.seen.stable] : Object.values(st.seen);
+    const upToDate =
+      st.last?.ok && !avail && followed.some((x) => x !== undefined)
+        ? `Up to date: ${this.o.version.version} is the newest on the ${channelName(settings.channel)} channel.`
+        : null;
+    const last = st.last
+      ? { at: st.last.at, ok: st.last.ok, text: upToDate ?? st.last.text }
+      : null;
     const next = settings.check ? this.next() : null;
     let summary: string;
     if (!this.hasKey(settings.channel))
@@ -574,6 +583,7 @@ export class ReleaseChecks {
       last,
       available: availItem,
       summary,
+      zone: this.o.scheduler?.timeZone ?? hubZone(),
       hubUpdate: this.hubUpdate(),
       system,
     };
@@ -591,6 +601,15 @@ export class ReleaseChecks {
       return `daily check at ${checkTime(s, this.o.hubId)}, ${channel} channel: no release key is built in yet, so it calls nothing (openshrimp update settings --check off)`;
     if (!this.o.scheduler) return `${channel} channel; no daily check without a data dir`;
     return `daily check at ${checkTime(s, this.o.hubId)} with GitHub (api.github.com, no account), ${channel} channel (openshrimp update settings --check off)`;
+  }
+}
+
+/** This hub's time zone (IANA): the daily check's time and `next` are in it. */
+export function hubZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
   }
 }
 

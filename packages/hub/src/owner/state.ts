@@ -44,9 +44,33 @@ export interface StateSources {
   asks: OwnerAsks;
 }
 
-type Connected = DeviceIdentity & { profile: string; firmware: string; lifeline: boolean };
+type Connected = DeviceIdentity & {
+  profile: string;
+  firmware: string;
+  lifeline: boolean;
+  image?: string;
+};
+
+/**
+ * A shrimp's firmware in the phone's words (#270): its `hello`'s text (`0.4.0+5c25cc2`, the
+ * version and the short hash of its image) split in two; the image's own SHA-256, when it said
+ * one, gives the hash.
+ */
+export function firmwareOf(text: string, image?: string): { version: string; hash: string | null } {
+  const plus = text.lastIndexOf("+");
+  const version = plus > 0 ? text.slice(0, plus) : text;
+  const tail = plus > 0 ? text.slice(plus + 1) : "";
+  const hash = image ? image.slice(0, 7) : /^[0-9a-f]{7,64}$/.test(tail) ? tail.slice(0, 7) : null;
+  return { version, hash };
+}
 
 export class OwnerState {
+  /**
+   * The firmware each shrimp said at its last sign-in while this hub ran (by name). Not the
+   * pairing's record: that one is never updated, and an update changes what a shrimp runs.
+   */
+  private readonly firmware = new Map<string, { version: string; hash: string | null }>();
+
   constructor(private readonly s: StateSources) {}
 
   hub(phone: string): HubState {
@@ -85,6 +109,9 @@ export class OwnerState {
       .map((d): ShrimpItem => {
         const on = online.get(d.name);
         const sim = isSimulator(d);
+        const now = all.get(d.name);
+        if (now) this.firmware.set(d.name, firmwareOf(now.firmware, now.image));
+        const fw = this.firmware.get(d.name);
         const seen = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
         return {
           id: d.name,
@@ -96,6 +123,7 @@ export class OwnerState {
           brief: on ? brief : "",
           asks: on !== undefined && asks,
           ...(!on && Number.isFinite(seen) ? { lastSeen: seen } : {}),
+          ...(fw ? { firmware: fw } : {}),
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name));

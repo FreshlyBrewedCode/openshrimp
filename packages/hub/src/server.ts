@@ -48,7 +48,7 @@ import { fileTrust, memoryTrust } from "./update/trust.ts";
 import { Pairing } from "./pairing.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
-import { DeviceStore, kindOf, type DeviceRecord } from "./devices.ts";
+import { DeviceStore, isPhone, kindOf, type DeviceRecord } from "./devices.ts";
 import { OwnerService } from "./owner/service.ts";
 import { PUSH_FILE, PushService, VAPID_LOCK } from "./push/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
@@ -546,6 +546,23 @@ export function serve(opts: ServeOptions): Serving {
           return false;
         }
       },
+      // One read for `prune` (#270's follow-up of #292); without a store, `lookup` per key.
+      ...(store
+        ? {
+            phoneKeys: () => {
+              try {
+                return new Set(
+                  store
+                    .list()
+                    .filter((d) => isPhone(d))
+                    .map((d) => d.key),
+                );
+              } catch {
+                return null;
+              }
+            },
+          }
+        : {}),
     },
     clock,
     log,
@@ -569,6 +586,7 @@ export function serve(opts: ServeOptions): Serving {
     updates: releaseChecks,
     system: () => system,
     push: () => push,
+    progress: (shrimp) => updates.progress(shrimp),
     clock,
     log,
     ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),

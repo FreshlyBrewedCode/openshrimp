@@ -75,6 +75,115 @@ export interface Shrimp {
   brief: string;
   /** Something on its screen waits for an answer. */
   asks: boolean;
+  /** The firmware it runs (its version, and its image's short hash), when the hub knows it. */
+  firmware?: { version: string; hash: string | null };
+}
+
+/** The hub's own updates and the system update (round 10, moment 8; #270). */
+export type UpdateChannel = "stable" | "prerelease";
+
+/** Where a system update is: the hub's step, the shrimps' turn, waiting, or how it ended. */
+export type UpdatePhase =
+  | "hub"
+  | "restarting"
+  | "shrimps"
+  | "waiting"
+  | "done"
+  | "stopped"
+  | "went-back"
+  | "failed"
+  | "cancelled"
+  | "replaced";
+
+export type UpdateShrimpStep =
+  | "queued"
+  | "updating"
+  | "waiting"
+  | "updated"
+  | "current"
+  | "failed"
+  | "rolled-back"
+  | "not-started"
+  | "skipped";
+
+export type UpdateHubStep =
+  | "staging"
+  | "installing"
+  | "restarting"
+  | "on-trial"
+  | "updated"
+  | "went-back"
+  | "failed"
+  | "skipped";
+
+export interface UpdateRun {
+  id: string;
+  version: string;
+  /** The hub's version when it started. */
+  from: string;
+  by: "owner" | "automatic";
+  started: number;
+  /** When it ended (ms); null while it runs. */
+  ended: number | null;
+  phase: UpdatePhase;
+  hub: UpdateHubStep;
+  /** One per shrimp, in the order they go; `percent` while one is being updated. */
+  shrimps: {
+    name: string;
+    step: UpdateShrimpStep;
+    text: string;
+    percent?: number;
+  }[];
+  /** Where it is, in one sentence (the hub's). */
+  text: string;
+}
+
+export interface Updates {
+  /** What the hub runs. */
+  version: string;
+  /** This hub updates itself (a release install under its launcher); else `can` says why not. */
+  can: { ok: boolean; text: string };
+  settings: {
+    /** The daily check is on. */
+    check: boolean;
+    /** Its time, `hh:mm` in the hub's time zone. */
+    at: string;
+    atDefault: boolean;
+    channel: UpdateChannel;
+    /** Install a new release at the check's time without asking (off by default). */
+    automatic: boolean;
+  };
+  /** What each channel means, one sentence each. */
+  channels: { id: UpdateChannel; words: string }[];
+  /** The hub's time zone (IANA), when it says it. */
+  zone?: string;
+  checking: boolean;
+  /** The last check: when, whether it reached an answer, and that answer in one line. */
+  last: { at: number; ok: boolean; text: string } | null;
+  /** The whole in one sentence. */
+  summary: string;
+  /** The question: a newer release one Yes installs, the hub first, then the shrimps named. */
+  question: {
+    version: string;
+    scope: { hub: boolean; shrimps: string[] };
+    text: string;
+  } | null;
+  /** Later was said for `version`: asked again at `until`. */
+  later: { version: string; until: number } | null;
+  /** The run under way, or the last one. */
+  run: UpdateRun | null;
+  /** The newest release is held back here (it went back or failed). */
+  held: { version: string; text: string } | null;
+  /** The last run left shrimps behind on the hub's version: a Yes for it updates them. */
+  rest: { version: string; shrimps: string[]; text: string } | null;
+}
+
+export interface UpdateSettingsPatch {
+  check?: boolean;
+  /** `hh:mm`, or null for the hub's default. */
+  at?: string | null;
+  channel?: UpdateChannel;
+  automatic?: boolean;
 }
 
 /** A shrimp's screen as the device draws it: a scene and the widget specs it names. */
@@ -365,6 +474,19 @@ export interface HubClient {
   testNotification(): Promise<{ ok: boolean; text: string }>;
   /** The Notifications screen opened: get ready, so a press waits for less (the hub's key). */
   prepareNotifications?(): void;
+
+  /** The updates (round 10, moment 8): null until the hub said them, or a hub without them. */
+  readonly updates: Live<Updates | null>;
+  /** "Check now": the hub looks for a release; its answer in words. */
+  checkUpdates(): Promise<{ ok: boolean; text: string }>;
+  /** Changes the update settings (only those given); what the hub said about it. */
+  setUpdateSettings(patch: UpdateSettingsPatch): Promise<string>;
+  /** The Yes: the hub first, then every shrimp. `version` is the one shown. */
+  startUpdate(version: string): Promise<string>;
+  /** Later: the question comes back tomorrow. */
+  laterUpdate(version: string): Promise<string>;
+  /** Stops a system update: the shrimps not started are not started. */
+  cancelUpdate(): Promise<string>;
 
   on(listener: (e: HubEvent) => void): () => void;
 }

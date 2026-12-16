@@ -507,7 +507,7 @@ hub alone, by hand. **No release key is built in yet**, so today every check say
 into this hub yet, so it trusts no release" and **calls nothing**.
 
 ```sh
-nix develop -c bun run hub update status                 # version, channel, daily check, what was found (local time)
+nix develop -c bun run hub update status                 # version, channel, daily check, what was found (the hub's time)
 nix develop -c bun run hub update check                  # look now (GitHub at most once a minute)
 nix develop -c bun run hub update channel                # which channel, what each means
 nix develop -c bun run hub update channel prerelease     # what the main branch ships (says what that means)
@@ -538,7 +538,10 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   file to delete. The phone app
   does the same through the owner role (topic `updates`, pushed when it changes, the daily
   check included; requests `updates-check`, `updates-settings`, `updates-start`, `updates-later`
-  and `updates-cancel`; the screens come with #214). A phone set to not trusted may not switch to
+  and `updates-cancel`; the screens: [app.md](app.md#updates-270)). The topic carries the
+  hub's time zone (`zone`, the scheduler's) and, in a run, each shrimp's `percent` while it
+  receives its firmware; the `shrimps` topic carries each shrimp's `firmware` (version and short
+  hash, as it said when it connected this run). A phone set to not trusted may not switch to
   pre-release, turn automatic updates on or start an update (Later and Cancel it may).
 - **What it says:** "Update available: 0.4.0-pre.3, update it your way (this hub runs from a git
   checkout)" for a checkout, a Nix build or an install the hub cannot place, when the release is
@@ -546,7 +549,8 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   installed it); "A release exists: … whether it is older cannot be told" for one with no release
   tag behind it; "Update available: 0.4.0-pre.3. One Yes updates the hub, then every shrimp:
   openshrimp update install, or Update in the phone app." for a release install; "Up to
-  date: …"; "No release on the stable channel yet."; or, for a check that failed, "The update
+  date: …" (also once the hub runs the version the last check found: never "Update available"
+  for the version it runs); "No release on the stable channel yet."; or, for a check that failed, "The update
   check failed: could not reach GitHub: …; the next check is the daily one at 04:37." in one
   line, and nothing more until the next day. Within a minute of the last check, "Check now"
   answers from it and does not call GitHub, whatever the channel.
@@ -557,7 +561,9 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   yet to prove itself. The hub logs it at start, `serve`'s banner has it (`last`), and the
   phone gets it in the `updates` topic (`hubUpdate`: outcome `on-trial`, `updated`,
   `went-back` or `failed`, the versions, the time, the sentence).
-- **The daily check** runs once a day at its time; a check missed while the hub was down is
+- **The daily check** runs once a day at its time, in the hub's time zone (`status` says which,
+  "at 03:00 the hub's time (Europe/Berlin)", and every time in it is in that zone, whatever the
+  shell's `TZ`); a check missed while the hub was down is
   caught up once at start. If its schedule cannot be written (a read-only `schedules/`, a full
   disk) the hub says so in one line and runs without it; nothing in the update check stops or
   delays the hub's start.

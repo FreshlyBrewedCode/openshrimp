@@ -18,6 +18,8 @@ import type { HubVersion } from "../version.ts";
 import {
   HUB_CHECK_TIMEOUT_MS,
   runningHub,
+  statusLines,
+  whenIn,
   updateCommand,
   type UpdateCommandOptions,
 } from "./cli-updates.ts";
@@ -127,11 +129,12 @@ describe("with a hub running on this data dir", () => {
     expect(status.out[0]).toBe(
       "openshrimp 0.3.0+4.abc1234-dev (checkout), on the pre-release channel",
     );
-    // One time zone, said: the daily check's time and every other time are local.
-    expect(status.out[1]).toMatch(
-      /^Daily check: on, at 04:\d\d local time \(the default: 04:00 and this hub's own minutes\); next \d{4}-\d\d-\d\d 04:\d\d local time$/,
+    // One time zone, said: the daily check's time and every other time are the hub's (#270:
+    // not this command line's, which may run with another TZ).
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(status.out[1]).toBe(
+      `Daily check: on, at ${status.out[1]!.match(/at (04:\d\d)/)![1]} the hub's time (${zone}) (the default: 04:00 and this hub's own minutes); next ${status.out[1]!.match(/next (\S+ 04:\d\d)/)![1]} the hub's time`,
     );
-    expect(status.out.join("\n")).not.toContain("UTC");
     expect(status.out).toContain("Available: 0.4.0-pre.3 (prerelease)");
     const off = await run("settings", [], { ...o, flags: { check: "off", at: "05:30" } });
     expect(off.out).toEqual([
@@ -325,6 +328,41 @@ describe("with a hub running on this data dir", () => {
       headers: { Authorization: "Bearer osh_wrong" },
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("the hub's time zone (#270)", () => {
+  test("times show in the hub's zone, not this command line's", () => {
+    const base = {
+      current: { version: "0.4.0", kind: "release" as const },
+      installs: true,
+      settings: {
+        check: true,
+        at: "03:00",
+        atDefault: false,
+        channel: "stable" as const,
+        automatic: false,
+      },
+      channels: [],
+      // 03:00 in Berlin in December is 02:00 UTC: a command line on UTC said 02:00.
+      next: Date.UTC(2026, 11, 17, 2, 0),
+      checking: false,
+      last: { at: Date.UTC(2026, 11, 16, 2, 0), ok: true, text: "Up to date." },
+      available: null,
+      summary: "Up to date.",
+    };
+    const lines = statusLines({ ...base, zone: "Europe/Berlin" });
+    expect(lines[1]).toBe(
+      "Daily check: on, at 03:00 the hub's time (Europe/Berlin); next 2026-12-17 03:00 the hub's time",
+    );
+    expect(lines).toContain("Last check: 2026-12-16 03:00 the hub's time: Up to date.");
+    expect(whenIn(Date.UTC(2026, 6, 1, 1, 30), "Europe/Berlin")).toBe(
+      "2026-07-01 03:30 the hub's time",
+    );
+    // An older hub says no zone: this machine's local time, said so.
+    expect(statusLines(base)[1]).toMatch(
+      /^Daily check: on, at 03:00 local time; next .* local time$/,
+    );
   });
 });
 

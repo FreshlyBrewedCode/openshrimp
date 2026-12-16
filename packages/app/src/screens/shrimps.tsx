@@ -43,6 +43,7 @@ export function Shrimps() {
             <div className="n big">{s.name}</div>
             <div className="d" style={{ marginTop: 2 }}>
               {s.where}
+              {s.firmware && /^\d/.test(s.firmware.version) ? ` · ${s.firmware.version}` : ""}
               {s.battery !== undefined ? ` · ${s.battery}%` : ""}
               {s.online ? "" : s.updatesOnly ? " · connected for updates only" : " · offline"}
             </div>
@@ -67,6 +68,12 @@ export function ShrimpPage({ id }: { id: string }) {
   if (!s) return <Gone />;
   const facts: [string, string][] = [
     ["Where", s.where],
+    // One name, one number (round 10): the hash only where builds are told apart.
+    ...(s.firmware
+      ? ([
+          ["Firmware", `${s.firmware.version}${s.firmware.hash ? ` · ${s.firmware.hash}` : ""}`],
+        ] as [string, string][])
+      : []),
     ...(s.battery !== undefined ? ([["Battery", `${s.battery}%`]] as [string, string][]) : []),
     ["On its screen", s.showing],
   ];

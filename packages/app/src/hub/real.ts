@@ -19,6 +19,7 @@ import {
   type SettingsState,
   type ShrimpItem,
   type Topic,
+  type UpdatesState,
 } from "@openshrimp/protocol";
 import { browserPush, PushRefused, type PushPort } from "../phone/push.ts";
 import { matchesRedirect, SIGN_IN_CHANNEL } from "./sign-in.ts";
@@ -45,6 +46,8 @@ import {
   type ShrimpScreen,
   type SignInStart,
   type ToolMode,
+  type Updates,
+  type UpdateSettingsPatch,
 } from "./types.ts";
 
 /**
@@ -155,7 +158,47 @@ export const toShrimp = (s: ShrimpItem): Shrimp => ({
   showing: s.showing || "Nothing on its screen",
   brief: s.brief || "Nothing yet",
   asks: s.asks,
+  ...(s.firmware ? { firmware: s.firmware } : {}),
 });
+
+/** The `updates` topic as the screens take it; null for a hub that does not check at all. */
+export function toUpdates(u: UpdatesState): Updates {
+  const sys = u.system ?? null;
+  return {
+    version: u.current.version,
+    can: sys?.can ?? { ok: false, text: u.summary },
+    settings: u.settings,
+    channels: u.channels,
+    ...(u.zone ? { zone: u.zone } : {}),
+    checking: u.checking,
+    last: u.last,
+    summary: u.summary,
+    question: sys?.question
+      ? {
+          version: sys.question.version,
+          scope: sys.question.scope,
+          text: sys.question.text,
+        }
+      : null,
+    later: sys?.later ?? null,
+    run: sys?.run
+      ? {
+          id: sys.run.id,
+          version: sys.run.version,
+          from: sys.run.from,
+          by: sys.run.by,
+          started: sys.run.started,
+          ended: sys.run.ended,
+          phase: sys.run.phase,
+          hub: sys.run.hub,
+          shrimps: sys.run.shrimps,
+          text: sys.run.text,
+        }
+      : null,
+    held: sys?.held ?? null,
+    rest: sys?.rest ?? null,
+  };
+}
 
 export const toApp = (a: AppItem): App => ({
   id: a.id,
@@ -277,6 +320,7 @@ export class RealHubClient implements HubClient {
   readonly asks: Live<Ask[]>;
   readonly settings: Live<Settings>;
   readonly notifications: Live<Notifications>;
+  readonly updates: Live<Updates | null>;
 
   private readonly link: OwnerPort;
   private readonly push: PushPort;
@@ -285,6 +329,11 @@ export class RealHubClient implements HubClient {
   private pushLocal = 0;
   /** This run turned notifications off: the hub's push key changed and renewing needs a press. */
   private pushLapsed = false;
+  /**
+   * Raised by every press of the Notifications switch: a renewal at start that began before a
+   * press stops at its next step, so it never undoes what the press set.
+   */
+  private pushPress = 0;
   private readonly pushListeners = new Set<() => void>();
   private readonly hubName: string;
   private readonly visibility: Visibility;
@@ -316,6 +365,7 @@ export class RealHubClient implements HubClient {
     );
     this.asks = mapped(this.link.topic<AskItem[]>("asks"), (l) => l.map(toAsk), []);
     this.settings = mapped(this.link.topic<SettingsState>("settings"), toSettings, EMPTY_SETTINGS);
+    this.updates = mapped(this.link.topic<UpdatesState>("updates"), toUpdates, null);
     this.push = o.push ?? browserPush();
     let pushMemo: { key: unknown[]; value: Notifications } | null = null;
     this.notifications = {
@@ -393,7 +443,8 @@ export class RealHubClient implements HubClient {
       }),
     );
     // Held for as long as the client runs: the home stack and the events need them.
-    for (const live of [this.hub, this.apps, this.settings]) this.offs.push(live.subscribe(noop));
+    for (const live of [this.hub, this.apps, this.settings, this.updates])
+      this.offs.push(live.subscribe(noop));
     this.watchAsks();
     this.watchConnections();
     this.watchPush(hubTopic);
@@ -627,6 +678,28 @@ export class RealHubClient implements HubClient {
     await this.req("set-role", { role, provider, model });
   }
 
+  // ---- updates (round 10, moment 8; #270) -----------------------------------------------------
+
+  async checkUpdates(): Promise<{ ok: boolean; text: string }> {
+    return this.req("updates-check", {});
+  }
+
+  async setUpdateSettings(patch: UpdateSettingsPatch): Promise<string> {
+    return (await this.req("updates-settings", patch)).said;
+  }
+
+  async startUpdate(version: string): Promise<string> {
+    return (await this.req("updates-start", { version })).text;
+  }
+
+  async laterUpdate(version: string): Promise<string> {
+    return (await this.req("updates-later", { version })).text;
+  }
+
+  async cancelUpdate(): Promise<string> {
+    return (await this.req("updates-cancel", {})).text;
+  }
+
   // ---- notifications (Web Push, #292) ----------------------------------------------------------
 
   /** The hub's VAPID key, asked once (asking turns nothing on). */
@@ -653,6 +726,7 @@ export class RealHubClient implements HubClient {
   }
 
   async setNotifications(on: boolean, preview: boolean): Promise<void> {
+    this.pushPress++;
     const info = this.hub.get();
     // Checked before the permission is asked: never a prompt for a request that can't go out.
     if (info.link.kind !== "connected")
@@ -694,7 +768,11 @@ export class RealHubClient implements HubClient {
    * whenever the asks change.
    */
   private async resyncPush(preview: boolean): Promise<void> {
+    // A press of the switch meanwhile wins: each step below checks first.
+    const press = this.pushPress;
+    const pressed = () => this.pushPress !== press;
     const cur = await this.push.current();
+    if (pressed()) return;
     if (!cur) {
       await this.link.request("push-unsubscribe", {});
       return;
@@ -704,15 +782,18 @@ export class RealHubClient implements HubClient {
     if (cur.key !== null && this.can("push-key")) {
       // Straight on the link, like the requests around it: this runs as the link comes up.
       const key = await this.vapidKey(true);
+      if (pressed()) return;
       if (cur.key !== key) {
         try {
           sub = await this.push.renew(key);
         } catch {
+          if (pressed()) return;
           await this.link.request("push-unsubscribe", {});
           this.pushLapsed = true;
           this.pushChanged();
           return;
         }
+        if (pressed()) return;
       }
     }
     await this.link.request("push-subscribe", { ...sub, preview });

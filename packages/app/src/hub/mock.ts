@@ -2,6 +2,10 @@ import {
   APPS,
   ASKS,
   askSpec,
+  BEDSIDE,
+  updatesFixture,
+  updateVersions,
+  type UpdateFixture,
   connections,
   DESK,
   FIRST_CODE,
@@ -35,6 +39,8 @@ import {
   type ShrimpScreen,
   type SignInStart,
   type ToolMode,
+  type Updates,
+  type UpdateSettingsPatch,
 } from "./types.ts";
 
 /** A value with subscribers. */
@@ -71,6 +77,13 @@ export interface MockOptions {
   signInMs?: number;
   /** Notifications on this phone (#292, `?notify=`): what the phone allows, and on or not. */
   notifications?: Partial<Notifications>;
+  /**
+   * The update moment it starts in (`?updates=`, round 10's board): adds Bedside, and the
+   * versions of that moment. Unset: up to date, the fixture's shrimps.
+   */
+  updates?: UpdateFixture;
+  /** A simulated update's steps take this long each (ms). Default 1500. */
+  updateStepMs?: number;
 }
 
 /** How long an answered ask stays in `asks` (the device's "got it", `ANSWERED_MS`). */
@@ -93,6 +106,7 @@ export class MockHubClient implements HubClient {
   readonly asks: Value<Ask[]>;
   readonly settings: Value<Settings>;
   readonly notifications: Value<Notifications>;
+  readonly updates: Value<Updates | null>;
 
   private readonly screens = new Map<string, Value<ShrimpScreen | null>>();
   private readonly base = new Map<
@@ -119,7 +133,17 @@ export class MockHubClient implements HubClient {
     });
     const two = fixture === "two" || fixture === "two-ask" || fixture === "busy";
     const list = fixture === "first-run" ? [] : two ? [DESK, SIMULATOR] : [DESK];
-    this.shrimps = new Value(list.map((s) => ({ ...s })));
+    if (o.updates && list.length) list.push(BEDSIDE);
+    const moment = o.updates ?? "current";
+    const versions = updateVersions(moment);
+    this.shrimps = new Value(
+      list.map((s) => {
+        const fw = versions.firmware[s.id];
+        return fw ? { ...s, firmware: fw } : { ...s };
+      }),
+    );
+    this.updates = new Value<Updates | null>(updatesFixture(moment, t));
+    this.hub.set({ ...this.hub.get(), version: versions.hub });
     this.base.set("desk", {
       screen: screenOf(
         "pasta",
@@ -128,6 +152,11 @@ export class MockHubClient implements HubClient {
       ),
       showing: DESK.showing,
       brief: DESK.brief,
+    });
+    this.base.set("bedside", {
+      screen: screenOf("reminders", remindersSpec(), false),
+      showing: BEDSIDE.showing,
+      brief: BEDSIDE.brief,
     });
     this.base.set("sim", {
       screen: screenOf("reminders", remindersSpec(), false),
@@ -155,7 +184,12 @@ export class MockHubClient implements HubClient {
     }
     this.refreshShrimps();
 
-    this.later(this.latency, () => this.setLink({ kind: "connected" }));
+    // The hub restarting into the new release: the link is away for a moment (`?updates=restarting`).
+    this.later(this.latency, () =>
+      this.setLink(
+        moment === "restarting" ? { kind: "lost", retryInMs: 2000 } : { kind: "connected" },
+      ),
+    );
     if (o.askArrivesAfterMs !== undefined)
       this.later(o.askArrivesAfterMs, () => this.arriveAsk("send"));
     if (o.signOutAfterMs !== undefined)
@@ -316,6 +350,90 @@ export class MockHubClient implements HubClient {
       : { ok: false, text: "Notifications are off for this phone." };
   }
 
+  // ---- updates ---------------------------------------------------------------------------------
+
+  async checkUpdates(): Promise<{ ok: boolean; text: string }> {
+    const u = this.mustUpdates();
+    this.updates.set({ ...u, checking: true });
+    await this.wait(2);
+    const text = u.question
+      ? u.summary
+      : `Up to date: ${u.version} is the newest on the ${u.settings.channel === "stable" ? "stable" : "pre-release"} channel.`;
+    this.updates.set({
+      ...this.mustUpdates(),
+      checking: false,
+      last: { at: this.now(), ok: true, text },
+    });
+    return { ok: true, text };
+  }
+
+  async setUpdateSettings(patch: UpdateSettingsPatch): Promise<string> {
+    await this.wait();
+    const u = this.mustUpdates();
+    const settings = {
+      ...u.settings,
+      ...(patch.check !== undefined ? { check: patch.check } : {}),
+      ...(patch.at !== undefined ? { at: patch.at ?? "04:07", atDefault: patch.at === null } : {}),
+      ...(patch.channel ? { channel: patch.channel } : {}),
+      ...(patch.automatic !== undefined ? { automatic: patch.automatic } : {}),
+    };
+    this.updates.set({ ...u, settings });
+    if (patch.automatic === true)
+      return "Automatic updates are on: a new release is installed at the daily check's time, the hub first, then the shrimps.";
+    if (patch.automatic === false) return "Automatic updates are off: each update asks you first.";
+    if (patch.check === false)
+      return "The daily check is off: this hub calls GitHub only when you ask it to check.";
+    if (patch.channel)
+      return patch.channel === "stable"
+        ? "This hub follows the stable channel."
+        : "This hub follows the pre-release channel.";
+    return `The daily check runs at ${settings.at} (this hub's local time).`;
+  }
+
+  async startUpdate(version: string): Promise<string> {
+    await this.wait();
+    const u = this.mustUpdates();
+    const offered = u.question?.version ?? u.later?.version ?? u.rest?.version;
+    if (u.run && u.run.ended === null)
+      throw new HubError("conflict", "An update is under way already.");
+    if (offered !== version) throw new HubError("conflict", "No update is on offer now.");
+    this.simulateRun(version, u.rest && !u.question ? u.rest.shrimps : null);
+    return `Updating to ${version}: the hub first, then every shrimp.`;
+  }
+
+  async laterUpdate(version: string): Promise<string> {
+    await this.wait();
+    const u = this.mustUpdates();
+    const until = this.now() + 12 * 3600_000;
+    this.updates.set({ ...u, question: null, later: { version, until } });
+    return `Later: ${version} is asked about again tomorrow.`;
+  }
+
+  async cancelUpdate(): Promise<string> {
+    await this.wait();
+    const u = this.mustUpdates();
+    if (!u.run || u.run.ended !== null) throw new HubError("conflict", "No update is under way.");
+    this.updates.set({
+      ...u,
+      run: {
+        ...u.run,
+        phase: "cancelled",
+        ended: this.now(),
+        shrimps: u.run.shrimps.map((x) =>
+          x.step === "updated" || x.step === "current"
+            ? x
+            : {
+                name: x.name,
+                step: "not-started",
+                text: "not started: cancelled",
+              },
+        ),
+        text: "Cancelled: the shrimps not started stay as they are.",
+      },
+    });
+    return "Cancelled.";
+  }
+
   async setRole(role: Role["id"], provider: string, model: string): Promise<void> {
     await this.wait();
     const s = this.settings.get();
@@ -377,6 +495,184 @@ export class MockHubClient implements HubClient {
   dropLink(ms = 2000): void {
     this.setLink({ kind: "lost", retryInMs: ms });
     this.later(ms, () => this.setLink({ kind: "connected" }));
+  }
+
+  /**
+   * A system update, simulated: the hub's step, its restart (the link drops for a moment and the
+   * hub comes back on the new version), then the shrimps one by one, counting; one on a battery
+   * waits for power. `only`: the shrimps left behind (a Yes for the hub's own version).
+   */
+  simulateRun(version: string, only: string[] | null = null): void {
+    const step = this.o.updateStepMs ?? 1500;
+    const names = this.shrimps
+      .get()
+      .filter((s) => s.firmware?.hash && (!only || only.includes(s.name)))
+      .map((s) => s.name);
+    const from = this.hub.get().version;
+    const u0 = this.mustUpdates();
+    const set = (run: Partial<NonNullable<Updates["run"]>>) => {
+      const u = this.mustUpdates();
+      this.updates.set({
+        ...u,
+        question: null,
+        later: null,
+        rest: null,
+        run: { ...u.run!, ...run },
+      });
+    };
+    this.updates.set({
+      ...u0,
+      question: null,
+      later: null,
+      rest: null,
+      run: {
+        id: `run-${this.now()}`,
+        version,
+        from,
+        by: "owner",
+        started: this.now(),
+        ended: null,
+        phase: only ? "shrimps" : "hub",
+        hub: only ? "skipped" : "staging",
+        shrimps: names.map((name) => ({
+          name,
+          step: "queued",
+          text: "waits its turn",
+        })),
+        text: `Installing ${version}.`,
+      },
+    });
+    let at = 0;
+    const next = (ms: number, f: () => void) => {
+      at += ms;
+      this.later(at, f);
+    };
+    if (!only) {
+      next(step, () =>
+        set({
+          hub: "installing",
+          text: `Installing ${version} beside ${from}.`,
+        }),
+      );
+      next(step, () => {
+        set({
+          phase: "restarting",
+          hub: "restarting",
+          text: `The hub restarts into ${version}.`,
+        });
+        this.setLink({ kind: "lost", retryInMs: step * 2 });
+      });
+      next(step * 2, () => {
+        this.hub.set({ ...this.hub.get(), version });
+        this.updates.set({ ...this.mustUpdates(), version });
+        set({ phase: "shrimps", hub: "updated", text: `${version} runs.` });
+        this.setLink({ kind: "connected" });
+      });
+    }
+    const shrimps = () => this.mustUpdates().run!.shrimps;
+    const patch = (name: string, x: Partial<NonNullable<Updates["run"]>["shrimps"][number]>) =>
+      set({
+        shrimps: shrimps().map((s) => (s.name === name ? { ...s, ...x } : s)),
+      });
+    for (const name of names) {
+      const s = this.shrimps.get().find((x) => x.name === name)!;
+      if (s.battery !== undefined && s.battery <= 50) {
+        next(step / 2, () =>
+          patch(name, {
+            step: "waiting",
+            text: `on a battery at ${s.battery} %: it updates once it is on the cable`,
+          }),
+        );
+        continue;
+      }
+      next(step / 2, () => set({ text: `Updating ${name} to ${version}.` }));
+      for (const p of [8, 21, 42, 63, 84, 100])
+        next(step / 2, () => patch(name, { step: "updating", text: "counts", percent: p }));
+      next(step, () => {
+        const { percent: _p, ...rest } = shrimps().find((x) => x.name === name)!;
+        set({
+          shrimps: shrimps().map((x) =>
+            x.name === name ? { ...rest, step: "updated", text: `now on ${version}` } : x,
+          ),
+        });
+        this.shrimps.set(
+          this.shrimps
+            .get()
+            .map((x) => (x.name === name ? { ...x, firmware: { version, hash: "5c25cc2" } } : x)),
+        );
+      });
+    }
+    next(step / 2, () => {
+      const waits = shrimps().filter((x) => x.step === "waiting");
+      set(
+        waits.length
+          ? {
+              phase: "waiting",
+              text: `Updated to ${version}; ${waits.map((w) => w.name).join(" and ")} ${waits.length > 1 ? "wait" : "waits"} for power.`,
+            }
+          : {
+              phase: "done",
+              ended: this.now(),
+              text: `Updated to ${version}: the hub and ${names.length} ${names.length === 1 ? "shrimp" : "shrimps"}.`,
+            },
+      );
+    });
+  }
+
+  /**
+   * Starts over in an update moment (`?updates=` without a reload; the screenshots and the
+   * console): Bedside joins, every shrimp gets that moment's firmware, the hub its version, and
+   * the link drops while the hub restarts.
+   */
+  moment(f: UpdateFixture): void {
+    const v = updateVersions(f);
+    const list = this.shrimps.get();
+    const all =
+      list.length && !list.some((s) => s.id === "bedside") ? [...list, { ...BEDSIDE }] : list;
+    this.shrimps.set(
+      all.map((s) => {
+        const fw = v.firmware[s.id];
+        return fw ? { ...s, firmware: fw } : s;
+      }),
+    );
+    this.updates.set(updatesFixture(f, this.now()));
+    this.hub.set({
+      ...this.hub.get(),
+      version: v.hub,
+      link: f === "restarting" ? { kind: "lost", retryInMs: 2000 } : { kind: "connected" },
+    });
+    this.refreshShrimps();
+  }
+
+  /** A shrimp went back mid-run (the round's board 5). */
+  shrimpWentBack(name = "Desk"): void {
+    const u = this.mustUpdates();
+    if (!u.run) return;
+    const from = u.run.from;
+    this.updates.set({
+      ...u,
+      run: {
+        ...u.run,
+        phase: "stopped",
+        ended: this.now(),
+        shrimps: u.run.shrimps.map((x) =>
+          x.name === name
+            ? {
+                name,
+                step: "rolled-back",
+                text: `${u.run!.version} lost the hub after its restart, so ${name} went back to ${from}`,
+              }
+            : x.step === "updated"
+              ? x
+              : {
+                  name: x.name,
+                  step: "not-started",
+                  text: `not started: ${name} went back`,
+                },
+        ),
+        text: `Stopped: ${name} went back to ${from}.`,
+      },
+    });
   }
 
   /** Stops every timer (tests). */
@@ -469,6 +765,12 @@ export class MockHubClient implements HubClient {
             : c,
         ),
     );
+  }
+
+  private mustUpdates(): Updates {
+    const u = this.updates.get();
+    if (!u) throw new HubError("unknown", "Your hub can't do this yet: update the hub.");
+    return u;
   }
 
   private setLink(link: HubInfo["link"]): void {

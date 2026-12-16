@@ -39,10 +39,10 @@ import { deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import { writeTools } from "./connections/tools.ts";
 import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
-import { entitiesLine, storeWords } from "./owner/state.ts";
+import { entitiesLine, firmwareOf, storeWords } from "./owner/state.ts";
 import { gridWidget } from "./agents.ts";
 import { ManualClock } from "./test-kit.ts";
-import { OWNER_TICK_MS } from "./owner/service.ts";
+import { OWNER_TICK_MS, withProgress } from "./owner/service.ts";
 import { toolQuestion } from "./question.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "./update/fake-github.ts";
 import { FakePushService } from "./push/fake-push.ts";
@@ -197,7 +197,7 @@ async function topic<T>(
 }
 
 /** A shrimp paired by code (devices.json) and connected over version 3. */
-async function shrimp(h: TestHub, name = "desk") {
+async function shrimp(h: TestHub, name = "desk", firmware?: string) {
   const k = deviceKey();
   h.store.pair(name, k.key, {
     via: "code",
@@ -209,6 +209,7 @@ async function shrimp(h: TestHub, name = "desk") {
     `ws://127.0.0.1:${h.serving.port}/device`,
     h.serving.linkKey.public,
     k,
+    firmware ? { extra: { firmware } } : {},
   );
   expect(verdict?.t).toBe("welcome");
   cleanups.push(() => device.close());
@@ -1207,6 +1208,81 @@ describe("the shrimp's line for a grid (entitiesLine)", () => {
       entitiesLine(grid([item("a", "needs-you"), item("b", "needs-you"), item("c")]))!.line,
     ).toBe("3 agents: 2 need you");
     expect(entitiesLine(ASK as never)).toBeNull();
+  });
+});
+
+describe("the owner role: what the phone's Updates need (#270)", () => {
+  test("each shrimp's firmware: its version and hash, kept once it goes away", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const s = await shrimp(h, "desk", "0.4.0-pre.2+5c25cc2");
+    const live = await topic<ShrimpItem[]>(p.link, "shrimps", (l) =>
+      l.some((x) => x.name === "desk" && x.online),
+    );
+    expect(live.get()!.find((x) => x.name === "desk")!.firmware).toEqual({
+      version: "0.4.0-pre.2",
+      hash: "5c25cc2",
+    });
+    s.device.close();
+    await until(() => live.get()!.some((x) => x.name === "desk" && !x.online));
+    // Away: what it said when it was last here (not the pairing's record).
+    expect(live.get()!.find((x) => x.name === "desk")!.firmware).toEqual({
+      version: "0.4.0-pre.2",
+      hash: "5c25cc2",
+    });
+  });
+
+  test("a shrimp's firmware in words, and how far an update under way is", () => {
+    expect(firmwareOf("0.4.0+5c25cc2")).toEqual({ version: "0.4.0", hash: "5c25cc2" });
+    expect(firmwareOf("0.0.0-dev+60e1b7c")).toEqual({ version: "0.0.0-dev", hash: "60e1b7c" });
+    // The image's own SHA-256 wins when the shrimp said it.
+    expect(firmwareOf("0.4.0+5c25cc2", "ab".repeat(32))).toEqual({
+      version: "0.4.0",
+      hash: "abababa",
+    });
+    expect(firmwareOf("lab-1")).toEqual({ version: "lab-1", hash: null });
+    expect(firmwareOf("test")).toEqual({ version: "test", hash: null });
+    const base: UpdatesState = {
+      current: { version: "0.4.0", kind: "release" },
+      installs: true,
+      settings: { check: true, at: "03:00", atDefault: false, channel: "stable", automatic: false },
+      channels: [],
+      next: null,
+      checking: false,
+      last: null,
+      available: null,
+      summary: "",
+      system: {
+        question: null,
+        later: null,
+        can: { ok: true, text: "" },
+        run: {
+          id: "r",
+          version: "0.4.0",
+          from: "0.3.0",
+          by: "owner",
+          who: "phone pixel",
+          started: 1,
+          ended: null,
+          phase: "shrimps",
+          hub: "updated",
+          shrimps: [
+            { name: "desk", step: "updating", text: "" },
+            { name: "bedside", step: "waiting", text: "" },
+          ],
+          text: "",
+        },
+      },
+    };
+    const got = withProgress(base, (n) => (n === "desk" ? 42 : 7));
+    expect(got.system!.run!.shrimps).toEqual([
+      { name: "desk", step: "updating", text: "", percent: 42 },
+      { name: "bedside", step: "waiting", text: "" },
+    ]);
+    // Before its first chunk: no percent. An ended run: untouched.
+    expect(withProgress(base, () => null).system!.run!.shrimps[0]).not.toHaveProperty("percent");
+    const ended = { ...base, system: { ...base.system!, run: { ...base.system!.run!, ended: 2 } } };
+    expect(withProgress(ended, () => 42)).toBe(ended);
   });
 });
 

@@ -92,6 +92,13 @@ export interface PushPhones {
    * says false, nothing is dropped. Absent: always readable.
    */
   readable?(): boolean;
+  /**
+   * The keys of every paired phone, from one read of the paired devices, or null when they can't
+   * be read just now. `prune` decides from this one read when it is there (a `device remove` or
+   * a broken file between two reads can't drop a phone that is still paired, nor keep one that
+   * is not). Absent: `readable` and `lookup` per key, as before.
+   */
+  phoneKeys?(): Set<string> | null;
 }
 
 export interface PushServiceOptions {
@@ -272,13 +279,18 @@ export class PushService {
   /** Drop the subscriptions of keys that are no longer paired phones (`device remove`). */
   prune() {
     if (this.subs.size === 0) return;
-    if (this.o.phones.readable && !this.o.phones.readable()) {
+    const keys = this.o.phones.phoneKeys ? this.o.phones.phoneKeys() : undefined;
+    if (
+      keys === null ||
+      (keys === undefined && this.o.phones.readable && !this.o.phones.readable())
+    ) {
       this.o.log("push: the paired devices can't be read just now; no notifications dropped");
       return;
     }
+    const paired = (key: string) => (keys ? keys.has(key) : !!this.o.phones.lookup(key)?.phone);
     let any = false;
     for (const key of [...this.subs.keys()])
-      if (!this.o.phones.lookup(key)?.phone) {
+      if (!paired(key)) {
         this.subs.delete(key);
         this.pushed.delete(key);
         this.lastSent.delete(key);

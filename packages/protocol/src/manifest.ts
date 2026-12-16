@@ -23,6 +23,13 @@ export const LAYOUT_OTA_7M = "ota-7m-v1";
 export const CHIP_C6 = 13;
 export const CHIP_S3 = 9;
 
+/** The model in ShrimpOS's signed hello selects the offer. The receiver still
+ * checks the manifest's signature, board and chip before accepting it. */
+export const BOARD_BY_MODEL: ReadonlyMap<string, string> = new Map([
+  ["shrimp-c6", BOARD_C6],
+  ["shrimp-s3", BOARD_S3],
+]);
+
 export interface FirmwareManifest {
   /** `shrimp-firmware`. */
   name: string;

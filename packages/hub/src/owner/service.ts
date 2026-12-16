@@ -194,6 +194,7 @@ export class OwnerService implements OwnerRole {
     this.cancelTick = null;
     this.disconnectAll("the hub stops");
     this.asks.close();
+    this.state.close();
   }
 }
 

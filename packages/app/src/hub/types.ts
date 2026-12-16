@@ -24,8 +24,11 @@ export interface Live<T> {
 export type LinkState =
   | { kind: "connecting" }
   | { kind: "connected" }
-  /** The link dropped; the client tries again by itself. */
-  | { kind: "lost"; retryInMs: number }
+  /**
+   * The link dropped; the client tries again by itself. `since`: when it dropped (ms), from the
+   * last time it was up.
+   */
+  | { kind: "lost"; retryInMs: number; since?: number }
   /**
    * The hub said no for good: retrying will not help; `fix` says what will. `removed`: this
    * phone is not (or no longer) paired with the hub; `version`: the app and the hub don't match.

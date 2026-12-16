@@ -4,7 +4,8 @@ import type { Route } from "../nav/routes.ts";
 import { Icon, KindIcon } from "../ui/icons.tsx";
 import { ago, breakable, Pane, Screen } from "../ui/kit.tsx";
 import { Thumb } from "../ui/device.tsx";
-import { RESTARTING, restarting, settingsLine, UpdateHome, updateTitle } from "./updates.tsx";
+import { notBack, notBackWords, restarting } from "../hub/restart.ts";
+import { RESTARTING, settingsLine, UpdateHome, updateTitle } from "./updates.tsx";
 
 /** The byline's right side and the headline while the link is not up. */
 export function linkWords(h: HubInfo): { right: string; title: string | null; fix?: string } {
@@ -42,10 +43,13 @@ export function Home() {
   const settings = useLive(hub.settings);
   const now = useNow();
   const updates = useLive(hub.updates);
-  // The hub restarting into its update is part of the update, not a lost link.
-  const link = restarting(updates, info)
+  // The hub restarting into its update is part of the update, not a lost link; one that has not
+  // come back from it in time gets the link's own words, and why.
+  const link = restarting(updates, info, now)
     ? { right: RESTARTING, title: null, fix: undefined }
-    : linkWords(info);
+    : notBack(updates, info, now)
+      ? { ...linkWords(info), fix: notBackWords(info.name) }
+      : linkWords(info);
 
   const on = apps.filter((a) => a.on).length;
   const connected = conns.filter((c) => c.state !== "available");
@@ -62,7 +66,7 @@ export function Home() {
       name={info.name}
       right={link.right}
       title={
-        updateTitle(updates, info) ??
+        updateTitle(updates, info, now) ??
         link.title ??
         (asks.length || updates?.question ? "Needs you" : "All calm")
       }

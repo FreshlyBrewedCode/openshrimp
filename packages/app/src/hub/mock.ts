@@ -17,6 +17,7 @@ import {
   SIMULATOR,
   timerSpec,
   TOOLS_OF,
+  updateLink,
   type Fixture,
 } from "./fixtures.ts";
 import {
@@ -185,11 +186,7 @@ export class MockHubClient implements HubClient {
     this.refreshShrimps();
 
     // The hub restarting into the new release: the link is away for a moment (`?updates=restarting`).
-    this.later(this.latency, () =>
-      this.setLink(
-        moment === "restarting" ? { kind: "lost", retryInMs: 2000 } : { kind: "connected" },
-      ),
-    );
+    this.later(this.latency, () => this.setLink(updateLink(moment, this.now())));
     if (o.askArrivesAfterMs !== undefined)
       this.later(o.askArrivesAfterMs, () => this.arriveAsk("send"));
     if (o.signOutAfterMs !== undefined)
@@ -639,7 +636,7 @@ export class MockHubClient implements HubClient {
     this.hub.set({
       ...this.hub.get(),
       version: v.hub,
-      link: f === "restarting" ? { kind: "lost", retryInMs: 2000 } : { kind: "connected" },
+      link: updateLink(f, this.now()),
     });
     this.refreshShrimps();
   }
@@ -774,7 +771,16 @@ export class MockHubClient implements HubClient {
   }
 
   private setLink(link: HubInfo["link"]): void {
-    this.hub.set({ ...this.hub.get(), link });
+    // A link that drops says since when (the hub restarting gives up after a while).
+    const was = this.hub.get().link;
+    const l =
+      link.kind === "lost" && link.since === undefined
+        ? {
+            ...link,
+            since: was.kind === "lost" && was.since !== undefined ? was.since : this.now(),
+          }
+        : link;
+    this.hub.set({ ...this.hub.get(), link: l });
   }
 
   private emit(e: HubEvent): void {

@@ -4,6 +4,7 @@ import type {
   App,
   Ask,
   Connection,
+  HubInfo,
   Settings,
   Shrimp,
   ShrimpScreen,
@@ -322,7 +323,9 @@ export const ASKS = {
 
 /**
  * The update moments the mock starts in (`?updates=`): `current` (up to date), `ask` (the
- * question), `hub` (the hub's own step), `restarting` (the hub restarts: the link drops),
+ * question), `later` (Later was said: asked again tomorrow), `hub` (the hub's own step),
+ * `restarting` (the hub restarts: the link drops), `not-back` (the hub went away for its update
+ * seven minutes ago and has not come back),
  * `updating` (a shrimp counts, another waits), `done`, `waiting` (done but for one shrimp),
  * `went-back` (a shrimp went back, the rest not started), `off` (a hub from a checkout: it does
  * not update itself).
@@ -330,8 +333,10 @@ export const ASKS = {
 export const UPDATE_STATES = [
   "current",
   "ask",
+  "later",
   "hub",
   "restarting",
+  "not-back",
   "updating",
   "done",
   "waiting",
@@ -362,7 +367,7 @@ export function updateVersions(f: UpdateFixture): {
   hub: string;
   firmware: Record<string, Shrimp["firmware"]>;
 } {
-  const hubNew = ["restarting", "updating", "done", "waiting", "went-back"].includes(f);
+  const hubNew = ["updating", "done", "waiting", "went-back"].includes(f);
   const deskNew = f === "done" || f === "waiting";
   return {
     hub: hubNew ? NEW : OLD,
@@ -399,6 +404,13 @@ export const CHANNELS: Updates["channels"] = [
   },
 ];
 
+/** The link in a moment: away since the hub went to restart (`not-back`: seven minutes ago). */
+export function updateLink(f: UpdateFixture, now: number): HubInfo["link"] {
+  if (f === "restarting") return { kind: "lost", retryInMs: 2000, since: now - 20_000 };
+  if (f === "not-back") return { kind: "lost", retryInMs: 2000, since: now - 7 * 60_000 };
+  return { kind: "connected" };
+}
+
 /** The `updates` of a moment, at `now`. */
 export function updatesFixture(f: UpdateFixture, now: number): Updates {
   const v = updateVersions(f);
@@ -408,7 +420,7 @@ export function updatesFixture(f: UpdateFixture, now: number): Updates {
     can: { ok: true, text: "This hub updates itself." },
     settings: { ...SETTINGS_OF },
     channels: CHANNELS,
-    zone: "Europe/Berlin",
+    zone: "UTC",
     checking: false,
     last: {
       at: checked,
@@ -486,7 +498,19 @@ export function updatesFixture(f: UpdateFixture, now: number): Updates {
           `Installing ${NEW} beside ${OLD}.`,
         ),
       };
+    case "later":
+      return {
+        ...base,
+        last: {
+          at: checked,
+          ok: true,
+          text: `Update available: ${NEW}. One Yes updates the hub, then every shrimp.`,
+        },
+        summary: `Update available: ${NEW}. One Yes updates the hub, then every shrimp.`,
+        later: { version: NEW, until: now + 14 * 3600_000 },
+      };
     case "restarting":
+    case "not-back":
       return {
         ...base,
         version: OLD,

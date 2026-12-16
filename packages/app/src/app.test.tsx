@@ -553,7 +553,7 @@ describe("updates (round 10, moment 8; #270)", () => {
     expect(h1()).toBe("Updates");
     expect(text()).toContain("OpenShrimp 0.2.0");
     expect(text()).toMatch(/Up to date · checked (today|yesterday) \d\d:\d\d/);
-    expect(text()).toContain("The hub's time (Europe/Berlin)");
+    expect(text()).toContain("The hub's time (UTC)");
     expect(document.querySelector<HTMLInputElement>("#update-at")!.value).toBe("03:00");
     // Automatic updates: off by default; on is said.
     expect(seg("Automatic updates", "off")!.checked).toBe(true);
@@ -586,6 +586,85 @@ describe("updates (round 10, moment 8; #270)", () => {
   test("a hub that does not update itself: no Update, and why", async () => {
     await open("one", "/settings/updates", { updates: "off" });
     expect(text()).toContain("update it your way");
+  });
+
+  test("a hub that has not come back from its restart: the link's words, and why", async () => {
+    await open("one", "/", { updates: "not-back" });
+    await settle(10);
+    expect(h1()).toBe("Reconnecting");
+    expect(text()).toContain("Home hub has not come back from its update.");
+    expect(text()).not.toContain("Restarting…");
+    expect(text()).toContain("not back from its restart");
+    await click(/^Settings/);
+    expect(document.querySelector(".strip .state")?.textContent).toBe("Reconnecting…");
+  });
+
+  test("after Later (here or on another phone): the update is still on offer, asked again", async () => {
+    await open("one", "/update", { updates: "later" });
+    expect(h1()).toBe("Update to 0.3.0");
+    expect(text()).toMatch(/Asked again (today|tomorrow|\d+ \w+) \d\d:\d\d\./);
+    expect(text()).not.toContain("Up to date");
+    expect([...document.querySelectorAll(".strip button")].map(nameOf)).toEqual(["Back", "Update"]);
+    expect(document.querySelector(".top")?.textContent).toContain("later");
+  });
+
+  test("after Later, Settings › Updates says when it is asked again, and opens it", async () => {
+    await open("one", "/settings/updates", { updates: "later" });
+    expect(text()).toMatch(/Update to 0\.3\.0, asked again/);
+    expect(text()).not.toMatch(/Up to date ·/);
+    await click(/^This hub and the app/);
+    expect(hash()).toBe("#/update");
+  });
+
+  test("the question's corner: 'again' only for the version put off before", async () => {
+    const m = await open("one", "/update", { updates: "ask" });
+    const corner = () => document.querySelector(".top")?.textContent ?? "";
+    expect(corner()).toContain("now");
+    const u = m.updates.get()!;
+    await act(async () => m.updates.set({ ...u, later: { version: "0.2.9", until: Date.now() } }));
+    expect(corner()).toContain("now");
+    await act(async () => m.updates.set({ ...u, later: { version: "0.3.0", until: Date.now() } }));
+    expect(corner()).toContain("again");
+  });
+
+  test("went back: to the shrimp's own earlier version, not the hub's", async () => {
+    const m = await open("one", "/", { updates: "went-back" });
+    await act(async () =>
+      m.shrimps.set(
+        m.shrimps
+          .get()
+          .map((s) => (s.id === "desk" ? { ...s, firmware: { version: "0.1.9", hash: null } } : s)),
+      ),
+    );
+    expect(nameOf(panes()[0]!)).toStartWith("Desk: Went back to 0.1.9.");
+  });
+
+  test("updates not arrived yet (right after a reload): nothing said until they are", async () => {
+    const m = await open("one", "/settings/updates", { updates: "current" });
+    const u = m.updates.get();
+    await act(async () => m.updates.set(null));
+    expect(h1()).toBe("Updates");
+    expect(text()).not.toContain("does not say anything about updates");
+    // A hub from before updates (its ops lack them) is said so.
+    (m as unknown as { can: (op: string) => boolean }).can = () => false;
+    await act(async () => m.updates.set(u));
+    await act(async () => m.updates.set(null));
+    expect(text()).toContain("does not say anything about updates");
+  });
+
+  const order = () =>
+    new Set(
+      [...document.querySelectorAll("fieldset")].map((f) =>
+        [...f.querySelectorAll("input")].map((i) => i.value).join(","),
+      ),
+    );
+  test("every switch reads On, then Off (one order in the app): Updates", async () => {
+    await open("one", "/settings/updates", { updates: "current" });
+    expect(order()).toEqual(new Set(["on,off"]));
+  });
+  test("every switch reads On, then Off (one order in the app): Notifications", async () => {
+    await open("one", "/settings/notifications", { notifications: { can: "yes", on: true } });
+    expect(order()).toEqual(new Set(["on,off"]));
   });
 });
 

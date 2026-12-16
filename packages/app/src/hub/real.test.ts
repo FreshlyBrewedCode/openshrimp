@@ -375,7 +375,7 @@ describe("updates (#270)", () => {
     expect(cancel).toBeInstanceOf(HubError);
   });
 
-  test("a hub without update state: null, and the requests say so", async () => {
+  test("a hub that does not update itself: its updates say so, and Check now is refused", async () => {
     const k = await kit();
     const { client } = await phone(k);
     await until(() => client.updates.get() !== null);
@@ -692,9 +692,20 @@ describe("the client without a hub", () => {
     // The same object until something changed (React's external store needs it).
     expect(c.hub.get()).toBe(c.hub.get());
     // Down, then connecting again: it says reconnecting, not connecting.
+    const before = Date.now();
     port.setState({ kind: "lost", retryInMs: 500 });
     port.setState({ kind: "connecting" });
-    expect(c.hub.get().link.kind).toBe("lost");
+    const down = c.hub.get().link;
+    expect(down.kind).toBe("lost");
+    // Since when it is away (#270: a hub restarting for its update is given six minutes), kept
+    // through the retries, and forgotten once it is up and synced again.
+    const since = down.kind === "lost" ? down.since! : 0;
+    expect(since).toBeGreaterThanOrEqual(before);
+    port.setState({ kind: "lost", retryInMs: 1000 });
+    expect(c.hub.get().link).toMatchObject({ kind: "lost", since });
+    port.setState({ kind: "connected", welcome });
+    port.set("shrimps", []);
+    expect(c.hub.get().link).toEqual({ kind: "connected" });
     c.stop();
   });
 

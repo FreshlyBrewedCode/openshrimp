@@ -344,19 +344,19 @@ describe("the hub's time zone (#270)", () => {
         automatic: false,
       },
       channels: [],
-      // 03:00 in Berlin in December is 02:00 UTC: a command line on UTC said 02:00.
+      // 03:00 at UTC+01:00 is 02:00 UTC: a command line on UTC said 02:00 for a check at 03:00.
       next: Date.UTC(2026, 11, 17, 2, 0),
       checking: false,
       last: { at: Date.UTC(2026, 11, 16, 2, 0), ok: true, text: "Up to date." },
       available: null,
       summary: "Up to date.",
     };
-    const lines = statusLines({ ...base, zone: "Europe/Berlin" });
+    const lines = statusLines({ ...base, zone: "Etc/GMT-1" });
     expect(lines[1]).toBe(
-      "Daily check: on, at 03:00 the hub's time (Europe/Berlin); next 2026-12-17 03:00 the hub's time",
+      "Daily check: on, at 03:00 the hub's time (Etc/GMT-1); next 2026-12-17 03:00 the hub's time",
     );
     expect(lines).toContain("Last check: 2026-12-16 03:00 the hub's time: Up to date.");
-    expect(whenIn(Date.UTC(2026, 6, 1, 1, 30), "Europe/Berlin")).toBe(
+    expect(whenIn(Date.UTC(2026, 6, 1, 1, 30), "Etc/GMT-2")).toBe(
       "2026-07-01 03:30 the hub's time",
     );
     // An older hub says no zone: this machine's local time, said so.

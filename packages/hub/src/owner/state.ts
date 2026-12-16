@@ -48,30 +48,38 @@ type Connected = DeviceIdentity & {
   profile: string;
   firmware: string;
   lifeline: boolean;
-  image?: string;
 };
 
 /**
- * A shrimp's firmware in the phone's words (#270): its `hello`'s text (`0.4.0+5c25cc2`, the
- * version and the short hash of its image) split in two; the image's own SHA-256, when it said
- * one, gives the hash.
+ * A shrimp's firmware in the phone's words (#270): its `hello`'s text (`0.4.0+5c25cc2`: the
+ * version and the short git commit it was built from) split in two. `hash` is always that
+ * commit, never the image's own SHA-256 (which a `hello` may also carry): one kind of hash, the
+ * one a release's notes name.
  */
-export function firmwareOf(text: string, image?: string): { version: string; hash: string | null } {
+export function firmwareOf(text: string): { version: string; hash: string | null } {
   const plus = text.lastIndexOf("+");
   const version = plus > 0 ? text.slice(0, plus) : text;
   const tail = plus > 0 ? text.slice(plus + 1) : "";
-  const hash = image ? image.slice(0, 7) : /^[0-9a-f]{7,64}$/.test(tail) ? tail.slice(0, 7) : null;
+  const hash = /^[0-9a-f]{7,40}$/.test(tail) ? tail.slice(0, 7) : null;
   return { version, hash };
 }
 
 export class OwnerState {
   /**
-   * The firmware each shrimp said at its last sign-in while this hub ran (by name). Not the
-   * pairing's record: that one is never updated, and an update changes what a shrimp runs.
+   * The firmware each shrimp said at its last sign-in while this hub ran (by name), heard at the
+   * sign-in itself, whether a phone looks or not. Not the pairing's record: that one is never
+   * updated, and an update changes what a shrimp runs.
    */
   private readonly firmware = new Map<string, { version: string; hash: string | null }>();
+  private readonly unhear: () => void;
 
-  constructor(private readonly s: StateSources) {}
+  constructor(private readonly s: StateSources) {
+    this.unhear = s.hub.onSignedIn((d) => this.firmware.set(d.name, firmwareOf(d.firmware)));
+  }
+
+  close() {
+    this.unhear();
+  }
 
   hub(phone: string): HubState {
     return { id: this.s.hubId, name: this.s.hubName, version: this.s.hub.version, phone };
@@ -110,7 +118,7 @@ export class OwnerState {
         const on = online.get(d.name);
         const sim = isSimulator(d);
         const now = all.get(d.name);
-        if (now) this.firmware.set(d.name, firmwareOf(now.firmware, now.image));
+        if (now && !this.firmware.has(d.name)) this.firmware.set(d.name, firmwareOf(now.firmware));
         const fw = this.firmware.get(d.name);
         const seen = d.lastSeen ? Date.parse(d.lastSeen) : NaN;
         return {

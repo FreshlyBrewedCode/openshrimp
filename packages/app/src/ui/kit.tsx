@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
-import { useHubMaybe, useLive } from "../hub/react.tsx";
+import { useHubMaybe, useLive, useNow } from "../hub/react.tsx";
+import { restarting } from "../hub/restart.ts";
 import type { HubClient, IconKind } from "../hub/types.ts";
 import { same } from "../nav/layout.ts";
 import { useNav } from "../nav/router.tsx";
@@ -124,17 +125,12 @@ function LinkNote() {
 function LinkState({ hub }: { hub: HubClient }) {
   const info = useLive(hub.hub);
   const updates = useLive(hub.updates);
+  const now = useNow();
   const link = info.link;
   if (link.kind === "connected") return <div className="sp" />;
-  // The hub restarting into its update: part of the update, said so (round 10, #270).
-  const run = updates?.run;
-  const restarting =
-    link.kind !== "refused" &&
-    run !== undefined &&
-    run !== null &&
-    run.ended === null &&
-    (run.phase === "hub" || run.phase === "restarting");
-  const text = restarting
+  // The hub restarting into its update: part of the update, said so (round 10, #270), for as
+  // long as a restart may take (then the ordinary words: `hub/restart.ts`).
+  const text = restarting(updates, info, now)
     ? "Hub restarting…"
     : link.kind === "connecting"
       ? "Connecting…"

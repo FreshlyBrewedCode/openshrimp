@@ -514,6 +514,7 @@ export function serve(opts: ServeOptions): Serving {
         clock,
         log,
         scheduler: data?.schedules ?? null,
+        ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
         serving: true,
         ...(opts.updates.keys ? { keys: opts.updates.keys } : {}),
         ...(opts.updates.testKeys ? { testKeys: true } : {}),

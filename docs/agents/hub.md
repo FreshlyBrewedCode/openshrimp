@@ -540,8 +540,10 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   check included; requests `updates-check`, `updates-settings`, `updates-start`, `updates-later`
   and `updates-cancel`; the screens: [app.md](app.md#updates-270)). The topic carries the
   hub's time zone (`zone`, the scheduler's) and, in a run, each shrimp's `percent` while it
-  receives its firmware; the `shrimps` topic carries each shrimp's `firmware` (version and short
-  hash, as it said when it connected this run). A phone set to not trusted may not switch to
+  receives its firmware; the `shrimps` topic carries each shrimp's `firmware` (version and the
+  short git commit it was built from, as it said at its last sign-in while this hub runs: heard
+  at the sign-in itself, `Hub.onSignedIn`, whether a phone looks or not). The zone is
+  serve's `timeZone` option when it was given (tests), else this machine's. A phone set to not trusted may not switch to
   pre-release, turn automatic updates on or start an update (Later and Cancel it may).
 - **What it says:** "Update available: 0.4.0-pre.3, update it your way (this hub runs from a git
   checkout)" for a checkout, a Nix build or an install the hub cannot place, when the release is
@@ -549,8 +551,9 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   installed it); "A release exists: … whether it is older cannot be told" for one with no release
   tag behind it; "Update available: 0.4.0-pre.3. One Yes updates the hub, then every shrimp:
   openshrimp update install, or Update in the phone app." for a release install; "Up to
-  date: …" (also once the hub runs the version the last check found: never "Update available"
-  for the version it runs); "No release on the stable channel yet."; or, for a check that failed, "The update
+  date: …" (also once the hub runs the version the last check found on the channel it follows
+  now: never "Update available" for the version it runs; after a switch of channel the last
+  check's own words stay until the next check); "No release on the stable channel yet."; or, for a check that failed, "The update
   check failed: could not reach GitHub: …; the next check is the daily one at 04:37." in one
   line, and nothing more until the next day. Within a minute of the last check, "Check now"
   answers from it and does not call GitHub, whatever the channel.
@@ -562,7 +565,7 @@ nix develop -c bun run hub update check --dev --from <dir|url> --key <public key
   phone gets it in the `updates` topic (`hubUpdate`: outcome `on-trial`, `updated`,
   `went-back` or `failed`, the versions, the time, the sentence).
 - **The daily check** runs once a day at its time, in the hub's time zone (`status` says which,
-  "at 03:00 the hub's time (Europe/Berlin)", and every time in it is in that zone, whatever the
+  "at 03:00 the hub's time (UTC)", and every time in it is in that zone, whatever the
   shell's `TZ`); a check missed while the hub was down is
   caught up once at start. If its schedule cannot be written (a read-only `schedules/`, a full
   disk) the hub says so in one line and runs without it; nothing in the update check stops or

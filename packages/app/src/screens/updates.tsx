@@ -3,12 +3,14 @@ import { RELEASE_REPOSITORY } from "@openshrimp/protocol";
 import { useHub, useLive, useNow } from "../hub/react.tsx";
 import {
   HubError,
+  type HubClient,
   type HubInfo,
   type Shrimp,
   type UpdateRun,
   type Updates,
   type UpdateSettingsPatch,
 } from "../hub/types.ts";
+import { notBack, notBackWords, restarting } from "../hub/restart.ts";
 import { useNav } from "../nav/router.tsx";
 import type { Route } from "../nav/routes.ts";
 import { DevicePicture } from "../ui/device.tsx";
@@ -28,6 +30,18 @@ import { useSay } from "../ui/undo.tsx";
  * the open page is the older one, so it reloads itself on a calm place (`NewAppReload`).
  */
 
+/**
+ * A hub that says nothing about updates (one from before them: its `ops` lack them). Otherwise
+ * no `updates` yet means they have not arrived yet (right after a reload): nothing is said.
+ */
+const silent = (hub: HubClient) => hub.can?.("updates-check") === false;
+
+/** "Update to 0.3.0, asked again tomorrow 03:00": the question put off with Later. */
+const laterWords = (u: Updates, now: number) =>
+  u.later
+    ? `Update to ${u.later.version}, asked again ${whenOf(u.later.until, now, u.zone)}`
+    : null;
+
 /** The update, opened: its parent is Home (`nav/routes.ts`). */
 const UPDATE: Route = { name: "update" };
 
@@ -38,18 +52,6 @@ export const running = (r: UpdateRun | null): boolean =>
   r !== null &&
   r.ended === null &&
   (r.phase === "hub" || r.phase === "restarting" || r.phase === "shrimps");
-
-/** The hub is away because it restarts into the new release (not a lost link). */
-export function restarting(u: Updates | null, info: HubInfo): boolean {
-  const r = u?.run ?? null;
-  return (
-    info.link.kind !== "connected" &&
-    info.link.kind !== "refused" &&
-    r !== null &&
-    r.ended === null &&
-    (r.phase === "hub" || r.phase === "restarting")
-  );
-}
 
 /** Ended badly: a shrimp went back (the rest not started), the hub went back, or it failed. */
 const wentBadly = (r: UpdateRun) =>
@@ -80,10 +82,13 @@ function markSeen(key: string) {
 /** The key a run is seen under: its id and how far it got (waiting, then done, are two lines). */
 const seenKey = (r: UpdateRun) => `${r.id}:${r.phase}`;
 
-/** The headline Home takes for the update, or null to leave it to the asks. */
-export function updateTitle(u: Updates | null, info: HubInfo): string | null {
-  if (!u) return null;
-  if (running(u.run) || restarting(u, info)) return "Updating";
+/**
+ * The headline Home takes for the update, or null to leave it to the link's words and the asks
+ * (also for a hub that has not come back from its update: then the link's words say it).
+ */
+export function updateTitle(u: Updates | null, info: HubInfo, now: number): string | null {
+  if (!u || notBack(u, info, now)) return null;
+  if (running(u.run) || restarting(u, info, now)) return "Updating";
   return null;
 }
 
@@ -113,7 +118,7 @@ export function clockOf(ms: number, zone?: string): string {
   }
 }
 
-/** "today 09:12", "yesterday 03:00", "14 Dec 03:00". */
+/** "today 09:12", "yesterday 03:00", "tomorrow 03:00", "14 Dec 03:00". */
 export function whenOf(ms: number, now: number, zone?: string): string {
   const day = (t: number) => {
     try {
@@ -125,6 +130,7 @@ export function whenOf(ms: number, now: number, zone?: string): string {
   const d = day(ms);
   if (d === day(now)) return `today ${clockOf(ms, zone)}`;
   if (d === day(now - DAY)) return `yesterday ${clockOf(ms, zone)}`;
+  if (d === day(now + DAY)) return `tomorrow ${clockOf(ms, zone)}`;
   let date: string;
   try {
     date = new Intl.DateTimeFormat("en-GB", {
@@ -187,9 +193,9 @@ export function UpdateHome() {
   if (!u) return null;
   const open = () => nav.push(UPDATE);
   if (u.question && !running(r)) return <QuestionPane u={u} shrimps={shrimps} />;
-  if (running(r) || restarting(u, info))
-    return <RunPanes u={u} run={r!} shrimps={shrimps} info={info} />;
-  if (r && fresh && wentBadly(r)) return <WentBackPane u={u} run={r} info={info} now={now} />;
+  if (running(r)) return <RunPanes u={u} run={r!} shrimps={shrimps} info={info} now={now} />;
+  if (r && fresh && wentBadly(r))
+    return <WentBackPane run={r} info={info} shrimps={shrimps} now={now} />;
   if (line && r) return <DoneLine run={r} onOpen={open} />;
   return null;
 }
@@ -251,15 +257,17 @@ function RunPanes({
   run,
   shrimps,
   info,
+  now,
 }: {
   u: Updates;
   run: UpdateRun;
   shrimps: Shrimp[];
   info: HubInfo;
+  now: number;
 }) {
   return (
     <>
-      <HubPane u={u} run={run} info={info} alt />
+      <HubPane u={u} run={run} info={info} now={now} alt />
       {run.shrimps.map((x, i) => (
         <ShrimpRunPane
           key={x.name}
@@ -273,8 +281,15 @@ function RunPanes({
   );
 }
 
-function hubWords(u: Updates, run: UpdateRun, info: HubInfo): { line: string; done: boolean } {
-  if (restarting(u, info) || run.hub === "restarting")
+function hubWords(
+  u: Updates,
+  run: UpdateRun,
+  info: HubInfo,
+  now: number,
+): { line: string; done: boolean } {
+  if (notBack(u, info, now))
+    return { line: `${run.from} → ${run.version} · not back from its restart`, done: false };
+  if (restarting(u, info, now) || run.hub === "restarting")
     return {
       line: `${run.from} → ${run.version} · restarting, back in a moment`,
       done: false,
@@ -304,14 +319,16 @@ function HubPane({
   u,
   run,
   info,
+  now,
   alt,
 }: {
   u: Updates;
   run: UpdateRun;
   info: HubInfo;
+  now: number;
   alt?: boolean;
 }) {
-  const w = hubWords(u, run, info);
+  const w = hubWords(u, run, info, now);
   return (
     <Pane alt={alt} minHeight={96}>
       <KindIcon kind="home" size={34} cut={alt ? "var(--bg2)" : "var(--bg)"} />
@@ -457,6 +474,7 @@ function DoneLine({ run, onOpen }: { run: UpdateRun; onOpen: () => void }) {
 function wentBack(
   run: UpdateRun,
   hubName: string,
+  shrimps: Shrimp[],
 ): { who: string; kind: "home" | "device"; title: string; line: string } {
   const back = run.shrimps.find((x) => x.step === "rolled-back");
   const notStarted = run.shrimps.filter((x) => x.step === "not-started").map((x) => x.name);
@@ -465,10 +483,12 @@ function wentBack(
     : "";
   if (back) {
     const why = back.text.match(/lost the hub|did not start|did not prove itself/)?.[0];
+    // Its own earlier firmware (what it runs again), not the hub's earlier version.
+    const own = shrimps.find((x) => x.name === back.name);
     return {
       who: back.name,
       kind: "device",
-      title: `Went back to ${run.from}`,
+      title: `Went back to ${(own && versionOf(own)) ?? run.from}`,
       line: `${why ? `${run.version} ${why}.` : sentence(back.text)}${rest}`,
     };
   }
@@ -490,14 +510,15 @@ function wentBack(
 function WentBackPane({
   run,
   info,
+  shrimps,
   now,
 }: {
-  u: Updates;
   run: UpdateRun;
   info: HubInfo;
+  shrimps: Shrimp[];
   now: number;
 }) {
-  const w = wentBack(run, info.name);
+  const w = wentBack(run, info.name, shrimps);
   const when = ago(run.ended ?? now, now);
   return (
     <Pane
@@ -580,8 +601,8 @@ export function UpdateScreen() {
       <Screen
         kind="settings"
         name="Updates"
-        title="Not here"
-        sub={`${info.name} does not say anything about updates.`}
+        title={silent(hub) ? "Not here" : "Updates"}
+        sub={silent(hub) ? `${info.name} does not say anything about updates.` : undefined}
         strip={<Strip />}
       />
     );
@@ -600,29 +621,40 @@ export function UpdateScreen() {
   };
   const up = info.link.kind === "connected";
 
-  if (u.question && !running(r)) {
-    const q = u.question;
-    const inScope = new Set(q.scope.shrimps);
+  // The question, or the one put off with Later (also from another phone): still on offer.
+  const deferred = !u.question && u.later && !running(r) ? u.later : null;
+  if ((u.question && !running(r)) || deferred) {
     const own = shrimps.filter((s) => !isSimulator(s));
+    const q = u.question ?? {
+      version: deferred!.version,
+      scope: {
+        hub: u.version !== deferred!.version,
+        shrimps: own.filter((s) => versionOf(s) !== deferred!.version).map((s) => s.name),
+      },
+    };
+    const inScope = new Set(q.scope.shrimps);
     const firstTurn = own.find((s) => inScope.has(s.name))?.id;
     return (
       <Screen
-        need
+        need={!deferred}
         kind="device"
         name="OpenShrimp"
-        right={u.later ? "again" : "now"}
-        title={`Update to ${q.version}?`}
+        right={deferred ? "later" : u.later?.version === q.version ? "again" : "now"}
+        title={deferred ? `Update to ${q.version}` : `Update to ${q.version}?`}
+        sub={deferred ? `Asked again ${whenOf(deferred.until, now, u.zone)}.` : undefined}
         strip={
           <Strip>
             {up && (
               <>
-                <Key
-                  variant="line"
-                  disabled={busy !== null}
-                  onClick={() => void act("later", () => hub.laterUpdate(q.version))}
-                >
-                  Later
-                </Key>
+                {!deferred && (
+                  <Key
+                    variant="line"
+                    disabled={busy !== null}
+                    onClick={() => void act("later", () => hub.laterUpdate(q.version))}
+                  >
+                    Later
+                  </Key>
+                )}
                 {u.can.ok && (
                   <Key
                     disabled={busy !== null}
@@ -637,9 +669,9 @@ export function UpdateScreen() {
         }
       >
         <div
-          className="calm"
+          className={deferred ? undefined : "calm"}
           style={{
-            background: "var(--bg)",
+            background: deferred ? "var(--bg2)" : "var(--bg)",
             color: "var(--fg)",
             padding: "20px 28px 22px",
           }}
@@ -693,15 +725,24 @@ export function UpdateScreen() {
     );
   }
 
-  if (r && (running(r) || restarting(u, info) || r.phase === "waiting")) {
+  if (r && (running(r) || r.phase === "waiting")) {
     const cancellable = r.phase === "shrimps" || r.phase === "waiting" || r.hub === "on-trial";
+    const late = notBack(u, info, now);
     return (
       <Screen
         kind="home"
         name={info.name}
-        right={restarting(u, info) ? RESTARTING : r.by === "automatic" ? "automatic" : undefined}
+        right={
+          restarting(u, info, now)
+            ? RESTARTING
+            : late
+              ? "Reconnecting…"
+              : r.by === "automatic"
+                ? "automatic"
+                : undefined
+        }
         title={r.phase === "waiting" ? `Updated to ${r.version}` : "Updating"}
-        sub={r.phase === "waiting" ? sentence(r.text) : undefined}
+        sub={r.phase === "waiting" ? sentence(r.text) : late ? notBackWords(info.name) : undefined}
         strip={
           <Strip>
             {up && cancellable && (
@@ -716,7 +757,7 @@ export function UpdateScreen() {
           </Strip>
         }
       >
-        <RunPanes u={u} run={r} shrimps={shrimps} info={info} />
+        <RunPanes u={u} run={r} shrimps={shrimps} info={info} now={now} />
         {fix && (
           <p className="d" role="alert" style={{ padding: "12px 28px 0" }}>
             {fix}
@@ -728,7 +769,7 @@ export function UpdateScreen() {
 
   if (r && r.ended !== null) {
     const bad = wentBadly(r);
-    const w = bad ? wentBack(r, info.name) : null;
+    const w = bad ? wentBack(r, info.name, shrimps) : null;
     const rest = u.rest;
     return (
       <Screen
@@ -753,7 +794,7 @@ export function UpdateScreen() {
           </Strip>
         }
       >
-        <HubPane u={u} run={r} info={info} alt />
+        <HubPane u={u} run={r} info={info} now={now} alt />
         {r.shrimps.map((x, i) => (
           <ShrimpRunPane
             key={x.name}
@@ -821,9 +862,11 @@ function Row({ label, value, sub }: { label: string; value: ReactNode; sub?: str
 // ---- Settings › Updates -------------------------------------------------------------------------
 
 /** Settings' row: the version, and where updates stand in a few words. */
-export function updatesDetail(u: Updates): string {
+export function updatesDetail(u: Updates, now: number): string {
   if (u.question) return `Update to ${u.question.version} waits for your yes`;
   if (running(u.run)) return `Updating to ${u.run!.version}`;
+  const later = laterWords(u, now);
+  if (later) return later;
   if (u.run?.phase === "waiting")
     return `${u.run.shrimps
       .filter((x) => x.step === "waiting")
@@ -854,7 +897,11 @@ export function UpdatesPage() {
         kind="settings"
         name={info.name}
         title="Updates"
-        sub={`${info.name} does not say anything about updates: update it by hand.`}
+        sub={
+          silent(hub)
+            ? `${info.name} does not say anything about updates: update it by hand.`
+            : undefined
+        }
         strip={<Strip />}
       />
     );
@@ -883,10 +930,12 @@ export function UpdatesPage() {
     ? `Update to ${u.question.version} waits for your yes`
     : running(u.run)
       ? sentence(u.run!.text)
-      : u.last
-        ? `${u.last.ok && !u.question && /^Up to date/.test(u.last.text) ? "Up to date" : sentence(u.last.text)} · checked ${whenOf(u.last.at, now, u.zone)}`
-        : sentence(u.summary);
-  const opens = u.question !== null || u.run !== null;
+      : u.later
+        ? laterWords(u, now)!
+        : u.last
+          ? `${u.last.ok && !u.question && /^Up to date/.test(u.last.text) ? "Up to date" : sentence(u.last.text)} · checked ${whenOf(u.last.at, now, u.zone)}`
+          : sentence(u.summary);
+  const opens = u.question !== null || u.later !== null || u.run !== null;
   const onOff = (label: string, value: boolean, onChange: (v: boolean) => void, key: string) => (
     <Seg
       label={label}
@@ -1127,16 +1176,54 @@ let pageVersion: string | null = null;
 /** Places where a reload loses nothing (no half-typed code, no open sheet). */
 const CALM: Route["name"][] = ["home", "update", "updates", "settings"];
 
+/** Set before a reload for a hub of another vocabulary; cleared once a link is up again. */
+const RELOADED_KEY = "openshrimp-reloaded-for-version";
+
+/**
+ * Reload once for a hub that refused this page as of another vocabulary (`refused`, `version`):
+ * the hub updated and the page is the older app. Never twice without a link up in between (the
+ * session's flag), so a page the new app does not help either can never loop.
+ */
+export function reloadForVersion(
+  link: HubInfo["link"],
+  store: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
+  reload: () => void,
+): void {
+  try {
+    if (link.kind === "connected") store?.removeItem(RELOADED_KEY);
+    if (link.kind !== "refused" || link.reason !== "version" || !store) return;
+    if (store.getItem(RELOADED_KEY)) return;
+    store.setItem(RELOADED_KEY, "1");
+  } catch {
+    // No session storage (a private window that refuses it): never reload, so never loop.
+    return;
+  }
+  reload();
+}
+
+const sessionStore = () => {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * The phone app comes from the hub: after the hub's own update the open page is the older one.
  * Once the hub is back on another version, the page reloads on a calm place (the service worker
- * takes the page from the network first, so it gets the new app).
+ * takes the page from the network first, so it gets the new app); a hub that refuses the page's
+ * vocabulary outright gets one reload too (`reloadForVersion`).
  */
 export function NewAppReload() {
   const hub = useHub();
   const nav = useNav();
   const info = useLive(hub.hub);
   const connected = info.link.kind === "connected";
+  useEffect(() => {
+    if (hub.kind !== "hub") return;
+    reloadForVersion(info.link, sessionStore(), () => location.reload());
+  }, [hub.kind, info.link]);
   useEffect(() => {
     if (hub.kind !== "hub" || !connected || !info.version) return;
     pageVersion ??= info.version;

@@ -115,6 +115,8 @@ export interface ReleaseChecksOptions {
   log: Log;
   /** The data dir's scheduler; without one there is no daily check (only "Check now"). */
   scheduler: Scheduler | null;
+  /** The hub's time zone (serve's `timeZone`); the scheduler's own wins. Default: this machine's. */
+  timeZone?: string;
   /**
    * The CLI without a running hub: `state` read-only (a broken state file is left as it is and
    * nothing is written), `all` read-only (the settings too). The hub: neither.
@@ -545,10 +547,15 @@ export class ReleaseChecks {
         }
       : null;
     // The last check's sentence as it is now: once this hub runs what that check found (it
-    // updated since), "Update available" is no longer true, and nothing newer is on offer.
-    const followed = settings.channel === "stable" ? [st.seen.stable] : Object.values(st.seen);
+    // updated since), "Update available" is no longer true, and nothing newer is on offer. Only
+    // when that check looked at the channel followed now and the hub runs the newest it found
+    // there (so its version is that channel's); otherwise the stored sentence stays.
+    const newest = newestSeen(st.seen, settings.channel);
     const upToDate =
-      st.last?.ok && !avail && followed.some((x) => x !== undefined)
+      st.last?.ok &&
+      st.last.channel === settings.channel &&
+      !avail &&
+      newest?.version === this.o.version.version
         ? `Up to date: ${this.o.version.version} is the newest on the ${channelName(settings.channel)} channel.`
         : null;
     const last = st.last
@@ -583,7 +590,7 @@ export class ReleaseChecks {
       last,
       available: availItem,
       summary,
-      zone: this.o.scheduler?.timeZone ?? hubZone(),
+      zone: this.o.scheduler?.timeZone ?? this.o.timeZone ?? hubZone(),
       hubUpdate: this.hubUpdate(),
       system,
     };
@@ -618,6 +625,20 @@ export class SettingsError extends Error {}
 
 const channelName = (c: ReleaseChannel) => (c === "stable" ? "stable" : "pre-release");
 
+/** The newest release seen on the channels a hub on `channel` follows (the stable one too). */
+function newestSeen(
+  seen: Partial<Record<ReleaseChannel, Seen>>,
+  channel: ReleaseChannel,
+): (Seen & { channel: ReleaseChannel }) | null {
+  const channels: ReleaseChannel[] = channel === "stable" ? ["stable"] : ["stable", "prerelease"];
+  let best: (Seen & { channel: ReleaseChannel }) | null = null;
+  for (const c of channels) {
+    const s = seen[c];
+    if (s && (!best || s.order > best.order)) best = { ...s, channel: c };
+  }
+  return best;
+}
+
 /**
  * The newest release seen on the channels a hub on `channel` follows, if newer than the hub: a
  * release install by its order; a checkout or a build (order 0) by the release tag it is based
@@ -628,12 +649,7 @@ export function available(
   channel: ReleaseChannel,
   hub: HubVersion,
 ): (Seen & { channel: ReleaseChannel; comparable: boolean }) | null {
-  const channels: ReleaseChannel[] = channel === "stable" ? ["stable"] : ["stable", "prerelease"];
-  let best: (Seen & { channel: ReleaseChannel }) | null = null;
-  for (const c of channels) {
-    const s = seen[c];
-    if (s && (!best || s.order > best.order)) best = { ...s, channel: c };
-  }
+  const best = newestSeen(seen, channel);
   if (!best) return null;
   if (hub.order > 0) return best.order > hub.order ? { ...best, comparable: true } : null;
   const base = baseRelease(hub);

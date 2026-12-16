@@ -520,7 +520,7 @@ export interface UpdatesState {
   /** The whole in one sentence ("Up to date: 0.4.0-pre.3."). */
   summary: string;
   /**
-   * The hub's time zone (IANA, "Europe/Berlin"): `settings.at` and the daily check are in it, so
+   * The hub's time zone (IANA, "UTC", "America/New_York"): `settings.at` and the daily check are in it, so
    * whoever shows `next` or `last.at` shows them in this zone too. Absent: a hub before this field.
    */
   zone?: string;

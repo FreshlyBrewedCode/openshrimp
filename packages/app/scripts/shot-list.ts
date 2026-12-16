@@ -161,6 +161,13 @@ export const SHOTS_LIST: Shot[] = [
     steps: `window.__mock.moment("ask");`,
   },
   {
+    name: "update-later",
+    caption: "After Later: still on offer, asked again tomorrow",
+    fixture: "one",
+    route: "/update",
+    steps: `window.__mock.moment("later");`,
+  },
+  {
     name: "update-hub",
     caption: "Updating: the hub's own step",
     fixture: "one",
@@ -173,6 +180,13 @@ export const SHOTS_LIST: Shot[] = [
     fixture: "one",
     route: "/",
     steps: `window.__mock.moment("restarting");`,
+  },
+  {
+    name: "update-not-back",
+    caption: "The hub has not come back from its restart (six minutes on)",
+    fixture: "one",
+    route: "/",
+    steps: `window.__mock.moment("not-back");`,
   },
   {
     name: "update-updating",
@@ -222,6 +236,13 @@ export const SHOTS_LIST: Shot[] = [
     fixture: "one",
     route: "/settings/updates",
     steps: `window.__mock.moment("current");`,
+  },
+  {
+    name: "updates-later",
+    caption: "Settings › Updates after Later",
+    fixture: "one",
+    route: "/settings/updates",
+    steps: `window.__mock.moment("later");`,
   },
   {
     name: "updates-automatic",

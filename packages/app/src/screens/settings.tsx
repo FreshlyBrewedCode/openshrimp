@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useHub, useLive } from "../hub/react.tsx";
+import { useHub, useLive, useNow } from "../hub/react.tsx";
 import { HubError, type Role } from "../hub/types.ts";
 import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
@@ -21,6 +21,7 @@ export function Settings() {
   const phone = useThisPhone();
   const notes = useLive(hub.notifications);
   const updates = useLive(hub.updates);
+  const now = useNow();
   // The rows after "What leaves the hub" alternate from there.
   const more = (notes.can !== "hub" ? 1 : 0) + (updates ? 1 : 0);
   const row = (alt: boolean, label: string, name: string, detail: string, to?: Route) => (
@@ -78,7 +79,7 @@ export function Settings() {
           (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
           "Updates",
           `OpenShrimp ${updates.version}`,
-          updatesDetail(updates),
+          updatesDetail(updates, now),
           { name: "updates" },
         )}
       {row(

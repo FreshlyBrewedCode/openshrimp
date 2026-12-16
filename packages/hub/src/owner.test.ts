@@ -197,14 +197,21 @@ async function topic<T>(
 }
 
 /** A shrimp paired by code (devices.json) and connected over version 3. */
-async function shrimp(h: TestHub, name = "desk", firmware?: string) {
-  const k = deviceKey();
-  h.store.pair(name, k.key, {
-    via: "code",
-    device: "board",
-    profile: "square-240",
-    firmware: "1.0",
-  });
+/** A shrimp signs in (paired first; `again`: the same shrimp, its key, once more). */
+async function shrimp(
+  h: TestHub,
+  name = "desk",
+  firmware?: string,
+  again?: ReturnType<typeof deviceKey>,
+) {
+  const k = again ?? deviceKey();
+  if (!again)
+    h.store.pair(name, k.key, {
+      via: "code",
+      device: "board",
+      profile: "square-240",
+      firmware: "1.0",
+    });
   const { device, verdict } = await SecureDevice.connect(
     `ws://127.0.0.1:${h.serving.port}/device`,
     h.serving.linkKey.public,
@@ -1212,6 +1219,24 @@ describe("the shrimp's line for a grid (entitiesLine)", () => {
 });
 
 describe("the owner role: what the phone's Updates need (#270)", () => {
+  test("a shrimp's firmware is heard at its sign-in, with no phone looking", async () => {
+    const h = await hub();
+    // It signs in, updates and comes back on the new firmware, and leaves: no phone saw it.
+    const before = await shrimp(h, "desk", "0.4.0-pre.2+5c25cc2");
+    before.device.close();
+    await until(() => !h.serving.hub.connectedDevices().some((d) => d.name === "desk"));
+    const after = await shrimp(h, "desk", "0.4.0-pre.3+9e41a07", before.key);
+    after.device.close();
+    await until(() => !h.serving.hub.connectedDevices().some((d) => d.name === "desk"));
+    const p = await phone(h);
+    const live = await topic<ShrimpItem[]>(p.link, "shrimps", (l) =>
+      l.some((x) => x.name === "desk"),
+    );
+    const desk = live.get()!.find((x) => x.name === "desk")!;
+    expect(desk.online).toBe(false);
+    expect(desk.firmware).toEqual({ version: "0.4.0-pre.3", hash: "9e41a07" });
+  });
+
   test("each shrimp's firmware: its version and hash, kept once it goes away", async () => {
     const h = await hub();
     const p = await phone(h);
@@ -1235,11 +1260,8 @@ describe("the owner role: what the phone's Updates need (#270)", () => {
   test("a shrimp's firmware in words, and how far an update under way is", () => {
     expect(firmwareOf("0.4.0+5c25cc2")).toEqual({ version: "0.4.0", hash: "5c25cc2" });
     expect(firmwareOf("0.0.0-dev+60e1b7c")).toEqual({ version: "0.0.0-dev", hash: "60e1b7c" });
-    // The image's own SHA-256 wins when the shrimp said it.
-    expect(firmwareOf("0.4.0+5c25cc2", "ab".repeat(32))).toEqual({
-      version: "0.4.0",
-      hash: "abababa",
-    });
+    // Always the git commit: never anything else after the "+".
+    expect(firmwareOf("0.4.0+not-a-hash")).toEqual({ version: "0.4.0", hash: null });
     expect(firmwareOf("lab-1")).toEqual({ version: "lab-1", hash: null });
     expect(firmwareOf("test")).toEqual({ version: "test", hash: null });
     const base: UpdatesState = {

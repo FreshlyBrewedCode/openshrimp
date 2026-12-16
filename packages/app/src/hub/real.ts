@@ -347,6 +347,8 @@ export class RealHubClient implements HubClient {
   private synced = false;
   /** The link has been up (and synced) once: a later `connecting` is reconnecting. */
   private everConnected = false;
+  /** When the link last went away after it was up (ms); null while it is up. */
+  private droppedAt: number | null = null;
   private versionRefused: LinkState | null = null;
   private infoMemo: { key: unknown[]; value: HubInfo } | null = null;
 
@@ -399,7 +401,7 @@ export class RealHubClient implements HubClient {
       get: () => {
         const st = this.link.state.get();
         const h = hubTopic.get();
-        const key = [st, h, this.synced, this.versionRefused];
+        const key = [st, h, this.synced, this.versionRefused, this.droppedAt];
         if (this.infoMemo && key.every((k, i) => k === this.infoMemo!.key[i]))
           return this.infoMemo.value;
         const name = h?.name ?? this.link.welcome?.hub.name ?? this.hubName;
@@ -429,6 +431,7 @@ export class RealHubClient implements HubClient {
       this.link.state.subscribe(() => {
         const st = this.link.state.get();
         if (st.kind !== "connected") this.synced = false;
+        if (st.kind !== "connected" && this.everConnected) this.droppedAt ??= Date.now();
         if (st.kind === "connected") {
           if (st.welcome.owner !== OWNER_VERSION) {
             this.versionRefused = refusal("version", st.welcome.hub.name);
@@ -439,7 +442,10 @@ export class RealHubClient implements HubClient {
     );
     this.offs.push(
       shrimps.subscribe(() => {
-        if (this.link.state.get().kind === "connected") this.synced = this.everConnected = true;
+        if (this.link.state.get().kind === "connected") {
+          this.synced = this.everConnected = true;
+          this.droppedAt = null;
+        }
       }),
     );
     // Held for as long as the client runs: the home stack and the events need them.
@@ -491,17 +497,20 @@ export class RealHubClient implements HubClient {
 
   private linkState(st: OwnerLinkState, name: string): LinkState {
     if (this.versionRefused) return this.versionRefused;
+    const since = this.droppedAt !== null ? { since: this.droppedAt } : {};
     switch (st.kind) {
       case "connected":
         return this.synced
           ? { kind: "connected" }
           : this.everConnected
-            ? { kind: "lost", retryInMs: 0 }
+            ? { kind: "lost", retryInMs: 0, ...since }
             : { kind: "connecting" };
       case "connecting":
-        return this.everConnected ? { kind: "lost", retryInMs: 0 } : { kind: "connecting" };
+        return this.everConnected
+          ? { kind: "lost", retryInMs: 0, ...since }
+          : { kind: "connecting" };
       case "lost":
-        return { kind: "lost", retryInMs: st.retryInMs };
+        return { kind: "lost", retryInMs: st.retryInMs, ...since };
       case "refused":
         return refusal(st.code, name);
     }

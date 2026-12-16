@@ -148,8 +148,8 @@ first line it prints is the headline (cleaned and cut like a prompt); empty outp
 | SessionEnd                                                                         | removed       | the session, and its subagents with it                                                                                 |
 
 **Subagents** (#306): Claude Code's own (its Agent tool), in the foreground or the background,
-nested ones too. The screen shows them as a count in their session's byline, **"openshrimp · 2
-agents"**: how many work now. They never get a widget of their own, never wake the screen and
+nested ones too. The screen shows them as a count in their session's byline, **"openshrimp +2"**:
+how many work now. They never get a widget of their own, never wake the screen and
 never ask (a subagent's permission prompt or question is reported on the session, as before).
 Their tool calls still report to the session too, so its detail shows them as before. How the
 plugin tells them apart (checked against Claude Code 2.1.346 and its hooks reference): every
@@ -159,7 +159,7 @@ event inside a subagent carries `agent_id` and `agent_type`; the main thread's c
 taken for them. SubagentStart carries the type, not the description or the prompt; a nested
 subagent's start names no outer subagent, so it counts on the session. An internal agent (no
 type: a prompt suggestion, `/btw`) is not reported. A background subagent works on after its
-session's turn ended: the session shows done with "· 1 agent" until it stops. A stop that never
+session's turn ended: the session shows done with "+1" until it stops. A stop that never
 came (the session interrupted, a crash) is covered by the hub: the subagent goes with its session
 (SessionEnd, six hours of silence), or after 30 minutes without a tool call of its own.
 

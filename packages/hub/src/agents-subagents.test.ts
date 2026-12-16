@@ -112,11 +112,10 @@ describe("source, project, parent (#306)", () => {
 
   test("nameOf: the project cut first, the count always whole", () => {
     expect(nameOf("openshrimp")).toBe("openshrimp");
-    expect(nameOf("openshrimp", 1)).toBe("openshrimp · 1 agent");
-    expect(nameOf("openshrimp", 2)).toBe("openshrimp · 2 agents");
-    const long = nameOf("a-very-long-project-name-indeed", 12);
-    expect(long).toBe("a-very-long… · 12 agents");
-    expect([...long].length).toBe(24);
+    expect(nameOf("openshrimp", 1)).toBe("openshrimp +1");
+    expect(nameOf("openshrimp", 2)).toBe("openshrimp +2");
+    expect(nameOf("a-very-long-project-name-indeed", 12)).toBe("a-very-long… +12");
+    expect(nameOf("a-very-long-project-name-indeed")).toBe("a-very-long-project-nam…");
   });
 });
 
@@ -127,10 +126,10 @@ describe("subagents with one widget per agent", () => {
     expect(ok(agents.report("a1", sub("s1"))).widget).toBe("agent-s1");
     ok(agents.report("a2", sub("s1")));
     expect(hub.ids()).toEqual(["agent-s1"]);
-    expect(name(hub, "s1")).toBe("openshrimp · 2 agents");
+    expect(name(hub, "s1")).toBe("openshrimp +2");
     // A stop (the plugin removes it) and a finish both leave the count.
     agents.remove("a1");
-    expect(name(hub, "s1")).toBe("openshrimp · 1 agent");
+    expect(name(hub, "s1")).toBe("openshrimp +1");
     ok(agents.report("a2", sub("s1", "done")));
     expect(name(hub, "s1")).toBe("openshrimp");
     expect(hub.ids()).toEqual(["agent-s1"]);
@@ -152,7 +151,7 @@ describe("subagents with one widget per agent", () => {
     expect(hub.snapshot().widgets[0]!.spec.elements.widget!.props).toMatchObject({
       status: "working",
     });
-    expect(name(hub, "s1")).toBe("openshrimp · 1 agent");
+    expect(name(hub, "s1")).toBe("openshrimp +1");
   });
 
   test("a count change wakes nothing: a quiet done parent stays quiet", () => {
@@ -162,7 +161,7 @@ describe("subagents with one widget per agent", () => {
     expect(quiet(hub, "agent-s1")).toBe(true);
     // A background subagent still at work after its session's turn ended.
     ok(agents.report("a1", sub("s1")));
-    expect(name(hub, "s1")).toBe("openshrimp · 1 agent");
+    expect(name(hub, "s1")).toBe("openshrimp +1");
     expect(quiet(hub, "agent-s1")).toBe(true);
     agents.remove("a1");
     expect(name(hub, "s1")).toBe("openshrimp");
@@ -200,7 +199,7 @@ describe("odd orders", () => {
     ok(agents.report("a2", { ...sub("s1"), project: "openshrimp" }));
     expect(hub.ids()).toEqual([]);
     ok(agents.report("s1", session));
-    expect(name(hub, "s1")).toBe("openshrimp · 1 agent");
+    expect(name(hub, "s1")).toBe("openshrimp +1");
   });
 
   test("the parent gone first takes its subagents; a late subagent report is refused", () => {
@@ -229,7 +228,7 @@ describe("odd orders", () => {
     ok(agents.report("s1", session));
     clock.advance(CHILD_TTL_MS / 2);
     expect(agents.status("a1")).toBeNull();
-    expect(name(hub, "s1")).toBe("openshrimp · 1 agent");
+    expect(name(hub, "s1")).toBe("openshrimp +1");
     clock.advance(CHILD_TTL_MS / 2);
     expect(name(hub, "s1")).toBe("openshrimp");
   });
@@ -265,7 +264,7 @@ describe("subagents in the grid", () => {
     d.take();
     ok(agents.report("a1", sub("s1")));
     expect(items(hub).map((i) => i.id)).toEqual(["s2", "s1"]);
-    expect(items(hub).find((i) => i.id === "s1")!.name).toBe("openshrimp · 1 agent");
+    expect(items(hub).find((i) => i.id === "s1")!.name).toBe("openshrimp +1");
     expect(agents.status("a1")).toMatchObject({ widget: GRID_ID, shown: true });
     // The change went out as a patch of the items, and the scene says nothing new.
     expect(d.of("define").filter((m) => m.id === GRID_ID)).toEqual([]);
@@ -287,7 +286,7 @@ describe("subagents across a restart", () => {
     a.stop();
     const b = setup({ store }, clock);
     expect(b.hub.ids()).toEqual(["agent-s1"]);
-    expect(name(b.hub, "s1")).toBe("openshrimp · 1 agent");
+    expect(name(b.hub, "s1")).toBe("openshrimp +1");
     expect(b.agents.status("a1")).toMatchObject({ parent: "s1", state: "working" });
   });
 

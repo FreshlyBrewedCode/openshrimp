@@ -2121,8 +2121,8 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 - **Subagents** (#306; an agent with a `parent`, for now Claude Code's own from its Agent tool)
   belong to their parent:
   - they never have a widget or a grid item of their own and never wake the screen; the parent's
-    byline counts those at work after the project: **"openshrimp · 2 agents"** (the project is cut
-    first, so the count always shows whole; "1 agent"; nothing at 0). A change of the count redraws
+    byline counts those at work after the project: **"openshrimp +2"** (the project is cut to 12
+    characters first, so the count shows whole in a half pane's byline; nothing at 0). A change of the count redraws
     the parent as no news (a quiet notice stays quiet, a finished agent that left stays away);
   - they never ask: a subagent's `needs-you` is kept as `working`, its `question` and `choices`
     dropped (Claude Code asks through the session: the plugin reports that on the parent);

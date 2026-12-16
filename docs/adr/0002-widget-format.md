@@ -172,12 +172,14 @@ agents that means a fixed shape for what an integration says about one:
 - **Top-level agents only, by default.** An agent with a `parent` (for now Claude Code's own
   subagents) never has a widget or an item of its own, never wakes the screen and never asks; its
   parent's byline counts those at work. **No new element and no new prop for the count:** it is
-  part of the `Label` (the byline's name), after the project, "openshrimp · 2 agents", the
-  project cut first so the count always shows whole within the Label's 24 characters. So an item
+  part of the `Label` (the byline's name), after the project, **"openshrimp +2"**, the
+  project cut to 12 characters first so the count shows whole in a half pane's byline. So an item
   of `Entities` stays the root's vocabulary, the firmware draws it as it is, and every surface
   (device, lab, phone) shows the count without a change. Considered: a number in the `Headline`
   (the hero is what the agent is doing, not how many help it), the `Detail` (full screen only),
-  a bare "+2" (reads as "the project plus two" at a glance).
+  "openshrimp · 2 agents" (clearer alone, but the byline of a half pane cut it to "openshrimp ·
+  2 a…" in the lab: the count is what must survive). "+2" sits right of the shrimp, the kind
+  icon, and reads as two more of them.
 - **Compatibility in both directions.** A subagent's report may leave out its project (the
   parent's is taken); a hub from before refuses a report without one, so a newer integration's
   subagents never appear there as agents of their own. A subagent's stored document is format 2,

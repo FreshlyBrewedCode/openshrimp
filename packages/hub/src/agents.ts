@@ -61,7 +61,7 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * to their parent: they never have a widget or an item of their own (unless a view names their
  * parent, #307), never wake the screen and never ask: a subagent's `needs-you` is kept as
  * `working` without its question (the harness asks through the parent's session). The parent's
- * byline says how many of them work (`workingCount`: "openshrimp · 2 agents"); a change of that
+ * byline says how many of them work (`workingCount`: "openshrimp +2"); a change of that
  * count redraws the parent without news. They go with their parent (its removal, its silence),
  * and a subagent silent for {@link CHILD_TTL_MS} is dropped on its own (a missed stop). A report
  * with a `parent` may leave out the project (the parent's is taken); a hub before #306 refuses
@@ -337,13 +337,19 @@ const isStateWord = (text: string) =>
   );
 
 /**
- * The byline's name: the project, and how many of its subagents work (#306) after it, "openshrimp
- * · 2 agents". The project is cut first, so the count always shows whole.
+ * The project's characters kept beside a subagents' count: "openshrimp +2" fits the byline of a
+ * half pane (the OS cuts the name by its width; "openshrimp · 2 agents" lost its count there in
+ * the lab's render, #306).
+ */
+const COUNTED_NAME_MAX = 12;
+
+/**
+ * The byline's name: the project, and how many of its subagents work (#306) after it,
+ * "openshrimp +2". The project is cut first, so the count always shows whole.
  */
 export function nameOf(project: string, working = 0): string {
   if (working <= 0) return cut(project, NAME_MAX);
-  const count = ` · ${working} ${working === 1 ? "agent" : "agents"}`;
-  return `${cut(project, NAME_MAX - count.length)}${count}`;
+  return `${cut(project, COUNTED_NAME_MAX)} +${working}`;
 }
 
 /** "project · branch" (the label before #67) → the project. */

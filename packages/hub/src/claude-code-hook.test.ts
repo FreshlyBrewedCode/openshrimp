@@ -427,7 +427,7 @@ describe("hook script → hub", () => {
     await send("UserPromptSubmit", { prompt: "Look around the code" });
     await until(() => seen(serving, SID), "session");
     await send("SubagentStart", { agent_id: "a1", agent_type: "Explore" });
-    await until(() => seen(serving, SID)?.project === "openshrimp · 1 agent", "count 1");
+    await until(() => seen(serving, SID)?.project === "openshrimp +1", "count 1");
     expect(await status("a1")).toMatchObject({
       parent: SID,
       source: "claude-code",
@@ -438,7 +438,7 @@ describe("hook script → hub", () => {
     // A plugin's agent (scoped type) and an internal one (no type: never reported).
     await send("SubagentStart", { agent_id: "a2", agent_type: "my-plugin:reviewer" });
     await send("SubagentStart", { agent_id: "a3", agent_type: "" });
-    await until(() => seen(serving, SID)?.project === "openshrimp · 2 agents", "count 2");
+    await until(() => seen(serving, SID)?.project === "openshrimp +2", "count 2");
     // A subagent's tool call: the session's detail as before, and the subagent is heard from.
     await send("PreToolUse", {
       agent_id: "a1",
@@ -458,7 +458,7 @@ describe("hook script → hub", () => {
     // A stop, also one that never had a start.
     await send("SubagentStop", { agent_id: "a1", agent_type: "Explore" });
     await send("SubagentStop", { agent_id: "nope", agent_type: "Explore" });
-    await until(() => seen(serving, SID)?.project === "openshrimp · 1 agent", "count 1 again");
+    await until(() => seen(serving, SID)?.project === "openshrimp +1", "count 1 again");
     expect(await status("a1")).toBeNull();
     // The session's end takes the rest.
     await send("SessionEnd", { reason: "exit" });

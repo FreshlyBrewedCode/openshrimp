@@ -68,10 +68,9 @@ refused (`error` code `version`, fatal).
 ## Talk
 
 The talk flow (#108): the user says a sentence to the shrimp, the hub's brain answers in a
-bubble. The hub keeps one talk state and sends it as `talk` on every change (to each device
-with its own `mine` and the state's `rev`: [Who owns the exchange](#who-owns-the-exchange)),
-inside `welcome`, and after the full state of a `hello` when it is not `idle`. It is not a widget: the shrimp overlay (epic #101)
-always ranks above the widget UI and is drawn by the OS alone.
+bubble. The hub keeps one talk state. Each device gets its own view in `welcome` and as
+`talk` when its view changes (see [Who owns the exchange](#who-owns-the-exchange)).
+The shrimp overlay (epic #101) ranks above the widget UI and is drawn by the OS alone.
 
 | `state`     | Shows                                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -213,11 +212,14 @@ logged), so firmware released before #108 keeps working against a hub that sends
 
 ### Who owns the exchange
 
-With two devices on one hub (a board and a paired simulator, later more) every device used to
-guess "mine" from what it sent last: one device's listen could open another's microphone (the
-device review's finding 12), and two double presses in the same moment could both stream. The
-hub decides (#100), and says so per device:
+A hub handles one conversation at a time. Widgets stay shared. A device's conversation
+follows its identity across connections (#100).
 
+- **Only the device that takes the exchange sees it.** Its listen, thinking, replies,
+  follow-ups, errors and approvals stay on its screen. Another device gets `idle` in
+  `welcome` and on a resync, with no words or approval fields. It receives no updates
+  for that conversation. When a device takes a shared exchange, the others get one
+  `idle` to clear the shared overlay. The phone's separate approval channel is unchanged.
 - **`mine`** (on every `talk`, and in `welcome`'s `talk`): `true` only on the device that owns
   the exchange on show. Only the owner's microphone opens by itself (a reply that awaits turning
   to `listening`: [Listening the hub opens](#voice)), and only the owner's silence timer runs.
@@ -227,20 +229,17 @@ hub decides (#100), and says so per device:
   `listen-end`, `say` and `yes` / `no` only from its owner. Another device's double press gets
   `stop` `busy` and a calm bubble of its own ("I'm talking on your other shrimp."), and once
   the device has shown it (`noteMs`: the rise, then the words' time, at least 3 s, the device's
-  rule for an error) the exchange as it is (with `mine: false`); its audio is dropped. Another
-  device's Yes gets the same bubble and the question stays open. An exchange that nobody owns
+  rule for an error) it returns to its own view. Its audio is dropped. Another device's
+  Yes gets the same bubble and the question stays open. An exchange that nobody owns
   goes to the first device that acts on it.
-- **Any device that may talk may close it** (`talk` `dismiss`): the person may be at the other
-  device. A listen running on the owner then ends there with the overlay (`idle`; the firmware's
-  capture runs only while its overlay listens and is its own), and the hub throws its audio away.
-- **The brain by itself** (`say`, or a turn of its own, with no exchange open) gives the
-  exchange to the device that spoke last within 15 minutes (`OWNER_RECENT_MS`) if it is
-  connected, else to the first trusted board (paired, on the encrypted link, trusted, not a
-  simulator: its firmware does not start with `lab`), else to nobody: then it shows everywhere,
-  no microphone opens by itself, and the first device to answer takes it. Its listening
-  follow-up (a bubble that awaits) belongs to nobody until a device acts in it: the brain never
-  opens a microphone by itself, not even the owner's; the person presses to answer, and that
-  device takes the exchange.
+- **Dismiss** closes what the device can see. Even a `dismiss` with the current revision
+  from another device cannot close the owner's conversation or discard its audio.
+- **The brain by itself** (`say` or a turn of its own) shows its announcement everywhere.
+  The hub picks the device that spoke last within 15 minutes (`OWNER_RECENT_MS`) if it is
+  connected, else the first trusted board (paired, encrypted, trusted, firmware other than
+  `lab…`), else nobody. Any device allowed to talk can dismiss this shared announcement.
+  Its listening follow-up belongs to nobody until a device acts. No microphone opens
+  automatically. A device that answers takes the exchange on its own screen.
 - **On the device:** with `mine` present the device believes it (no guessing), and a listen of
   its own that the hub gives to another device ends at once. The middle press on a `listening`
   that is not its own asks to listen (`listen-start`, as the double press), never `listen-end`
@@ -331,11 +330,9 @@ conversation starts capture for it exactly as for its own double press:
    `listen-start`/`listen-end`, or its answer to an approval, was the last; it stays so when the
    reply comes after the person closed an earlier bubble of the same turn) sends `listen-start`
    `{format, rate}` and streams at once (on the encrypted link; on version 2 after the `ack`).
-   Every other device shows `listening` and captures nothing (a second microphone would
-   compete, and a device that may not talk would only get `stop` `refused`). Only the turn
-   from a reply that awaits to `listening` starts it: a `listening` or `thinking` the device
-   did not cause (another device's listen, a typed sentence) makes the exchange someone
-   else's.
+   Other devices stay on their widgets. With an older hub that mirrors the exchange,
+   they can show `listening` but must keep their microphones closed. Only the transition
+   from the owner's reply that awaits to `listening` starts capture automatically.
 2. The person's middle press sends `listen-end`, as after a double press; the top press sends
    `talk` `dismiss`.
 3. With no speech for 8 s (the overlay's `silence_ms`) the device closes the overlay itself and

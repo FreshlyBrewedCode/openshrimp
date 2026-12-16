@@ -402,7 +402,7 @@ export const Talk = z.strictObject({
    */
   mine: z.boolean().optional(),
   /**
-   * The talk state's revision: it changes with every state the hub sends to every device. A
+   * The talk state's revision: it changes whenever the hub changes the state or its audience. A
    * device names it in its answers (`talk` events), so the hub can tell a late answer, or a
    * dismiss of something that is gone, from one to what shows now. Absent from an older hub.
    */

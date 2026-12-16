@@ -296,7 +296,7 @@ describe("the device and the hub together: the first spoken playtest's listens",
 });
 
 describe("two devices on one hub: whose exchange it is (#100)", () => {
-  test("the other device's double press over an awaiting reply shows the dots, then the calm bubble, never a dismiss; only the owner listens again", async () => {
+  test("a conversation stays on the device that started it, even when the other device tries to listen", async () => {
     const { client, clock, hear, brain, device, act, frames, another } = start();
     const other = another();
     await until(
@@ -307,24 +307,20 @@ describe("two devices on one hub: whose exchange it is (#100)", () => {
     act((o) => begin(o, clock.now()));
     await frames(0, 50);
     act((o) => press(o, "middle", clock.now() + SECOND_PRESS_MS));
-    await until(
-      "the reply that awaits, on both",
-      () => device.o.talk.state === "reply" && other.device.o.talk.state === "reply",
-    );
+    await until("the reply that awaits", () => device.o.talk.state === "reply");
     expect(device.o.mine).toBe(true);
-    expect(other.device.o.mine).toBe(false);
+    expect(other.device.o.talk.state).toBe("idle");
+    expect(other.device.said).toEqual([]);
     // The other device double-presses meanwhile: refused (stop busy, then the calm bubble).
     other.act((o) => begin(o, clock.now()));
     await until("the calm bubble", () => other.device.o.talk.text === BUBBLES.elsewhere);
     expect(other.client.getState().stopped?.reason).toBe("busy");
     clock.advance(noteMs(BUBBLES.elsewhere));
-    await until("the reply again", () => other.device.o.talk.state === "reply");
+    await until("back to widgets", () => other.device.o.talk.state === "idle");
     // The reply's time: the hub listens; only the owner's microphone opens.
     clock.advance(replyAwaitsMs("Which one?"));
-    await until(
-      "listening on both",
-      () => device.o.talk.state === "listening" && other.device.o.talk.state === "listening",
-    );
+    await until("the owner listens again", () => device.o.talk.state === "listening");
+    expect(other.device.o.talk.state).toBe("idle");
     expect(device.said.at(-1)).toEqual({ kind: "listen-start" });
     expect(other.device.said).toEqual([{ kind: "listen-start" }]);
     expect(poll(other.device.o, clock.now() + 2 * SILENCE_MS)[1]).toBeNull();

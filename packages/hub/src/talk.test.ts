@@ -608,7 +608,7 @@ describe("the talk flow", () => {
     expect(env.last()).toEqual({ t: "talk", state: "error", text: BUBBLES.noBrain });
   });
 
-  test("a device says a sentence; a device that connects mid-talk gets the state after welcome", async () => {
+  test("a second unsigned device joining mid-talk gets idle in welcome and after the scene", async () => {
     const env = await start([[{ wait: 200 }, reply("Hi from the fake.")]]);
     env.device.send({ t: "event", n: 1, kind: "say", text: "hello shrimp" });
     expect(env.device.of("ack").map((a) => a.n)).toContain(1);
@@ -616,12 +616,12 @@ describe("the talk flow", () => {
     const late = new FakeDevice(env.serving.hub);
     late.send(hello({ device: "late" }));
     const got = late.take();
-    expect(got.at(-1)).toMatchObject({ t: "talk", state: "thinking", mine: false });
+    expect(got.at(-1)).toMatchObject({ t: "talk", state: "idle", mine: false });
     // `welcome` carries it too (#100), for firmware that reads it there.
-    expect(got[0]).toMatchObject({ t: "welcome", talk: { state: "thinking", mine: false } });
+    expect(got[0]).toMatchObject({ t: "welcome", talk: { state: "idle", mine: false } });
     expect(got.findIndex((m) => m.t === "scene")).toBeLessThan(got.length - 1);
     await until(() => !env.serving.talk.busy);
-    expect(late.of("talk").at(-1)).toMatchObject({ state: "reply", text: "Hi from the fake." });
+    expect(late.of("talk")).toEqual([]);
     expect(log(env)[0]).toMatchObject({ from: "device test-device (unsigned)" });
     const health = (await (await fetch(`${env.url}/health`)).json()) as { talk: string };
     expect(health.talk).toBe("reply");

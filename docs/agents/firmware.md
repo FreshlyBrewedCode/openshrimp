@@ -9,9 +9,10 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 ## Rules first
 
 - **Never burn eFuses.** No `espefuse` writes, no Secure Boot, no flash encryption, no JTAG or
-  download-mode disabling. They are one-way and can brick the board. `flash.sh` refuses to flash
-  when the generated `sdkconfig` (under `target/.../build/esp-idf-sys/*/out/`) turns on secure
-  boot or flash encryption; still look before flashing a changed `sdkconfig.defaults`.
+  download-mode disabling. They are one-way and can brick the board. Both `flash.sh` and
+  `image.sh` check the generated `sdkconfig` (under `target/.../build/esp-idf-sys/*/out/`).
+  They refuse anti-rollback, secure boot and flash encryption. Still look before flashing a
+  changed `sdkconfig.defaults`.
 - **Back up a board before its first flash** (below) and keep the image in `.local/`
   (git-ignored, main checkout).
 - One agent at a time on the serial port. Flashing and monitoring both hold it.
@@ -416,6 +417,25 @@ The frame channel and generation belong to a single socket on both chips. After 
 sealed `hello` and owns the link: every message is sealed under the socket's lock (main loop,
 audio task) into a buffer kept with the socket, and opened in place into a buffer `Net` keeps
 (no allocation per message once grown).
+
+**Closing the link** (#297). A peer can stop reading while Wi-Fi stays up. After removing
+the shared socket, both boards stop the WebSocket task before dropping the client.
+Otherwise `esp-idf-svc` calls `esp_websocket_client_close` on a running client. In component
+1.8.0 the send can wait forever before its timeout starts. Only the restart into an update
+needs a close handshake. It budgets 3 s for the sender lock, a timed CLOSE and the reply.
+`NUM|ota|restart|closed_clean=true` means the board saw a close frame from the hub.
+An unanswered close still leads to the planned restart. After an explicit stop,
+`esp-idf-svc` can log `WebSocket close failed during drop: ESP_FAIL` because the task
+has already ended.
+
+**Reproduced on S3** (#297, 2026-12-16). A temporary loopback WebSocket peer accepted the
+upgrade and stopped reading with Wi-Fi up. Send 662-byte synthetic frames through
+`send_audio` until the socket stays non-writable for 100 ms (13 frames here). The old
+`esp_websocket_client_close(handle, 5000)` call triggered the main watchdog at 30 s.
+Three `abandon` calls on successive full connections took 884–887 ms each and the board
+reconnected each time without resetting. The update close returned false at 3004 ms with
+a full socket and at 3000 ms with a silent peer, and true at 7 ms with an echo. These
+are measurements of the close path alone, with no microphone or actual update involved.
 
 **The watchdog** (the device review): from the main loop's start the task watchdog watches the
 main task as well as the idle task, with a 30 s time-out, and a task that does not check in
@@ -1618,7 +1638,7 @@ nix develop .#s3 -c ./with-env.sh ./flash.sh "$PORT" 80
 The shell selects `MCU` and `CARGO_BUILD_TARGET` together. The targets have separate build
 directories, component locks and `sdkconfig.defaults.<chip>` overrides. The chip cfg from
 ESP-IDF selects the pins, panel reset, task stacks and update identity in `src/board/`.
-`flash.sh` checks the generated config and detects the attached chip before writing.
+Both scripts check the generated config. `flash.sh` detects the attached chip before writing.
 `image.sh` checks the image header. Both boards use the same partition layout and rollback
 rules. The hub checks the board and chip together. [Firmware CI](releases.md#firmware-builds) builds both boards and checks
 reproducibility separately for each. A new release must include both images. An unchanged

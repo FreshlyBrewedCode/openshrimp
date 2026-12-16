@@ -268,6 +268,7 @@ export type Action =
   | { kind: "dismiss"; widget: string }
   | { kind: "tap"; widget: string }
   | { kind: "shelf" }
+  | { kind: "clear" }
   | { kind: "say"; text: string }
   | {
       kind: "talk";

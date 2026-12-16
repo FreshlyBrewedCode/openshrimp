@@ -120,6 +120,11 @@ pub struct Scene {
     /// Widgets on the shelf (ADR 0017): put away while alive. The hint shows for it.
     #[serde(default)]
     pub shelf: Option<u32>,
+    /// What the control centre's tile "Clear" takes (#255): the widgets a `clear` puts away (all
+    /// but the open questions). None at 0 and from an older hub: the tile is muted and no `clear`
+    /// is sent (an older hub would refuse the event).
+    #[serde(default)]
+    pub clearable: Option<u32>,
     #[serde(default, deserialize_with = "lenient_dots")]
     pub dots: Option<SceneDots>,
 }
@@ -127,6 +132,27 @@ pub struct Scene {
 impl Scene {
     pub fn parse(json: &str) -> Result<Scene, String> {
         serde_json::from_str(json).map_err(json_error)
+    }
+
+    /// The widgets on the screen for the tile "Clear" (#255): those drawn (a focus with dots
+    /// counts every widget its dots step through, the panes of a stack or an accordion, never the
+    /// open shelf's own widget) and those waiting for room (`overflow`), which Clear takes too.
+    pub fn on_screen(&self) -> u32 {
+        let drawn = match &self.dots {
+            Some(d) => d.statuses.len() as u32,
+            None => {
+                self.panes
+                    .iter()
+                    .filter(|p| p.widget != crate::shelf::SHELF_WIDGET)
+                    .count() as u32
+                    + self
+                        .peek
+                        .as_ref()
+                        .filter(|k| self.panes.iter().all(|p| p.widget != k.widget))
+                        .map_or(0, |_| 1)
+            }
+        };
+        drawn + self.overflow.unwrap_or(0)
     }
 
     /// The widget the screen shows alone, full screen, with nothing rising over it: where a
@@ -801,6 +827,10 @@ pub enum Event {
     Shelf {
         open: bool,
     },
+    /// The control centre's tile "Clear" (#255): the hub puts everything away (what is finished
+    /// is dismissed, what is alive hidden, an open question spared). Sent only while the hub's
+    /// last scene carried `clearable`.
+    Clear,
     /// A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched
     /// (it opens; the open pane goes full screen; full screen goes back to the stack).
     Tap {
@@ -889,6 +919,7 @@ impl Event {
                     put("open", false.into());
                 }
             }
+            Event::Clear => put("kind", "clear".into()),
             Event::Tap { widget } => {
                 put("kind", "tap".into());
                 put("widget", widget.as_str().into());
@@ -1196,6 +1227,42 @@ mod tests {
             HubMessage::parse(r#"{"t":"stop","reason":"tired"}"#).unwrap(),
             HubMessage::Unknown
         );
+    }
+
+    #[test]
+    fn writes_the_clear_event_and_reads_the_count() {
+        assert_eq!(
+            Event::Clear.to_json(Some(9)),
+            r#"{"kind":"clear","n":9,"t":"event"}"#
+        );
+        let scene = |extra: &str| {
+            Scene::parse(&alloc::format!(
+                r#"{{"profile":"square-240","layout":"stack","direction":"vertical","panes":[
+                    {{"widget":"a","size":"half","length":118,"surface":"grey"}},
+                    {{"widget":"b","size":"half","length":118,"surface":"orange"}}]{extra}}}"#
+            ))
+            .unwrap()
+        };
+        let s = scene(r#","clearable":1,"overflow":2"#);
+        assert_eq!((s.clearable, s.on_screen()), (Some(1), 4));
+        // An older hub's scene: none.
+        assert_eq!(scene("").clearable, None);
+        // A focus counts what its dots step through; the open shelf is not a widget on screen.
+        let focus = Scene::parse(
+            r#"{"profile":"square-240","layout":"focus","panes":[
+                {"widget":"a","size":"full","length":240,"surface":"grey"}],
+                "peek":{"widget":"q","edge":"bottom","size":"strip","length":34,"surface":"orange"},
+                "dots":{"at":0,"statuses":["working","needs-you","calm"]},"clearable":2}"#,
+        )
+        .unwrap();
+        assert_eq!(focus.on_screen(), 3);
+        let shelf = Scene::parse(
+            r#"{"profile":"square-240","layout":"focus","panes":[
+                {"widget":"os:shelf","size":"full","length":240,"surface":"black"}],
+                "peek":{"widget":"q","edge":"bottom","size":"strip","length":34,"surface":"orange"}}"#,
+        )
+        .unwrap();
+        assert_eq!(shelf.on_screen(), 1);
     }
 
     #[test]

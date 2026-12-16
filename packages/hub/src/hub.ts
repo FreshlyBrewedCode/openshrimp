@@ -571,6 +571,9 @@ export class Hub {
    * longer does.
    */
   private shelfLive: Live | null = null;
+  /** Inside `batch` (its depth), and whether an input changed the OS state meanwhile. */
+  private batching = 0;
+  private batched = false;
   /** The order per owner (order.ts); owners not named keep theirs by arrival. */
   private readonly order: OrderSettings;
   private readonly attention = new AttentionOrder();
@@ -856,8 +859,23 @@ export class Hub {
    * an open question. With `by`, only its owner or an actor with the compose grant may; without,
    * the caller is the hub itself. `named`: the caller named these ids (not a sweep): its own open
    * questions among them are withdrawn. A widget already on the shelf counts as hidden.
+   * `onDevice`: the person on a device asked (the tile Clear, #255): a dismissed widget's owner
+   * hears `dismiss` first, as for the device's own dismissal. All of it is one change of the
+   * screen: one scene at the end (`batch`).
    */
-  putAway(ids: string[], by?: Actor, opts: { named?: boolean } = {}): PutAwayResult {
+  putAway(
+    ids: string[],
+    by?: Actor,
+    opts: { named?: boolean; onDevice?: boolean } = {},
+  ): PutAwayResult {
+    return this.batch(() => this.putAwayEach(ids, by, opts));
+  }
+
+  private putAwayEach(
+    ids: string[],
+    by: Actor | undefined,
+    opts: { named?: boolean; onDevice?: boolean },
+  ): PutAwayResult {
     const out: PutAwayResult = {
       dismissed: [],
       withdrawn: [],
@@ -878,6 +896,10 @@ export class Hub {
         continue;
       }
       const withdraw = opts.named === true && by !== undefined && by.owner === w.owner;
+      // The person on the device (Clear): a dismissal is theirs, as a device's own `dismiss` is,
+      // so its owner hears `dismiss` (then `gone`); a hide is told as always (`hidden`).
+      if (opts.onDevice && this.putAwayOf(id) === "dismiss")
+        this.emit({ kind: "dismiss", id, owner: w.owner });
       const did = this.putAwayOne(w, withdraw);
       (did === "dismiss"
         ? out.dismissed
@@ -889,6 +911,26 @@ export class Hub {
       ).push(id);
     }
     return out;
+  }
+
+  /**
+   * The widgets a sweep puts away (`put_away` with `all`, and the control centre's tile "Clear",
+   * #255): every live widget, narrowed by the catalog's kind (default app) and by what putting it
+   * away would do (`putAwayOf`: finished is dismissed, alive is hidden). Open questions are in it
+   * and spared by `putAway`, so its answer can say so.
+   */
+  sweep(filter: { only?: "finished" | "alive"; kind?: string } = {}): string[] {
+    const { only, kind } = filter;
+    return this.snapshot()
+      .widgets.filter((w) => {
+        const root = w.spec.elements[w.spec.root]?.props as { kind?: string } | undefined;
+        if (kind && (root?.kind ?? "app") !== kind) return false;
+        const as = this.putAwayOf(w.id);
+        if (only === "finished" && as !== "dismiss") return false;
+        if (only === "alive" && as !== "hide") return false;
+        return true;
+      })
+      .map((w) => w.id);
   }
 
   /**
@@ -1278,16 +1320,44 @@ export class Hub {
     const next = this.arranged(reduce(this.os, input, now), now);
     if (next === this.os) {
       // A hidden widget's new content: the open shelf shows it.
-      this.showShelf();
+      if (!this.batching) this.showShelf();
       return;
     }
     this.os = next;
+    // In a batch (`batch`: a sweep) the screen changes once, at its end.
+    if (this.batching) {
+      this.batched = true;
+      return;
+    }
+    this.settle();
+  }
+
+  /** After the OS state changed: the shelf, one scene, what left; the next tick. */
+  private settle() {
+    const next = this.os;
     const gone = [...this.widgets.keys()].filter((id) => !next.widgets.some((w) => w.id === id));
     this.showShelf();
     this.sendScene();
     this.forgetShelf();
     for (const id of gone) this.drop(id);
     this.armTick();
+  }
+
+  /**
+   * Run `fn`'s OS inputs as one change of the screen: every device gets one scene at the end
+   * (#255: the panes Clear takes leave together, not one by one).
+   */
+  private batch<T>(fn: () => T): T {
+    this.batching++;
+    try {
+      return fn();
+    } finally {
+      this.batching--;
+      if (!this.batching && this.batched) {
+        this.batched = false;
+        this.settle();
+      }
+    }
   }
 
   /**
@@ -2160,6 +2230,14 @@ export class Hub {
                       this.signIn.directory.lookup(d.who!.key)?.trusted === true,
                   },
                 },
+      );
+    }
+    // The control centre's tile "Clear" (#255): the sweep the assistant's `put_away` with `all`
+    // does, as the hub itself (the person on the device clears every owner's widgets).
+    if (e.kind === "clear") {
+      const r = this.putAway(this.sweep(), undefined, { onDevice: true });
+      return this.log(
+        `clear on device ${describeDevice(d.who!)}: ${r.dismissed.length} dismissed, ${r.hidden.length} hidden, ${r.spared.length} spared`,
       );
     }
     const w = this.widgets.get(e.widget);

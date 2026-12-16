@@ -134,6 +134,15 @@ impl Hub {
         self.welcomed = false;
     }
 
+    /// The scene of this connection: welcomed, and a scene arrived since the `welcome`. The
+    /// last connection's scene stays drawn until then, but its facts (the tile Clear's counts,
+    /// #255) are not this hub's.
+    pub fn live_scene(&self) -> Option<&Scene> {
+        self.scene
+            .as_ref()
+            .filter(|_| self.welcomed && self.fresh_scene)
+    }
+
     /// A widget to draw: this connection's, else the last connection's until its scene goes.
     pub fn widget(&self, id: &str) -> Option<&Widget> {
         self.widgets
@@ -654,6 +663,24 @@ mod tests {
 
     fn pointer(h: &Hub) -> usize {
         h.widget("g").unwrap().entities().unwrap().1
+    }
+
+    #[test]
+    fn the_live_scene_is_only_one_that_came_since_the_welcome() {
+        const WELCOME: &str = r#"{"t":"welcome","v":3,"hub":"0.0.0","now":1}"#;
+        let clear = r#"{"t":"scene","scene":{"profile":"square-240","layout":"focus","panes":[{"widget":"t","size":"full","length":240,"surface":"black"}],"clearable":1}}"#;
+        let mut h = hub(&[WELCOME, TIMER, clear]);
+        assert_eq!(h.live_scene().and_then(|s| s.clearable), Some(1));
+        // The link drops: the picture stays, its facts do not count.
+        h.reset();
+        assert!(h.scene.is_some());
+        assert!(h.live_scene().is_none());
+        // Welcomed again: still the old connection's scene until a new one comes.
+        h.apply(HubMessage::parse(WELCOME).unwrap());
+        assert!(h.scene.is_some());
+        assert!(h.live_scene().is_none());
+        h.apply(HubMessage::parse(clear).unwrap());
+        assert!(h.live_scene().is_some());
     }
 
     /// The firmware's branch: a short press on the hub's scene goes to `Hub::press` first, and

@@ -135,6 +135,24 @@ describe("DeviceClient", () => {
     expect(client.getState().pending.map((p) => p.event.n)).toEqual([ns[0]!, ns[2]!, ns[3]!]);
   });
 
+  test("Clear (#255) goes to a hub whose scene carries clearable, never to an older one", () => {
+    const { client, sockets } = setup();
+    client.start();
+    sockets[0]!.open();
+    sockets[0]!.hub(welcome());
+    const scene = {
+      profile: "square-240" as const,
+      layout: "focus" as const,
+      panes: [{ widget: "a", size: "full" as const, length: 240, surface: "grey" as const }],
+    };
+    sockets[0]!.hub({ t: "scene", scene });
+    client.clear();
+    expect(sockets[0]!.messages.slice(1)).toEqual([]);
+    sockets[0]!.hub({ t: "scene", scene: { ...scene, clearable: 1 } });
+    client.clear();
+    expect(sockets[0]!.messages.slice(1)).toMatchObject([{ t: "event", kind: "clear" }]);
+  });
+
   test("a dropped link reconnects with growing waits, reset by a welcome", () => {
     const { client, sockets, timers, fire } = setup();
     client.start();

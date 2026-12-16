@@ -16,6 +16,13 @@ Built in #73 (the control centre, the hold, the long press) and #82 (the dots), 
 the user's walkthrough in #98 (#94). The design README's
 [buttons](../README.md#buttons) and [position dots](../README.md#position-dots) say the same.
 
+- **Clear instead of Speed** (design round 9, point 3, [`R9Clear`](png/R9Clear.png); #255): the
+  fourth tile is **Clear**, a cross with the number of widgets on screen under it; the line says
+  "Clear · 5 of 6" (what it takes of what is there). Middle (or a tap) puts everything away
+  (finished: dismissed; alive: hidden; an open question: spared) and closes the tiles. With
+  nothing to clear the cross is muted, no number, "Clear · nothing to clear", and a press does
+  nothing. Speed left the tiles: `tune speed` over USB sets it until the phone's page for this
+  shrimp can (#182). The tables below still show Speed: this point wins over them.
 - **The middle hold:** the mark at 0.3 s; **the tiles open at 0.8 s** (was 1 s; tunable,
   `tune hold_tiles`, 500 to 1500 ms); **"Keep holding to power off" at 1.6 s** (twice that);
   **"Off" from 0.75 of the chip's hold time T and at least 1.2 s before the power-off** (4.5 s

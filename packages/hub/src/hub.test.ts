@@ -492,6 +492,101 @@ describe("the scene policy runs in the hub", () => {
   });
 });
 
+describe("Clear, the control centre's tile (#255)", () => {
+  const ask = {
+    schemaVersion: 2,
+    root: "w",
+    elements: {
+      w: { type: "Widget", props: { status: "needs-you" }, children: ["q", "c"] },
+      q: { type: "Headline", props: { text: "Delete the dist folder?" } },
+      c: {
+        type: "Choice",
+        props: {
+          options: [
+            { label: "Keep", value: "keep" },
+            { label: "Delete", value: "delete" },
+          ],
+        },
+      },
+    },
+  };
+  const notice = () => {
+    const spec = agentSpec();
+    spec.elements.widget.props.status = "notice";
+    return spec;
+  };
+
+  test("the scene counts what it takes; the device's clear puts away every owner's widgets", () => {
+    const { hub, lines } = setup();
+    const d = ready(hub);
+    ok(hub.show(agentSpec(), { id: "api", owner: "agents" }));
+    ok(hub.show(notice(), { id: "done", owner: "token:other" }));
+    ok(hub.show(ask, { id: "ask", owner: "token:other" }));
+    ok(hub.show(cpuSpec(10), { id: "cpu", owner: "app:monitor" }));
+    expect(d.of("scene").at(-1)).toMatchObject({ scene: { clearable: 3 } });
+    d.take();
+    const heard: string[] = [];
+    hub.onWidgetEvent((e) => heard.push(`${e.owner} ${e.id} ${e.kind}`));
+    d.send({ t: "event", n: 4, kind: "clear" });
+    // One change of the screen: the panes leave together, in one scene.
+    expect(d.of("scene")).toHaveLength(1);
+    // The person on the device dismissed the finished one: its owner hears it as a device's
+    // own dismissal (then gone); the living ones are hidden; the question hears nothing.
+    expect(heard.sort()).toEqual([
+      "agents api hidden",
+      "app:monitor cpu hidden",
+      "token:other done dismiss",
+      "token:other done gone",
+    ]);
+    // Finished: gone; alive: on the shelf (it runs on); the open question: spared.
+    expect(hub.where("done")).toBeNull();
+    expect(hub.where("api")).toBe("shelf");
+    expect(hub.where("cpu")).toBe("shelf");
+    expect(hub.where("ask")).toBe("screen");
+    const scene = d.of("scene").at(-1)!;
+    expect(scene).toMatchObject({ scene: { panes: [{ widget: "ask" }], shelf: 2 } });
+    expect((scene as { scene: { clearable?: number } }).scene.clearable).toBeUndefined();
+    expect(d.of("ack")).toEqual([{ t: "ack", n: 4 }]);
+    expect(
+      lines.some(
+        (l) => l.includes("clear on device") && l.includes("1 dismissed, 2 hidden, 1 spared"),
+      ),
+    ).toBe(true);
+    // Nothing left to clear: a second press changes nothing.
+    d.take();
+    d.send({ t: "event", kind: "clear" });
+    expect(d.of("scene")).toEqual([]);
+  });
+
+  test("voice's put_away with all is one scene too; its owners hear no dismiss", () => {
+    const { hub } = setup();
+    const d = ready(hub);
+    for (const id of ["a", "b", "c", "d", "e"]) ok(hub.show(agentSpec(), { id }));
+    ok(hub.show(notice(), { id: "done" }));
+    d.take();
+    const heard: string[] = [];
+    hub.onWidgetEvent((e) => heard.push(`${e.id} ${e.kind}`));
+    const r = hub.putAway(hub.sweep());
+    expect(r.hidden).toHaveLength(5);
+    expect(r.dismissed).toEqual(["done"]);
+    const scenes = d.of("scene");
+    expect(scenes).toHaveLength(1);
+    expect(scenes[0]).toMatchObject({ scene: { panes: [], shelf: 5 } });
+    expect(heard).toContain("done gone");
+    expect(heard).not.toContain("done dismiss");
+  });
+
+  test("voice and tile are one sweep: put_away with all takes what the tile takes", () => {
+    const { hub } = setup();
+    ok(hub.show(agentSpec(), { id: "api" }));
+    ok(hub.show(notice(), { id: "done" }));
+    ok(hub.show(ask, { id: "ask" }));
+    expect(hub.sweep().sort()).toEqual(["api", "ask", "done"]);
+    expect(hub.sweep({ only: "finished" })).toEqual(["done"]);
+    expect(hub.sweep({ only: "alive" })).toEqual(["api"]);
+  });
+});
+
 describe("the shelf screen (#252)", () => {
   test("the device's shelf opens it: os:shelf defined before the scene, forgotten after", () => {
     const { hub, lines } = setup();

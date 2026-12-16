@@ -212,6 +212,16 @@ export const ShelfEvent = z.strictObject({
   open: z.literal(false).optional(),
 });
 /**
+ * The control centre's tile "Clear" (design round 9, point 3; #255): put everything away, as the
+ * assistant's `put_away` with `all` does. What is finished is dismissed, what is alive is hidden
+ * (it runs on), an open question is spared. A device sends it only while the hub's last scene
+ * carried `clearable` (an older hub never sends it, and would refuse the event).
+ */
+export const ClearEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("clear"),
+});
+/**
  * A tap on a pane, a strip or a peek (touch, #145): the middle button on the thing touched. In a
  * stack it opens that pane, on the open pane it goes full screen, full screen it goes back to the
  * stack; on a rising peek it looks at it. Flicks up and down are `button` presses (bottom, top).
@@ -288,6 +298,7 @@ export const Event = z.discriminatedUnion("kind", [
   ToggleEvent,
   DismissEvent,
   ShelfEvent,
+  ClearEvent,
   TapEvent,
   SayEvent,
   TalkEvent,

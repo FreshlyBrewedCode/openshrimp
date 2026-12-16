@@ -50,6 +50,7 @@ export {
   SHELF_LEVEL,
   SHELF_WIDGET,
   ShelfEvent,
+  ClearEvent,
   SAY_MAX,
   SayEvent,
   SceneMessage,

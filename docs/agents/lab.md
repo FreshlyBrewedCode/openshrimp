@@ -92,7 +92,11 @@ the monitor's DPI is what the browser assumes), scenes from `packages/os`, anima
   `content=<snap|fade|morph>` in the hash overrides it (screenshots). Hub mode has the same
   picker and a motion speed (0.1×–1×, the animation clock only); no stepping there.
 - **Poke:** add an agent in a status, change any widget's status, dismiss one. A hand-made
-  agent that asks goes back to work when you answer it (the hub's job later).
+  agent that asks goes back to work when you answer it (the hub's job later). **Clear** stands
+  in for the control centre's tile (#255; the simulator has no tiles): it puts everything away
+  as the hub's `clear` does (`clearAll`) and says the tile's line ("5 of 6", or "nothing to
+  clear" and disabled: `sim/clear.ts`, the core's twin). In hub mode the same button sends the
+  `clear` event, only while the hub's scene carries `clearable`.
 - **Reduce motion:** follows `prefers-reduced-motion` (cuts instead of moving); the checkbox
   overrides it.
 

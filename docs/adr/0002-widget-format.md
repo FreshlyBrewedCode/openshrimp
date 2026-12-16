@@ -184,3 +184,43 @@ agents that means a fixed shape for what an integration says about one:
   parent's is taken); a hub from before refuses a report without one, so a newer integration's
   subagents never appear there as agents of their own. A subagent's stored document is format 2,
   which the release before skips rather than shows.
+
+## Amendment 5 (2026-12-16): views are filters; one grid per project (#307)
+
+The other half of #305: the assistant brings the view. A view of agents is a **filter**, stored
+and spoken of as `{ kind: "agent", where: { project?, parent?, source? } }`; the hub keeps every
+view's widget current from the agents it knows, and no integration knows views exist.
+
+- **With the setting `grid`, one grid per project.** Each project's top-level agents share one
+  `Entities` widget, `{ where: { project } }`; the single grid of Amendment 3 and the reserved
+  value `grid-per-project` are gone (the setting refuses the old value with a hint). Its id is
+  `agents-p-` and 16 hex digits of the project's SHA-256, so any name (odd characters, CJK, long,
+  two that share a start) gives a valid, stable id that names nothing. Order, waking, the
+  pointer hold, patches and the put-away state are per grid, as they were for the one grid; an
+  ask stays its own widget beside its project's grid. The setting `each` is unchanged.
+- **A grid of one stays a grid.** In a full or half pane the grid of one agent reads as that
+  agent's widget (the hero is the item), so swapping forms as a second agent comes and goes
+  would only move things around. In a third it reads "1 agent": a follow-up for the OS and the
+  firmware, not for the hub.
+- **Views an assistant asks for: `show_agents`.** A filter the setting does not already show
+  (a session's subagents, a source, a project in the setting `each`) becomes its own grid, id
+  `agents-v-` and a digest of the filter, stored beside the agents so it survives a restart.
+  It stays current, leaves like any widget (dismissed, it ends), and once put away it never comes
+  back by itself: an agent that finishes or fails in it does not wake it. It ends when its last agent goes. A
+  filter that matches nothing is refused with the projects the hub knows, so a misspelling gets
+  a useful answer; a project's case is forgiven. In the setting `grid`, a filter of a project
+  alone is that project's grid, brought back if it was put away.
+- **Ranking needs nothing new.** A grid's root status is its most urgent item's, so the OS's
+  attention order ranks grids as it ranks widgets, and a grid with only agents at work is the
+  first to wait when the screen is full: several projects do not push a question or a fresh
+  notice off.
+- **One cap over all grids: 12 items shown in all.** Each grid first gets its most urgent agent
+  (asked views before projects), the rest go by attention; an agent past the cap is still known
+  and comes on when one leaves. The hub sends every live widget to the device, the shelf
+  included, so grids add up in the ESP32-C6's heap: by ADR 0015's and #285's figures, four
+  uncapped grids of 12 could leave 35 to 60 KB free at a burst's low, under the 90 KB the
+  firmware wants; with the shared cap the cost stays that of one full grid. This is calculated,
+  not measured; [hub.md](../agents/hub.md#memory-several-grids) lists what a board run checks.
+- **Compatibility.** An asked view's document is named `agents-v-…`, which a hub from before
+  does not read; a hub from before, started on data from this one, shows its one grid again.
+  A device sees only ordinary `Entities` widgets: no firmware change.

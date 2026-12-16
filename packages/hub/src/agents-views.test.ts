@@ -1,0 +1,419 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EntityItem } from "@openshrimp/schema";
+import {
+  Agents,
+  type AgentsView,
+  allot,
+  DONE_AFTER_MS,
+  GRID_ID,
+  GRID_SHOWN_MAX,
+  gridWidget,
+  projectGridId,
+  viewId,
+} from "./agents.ts";
+import { MAX_AGENT_BYTES } from "./data.ts";
+import { Hub } from "./hub.ts";
+import { callTool } from "./mcp.ts";
+import { DocStore } from "./store.ts";
+import { FakeDevice, hello, ManualClock } from "./test-kit.ts";
+
+// #307: a grid is a filter. The view `grid` shows one grid per project, each an ordinary
+// widget; an assistant can ask for a view by filter (`showView`). All grids together hold at most
+// GRID_SHOWN_MAX agents (the device's memory).
+
+const cleanups: (() => unknown)[] = [];
+afterEach(() => {
+  for (const fn of cleanups.splice(0).reverse()) fn();
+});
+
+function setup(opts: { view?: AgentsView; store?: string } = {}, clock = new ManualClock()) {
+  const lines: string[] = [];
+  const log = (l: string) => lines.push(l);
+  const hub = new Hub({ dev: true, clock, log });
+  const store = opts.store
+    ? new DocStore(join(opts.store, "agents"), { maxBytes: MAX_AGENT_BYTES, log })
+    : undefined;
+  const agents = new Agents(hub, clock, {
+    log,
+    view: opts.view ?? "grid",
+    ...(store ? { store } : {}),
+  });
+  const d = new FakeDevice(hub);
+  d.send(hello());
+  const stop = () => (agents.close(), hub.close());
+  cleanups.push(stop);
+  return { clock, hub, agents, lines, d, stop };
+}
+const dir = () => {
+  const d = mkdtempSync(join(tmpdir(), "openshrimp-views-"));
+  cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+  return d;
+};
+const ok = <T>(r: ({ ok: true } & T) | { ok: false; error: string }): T => {
+  if (!r.ok) throw new Error(r.error);
+  return r;
+};
+type Spec = { elements: Record<string, { type: string; props: Record<string, unknown> }> };
+const items = (hub: Hub, id: string): EntityItem[] =>
+  ((hub.get(id)?.spec as Spec | undefined)?.elements.agents?.props.items as EntityItem[]) ?? [];
+const ids = (hub: Hub, id: string) => items(hub, id).map((i) => i.id);
+const status = (hub: Hub, id: string) => (hub.get(id)!.spec as Spec).elements.widget!.props.status;
+const grids = (hub: Hub) => hub.ids().filter((id) => id.startsWith("agents-"));
+const work = (project: string, headline = "On a task") => ({ project, state: "working", headline });
+const done = (project: string, headline = "Tests pass") => ({ project, state: "done", headline });
+const assistant = { owner: "token:assistant", compose: true };
+
+const A = projectGridId("openshrimp");
+const B = projectGridId("api");
+
+describe("one grid per project", () => {
+  test("two projects, two grids; an ask beside its project's grid; each comes and goes with its agents", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("s2", work("api")));
+    ok(agents.report("s3", work("openshrimp")));
+    expect(grids(hub)).toEqual([A, B]);
+    expect(ids(hub, A)).toEqual(["s1", "s3"]);
+    expect(ids(hub, B)).toEqual(["s2"]);
+    expect(agents.status("s2")).toMatchObject({ widget: B, shown: true });
+    // An ask: its own widget, beside its project's grid.
+    ok(agents.report("s2", { project: "api", state: "needs-you", question: "Push now?" }));
+    expect(hub.ids()).toContain("agent-s2");
+    expect(ids(hub, B)).toEqual(["s2"]);
+    // The project's last agent goes: its grid with it; the other stays as it was.
+    agents.remove("s2");
+    expect(grids(hub)).toEqual([A]);
+    expect(hub.ids()).not.toContain("agent-s2");
+    expect(ids(hub, A)).toEqual(["s1", "s3"]);
+  });
+
+  test("one agent alone in its project: a grid of one item", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", work("openshrimp", "Fix the login")));
+    expect(items(hub, A)).toEqual([
+      expect.objectContaining({ id: "s1", name: "openshrimp", headline: "Fix the login" }),
+    ]);
+  });
+
+  test("ids: stable, safe and distinct for any project name; never the name itself", () => {
+    const names = [
+      "openshrimp",
+      "OpenShrimp",
+      "a/b c?d#e",
+      "漢字のプロジェクト",
+      "x".repeat(200),
+      `${"x".repeat(199)}y`,
+      "my-project-with-a-long-name-1",
+      "my-project-with-a-long-name-2",
+      "",
+    ];
+    const got = names.map(projectGridId);
+    expect(new Set(got).size).toBe(names.length);
+    for (const id of got) expect(id).toMatch(/^agents-p-[0-9a-f]{16}$/);
+    expect(projectGridId("openshrimp")).toBe(A);
+    // Two projects that share their first 24 characters (the byline cuts there): two grids.
+    const { hub, agents } = setup();
+    ok(agents.report("s1", work(names[5]!)));
+    ok(agents.report("s2", work(names[6]!)));
+    ok(agents.report("s3", work(names[7]!)));
+    expect(grids(hub)).toHaveLength(3);
+    // An asked view's id is of its filter, and never a project's.
+    expect(viewId({ project: "openshrimp" })).toMatch(/^agents-v-[0-9a-f]{16}$/);
+    expect(viewId({ project: "openshrimp" })).toBe(viewId({ project: "openshrimp" }));
+    expect(viewId({ project: "a", source: "b" })).not.toBe(viewId({ project: "b", source: "a" }));
+  });
+
+  test("waking and status per grid: a finish is news for its own grid only", () => {
+    const { hub, agents, clock, d } = setup();
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("s2", work("api")));
+    d.take();
+    ok(agents.report("s1", done("openshrimp")));
+    expect(status(hub, A)).toBe("notice");
+    expect(status(hub, B)).toBe("working");
+    // B changing (a new headline) is no news: its define/patch goes out, the scene keeps A first.
+    clock.advance(1000);
+    ok(agents.report("s2", work("api", "Another task")));
+    const sceneB = hub.snapshot().widgets.find((w) => w.id === B)!;
+    expect(sceneB.quiet).toBe(false);
+    expect(hub.snapshot().widgets.map((w) => w.id)).toEqual([A, B]);
+  });
+
+  test("put away and dismissed: each grid on its own", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("s2", work("api")));
+    ok(agents.report("s3", done("api")));
+    // Put away A (alive): to the shelf; B stays.
+    expect(hub.putAway([A], assistant, { named: true })).toMatchObject({ hidden: [A] });
+    expect(hub.where(A)).toBe("shelf");
+    expect(hub.where(B)).toBe("screen");
+    // A comes back by itself when its agent finishes.
+    ok(agents.report("s1", done("openshrimp")));
+    expect(hub.where(A)).toBe("screen");
+    // B dismissed: its agents leave until they report again; A's stay.
+    ok(hub.dismiss(B, assistant));
+    expect(grids(hub)).toEqual([A]);
+    expect(agents.status("s2")).toMatchObject({ shown: false });
+    expect(agents.status("s1")).toMatchObject({ shown: true });
+    ok(agents.report("s2", work("api")));
+    expect(ids(hub, B)).toEqual(["s2"]);
+  });
+
+  test("full screen: a project's last finished agent waits, though other projects have agents", () => {
+    const { hub, agents, clock, d } = setup();
+    ok(agents.report("s1", done("openshrimp")));
+    ok(agents.report("s2", work("api")));
+    // Open A full screen (middle on the first pane).
+    d.send({ t: "event", kind: "button", button: "middle", widget: A } as never);
+    if (hub.fullScreen() !== A) hub.bringBack(A);
+    expect(hub.fullScreen()).toBe(A);
+    clock.advance(DONE_AFTER_MS);
+    expect(ids(hub, A)).toEqual(["s1"]);
+    // The user moves on: it leaves.
+    ok(agents.report("s2", work("api")));
+    hub.bringBack(B);
+    clock.advance(2000);
+    expect(hub.has(A)).toBe(false);
+  });
+
+  test("the single grid from before #307 is taken away; switching the view leaves nothing over", () => {
+    const store = dir();
+    const clock = new ManualClock();
+    const a = setup({ store, view: "each" }, clock);
+    ok(a.agents.report("s1", work("openshrimp")));
+    ok(a.agents.report("s2", work("api")));
+    a.stop();
+    // A hub with the old grid on its screen (as one started before this change would draw it).
+    const hub = new Hub({ dev: true, clock });
+    cleanups.push(() => hub.close());
+    ok(
+      hub.show(
+        gridWidget(
+          [{ id: "s1", name: "openshrimp", headline: "On a task", status: "working" }],
+          "working",
+        ),
+        { id: GRID_ID, owner: "agents", alive: true },
+      ),
+    );
+    const agents = new Agents(hub, clock, {
+      view: "grid",
+      store: new DocStore(join(store, "agents"), { maxBytes: MAX_AGENT_BYTES }),
+    });
+    cleanups.push(() => agents.close());
+    expect(hub.ids().sort()).toEqual([A, B].sort());
+    agents.close();
+    // And back to one widget each: no grid left.
+    const c = setup({ store, view: "each" }, clock);
+    expect(c.hub.ids().sort()).toEqual(["agent-s1", "agent-s2"]);
+  });
+
+  test("a restart brings each project's grid back, with its asks", () => {
+    const store = dir();
+    const clock = new ManualClock();
+    const a = setup({ store }, clock);
+    ok(a.agents.report("s1", work("openshrimp")));
+    ok(a.agents.report("s2", { project: "api", state: "needs-you", question: "Go on?" }));
+    a.stop();
+    const b = setup({ store }, clock);
+    expect(b.hub.ids().sort()).toEqual([A, B, "agent-s2"].sort());
+    expect(ids(b.hub, B)).toEqual(["s2"]);
+  });
+});
+
+describe("all grids together: at most 12 agents", () => {
+  test("each grid its most urgent first, the rest by attention; the others wait and move in", () => {
+    const { hub, agents, clock } = setup();
+    for (const p of ["a", "b", "c"])
+      for (let i = 0; i < 6; i++) {
+        ok(agents.report(`${p}${i}`, work(p)));
+        clock.advance(1000);
+      }
+    const all = grids(hub).flatMap((g) => ids(hub, g));
+    expect(all).toHaveLength(GRID_SHOWN_MAX);
+    // Every grid gets its most urgent first, then the places left go to the oldest working.
+    expect(ids(hub, projectGridId("a"))).toEqual(["a0", "a1", "a2", "a3", "a4", "a5"]);
+    expect(ids(hub, projectGridId("b"))).toEqual(["b0", "b1", "b2", "b3", "b4"]);
+    expect(ids(hub, projectGridId("c"))).toEqual(["c0"]);
+    expect(agents.status("c5")).toMatchObject({ shown: false });
+    // c5 finishes: it is c's most urgent now and takes c's first place; c0 waits.
+    ok(agents.report("c5", done("c")));
+    expect(ids(hub, projectGridId("c"))).toEqual(["c5"]);
+    expect(agents.status("c0")).toMatchObject({ shown: false });
+    expect(grids(hub).flatMap((g) => ids(hub, g))).toHaveLength(GRID_SHOWN_MAX);
+    expect(ids(hub, projectGridId("b"))).toEqual(["b0", "b1", "b2", "b3", "b4"]);
+  });
+
+  test("more projects than places: the most urgent grids show, the rest wait", () => {
+    const { hub, agents, clock } = setup();
+    for (let i = 0; i < 14; i++) {
+      ok(agents.report(`s${i}`, work(`p${i}`)));
+      clock.advance(1000);
+    }
+    expect(grids(hub)).toHaveLength(GRID_SHOWN_MAX);
+    ok(agents.report("s13", done("p13")));
+    expect(hub.has(projectGridId("p13"))).toBe(true);
+    expect(hub.has(projectGridId("p12"))).toBe(false);
+  });
+
+  test("allot: an asked view gets its first place before the projects", () => {
+    const e = (id: string, state: "working" | "done", since: number) => ({
+      id,
+      a: { state, project: "p", since, place: since },
+      item: { id, name: "p", headline: "x", status: state === "done" ? "notice" : "working" },
+    });
+    const wanted = [
+      { g: { id: "p1", by: "project" }, all: [e("x1", "done", 1)] },
+      { g: { id: "v1", by: "asked" }, all: [e("y1", "working", 2)] },
+    ] as never;
+    const out = allot(wanted);
+    expect([...out.keys()]).toEqual(["v1", "p1"]);
+  });
+
+  test("several projects never push a question or a fresh notice off the screen", () => {
+    const { hub, agents, clock } = setup();
+    for (let i = 0; i < 8; i++) {
+      ok(agents.report(`s${i}`, work(`p${i}`)));
+      clock.advance(1000);
+    }
+    ok(agents.report("q", { project: "p0", state: "needs-you", question: "Merge it?" }));
+    ok(agents.report("s7", done("p7")));
+    expect(hub.where("agent-q")).toBe("screen");
+    expect(hub.where(projectGridId("p7"))).toBe("screen");
+    // The grids with only working agents are the ones that wait.
+    const waiting = grids(hub).filter((g) => hub.where(g) === "waiting");
+    expect(waiting.length).toBeGreaterThan(0);
+    for (const g of waiting) expect(status(hub, g)).toBe("working");
+  });
+});
+
+describe("a view an assistant asks for (#307)", () => {
+  test("shown by filter, kept current, leaves like any widget; agents untouched", () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", { ...work("openshrimp"), source: "claude-code" }));
+    ok(agents.report("s2", work("api")));
+    const v = ok(agents.showView({ project: "openshrimp" }));
+    expect(v).toEqual({ ok: true, id: viewId({ project: "openshrimp" }), agents: 1 });
+    expect(ids(hub, v.id)).toEqual(["s1"]);
+    // Kept current without anyone asking again.
+    ok(agents.report("s3", work("openshrimp")));
+    expect(ids(hub, v.id)).toEqual(["s1", "s3"]);
+    ok(agents.report("s3", done("openshrimp")));
+    expect(ids(hub, v.id)).toEqual(["s3", "s1"]);
+    // The same filter again: the same widget.
+    expect(ok(agents.showView({ project: " openshrimp " })).id).toBe(v.id);
+    // By source.
+    const bySource = ok(agents.showView({ source: "claude-code" }));
+    expect(ids(hub, bySource.id)).toEqual(["s1"]);
+    // Dismissed: over; the agents keep their widgets.
+    ok(hub.dismiss(v.id, assistant));
+    expect(hub.has(v.id)).toBe(false);
+    expect(hub.has("agent-s1")).toBe(true);
+    ok(agents.report("s1", work("openshrimp")));
+    expect(hub.has(v.id)).toBe(false);
+  });
+
+  test("put away, it stays on the shelf when its agents finish, until brought back", () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", work("openshrimp")));
+    const v = ok(agents.showView({ project: "openshrimp" }));
+    expect(hub.putAway([v.id], assistant, { named: true })).toMatchObject({ hidden: [v.id] });
+    ok(agents.report("s1", done("openshrimp")));
+    expect(hub.where(v.id)).toBe("shelf");
+    expect(ids(hub, v.id)).toEqual(["s1"]);
+    // Brought back on purpose: a view on the screen again, with its news.
+    ok(hub.bringBack(v.id, assistant));
+    expect(hub.where(v.id)).toBe("screen");
+    ok(agents.report("s2", done("openshrimp")));
+    expect(status(hub, v.id)).toBe("notice");
+  });
+
+  test("its last agent gone, the view is over", () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", work("openshrimp")));
+    const v = ok(agents.showView({ project: "openshrimp" }));
+    agents.remove("s1");
+    expect(hub.has(v.id)).toBe(false);
+    ok(agents.report("s1", work("openshrimp")));
+    expect(hub.has(v.id)).toBe(false);
+  });
+
+  test("an empty or misspelled filter: an honest answer that names the projects; case forgiven", () => {
+    const { agents } = setup({ view: "each" });
+    expect(agents.showView({ project: "openshrimp" })).toEqual({
+      ok: false,
+      error: 'No agent matches project "openshrimp". No agent is on the screen now.',
+    });
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("s2", work("api")));
+    expect(agents.showView({ project: "openshrimpp" })).toEqual({
+      ok: false,
+      error:
+        'No agent matches project "openshrimpp". Projects with agents on the screen: api, openshrimp.',
+    });
+    expect(agents.showView({})).toMatchObject({ ok: true, agents: 2 });
+    expect(ok(agents.showView({ project: "OpenShrimp" })).id).toBe(
+      viewId({ project: "openshrimp" }),
+    );
+  });
+
+  test("a session's subagents by parent; with the view grid a project alone is its own grid", () => {
+    const { hub, agents } = setup();
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
+    ok(agents.report("a2", { parent: "s1", state: "working", headline: "Plan" }));
+    const v = ok(agents.showView({ parent: "s1" }));
+    expect(ids(hub, v.id)).toEqual(["a1", "a2"]);
+    expect(items(hub, v.id)[0]).toMatchObject({ headline: "Explore", name: "openshrimp" });
+    agents.remove("a1");
+    expect(ids(hub, v.id)).toEqual(["a2"]);
+    // The view grid: a project's own grid, brought back if it was put away; not a second one.
+    hub.putAway([A], assistant, { named: true });
+    expect(ok(agents.showView({ project: "openshrimp" }))).toMatchObject({ id: A });
+    expect(hub.where(A)).toBe("screen");
+  });
+
+  test("kept across a restart; its document is no agent for an older hub", () => {
+    const store = dir();
+    const clock = new ManualClock();
+    const a = setup({ store, view: "each" }, clock);
+    ok(a.agents.report("s1", work("openshrimp")));
+    const v = ok(a.agents.showView({ project: "openshrimp" }));
+    a.stop();
+    expect(readdirSync(join(store, "agents")).sort()).toEqual(
+      ["agent-s1.json", `${v.id}.json`].sort(),
+    );
+    // A release before #307 reads only `agent-…` documents.
+    expect(`${v.id}.json`.startsWith("agent-")).toBe(false);
+    const b = setup({ store, view: "each" }, clock);
+    expect(ids(b.hub, v.id)).toEqual(["s1"]);
+    ok(b.hub.dismiss(v.id, assistant));
+    expect(readdirSync(join(store, "agents"))).toEqual(["agent-s1.json"]);
+  });
+
+  test("the assistant's tool: show_agents, its answer and its refusal", async () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", work("openshrimp")));
+    const ctx = { owner: "token:assistant", compose: true, agents };
+    const call = async (args: unknown) => {
+      const r = await callTool(hub, "show_agents", args, ctx);
+      return { error: r.isError === true, text: (r.content[0] as { text: string }).text };
+    };
+    expect(await call({ project: "openshrimp" })).toEqual({
+      error: false,
+      text: `Showing 1 agent as "${viewId({ project: "openshrimp" })}"; the hub keeps it current.`,
+    });
+    expect(await call({ project: "nope" })).toEqual({
+      error: true,
+      text: 'No agent matches project "nope". Projects with agents on the screen: openshrimp.',
+    });
+    expect((await call({ project: 3 })).error).toBe(true);
+    expect((await call({ tags: ["x"] })).error).toBe(true);
+    // A watched token has no tools at all.
+    const r = await callTool(hub, "show_agents", {}, { owner: "token:w", compose: false, agents });
+    expect(r.isError).toBe(true);
+  });
+});

@@ -122,6 +122,7 @@ describe("hub end to end", () => {
       "ask",
       "put_away",
       "bring_back",
+      "show_agents",
       "list",
       "guide",
     ]);

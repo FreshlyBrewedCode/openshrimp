@@ -10,8 +10,8 @@ import {
   type AgentsView,
   CHILD_TTL_MS,
   DONE_AFTER_MS,
-  GRID_ID,
   nameOf,
+  projectGridId,
 } from "./agents.ts";
 import { MAX_AGENT_BYTES } from "./data.ts";
 import { Hub } from "./hub.ts";
@@ -62,6 +62,7 @@ const name = (hub: Hub, id: string) =>
 const items = (hub: Hub): EntityItem[] =>
   ((hub.get(GRID_ID)?.spec.elements as Record<string, El> | undefined)?.agents?.props
     .items as EntityItem[]) ?? [];
+const GRID_ID = projectGridId("openshrimp");
 const quiet = (hub: Hub, id: string) => hub.snapshot().widgets.find((w) => w.id === id)?.quiet;
 
 const session = {
@@ -305,7 +306,7 @@ describe("subagents in the grid", () => {
   test("top-level agents only: the parent's item counts its subagents, no news for it", () => {
     const { hub, agents, d } = setup({ view: "grid" });
     ok(agents.report("s1", session));
-    ok(agents.report("s2", { ...session, project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("s2", { ...session, state: "done", headline: "Tests pass" }));
     d.take();
     ok(agents.report("a1", sub("s1")));
     expect(items(hub).map((i) => i.id)).toEqual(["s2", "s1"]);

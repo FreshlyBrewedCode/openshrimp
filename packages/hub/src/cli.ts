@@ -139,7 +139,7 @@ Options:
                       (the default): asks first (the oldest on top), then failed, done, working.
                       fixed: by arrival (env OPENSHRIMP_AGENTS_ORDER). Another value refuses to
                       start; in the env it falls back to attention with a warning
-  --agents-view each|grid  serve: one widget per agent (each, the default) or one grid for all
+  --agents-view each|grid  serve: one widget per agent (each, the default) or one grid per project
                       of them (grid), with an ask widget beside it for each open question (env
                       OPENSHRIMP_AGENTS_VIEW). Another value refuses to start
   --secrets <backend> serve, secret: keep secrets in systemd-creds or file (the encrypted file),
@@ -756,7 +756,9 @@ async function main(argv: string[]): Promise<number> {
     );
     if (order === "fixed") console.log("  order   agents by arrival (--agents-order fixed)");
     if (view === "grid")
-      console.log("  view    agents in one grid, asks beside it (--agents-view grid)");
+      console.log(
+        "  view    agents in one grid per project, asks beside them (--agents-view grid)",
+      );
     console.log(
       values.dev
         ? "  dev     --dev: the simulator gets in on loopback WITHOUT PAIRING (development only)"

@@ -10,9 +10,11 @@ screen ten minutes later. The plugin in
 the hub builds the widget (see [the agents API](hub.md#the-agents-api-for-harness-integrations)),
 so every harness looks the same. As the **shrimp assistant**, Claude can also compose the screen on
 purpose through the hub's MCP tools ([ADR 0006](../adr/0006-assistant-and-agent-roles.md)).
-With `openshrimp serve --agents-view grid` (env `OPENSHRIMP_AGENTS_VIEW=grid`) the sessions share
-**one grid widget** instead, and a session that needs you gets its ask widget beside it
-([the agents grid](hub.md#the-agents-grid)).
+With `openshrimp serve --agents-view grid` (env `OPENSHRIMP_AGENTS_VIEW=grid`) the sessions of
+one project share **one grid widget** instead, one grid per project, and a session that needs you
+gets its ask widget beside it ([the agents grid](hub.md#the-agents-grid)). As the assistant,
+Claude can show any other live view ("show me this project's agents", a session's subagents)
+with `show_agents`.
 
 ## Two roles
 
@@ -20,10 +22,10 @@ With `openshrimp serve --agents-view grid` (env `OPENSHRIMP_AGENTS_VIEW=grid`) t
 
 - **assistant** (the shrimp assistant): the token gets the compose grant and Claude Code gets the
   MCP server in every session: instructions that make it the shrimp assistant, the screen tools
-  `show`, `update`, `ask`, `put_away`, `bring_back`, `list`, `guide` (`show` carries a brief of the
+  `show`, `update`, `ask`, `put_away`, `bring_back`, `show_agents`, `list`, `guide` (`show` carries a brief of the
   design language; `guide` returns the whole catalog when a model is about to compose), and the
   apps: Reminders' actions (`reminders_add`, …), `app_list` / `app_call` and the tools to build and
-  keep apps. All of it comes to about 2,500 tokens per session
+  keep apps. All of it comes to about 2,580 tokens per session
   ([hub.md](hub.md#what-a-session-carries) has the table; [apps.md](apps.md#the-mcp-tools) the apps
   part, about 1,300). "Remind me at 7 to take out the trash" is one `reminders_add`. Sessions still
   report their status.

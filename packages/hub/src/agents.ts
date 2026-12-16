@@ -96,64 +96,66 @@ import { TooLargeError, type DocStore } from "./store.ts";
  * finished one's news with its age. One bad document is set aside or skipped, never stops the
  * hub (`load`); the API checks a report before anything is written (#85's review).
  *
- * **One grid for all** (`serve --agents-view grid`, #215; the default is `each`, one widget per
- * agent as above): every agent that would have a widget is an item of one `Entities` widget,
- * {@link GRID_ID}, and an agent that needs the user also gets its own ask widget, `agent-<id>`,
- * the same widget as in `each` (its question, its buttons, its answer). The agents themselves
- * do not change: the same reports, documents, timers and rules; only what goes on the screen
- * does (`render`). The rules the grid adds (docs/agents/hub.md, "The agents grid"):
- * - **The items:** the agent widget folded to its fields (`gridItem`): its project, its
- *   headline (the short one when there is one), status, mark and since, so the device opens an
- *   item full screen as the agent's own widget. An answered ask is a done item (the choice with
- *   the check) that ranks with the quiet ones, as its widget does.
+ * **One grid per project** (`serve --agents-view grid`, #215, #307; the default is `each`, one
+ * widget per agent as above): every top-level agent that would have a widget is an item of its
+ * project's `Entities` widget ({@link projectGridId}), and an agent that needs the user also gets
+ * its own ask widget, `agent-<id>`, the same widget as in `each` (its question, its buttons, its
+ * answer). The agents themselves do not change: the same reports, documents, timers and rules;
+ * only what goes on the screen does (`render`). A grid is a filter, not a list (epic #305): a
+ * project's grid is the view `{ kind: "agent", where: { project } }`, and an assistant can ask
+ * for any other (`showView`). Each grid is an ordinary widget that ranks by its status. The rules
+ * (docs/agents/hub.md, "The agents grid"), each per grid:
+ * - **The items:** the agent widget folded to its fields (`gridItem`): its project (with its
+ *   subagents' count), its headline (the short one when there is one), status, mark and since, so
+ *   the device opens an item full screen as the agent's own widget. An answered ask is a done item
+ *   (the choice with the check) that ranks with the quiet ones, as its widget does.
  * - **The order** (`gridOrder`): asks, failed, done, at work, quiet (`attentionTier`), the older
- *   first among equals (round 5, G2); `--agents-order fixed` keeps them by arrival. The 12 that
- *   need the user most are shown ({@link GRID_SHOWN_MAX}: 12 for now, because of the device's
- *   memory; 32, the element's limit, once the firmware patches in place); the rest wait, still
- *   kept and timed,
- *   and move in as places free up. Their asks still show. "On the screen" (`status`'s
- *   `shown`) means in the grid's items (or an ask widget); dismissing the grid puts away only
- *   the agents it showed.
- * - **The grid's status:** `notice` while it holds a finished agent (done or failed, not an
+ *   first among equals (round 5, G2); `--agents-order fixed` keeps them by arrival. All grids
+ *   together show at most {@link GRID_SHOWN_MAX} agents, because of the device's memory
+ *   (`allot`: each grid its most urgent one first, the rest by attention); the rest wait, still
+ *   kept and timed, and move in as places free up. Their asks still show. "On the screen"
+ *   (`status`'s `shown`) means in a grid's items (or an ask widget); dismissing a grid puts away
+ *   only the agents it showed.
+ * - **A grid's status:** `notice` while it holds a finished agent (done or failed, not an
  *   answered ask), else `working` while one works or asks, else `calm`. Never `needs-you`: the
  *   asks are their own widgets.
- * - **Waking:** a change to the grid is news (the OS restarts its notice, a quiet one wakes;
- *   the device wakes on a rising status) only when an agent newly finished. A new headline, an
- *   agent arriving at work, leaving or moving is not. So the grid wakes the screen at most as
- *   often as the agents' own widgets did (each finish once), and asks wake it as before.
- * - **One agent** is a grid of one item; the grid comes with the first agent and goes with the
- *   last. A finished agent leaves on time even while the grid is full screen (only the item goes),
- *   unless it is the last one: that waits until the user moves on, as a widget does. Dismissing the grid takes its agents off the screen until they report again (the
- *   finished ones stay away for another done), as dismissing each widget did; an agent with an
- *   open ask keeps it and its item.
- * - **Put away** (ADR 0017): the grid is alive while an agent in it is not finished, so putting
- *   it away ("clear the screen") hides it, never dismisses it: its finished agents leave for
- *   good (`gridHidden`) and the rest go to the shelf with it, where `bring_back` reaches them.
- *   It comes back by itself when one finishes, fails or asks (an ask brings its own widget, as
- *   always); an agent starting a turn keeps it on the shelf. A grid of only finished agents is
- *   dismissed (`gridGone`).
+ * - **Waking:** a change to a grid is news (the OS restarts its notice, a quiet one wakes;
+ *   the device wakes on a rising status) only when an agent in it newly finished. A new headline,
+ *   an agent arriving at work, leaving or moving is not.
+ * - **One agent** is a grid of one item; a project's grid comes with its first agent and goes
+ *   with its last. A finished agent leaves on time even while its grid is full screen (only the
+ *   item goes), unless it is its project's last one: that waits until the user moves on. Dismissing
+ *   a grid takes its agents off the screen until they report again (the finished ones stay away
+ *   for another done); an agent with an open ask keeps it and its item.
+ * - **Put away** (ADR 0017): a project's grid is alive while an agent in it is not finished, so
+ *   putting it away hides it: its finished agents leave for good (`gridHidden`) and the rest go
+ *   to the shelf with it. It comes back by itself when one finishes, fails or asks; an agent
+ *   starting a turn keeps it on the shelf. A grid of only finished agents is dismissed
+ *   (`gridGone`). An asked view goes to the shelf and stays there until brought back.
  */
 
 /**
- * How the agents are shown (`serve --agents-view`, env `OPENSHRIMP_AGENTS_VIEW`; #215): `each`,
- * one widget per agent (the default), or `grid`, one widget for all of them plus an ask widget
- * per open question. One grid per project (`grid-per-project`) is the next value, not built yet.
+ * How the agents are shown (`serve --agents-view`, env `OPENSHRIMP_AGENTS_VIEW`; #215, #307):
+ * `each`, one widget per agent (the default), or `grid`, one grid per project plus an ask widget
+ * per open question.
  */
 export const AGENTS_VIEWS = ["each", "grid"] as const;
 export type AgentsView = (typeof AGENTS_VIEWS)[number];
-/** Values the setting will take later: refused with a word on what to use meanwhile. */
-export const AGENTS_VIEWS_LATER = ["grid-per-project"] as const;
-/** The grid's widget id. No agent's widget can have it: theirs are `agent-<id>`. */
+/**
+ * The single grid's widget id before #307 (one grid for all). Never shown now; one still on the
+ * screen is taken away (`render`).
+ */
 export const GRID_ID = "agents";
 /**
- * The most agents the grid shows: **12 for now, because of the device's memory** (#215, the
- * review of the drawing layer). The firmware keeps the grid's JSON props beside the parsed
- * items and clones the widget on every patch and define: the extra heap at a patch's peak
- * measured 51 KB for 12 items, 75 KB for 18, 99 KB for 24 and 132 KB for 32 (more with CJK),
- * against 105 to 128 KB free on the ESP32-C6, and a failed allocation restarts the device.
- * Raise it to the element's 32 (`ENTITIES_MAX`) once the firmware patches in place without a
- * second copy. The agents past it wait (kept, timed, saved; their asks show) and move in as
- * places free up.
+ * The most agents **all grids together** show (#307; one grid's before): **12 for now, because
+ * of the device's memory** (#215, #219, #285). The hub sends every live widget to the device, on
+ * the shelf and waiting for room too, and a grid's patch re-sends all its items; one grid of 12
+ * left the ESP32-C6 118 to 127 KB free at rest and about 72 KB at the low point of a burst of
+ * updates (#285). Four grids of 12 each would keep three times as much more and put up to four
+ * frames in flight at once: an estimate (docs/agents/hub.md, "Memory: several grids") put that
+ * burst low at 35 to 60 KB. Shared by all grids, the device holds what one grid held. Raise it
+ * (to the element's 32, `ENTITIES_MAX`) once the firmware patches in place (#285). The agents
+ * past it wait (kept, timed, saved; their asks show) and move in as places free up.
  */
 export const GRID_SHOWN_MAX = 12;
 
@@ -516,6 +518,119 @@ export function gridOrder<T extends { a: AgentView & { place: number }; item: En
   );
 }
 
+/**
+ * A live view's filter (#307, epic #305): which agents a grid shows. The view is
+ * `{ kind: "agent", where }`; only `agent` is built. Without `parent` it holds top-level agents
+ * only; with one, that agent's subagents.
+ */
+export interface AgentWhere {
+  project?: string;
+  parent?: string;
+  source?: string;
+}
+
+/** Whether an agent on the screen (not put away) is one a filter names. */
+export function matches(a: AgentView & { hidden?: boolean }, where: AgentWhere): boolean {
+  if (a.hidden) return false;
+  if (where.parent !== undefined ? a.parent !== where.parent : a.parent !== undefined) return false;
+  if (where.project !== undefined && a.project !== where.project) return false;
+  if (where.source !== undefined && a.source !== where.source) return false;
+  return true;
+}
+
+/** The filter's canonical text: its keys in one order, unset ones left out. */
+const whereKey = (where: AgentWhere) =>
+  JSON.stringify({
+    kind: "agent",
+    where: {
+      ...(where.project !== undefined ? { project: where.project } : {}),
+      ...(where.parent !== undefined ? { parent: where.parent } : {}),
+      ...(where.source !== undefined ? { source: where.source } : {}),
+    },
+  });
+const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/**
+ * A project's grid's widget id (the view `grid`, #307): `agents-p-` and 16 hex digits of a
+ * digest of the project's name, so any name (odd characters, long, two that share a start) has
+ * its own, stable id that never holds the name itself. No agent's widget can have it (theirs
+ * are `agent-<id>`).
+ */
+export const projectGridId = (project: string) => `agents-p-${digest(project)}`;
+/** An asked view's widget id: `agents-v-` and a digest of its filter (the same filter, one id). */
+export const viewId = (where: AgentWhere) => `agents-v-${digest(whereKey(where))}`;
+/** A grid of the agents: a project's, an asked view, or the single grid from before #307. */
+export const isGridId = (id: string) => id === GRID_ID || id.startsWith("agents-");
+
+/** An agent as an item of a grid. */
+interface Entry {
+  id: string;
+  a: AgentView & { place: number };
+  item: EntityItem;
+}
+
+/** A grid of agents on the screen (#307): a filter the hub keeps current. */
+interface Grid {
+  /** Its widget id. */
+  id: string;
+  where: AgentWhere;
+  /** `project`: one of the view `grid`'s own; `asked`: an assistant asked for it (`showView`). */
+  by: "project" | "asked";
+  /** The finished items it showed (`id@since`): a finish not among them is news. */
+  newsShown: Set<string>;
+  /** The agents it shows now (`allot`): what "on the screen" means. */
+  shows: Set<string>;
+  /** An asked view put away: it stays on the shelf until brought back (`onShelf`). */
+  shelved?: boolean;
+  /** When it was asked for. */
+  at: number;
+}
+
+const newGrid = (id: string, where: AgentWhere, by: Grid["by"], at: number): Grid => ({
+  id,
+  where,
+  by,
+  newsShown: new Set(),
+  shows: new Set(),
+  at,
+});
+
+/**
+ * Which agents each grid shows: **at most {@link GRID_SHOWN_MAX} items over all grids
+ * together** (the device's memory: every grid's content is on the device, on the shelf and
+ * waiting too; docs/agents/hub.md, "Memory"). Each grid first gets its most urgent agent (the
+ * asked views first, then the projects by their most urgent), then the places left go by
+ * attention over all grids (`gridOrder`). A grid past the places (more than 12 grids) waits.
+ * Returns each grid's agents in its order.
+ */
+export function allot(
+  wanted: readonly { g: { id: string; by: string }; all: Entry[] }[],
+  order: WidgetOrder = "attention",
+): Map<string, Entry[]> {
+  const out = new Map<string, Entry[]>();
+  let left = GRID_SHOWN_MAX;
+  const firsts = gridOrder(
+    wanted
+      .filter((w) => w.all.length)
+      .map((w, i) => ({ ...w.all[0]!, w, i, asked: w.g.by === "asked" })),
+    order,
+  ).sort((x, y) => Number(y.asked) - Number(x.asked));
+  const rest: (Entry & { gid: string })[] = [];
+  for (const f of firsts) {
+    if (left <= 0) break;
+    left--;
+    out.set(f.w.g.id, [f.w.all[0]!]);
+    for (const e of f.w.all.slice(1)) rest.push({ ...e, gid: f.w.g.id });
+  }
+  for (const e of gridOrder(rest, order)) {
+    if (left <= 0) break;
+    left--;
+    out.get(e.gid)!.push(e);
+  }
+  for (const [id, list] of out) out.set(id, gridOrder(list, order));
+  return out;
+}
+
 /** A finished item that is news: done or failed, not an answered ask (that one is settled). */
 const isNewsItem = (a: AgentView) => finished(a.state);
 
@@ -610,6 +725,18 @@ const Stored = z.object({
 
 const docName = (id: string) => `agent-${id}`;
 
+/** An asked view's document (#307): its filter, `agents-v-<digest>.json` beside the agents. */
+const StoredView = z.object({
+  v: z.literal(1),
+  kind: z.literal("agent"),
+  where: z.strictObject({
+    project: z.string().min(1).max(200).optional(),
+    parent: AgentId.optional(),
+    source: z.string().min(1).max(SOURCE_MAX).optional(),
+  }),
+  at: Ms,
+});
+
 /** The agent's widget, or why the screen can't show it. */
 function showable(a: AgentView): WidgetSpec | string {
   try {
@@ -668,16 +795,18 @@ export class Agents {
   private nextPlace = 0;
   private readonly off: () => void;
   private closed = false;
-  /** One widget per agent, or one grid for all (`AgentsView`). */
+  /** One widget per agent, or one grid per project (`AgentsView`). */
   readonly view: AgentsView;
   /** The grid's order (`gridOrder`); the stack's is the hub's (order.ts). */
   private readonly order: WidgetOrder;
   /** Widgets this class dismissed whose `gone` has not come yet: not the user's dismissal. */
   private readonly dropping = new Set<string>();
-  /** Grid: the finished items it showed (`id@since`): a finish not among them is news. */
-  private newsShown = new Set<string>();
-  /** Grid: the agents the grid shows now (`GRID_SHOWN_MAX`, `render`): what "on the screen" means. */
-  private inGrid = new Set<string>();
+  /** The view `grid`: one grid per project with agents on the screen, by widget id (#307). */
+  private readonly grids = new Map<string, Grid>();
+  /** The views an assistant asked for (`showView`, #307), by widget id, in the order asked. */
+  private readonly asked = new Map<string, Grid>();
+  /** The asked view being put away right now (`gridHidden`). */
+  private hiding: string | null = null;
 
   constructor(
     private readonly hub: Hub,
@@ -708,8 +837,10 @@ export class Agents {
       if (e.owner !== AGENTS_OWNER) return;
       // Its own dismissals (an ask that closed, the grid's last agent left) change nothing.
       if (e.kind === "gone" && this.dropping.delete(e.id)) return;
-      if (e.id === GRID_ID && e.kind === "gone") return this.gridGone();
-      if (e.id === GRID_ID && e.kind === "hidden") return this.gridHidden();
+      const g = this.grids.get(e.id) ?? this.asked.get(e.id);
+      if (g && e.kind === "gone") return this.gridGone(g);
+      if (g && e.kind === "hidden") return this.gridHidden(g);
+      if (isGridId(e.id)) return;
       // An agent's own widget on the shelf (ADR 0017): it stays live, nothing changes here.
       if (e.kind === "hidden") return;
       if (!e.id.startsWith("agent-")) return;
@@ -720,7 +851,7 @@ export class Agents {
         a.hidden = true;
         if (settled(a)) a.left = true;
         // Grid: dismissed from outside (an assistant): the agent leaves the grid too.
-        if (this.view === "grid") this.render();
+        if (this.view === "grid" || this.asked.size) this.render();
       }
       if (e.kind === "choose" && a.choices) {
         // The first answer counts: a poller that read it must never see another one.
@@ -752,19 +883,22 @@ export class Agents {
   private onScreen(id: string): boolean {
     if (this.view === "each") return this.hub.has(Agents.widgetId(id));
     const a = this.known.get(id);
-    return !!a && !a.hidden && this.hub.has(GRID_ID);
+    return !!a && !a.hidden && this.hub.has(projectGridId(a.project));
   }
 
   /** Whether the screen shows the agent now: its widget, or (grid) an item of the grid or its ask. */
   private shownNow(id: string): boolean {
-    if (this.view === "each") return this.hub.has(Agents.widgetId(id));
-    return (this.inGrid.has(id) && this.hub.has(GRID_ID)) || this.hub.has(Agents.widgetId(id));
+    if (this.hub.has(Agents.widgetId(id))) return true;
+    for (const g of [...this.grids.values(), ...this.asked.values()])
+      if (g.shows.has(id) && this.hub.has(g.id)) return true;
+    return false;
   }
 
   /** The widget that shows the agent: its own, or (grid) its ask's while it asks, else the grid. */
   private widgetOf(id: string): string {
     const own = Agents.widgetId(id);
-    return this.view === "each" || this.hub.has(own) ? own : GRID_ID;
+    if (this.view === "each" || this.hub.has(own)) return own;
+    return projectGridId(this.known.get(id)?.project ?? "");
   }
 
   report(id: string, body: unknown): Result<{ widget: string }> {
@@ -938,6 +1072,7 @@ export class Agents {
 
     const shown =
       this.view === "grid" ? this.render() : this.showNow(id, next, this.widgetFor(id, next));
+    this.views();
     // A text too long for the pane: ask for a short headline (never waited for; see headlines.ts).
     // Not while a question shows; a turn whose prompt job was not made (a cap, no device) keeps
     // the report's own text, since the prompt is gone. A headline job is asked for again.
@@ -985,6 +1120,7 @@ export class Agents {
    * its count changed, as no news (a subagent never wakes the screen).
    */
   private refreshParent(parent: string) {
+    this.views();
     const p = this.known.get(parent);
     if (!p || p.hidden || this.answering.has(parent) || !this.onScreen(parent)) return;
     const shown =
@@ -995,11 +1131,13 @@ export class Agents {
   }
 
   /**
-   * Grid: bring the screen up to date with the agents. Each agent on the screen that asks has its
-   * own ask widget (`agentWidget`, as in `each`; one in its got-it beat is left alone, it settles
-   * with `settleLater`), no other agent has one, and the grid holds every agent on the screen in
-   * its order, at most {@link GRID_SHOWN_MAX}; without any, there is no grid. `restoring`: the
-   * widgets come back with their age. The first failure is returned; the rest still goes on.
+   * Bring the screen up to date with the agents. Grid: each top-level agent on the screen that
+   * asks has its own ask widget (`agentWidget`, as in `each`; one in its got-it beat is left
+   * alone, it settles with `settleLater`), no other agent has one, and each project's grid holds
+   * its agents in their order; a project without any has no grid. Any view (#307): an asked
+   * view holds the agents its filter names. All grids together hold at most
+   * {@link GRID_SHOWN_MAX} items (`allot`). `restoring`: the widgets come back with their age.
+   * The first failure is returned; the rest still goes on.
    */
   private render(opts: { restoring?: boolean } = {}): Result<object> {
     const now = this.clock.now();
@@ -1007,16 +1145,16 @@ export class Agents {
     const fail = (r: Result<object>) => {
       if (!r.ok && result.ok) result = r;
     };
-    const shown: { id: string; a: Known; item: EntityItem }[] = [];
+    const entries: Entry[] = [];
     const asks = new Set<string>();
     const ids = new Set<string>();
     const byPlace = [...this.known].sort((x, y) => x[1].place - y[1].place);
     for (const [id, a] of byPlace) {
-      // Top-level agents only: a subagent is its parent's count (#306).
-      if (a.hidden || a.parent !== undefined) continue;
+      if (a.hidden) continue;
+      const top = a.parent === undefined;
       const ask = Agents.widgetId(id);
       const beat = this.answering.has(id);
-      if (a.state === "needs-you" && (!isAnswered(a) || beat)) {
+      if (this.view === "grid" && top && a.state === "needs-you" && (!isAnswered(a) || beat)) {
         asks.add(ask);
         const current = this.hub.get(ask);
         const spec = this.widgetFor(id, a);
@@ -1042,48 +1180,223 @@ export class Agents {
         continue;
       }
       ids.add(item.id);
-      shown.push({ id, a, item });
+      entries.push({ id, a, item });
     }
-    for (const id of this.hub.ids())
-      if (id.startsWith("agent-") && !asks.has(id) && this.hub.get(id)?.owner === AGENTS_OWNER)
-        this.drop(id);
+    if (this.view === "grid")
+      for (const id of this.hub.ids())
+        if (id.startsWith("agent-") && !asks.has(id) && this.hub.get(id)?.owner === AGENTS_OWNER)
+          this.drop(id);
 
-    const ordered = gridOrder(shown, this.order).slice(0, GRID_SHOWN_MAX);
-    this.inGrid = new Set(ordered.map((e) => e.id));
-    if (!ordered.length) {
-      this.drop(GRID_ID);
-      this.newsShown = new Set();
-      return result;
+    // The grids: one per project (the view `grid`), then the asked views.
+    const wanted: { g: Grid; all: Entry[] }[] = [];
+    if (this.view === "grid") {
+      const byProject = new Map<string, Entry[]>();
+      for (const e of entries)
+        if (e.a.parent === undefined) {
+          const list = byProject.get(e.a.project) ?? [];
+          list.push(e);
+          byProject.set(e.a.project, list);
+        }
+      for (const [project, list] of byProject) {
+        const id = projectGridId(project);
+        let g = this.grids.get(id);
+        if (!g) this.grids.set(id, (g = newGrid(id, { project }, "project", now)));
+        wanted.push({ g, all: gridOrder(list, this.order) });
+      }
     }
+    for (const g of this.asked.values())
+      wanted.push({
+        g,
+        all: gridOrder(
+          entries.filter((e) => matches(e.a, g.where)),
+          this.order,
+        ),
+      });
+    const allotted = allot(wanted, this.order);
+    for (const { g } of wanted) fail(this.renderGrid(g, allotted.get(g.id) ?? [], now));
+    // A project's grid without agents leaves; so does any grid of the agents' this hub does not
+    // keep (the single grid before #307, after a change of the view).
+    for (const [id, g] of this.grids)
+      if (!wanted.some((w) => w.g === g)) {
+        this.drop(id);
+        this.grids.delete(id);
+      }
+    for (const id of this.hub.ids())
+      if (
+        isGridId(id) &&
+        !this.grids.has(id) &&
+        !this.asked.has(id) &&
+        this.hub.get(id)?.owner === AGENTS_OWNER
+      )
+        this.drop(id);
+    return result;
+  }
+
+  /**
+   * One grid with the agents given (in its order): shown, changed or (without any) taken away.
+   * Waking: a change is news only when an agent newly finished. An asked view put away stays on
+   * the shelf (#307): while there it is never news and never a notice, which would bring it back.
+   */
+  private renderGrid(g: Grid, ordered: Entry[], now: number): Result<object> {
+    g.shows = new Set(ordered.map((e) => e.id));
+    if (!ordered.length) {
+      this.drop(g.id);
+      g.newsShown = new Set();
+      // An asked view whose agents are all gone leaves like any widget: it is over.
+      if (g.by === "asked") this.endView(g);
+      return { ok: true };
+    }
+    const shelved = g.by === "asked" && this.onShelf(g);
     const finishes = ordered.filter((e) => isNewsItem(e.a));
     const newsKeys = finishes.map((e) => `${e.item.id}@${e.a.since}`);
-    const status = gridStatus(ordered.map((e) => e.a));
+    let status = gridStatus(ordered.map((e) => e.a));
+    if (shelved && status === "notice")
+      status = ordered.some((e) => !settled(e.a)) ? "working" : "calm";
     const spec = gridWidget(
       ordered.map((e) => e.item),
       status,
     );
-    const current = this.hub.get(GRID_ID);
+    const current = this.hub.get(g.id);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec)) {
-      this.newsShown = new Set(newsKeys);
-      return result;
+      g.newsShown = new Set(newsKeys);
+      return { ok: true };
     }
     // News only when an agent newly finished: the rest (a headline, a move) wakes nothing.
-    const news = newsKeys.some((k) => !this.newsShown.has(k));
+    const news = !shelved && newsKeys.some((k) => !g.newsShown.has(k));
     // A new grid with news is as old as its latest finish (after a restart: the notice keeps it).
     const latest = Math.max(...finishes.map((e) => e.a.since));
-    this.dropping.delete(GRID_ID);
-    const shownGrid = this.hub.show(spec, {
-      id: GRID_ID,
+    this.dropping.delete(g.id);
+    const shown = this.hub.show(spec, {
+      id: g.id,
       owner: AGENTS_OWNER,
       news,
       // Alive while an agent in it is not finished: put away, it is hidden, never dismissed
-      // (ADR 0017); a grid of only finished agents is dismissed as any finished widget.
-      alive: ordered.some((e) => !settled(e.a)),
+      // (ADR 0017); a grid of only finished agents is dismissed as any finished widget. An asked
+      // view is alive while it lives: put away, it goes to the shelf.
+      alive: g.by === "asked" || ordered.some((e) => !settled(e.a)),
       ...(!current && finishes.length ? { since: Math.min(latest, now) } : {}),
     });
-    if (shownGrid.ok) this.newsShown = new Set(newsKeys);
-    fail(shownGrid);
-    return result;
+    if (shown.ok) g.newsShown = new Set(newsKeys);
+    return shown;
+  }
+
+  /** An asked view is on the shelf: put away (being put away now), not brought back since. */
+  private onShelf(g: Grid): boolean {
+    if (!g.shelved) return false;
+    if (this.hiding === g.id || this.hub.where(g.id) === "shelf") return true;
+    // Brought back (by the user or `bring_back`): from now on it is a view on the screen.
+    g.shelved = false;
+    return false;
+  }
+
+  /** An asked view is over (its widget gone, or nothing left to show): forgotten, with its document. */
+  private endView(g: Grid) {
+    if (!this.asked.delete(g.id)) return;
+    this.drop(g.id);
+    if (!this.store || this.closed) return;
+    try {
+      this.store.delete(g.id);
+    } catch (e) {
+      this.log(`agents: the view ${g.id} not removed from the data dir: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * The known projects with agents on the screen now (top-level), for an honest answer to a
+   * filter that names nothing.
+   */
+  projects(): string[] {
+    const out = new Set<string>();
+    for (const a of this.known.values())
+      if (a.parent === undefined && !a.hidden) out.add(a.project);
+    return [...out].sort((x, y) => x.localeCompare(y));
+  }
+
+  /**
+   * Show a live view of the agents a filter names (#307: the assistant's `show_agents`): a grid
+   * the hub keeps current, without a model call. The same filter again gives the same widget
+   * (brought back if it was put away). With the view `grid`, a filter of a project alone is
+   * that project's own grid. It leaves like any widget (dismissed, or when no agent is left in
+   * it), and once put away it stays on the shelf until brought back. A filter that names no
+   * agent on the screen is refused with the known projects; a project is matched without regard
+   * to case when no name matches exactly.
+   */
+  showView(input: AgentWhere): Result<{ id: string; agents: number }> {
+    const where: AgentWhere = {};
+    for (const k of ["project", "parent", "source"] as const) {
+      const v = input[k]?.trim();
+      if (v) where[k] = v;
+    }
+    const projects = this.projects();
+    if (where.project !== undefined && !projects.includes(where.project)) {
+      const same = projects.find((p) => p.toLowerCase() === where.project!.toLowerCase());
+      if (same) where.project = same;
+    }
+    const n = [...this.known.values()].filter((a) => matches(a, where)).length;
+    if (!n) {
+      const named = Object.entries(where)
+        .map(([k, v]) => `${k} "${v}"`)
+        .join(", ");
+      const known = projects.length
+        ? `Projects with agents on the screen: ${projects.join(", ")}.`
+        : "No agent is on the screen now.";
+      return { ok: false, error: `No agent matches ${named || "an empty filter"}. ${known}` };
+    }
+    // The view `grid` shows a project's agents already: that grid, not a second one.
+    const own =
+      this.view === "grid" && where.project !== undefined && !where.parent && !where.source
+        ? projectGridId(where.project)
+        : null;
+    if (own && this.hub.has(own)) {
+      if (this.hub.where(own) !== "screen") this.hub.bringBack(own);
+      return { ok: true, id: own, agents: n };
+    }
+    const id = viewId(where);
+    let g = this.asked.get(id);
+    if (!g) {
+      this.asked.set(id, (g = newGrid(id, where, "asked", this.clock.now())));
+      this.saveView(g);
+    }
+    g.shelved = false;
+    const shown = this.render();
+    if (!this.hub.has(id)) return shown.ok ? { ok: false, error: "the view is empty" } : shown;
+    if (this.hub.where(id) !== "screen") this.hub.bringBack(id);
+    return { ok: true, id, agents: n };
+  }
+
+  private saveView(g: Grid) {
+    if (!this.store || this.closed) return;
+    try {
+      this.store.set(g.id, { v: 1, kind: "agent", where: g.where, at: g.at });
+    } catch (e) {
+      this.log(`agents: the view ${g.id} not saved: ${(e as Error).message}`);
+    }
+  }
+
+  /** The asked views kept in the data dir (`view-…` is no agent: older hubs pass them by). */
+  private restoreViews() {
+    let names: string[] = [];
+    try {
+      names = this.store!.names();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.startsWith("agents-v-")) continue;
+      let doc: unknown;
+      try {
+        doc = this.store!.get(name);
+      } catch (e) {
+        this.log(`agents: ${name} not read (${(e as Error).message}); skipped`);
+        continue;
+      }
+      const parsed = StoredView.safeParse(doc);
+      if (!parsed.success || viewId(parsed.data.where) !== name) {
+        this.log(`agents: ${name} is not a view the hub saved; skipped`);
+        continue;
+      }
+      this.asked.set(name, newGrid(name, parsed.data.where, "asked", parsed.data.at));
+    }
   }
 
   /** Take one of its widgets off the screen; its `gone` is then not taken for the user's. */
@@ -1094,15 +1407,19 @@ export class Agents {
   }
 
   /**
-   * The grid was dismissed (on the device, or by an assistant): the agents it showed leave the
-   * screen until they report again, the finished ones (and answered asks) for good, as
+   * A project's grid was dismissed (on the device, or by an assistant): the agents it showed
+   * leave the screen until they report again, the finished ones (and answered asks) for good, as
    * dismissing each one's widget did. An agent with an open ask keeps it and its item: the grid
    * comes back with them, and with those that waited past its places (never seen, so not
-   * dismissed).
+   * dismissed). An asked view dismissed is over; its agents are not touched.
    */
-  private gridGone() {
-    this.newsShown = new Set();
-    for (const id of this.inGrid) {
+  private gridGone(g: Grid) {
+    g.newsShown = new Set();
+    if (g.by === "asked") {
+      this.endView(g);
+      return;
+    }
+    for (const id of g.shows) {
       const a = this.known.get(id);
       if (!a || a.hidden || (a.state === "needs-you" && !isAnswered(a))) continue;
       a.hidden = true;
@@ -1114,13 +1431,25 @@ export class Agents {
   }
 
   /**
-   * The grid goes to the shelf (ADR 0017: put away while an agent in it is not finished; told
-   * before it goes): its finished agents (and answered asks) leave for good, as dismissing the
-   * grid lets them go, and the grid is drawn again without them, so the shelf holds only agents
-   * at work or quiet. The grid comes back by itself when one of them finishes, fails or asks.
+   * A grid goes to the shelf (ADR 0017: put away while alive; told before it goes). A project's
+   * grid: its finished agents (and answered asks) leave for good, as dismissing the grid lets them
+   * go, and the grid is drawn again without them, so the shelf holds only agents at work or
+   * quiet; it comes back by itself when one of them finishes, fails or asks. An asked view: drawn
+   * so it stays there (`renderGrid`) until it is brought back on purpose.
    */
-  private gridHidden() {
-    for (const id of this.inGrid) {
+  private gridHidden(g: Grid) {
+    if (g.by === "asked") {
+      g.shelved = true;
+      this.hiding = g.id;
+      try {
+        const shown = this.render();
+        if (!shown.ok) this.log(`agents: the view not drawn again: ${shown.error}`);
+      } finally {
+        this.hiding = null;
+      }
+      return;
+    }
+    for (const id of g.shows) {
       const a = this.known.get(id);
       if (!a || a.hidden || !settled(a)) continue;
       a.hidden = true;
@@ -1130,7 +1459,6 @@ export class Agents {
     const shown = this.render();
     if (!shown.ok) this.log(`agents: the grid not drawn again: ${shown.error}`);
   }
-
   /**
    * The cheap model's headline arrived (`headlines.ts`): it replaces the shown text only while
    * the agent still shows the text it was made for, and is kept with it in the agent's document.
@@ -1147,6 +1475,7 @@ export class Agents {
     // Hidden, or the answered ask's got-it beat (its settled look comes with `settleLater`).
     if (a.hidden || !this.onScreen(id) || this.answering.has(id)) return;
     const shown = this.view === "grid" ? this.render() : this.showNow(id, a, this.widgetFor(id, a));
+    this.views();
     if (!shown.ok) this.log(`agents: ${id}'s short headline not shown: ${shown.error}`);
   }
 
@@ -1202,7 +1531,19 @@ export class Agents {
       this.render();
       return wasShown;
     }
-    return this.hub.dismiss(Agents.widgetId(id), AS_AGENTS).ok;
+    const gone = this.hub.dismiss(Agents.widgetId(id), AS_AGENTS).ok;
+    this.views();
+    return gone;
+  }
+
+  /**
+   * One widget per agent: the asked views (#307) follow every change (with the view `grid`,
+   * `render` draws them with the rest).
+   */
+  private views() {
+    if (this.view !== "each" || !this.asked.size) return;
+    const shown = this.render();
+    if (!shown.ok) this.log(`agents: a view not drawn: ${shown.error}`);
   }
 
   /** Stop the timers (the hub is closing). */
@@ -1250,6 +1591,7 @@ export class Agents {
         if (!shown.ok) this.log(`agents: ${id} not settled: ${shown.error}`);
         if (!this.leaving.has(id)) this.leaveLater(id);
         this.save(id);
+        this.views();
       }),
     );
   }
@@ -1290,12 +1632,15 @@ export class Agents {
         this.remove(id);
         return;
       }
-      const widget = this.view === "grid" ? GRID_ID : Agents.widgetId(id);
-      // Grid: only its last agent waits (its leaving takes the grid away); the others leave the
-      // grid under the user's eyes, as items come and go anyway.
+      const project = this.known.get(id)?.project ?? "";
+      const widget = this.view === "grid" ? projectGridId(project) : Agents.widgetId(id);
+      // Grid: only its project's last agent waits (its leaving takes the grid away); the others
+      // leave the grid under the user's eyes, as items come and go anyway.
       const last =
         this.view === "each" ||
-        ![...this.known].some(([k, o]) => k !== id && !o.hidden && o.parent === undefined);
+        ![...this.known].some(
+          ([k, o]) => k !== id && !o.hidden && o.parent === undefined && o.project === project,
+        );
       if (last && this.hub.fullScreen() === widget) {
         // The user is reading it: it leaves when they move on.
         this.leaving.set(id, this.clock.later(LOOKING_POLL_MS, go));
@@ -1310,7 +1655,10 @@ export class Agents {
       if (this.view === "grid") {
         if (a) a.hidden = true;
         this.render();
-      } else this.hub.dismiss(widget, AS_AGENTS);
+      } else {
+        this.hub.dismiss(widget, AS_AGENTS);
+        this.views();
+      }
       this.save(id);
     };
     this.leaving.set(id, this.clock.later(Math.max(0, a.leaveAt - this.clock.now()), go));
@@ -1433,6 +1781,7 @@ export class Agents {
     } catch (e) {
       this.log(`agents: the saved agents were not read: ${(e as Error).message}`);
     }
+    this.restoreViews();
     for (const name of names) {
       if (!name.startsWith("agent-")) continue;
       const a = this.load(name, now);
@@ -1495,7 +1844,7 @@ export class Agents {
       }
       if (bodyOf(a) !== body) this.save(id);
     }
-    if (this.view === "grid" && back) {
+    if ((this.view === "grid" && back) || this.asked.size) {
       const shown = this.render({ restoring: true });
       if (!shown.ok) this.log(`agents: the grid not shown again: ${shown.error}`);
     }

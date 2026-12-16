@@ -9,6 +9,7 @@ import {
 } from "../hub/types.ts";
 import { openableSignIn } from "../hub/sign-in.ts";
 import { useNav } from "../nav/router.tsx";
+import type { Route } from "../nav/routes.ts";
 import { Icon, KindIcon, type LineIcon } from "../ui/icons.tsx";
 import { Chips, Key, Pane, Screen, Seg, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
@@ -19,7 +20,6 @@ const failed = (e: unknown) =>
 /** What your shrimp may reach: a pane each, a disc that adds one or says it is connected. */
 export function Connections() {
   const hub = useHub();
-  const nav = useNav();
   const info = useLive(hub.hub);
   const list = useLive(hub.connections);
   const n = list.filter((c) => c.state === "connected").length;
@@ -37,19 +37,17 @@ export function Connections() {
           key={c.id}
           c={c}
           alt={i % 2 === 0}
-          onClick={() =>
-            nav.push(
-              c.state === "connected"
-                ? { name: "connection", id: c.id }
-                : { name: "sign-in", id: c.id },
-            )
+          to={
+            c.state === "connected"
+              ? { name: "connection", id: c.id }
+              : { name: "sign-in", id: c.id }
           }
         />
       ))}
       <Pane
         alt={list.length % 2 === 0}
         minHeight={78}
-        onClick={() => nav.push({ name: "other" })}
+        to={{ name: "other" }}
         label="Something else: paste an MCP server's address"
       >
         <KindIcon kind="plug" size={34} cut={list.length % 2 === 0 ? "var(--bg2)" : "var(--bg)"} />
@@ -63,7 +61,7 @@ export function Connections() {
   );
 }
 
-function ConnectionPane({ c, alt, onClick }: { c: Connection; alt: boolean; onClick: () => void }) {
+function ConnectionPane({ c, alt, to }: { c: Connection; alt: boolean; to: Route }) {
   const need = c.state === "signed-out";
   const detail =
     c.state === "connected"
@@ -72,13 +70,7 @@ function ConnectionPane({ c, alt, onClick }: { c: Connection; alt: boolean; onCl
         ? "Signed out: sign in again"
         : (c.problem ?? c.what);
   return (
-    <Pane
-      alt={alt && !need}
-      need={need}
-      minHeight={78}
-      onClick={onClick}
-      label={`${c.name}: ${detail}`}
-    >
+    <Pane alt={alt && !need} need={need} minHeight={78} to={to} label={`${c.name}: ${detail}`}>
       <KindIcon kind={c.kind} size={34} cut={alt && !need ? "var(--bg2)" : "var(--bg)"} />
       <div className="col" style={{ padding: "12px 0" }}>
         <div className="n">{c.name}</div>

@@ -35,7 +35,7 @@ export function Shrimps() {
           alt={!s.asks && i % 2 === 0}
           need={s.asks}
           minHeight={164}
-          onClick={() => nav.push({ name: "shrimp", id: s.id })}
+          to={{ name: "shrimp", id: s.id }}
           label={`${s.name}, ${s.where}${s.battery !== undefined ? `, battery ${s.battery}%` : ""}: ${s.showing}`}
         >
           <Thumb shrimp={s.id} px={116} label={shrimpLabel(s)} />

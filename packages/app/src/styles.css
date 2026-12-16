@@ -749,3 +749,151 @@ figure {
     transition: none !important;
   }
 }
+
+/* ---- a mouse: what a pointer is over shows (never on touch, where it would stick) ------------ */
+
+@media (hover: hover) {
+  button.pane:hover,
+  label.pane:hover,
+  .key:not(:disabled):not(.fill):hover,
+  .chip:not([aria-pressed="true"]):hover,
+  .seg label:not(.on):hover,
+  .disc:hover {
+    background-image: linear-gradient(var(--hover), var(--hover));
+  }
+  .key.fill:not(:disabled):hover,
+  .undo button:hover {
+    background-image: linear-gradient(var(--hover-inv), var(--hover-inv));
+  }
+}
+:root {
+  --hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --hover-inv: color-mix(in srgb, var(--onInv) 18%, transparent);
+}
+.need,
+.calm {
+  --hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --hover-inv: color-mix(in srgb, var(--onInv) 18%, transparent);
+}
+
+/*
+ * ---- a wide window (a tablet, a desktop browser): the list beside the opened place ----------
+ *
+ * Wider than WIDE_MIN (nav/layout.ts, the same number) the app draws two places side by side,
+ * or a flow in one column (columns.tsx). The rules are few and hold for every screen:
+ *
+ * - Columns have a measure: the list from 340 to 440 px, the opened place up to 720, a flow up
+ *   to 600; together centred, the window's sides left calm. Text lines stay readable.
+ * - Each column scrolls on its own; its strip sits at its bottom (sticky), not the window's.
+ * - A sheet is a dialog in the middle of the window; the undo line sits over the opened place.
+ * - Nothing here applies below the breakpoint: a phone looks as it did.
+ */
+@media (min-width: 800px) {
+  :root {
+    --list-w: clamp(340px, 44vw, 440px);
+    --main-w: min(720px, calc(100vw - var(--list-w)));
+    --solo-w: min(600px, 100vw);
+  }
+  body {
+    overflow: hidden;
+  }
+  .cols {
+    display: flex;
+    justify-content: center;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .column {
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex: none;
+    background: var(--bg);
+  }
+  .column.list {
+    width: var(--list-w);
+  }
+  .cols.two .column.main {
+    width: var(--main-w);
+    box-shadow: inset 2px 0 0 var(--bg2);
+  }
+  .cols.one .column.main {
+    width: var(--solo-w);
+  }
+  /* The column is the screen's height; its strip rides at the column's bottom. */
+  .column > .screen {
+    min-height: 100%;
+    padding-bottom: 0;
+  }
+  .column .strip {
+    position: sticky;
+    bottom: 0;
+    left: auto;
+    right: auto;
+    margin-top: auto;
+  }
+  .column .body {
+    padding-bottom: 12px;
+  }
+  /* The pane whose place is open beside the list. */
+  .pane[aria-current="page"] {
+    box-shadow: inset 6px 0 0 var(--fg);
+  }
+  /* On orange the bar stands off the edge: the page beside it may be as dark as the bar. */
+  .pane.need[aria-current="page"] {
+    box-shadow:
+      inset 6px 0 0 var(--bg),
+      inset 12px 0 0 var(--fg);
+  }
+  .pane.need + .pane.need[aria-current="page"] {
+    box-shadow:
+      inset 6px 0 0 var(--bg),
+      inset 12px 0 0 var(--fg),
+      inset 0 2px 0 var(--bg2);
+  }
+  .screen.waiting {
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    text-align: center;
+  }
+
+  /* A sheet: a dialog in the middle, its strip at its bottom. */
+  .sheet,
+  .sheet.short {
+    left: 50%;
+    right: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(560px, calc(100vw - 48px));
+    max-height: calc(100dvh - 48px);
+    border-radius: 28px;
+    padding-bottom: 0;
+    overflow: auto;
+    /* Its edge, also where the page under it is as dark as it is. */
+    box-shadow: 0 0 0 2px var(--bg2);
+  }
+  .sheet > .screen {
+    min-height: 0;
+  }
+  .sheet .strip {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+  }
+  .sheet .strip.inline {
+    padding-bottom: 20px;
+  }
+
+  /* The undo line over the opened place's strip (or the one column's). */
+  .undo {
+    left: calc((100vw - var(--list-w) - var(--main-w)) / 2 + var(--list-w) + 16px);
+    right: calc((100vw - var(--list-w) - var(--main-w)) / 2 + 16px);
+    bottom: 88px;
+  }
+  .cols.one ~ output .undo {
+    left: calc((100vw - var(--solo-w)) / 2 + 16px);
+    right: calc((100vw - var(--solo-w)) / 2 + 16px);
+  }
+}

@@ -1338,6 +1338,16 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
   calm field. No shrimp here: it comes after, in the first run. Its variants keep the layout:
   "Add this phone again" (the key was lost), "This phone was removed", "Add it in the app" (an
   iPhone's tab opened with the link).
+- **A wide window** (a tablet, a desktop browser; from 800 px): the same language, laid out by
+  rule, not per screen. **The place beside the place back goes to** (the list on the left,
+  what was opened from it on the right; the list marks the open one with a bar on its left
+  edge); a flow (pairing, the first run, adding this phone) in one column of its own. Columns
+  have a measure (list 340 to 440, opened place up to 720, a flow up to 600), centred, each
+  with its strip at its bottom; a sheet is a dialog in the middle; the undo line over the
+  opened place. A mouse gets a hover tint (ink at 8 %). Below 800 the phone is unchanged
+  ([builds/app-desktop-approvals.png](builds/app-desktop-approvals.png),
+  [builds/app-desktop-ask.png](builds/app-desktop-ask.png),
+  [builds/app-desktop-sheet.png](builds/app-desktop-sheet.png)).
 - **The link's states:** the home stack's headline says "Connecting" or "Reconnecting"; on every
   other screen a calm pill in the strip, between back and the action, says "Reconnecting…" (never
   orange: it is not your turn). While it shows, an ask's keys give way to one line.

@@ -1,6 +1,6 @@
 import { useHub, useLive, useNow } from "../hub/react.tsx";
 import type { Ask, HubInfo, Shrimp } from "../hub/types.ts";
-import { useNav } from "../nav/router.tsx";
+import type { Route } from "../nav/routes.ts";
 import { Icon, KindIcon } from "../ui/icons.tsx";
 import { ago, breakable, Pane, Screen } from "../ui/kit.tsx";
 import { Thumb } from "../ui/device.tsx";
@@ -33,7 +33,6 @@ export const shrimpLabel = (s: Shrimp) => `${s.name}'s screen: ${s.showing}`;
  */
 export function Home() {
   const hub = useHub();
-  const nav = useNav();
   const info = useLive(hub.hub);
   const shrimps = useLive(hub.shrimps);
   const asks = useLive(hub.asks).filter((a) => !a.answered);
@@ -62,14 +61,14 @@ export function Home() {
       strip={false}
     >
       {asks.map((a) => (
-        <AskPane key={a.id} ask={a} now={now} onOpen={() => nav.push({ name: "ask", id: a.id })} />
+        <AskPane key={a.id} ask={a} now={now} />
       ))}
       <ShrimpsPane shrimps={shrimps} />
       <Section
         kind="app"
         name="Apps"
         detail={`${on} on · ${apps.length - on} paused`}
-        onClick={() => nav.push({ name: "apps" })}
+        to={{ name: "apps" }}
       />
       <Section
         alt
@@ -77,19 +76,19 @@ export function Home() {
         kind="plug"
         name="Connections"
         detail={connDetail}
-        onClick={() => nav.push({ name: "connections" })}
+        to={{ name: "connections" }}
       />
       <Section
         kind="settings"
         name="Settings"
         detail={`${assistant?.provider ?? "No assistant"} · ${settings.secrets.store.split(",")[0]}`}
-        onClick={() => nav.push({ name: "settings" })}
+        to={{ name: "settings" }}
       />
     </Screen>
   );
 }
 
-function AskPane({ ask: a, now, onOpen }: { ask: Ask; now: number; onOpen: () => void }) {
+function AskPane({ ask: a, now }: { ask: Ask; now: number }) {
   const when = ago(a.at, now);
   const also = a.on.length
     ? `Also on ${a.on.join(" and ")} · ${when === "now" ? "just now" : when}`
@@ -98,7 +97,7 @@ function AskPane({ ask: a, now, onOpen }: { ask: Ask; now: number; onOpen: () =>
     <Pane
       need
       minHeight={150}
-      onClick={onOpen}
+      to={{ name: "ask", id: a.id }}
       label={`${a.from} asks: ${a.headline ?? a.question}. ${also}. Open it.`}
     >
       <div className="col" style={{ padding: "18px 0" }}>
@@ -123,8 +122,7 @@ function AskPane({ ask: a, now, onOpen }: { ask: Ask; now: number; onOpen: () =>
 }
 
 function ShrimpsPane({ shrimps }: { shrimps: Shrimp[] }) {
-  const nav = useNav();
-  const open = () => nav.push({ name: "shrimps" });
+  const open: Route = { name: "shrimps" };
   if (shrimps.length === 0)
     return (
       <Section
@@ -132,18 +130,13 @@ function ShrimpsPane({ shrimps }: { shrimps: Shrimp[] }) {
         kind="device"
         name="Shrimps"
         detail="None paired yet"
-        onClick={() => nav.push({ name: "pair", first: false })}
+        to={{ name: "pair", first: false }}
       />
     );
   if (shrimps.length === 1) {
     const s = shrimps[0]!;
     return (
-      <Pane
-        alt
-        minHeight={164}
-        onClick={open}
-        label={`Shrimps: ${s.name}, ${s.where}, ${s.showing}`}
-      >
+      <Pane alt minHeight={164} to={open} label={`Shrimps: ${s.name}, ${s.where}, ${s.showing}`}>
         <Thumb shrimp={s.id} px={116} label={shrimpLabel(s)} />
         <div className="col" style={{ padding: "16px 0" }}>
           <div className="n big">{s.name}</div>
@@ -166,7 +159,7 @@ function ShrimpsPane({ shrimps }: { shrimps: Shrimp[] }) {
     <Pane
       alt
       minHeight={200}
-      onClick={open}
+      to={open}
       label={`Shrimps: ${shrimps.map((s) => `${s.name}, ${s.brief}`).join("; ")}`}
       style={{ gap: 22, alignItems: "flex-start", padding: "22px 28px", flexWrap: "wrap" }}
     >
@@ -192,26 +185,20 @@ function Section({
   kind,
   name,
   detail,
-  onClick,
+  to,
   alt,
   need,
 }: {
   kind: "app" | "plug" | "settings" | "device";
   name: string;
   detail: string;
-  onClick: () => void;
+  to: Route;
   alt?: boolean;
   need?: boolean;
 }) {
   const cut = need ? "var(--bg)" : alt ? "var(--bg2)" : "var(--bg)";
   return (
-    <Pane
-      alt={alt && !need}
-      need={need}
-      minHeight={86}
-      onClick={onClick}
-      label={`${name}: ${detail}`}
-    >
+    <Pane alt={alt && !need} need={need} minHeight={86} to={to} label={`${name}: ${detail}`}>
       <KindIcon kind={kind} size={34} cut={cut} />
       <div className="col" style={{ padding: "12px 0" }}>
         <div className="n">{name}</div>

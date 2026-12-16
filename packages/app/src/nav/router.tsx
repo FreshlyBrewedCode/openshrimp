@@ -6,6 +6,7 @@ import {
   useReducer,
   type ReactNode,
 } from "react";
+import { isWide, openHow } from "./layout.ts";
 import { format, parentOf, parse, type Route } from "./routes.ts";
 
 /**
@@ -67,7 +68,12 @@ export function Router({ children }: { children: ReactNode }) {
     rerender();
   }, []);
   const push = useCallback((r: Route) => {
-    history.pushState({ depth: depthOf() + 1 }, "", `#${format(r)}`);
+    // A wide window shows the list beside the place: a place beside the open one takes its
+    // column (`openHow`), so back still goes to the list.
+    const how = openHow(parse(location.hash), r, isWide());
+    if (how === "none") return;
+    if (how === "replace") history.replaceState({ depth: depthOf() }, "", `#${format(r)}`);
+    else history.pushState({ depth: depthOf() + 1 }, "", `#${format(r)}`);
     window.scrollTo?.(0, 0);
     rerender();
   }, []);

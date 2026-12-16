@@ -10,6 +10,7 @@ import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pa
 import { ForgetPhone, RolePage, Secrets, Settings } from "./screens/settings.tsx";
 import { Forget, ShrimpPage, Shrimps } from "./screens/shrimps.tsx";
 import { Welcome } from "./screens/welcome.tsx";
+import { Columns, useWide } from "./ui/columns.tsx";
 import { Screen, Strip } from "./ui/kit.tsx";
 import { UndoProvider } from "./ui/undo.tsx";
 
@@ -64,13 +65,17 @@ export function screenOf(r: Route) {
   }
 }
 
-/** The app: the place the route names, the pairing window, the line at the bottom, announcements. */
+/**
+ * The app: the place the route names (on a wide window beside the place back goes to:
+ * `nav/layout.ts`), the pairing window, the line at the bottom, announcements.
+ */
 export function App({ greeting }: { greeting?: string } = {}) {
   const hub = useHub();
   const nav = useNav();
   const info = useLive(hub.hub);
   const shrimps = useLive(hub.shrimps);
   const keeper = useMemo(() => new PairingKeeper(hub), [hub]);
+  const wide = useWide();
   const r = nav.route;
 
   // The first run: a hub with no shrimp opens on the shrimp's three bubbles.
@@ -104,7 +109,7 @@ export function App({ greeting }: { greeting?: string } = {}) {
   return (
     <PairingProvider keeper={keeper}>
       <UndoProvider initial={greeting} quiet={r.name === "welcome"}>
-        {screenOf(r)}
+        {wide ? <Columns route={r} draw={screenOf} /> : screenOf(r)}
         <Announcer />
       </UndoProvider>
     </PairingProvider>

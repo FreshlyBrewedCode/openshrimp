@@ -94,6 +94,39 @@ Example: `http://127.0.0.1:7973/app/?fixture=busy&shrimp=20#/`.
 - **Type** in rem (16 px is 1 rem), so the phone's larger-text setting grows it; boxes grow with
   it (`min-height`, never a fixed height).
 
+### On a wide window (a tablet, a desktop browser)
+
+The same app, laid out by a few rules rather than per screen (`src/nav/layout.ts`, pure and
+tested; `src/ui/columns.tsx`; the `@media (min-width: 800px)` block at the end of `styles.css`):
+
+- **From 800 px wide, two places side by side: the place and the one back goes to**
+  (`planOf(route)`: the left column is `parentOf(route)`). Connections beside Mail's approvals,
+  Settings beside a role, the home stack beside an ask or Connections. Home itself is the list,
+  with the right side waiting for a choice. A **flow** (`isFlow`: pairing, the first run, a
+  missing place; adding this phone in `boot.tsx` through `Solo`) is one column on its own. A
+  new screen fits by its `parentOf` alone; a new flow is added to `isFlow`.
+- **The route is the only truth.** Resizing across 800 changes how many places are drawn, never
+  the address or the history. On a wide window a place **beside** the open one (same parent:
+  another connection, another ask, Settings while Apps is open) **replaces** it instead of
+  stacking (`openHow`), so back still goes to the list; opening the open place again does
+  nothing. Panes that open a place take `to` (not `onClick`), so the list marks the one open
+  beside it (`aria-current`, a bar on its left edge).
+- **Columns have a measure:** the list 340 to 440 px, the opened place up to 720, a flow up to
+  600, centred; each scrolls on its own and keeps its strip at its bottom (sticky). The list's
+  strip has no back and no link pill: the opened place's back goes up one place.
+- **A sheet** is a dialog in the middle of the window over both columns (Escape and the scrim
+  close it); **the undo line** sits over the opened place's strip. Safe-area insets are 0 there.
+- **A mouse:** under `(hover: hover)` panes, keys, chips and the two-way control show a hover
+  tint (the ink at 8 %, from the tokens); focus is the 3 px ring as on the phone. Enter answers
+  in the typed fields (the enrolment code, the pasted sign-in address).
+- **Words:** a browser with a mouse and no touch calls itself a browser, not a phone
+  (`thisDevice()`: "Add this browser", Settings › This browser). Enrolment is unchanged: the
+  browser is added with today's `openshrimp phone` link (opened in it) or its typed code.
+- **Below 800 nothing changes:** the phone's screenshots are pixel for pixel the same.
+
+The manifest keeps `display: standalone` and `orientation: portrait`; desktop browsers ignore
+the orientation, so an installed app opens as an ordinary resizable window.
+
 ### The `HubClient`
 
 State is `Live<T>` (`get`, `subscribe`), fed by the hub's events; requests are async and answer
@@ -237,6 +270,14 @@ policy):
 ```sh
 nix develop -c bun run app:build
 nix develop -c bun packages/app/scripts/real-shots.ts /tmp/real-shots 7977   # CDP on 7978
+```
+
+**At other window sizes** (`SIZES`, each shot at each size, named `<name>-<w>x<h>-<theme>`; a
+run of only desktop sizes gives the headless browser a mouse, so hover and the desktop words
+show):
+
+```sh
+SIZES=820x1180,1280x720,1920x1080 nix develop -c bun run app:shots /tmp/app-wide
 ```
 
 `scripts/shots.ts` drives nix Chromium over the DevTools protocol (`scripts/cdp.ts`, no browser library), with

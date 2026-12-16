@@ -1131,6 +1131,19 @@ can run one, `held` (the newest release, held back because it went back or faile
 version updates them); its moments come as `event` `{kind: "update", event: {step, …}}`. Asks are `talk:<id>` (the talk flow's approval) and
 `widget:<id>` (an app's or an agent's question on the screen).
 
+**Web Push** (#292, additive: an app hides it when the hub's `ops` lack it): `push-key` →
+`{key}` (the hub's VAPID public key, an uncompressed P-256 point, base64url; made the first time
+it is asked for), `push-subscribe {endpoint, p256dh, auth, preview}` → `{on: true, preview}`
+(this phone's subscription, as `PushSubscription.toJSON()` gives it; it replaces the one the
+phone had; `preview`: the question's text in the notification; refused unless the endpoint is
+`https://` on a known push service: Apple's, Google's, Mozilla's, Microsoft's),
+`push-unsubscribe` → `{on: false}`, `push-test` → `{ok, text}` (one notification now, at most
+one every 10 s). The `hub` topic's `push {on, preview}` is this phone's state (absent: a hub
+that can't push). What a push carries (`PushMessage`, encrypted for the phone by RFC 8291):
+`{v: 1, kind: "ask", ask, title, body, open?}` (`open`: the ids still open, so the service
+worker closes the notifications of questions answered meanwhile) or `{v: 1, kind: "test",
+title, body}`; text only.
+
 **An ask's question as the hub composed it** (#171): `question` is the shrimp's bubble (the
 headline, then what the Yes rests on); `headline` is the question alone, the phone's title (a
 widget ask's own headline; absent from an older hub, which the app shows as `question`); a

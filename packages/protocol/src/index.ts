@@ -150,6 +150,7 @@ export {
   type OwnerResults,
   type OwnerSnapshot,
   type OwnerWelcome,
+  type PushMessage,
   type RoleItem,
   type ScreenState,
   type SettingsState,

@@ -146,6 +146,26 @@ export const SHOTS_LIST: Shot[] = [
   { name: "settings", caption: "Settings", fixture: "one", route: "/settings" },
   { name: "role", caption: "A role's model", fixture: "one", route: "/settings/assistant" },
   {
+    name: "notifications",
+    caption: "Notifications: off",
+    fixture: "one",
+    route: "/settings/notifications",
+  },
+  {
+    name: "notifications-on",
+    caption: "Notifications: on",
+    fixture: "one",
+    route: "/settings/notifications",
+    steps: `window.__mock.notifications.set({ can: "yes", on: true, preview: false });`,
+  },
+  {
+    name: "notifications-ios-tab",
+    caption: "Notifications: an iPhone's tab",
+    fixture: "one",
+    route: "/settings/notifications",
+    steps: `window.__mock.notifications.set({ can: "install", on: false, preview: false });`,
+  },
+  {
     name: "secrets",
     caption: "The secret store's line",
     fixture: "one",

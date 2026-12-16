@@ -99,6 +99,8 @@ describe("owner messages", () => {
   const key = toBase64url(new Uint8Array(32).fill(9));
 
   test("owner-hello and each request parse; extra fields are refused", () => {
+    const P256 = toBase64url(new Uint8Array(65).fill(4));
+    const AUTH = toBase64url(new Uint8Array(16).fill(7));
     expect(
       parseOwnerMessage(
         JSON.stringify({ t: "owner-hello", v: 3, owner: 1, app: "openshrimp-app/1", key, sig }),
@@ -130,6 +132,16 @@ describe("owner messages", () => {
       { op: "updates-start", version: "0.4.0-pre.2" },
       { op: "updates-later", version: "0.4.0-pre.2" },
       { op: "updates-cancel" },
+      { op: "push-key" },
+      {
+        op: "push-subscribe",
+        endpoint: "https://web.push.apple.com/abc",
+        p256dh: P256,
+        auth: AUTH,
+        preview: false,
+      },
+      { op: "push-unsubscribe" },
+      { op: "push-test" },
     ];
     for (const r of ok)
       expect(parseOwnerMessage(JSON.stringify({ t: "req", id: 1, ...r })).ok).toBe(true);
@@ -146,6 +158,27 @@ describe("owner messages", () => {
       // The Yes names the release it was given for.
       { op: "updates-start" },
       { op: "updates-cancel", version: "0.4.0" },
+      // A subscription is whole: both keys, of their lengths, and the preview said.
+      {
+        op: "push-subscribe",
+        endpoint: "https://web.push.apple.com/a",
+        p256dh: P256,
+        auth: AUTH,
+      },
+      {
+        op: "push-subscribe",
+        endpoint: "https://x",
+        p256dh: AUTH,
+        auth: AUTH,
+        preview: true,
+      },
+      {
+        op: "push-subscribe",
+        endpoint: "x".repeat(1025),
+        p256dh: P256,
+        auth: AUTH,
+        preview: true,
+      },
     ])
       expect(parseOwnerMessage(JSON.stringify({ t: "req", id: 1, ...bad })).ok).toBe(false);
     expect(parseOwnerMessage("x".repeat(17 * 1024)).ok).toBe(false);

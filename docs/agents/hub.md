@@ -101,6 +101,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
   brain/headline-jobs.json  when the agents' headline jobs of the last day ran ({"v":1,"sent":[ms,…]}: times only), for the caps
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
+  push.json               the phones' Web Push subscriptions, one each (mode 0600; [Web Push](#web-push-questions-on-the-phone-292))
   firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
   firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
                           key or this hub's key): what a shrimp on the lifeline may go back to.
@@ -839,6 +840,48 @@ nix develop -c bun run hub device remove pixel                    # its link clo
   expired, wrong; who may speak the role; every request and topic; the race on an ask),
   `packages/lab/src/device/owner-pair.test.ts` (a shrimp paired from the phone by its QR code and
   by its code, the simulator's client as the shrimp), `proxy.test.ts` (HTTPS only, the policy).
+
+## Web Push: questions on the phone (#292)
+
+A phone that turned notifications on (the app's Settings › Notifications; off by default) gets a
+Web Push when an agent, an app or the assistant asks something: once per question, **5 s** after it
+appeared if nobody answered it at the desk, **at most one every 30 s** per phone (what came
+meanwhile is folded into the next: "2 more questions are waiting"). Decisions and reasons:
+[ADR 0014's amendment of 2026-12-16](../adr/0014-the-phone-app-and-the-hub.md). Code:
+`push/webpush.ts` (RFC 8291 and 8292 on WebCrypto), `push/sender.ts` (where a push may go),
+`push/service.ts` (the subscriptions, the key, when and what), `owner/service.ts` (the four
+requests).
+
+- **Nothing goes out while no phone is subscribed:** no timer runs, no call is made. The log says
+  `push: <phone> turned notifications on (web.push.apple.com)`, `push: to <phone>: a question`,
+  `push: to <phone>: not sent (…)`, `push: <phone> lost its subscription (the push service
+answered 410): dropped`. Never the question, never the endpoint's path.
+- **The VAPID key** is the secret `hub/push-vapid-key` (the secret store; its 32-byte P-256
+  scalar), made at the first `push-key` under `<state dir>/push-key.lock`. Like the firmware key,
+  `openshrimp secret` neither sets nor removes it. Removing it by hand makes every phone's
+  subscription useless (the push service refuses another key): those phones turn notifications
+  off and on again.
+- **Subscriptions** are in `<data dir>/push.json` (`{"v": 1, "phones": {<phone key>: {endpoint,
+p256dh, auth, preview, since}}}`, mode 0600, written atomically): one per phone. `device remove`
+  drops a phone's (the file watch; every send checks again), as does a 404 or 410 from the push
+  service. A broken file is set aside as `push.json.corrupt-<time>`; a newer format is left alone
+  and push is off for that run.
+- **Where a push may go:** only `https://` on port 443 to a known push service by name
+  (`PUSH_SERVICES`: `push.apple.com`, `fcm.googleapis.com`, `android.googleapis.com`,
+  `push.services.mozilla.com`, `notify.windows.com`, and names under them); no IP address, no
+  user name, no fragment, at most 1,024 characters. 10 s per request, a redirect is a failure and
+  never followed, the answer's body is never read. A refused subscription answers `refused`.
+- **What it says:** without the phone's "Show the text" only the kind of asker ("An agent asks
+  you something" / "Open OpenShrimp to answer."); with it, the asker (40 characters) and the
+  question's headline (140). Every payload is padded to 1 KB before it is encrypted. Nothing is
+  pushed when a question is answered or withdrawn (iOS punishes silent pushes); the next push
+  carries the ids still open and the phone closes the rest.
+- **Tests** never reach a real push service: `push/fake-push.ts` is one (it subscribes like a
+  browser, checks the VAPID token against the key the subscription was made with, and opens the
+  message with the browser's key); `serve({push: {fetch, delayMs}})` takes it.
+  `push/webpush.test.ts` (RFC 8291's Appendix A, VAPID), `push/service.test.ts` (the addresses,
+  the timing, bursts, preview, removal, 410, the file), `owner.test.ts` ("Web Push for questions":
+  a phone turns it on over the owner role and a real question reaches the fake service).
 
 ## The encrypted link (protocol version 3)
 

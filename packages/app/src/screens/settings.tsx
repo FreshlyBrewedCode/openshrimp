@@ -18,6 +18,7 @@ export function Settings() {
   const info = useLive(hub.hub);
   const s = useLive(hub.settings);
   const phone = useThisPhone();
+  const notes = useLive(hub.notifications);
   const row = (alt: boolean, label: string, name: string, detail: string, onClick?: () => void) => (
     <Pane
       key={label}
@@ -58,15 +59,27 @@ export function Settings() {
           </div>
         </div>
       </Pane>
+      {notes.can !== "hub" &&
+        row(
+          s.roles.length % 2 === 0,
+          "Notifications",
+          notes.on ? "On" : "Off",
+          notes.on
+            ? notes.preview
+              ? "Questions, with their text"
+              : "Questions, without their text"
+            : "Questions while the app is closed",
+          () => nav.push({ name: "notifications" }),
+        )}
       {row(
-        s.roles.length % 2 === 0,
+        (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
         "The hub",
         info.name,
         `Version ${info.version} · ${linkWords(info).right}`,
       )}
       {phone &&
         row(
-          s.roles.length % 2 === 1,
+          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 1,
           "This phone",
           info.phone ?? phone.name,
           `Added to ${info.name}`,

@@ -40,6 +40,19 @@ export interface HubInfo {
   phone?: string;
 }
 
+/**
+ * Notifications for questions on this phone (Web Push, #292). `can`: `yes`, or why not here:
+ * `install` (an iPhone's Safari tab: only the app on the Home Screen gets them), `unsupported`
+ * (this browser), `blocked` (the permission was refused: the phone's settings give it back),
+ * `hub` (the hub doesn't offer them: an older hub, or one without a data folder or secret store).
+ */
+export interface Notifications {
+  can: "yes" | "install" | "unsupported" | "blocked" | "hub";
+  on: boolean;
+  /** The question's text shows in the notification (off: only who asks, in general words). */
+  preview: boolean;
+}
+
 /** A paired shrimp. `showing` is the hub's one line for what is on its screen. */
 export interface Shrimp {
   id: string;
@@ -335,6 +348,18 @@ export interface HubClient {
 
   readonly settings: Live<Settings>;
   setRole(role: Role["id"], provider: string, model: string): Promise<void>;
+
+  /** Notifications for questions on this phone (Web Push, #292). */
+  readonly notifications: Live<Notifications>;
+  /**
+   * Turn them on (or change `preview`), or off. Turning on asks the browser's permission: call it
+   * straight from the press (iOS asks only inside one).
+   */
+  setNotifications(on: boolean, preview: boolean): Promise<void>;
+  /** One notification now, to this phone: whether it went out, in words. */
+  testNotification(): Promise<{ ok: boolean; text: string }>;
+  /** The Notifications screen opened: get ready, so a press waits for less (the hub's key). */
+  prepareNotifications?(): void;
 
   on(listener: (e: HubEvent) => void): () => void;
 }

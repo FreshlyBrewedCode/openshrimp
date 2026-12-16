@@ -10,6 +10,8 @@ import { memoryStore } from "../phone/store.ts";
 import { parsePairingAddress } from "../qr/address.ts";
 import { RealHubClient, refusal, toAsk, type OwnerPort, type Visibility } from "./real.ts";
 import { HubError, type HubEvent } from "./types.ts";
+import { FakePushService } from "../../../hub/src/push/fake-push.ts";
+import type { PushPort, PushSupport, SubscriptionJson } from "../phone/push.ts";
 
 /**
  * The phone app's real client against a real hub (#162): `serve` in this process (temp dirs,
@@ -36,10 +38,35 @@ const deps = (k: Kit, store = memoryStore()): PhoneDeps & { store: typeof store 
   visibility: { visible: () => true, subscribe: () => () => {} },
 });
 
+/** The browser's Web Push, played by the fake push service (#292). */
+function fakeBrowserPush(fake: FakePushService, support: PushSupport = "yes") {
+  const state = {
+    sub: null as SubscriptionJson | null,
+    closed: [] as string[][],
+    asked: 0,
+  };
+  const port: PushPort = {
+    support: () => support,
+    subscribe: async (key) => {
+      state.asked++;
+      state.sub = fake.subscribe(await key());
+      return state.sub;
+    },
+    current: async () => state.sub,
+    unsubscribe: async () => {
+      state.sub = null;
+    },
+    closeExcept: async (open) => {
+      state.closed.push([...open]);
+    },
+  };
+  return { port, state };
+}
+
 /** An enrolled phone with a started client, connected. */
-async function phone(k: Kit, via: "link" | "code" = "link") {
+async function phone(k: Kit, via: "link" | "code" = "link", push?: PushPort) {
   const w = await k.phone();
-  const d = deps(k);
+  const d = { ...deps(k), ...(push ? { push } : {}) };
   const stored = await enrolPhone(parseJoin(via === "link" ? w.link : w.code)!, d);
   expect(await w.done).toBe(0);
   const client = await clientFor(stored, d);
@@ -87,6 +114,63 @@ describe("adding this phone", () => {
     expect(enrolWords(wrong)).toContain("did not take this code");
     const store = memoryStore();
     expect(await store.load()).toBeNull();
+  });
+});
+
+describe("notifications (Web Push, #292)", () => {
+  test("on from the phone, a question pushed through the push service, closed once answered, off", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ push: { fetch: fake.fetch, delayMs: 100 } });
+    const browser = fakeBrowserPush(fake);
+    const { client } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().can === "yes");
+    expect(client.notifications.get()).toEqual({
+      can: "yes",
+      on: false,
+      preview: false,
+    });
+    await client.setNotifications(true, false);
+    await until(() => client.notifications.get().on);
+    expect(browser.state.asked).toBe(1);
+    expect(fake.calls).toEqual([]);
+    k.ask();
+    await until(() => fake.received.length === 1);
+    const m = fake.messages(browser.state.sub!.endpoint)[0]!;
+    expect(m).toMatchObject({
+      kind: "ask",
+      title: "Your assistant asks you something",
+      body: "Open OpenShrimp to answer.",
+    });
+    const a = client.asks.get().find((x) => !x.answered)!;
+    expect(m.ask).toBe(a.id);
+    expect(browser.state.closed.at(-1)).toEqual([a.id]);
+    // Answered here: the notification of that question is closed.
+    await client.answer(a.id, "no");
+    await until(() => browser.state.closed.at(-1)?.length === 0);
+    expect(await client.testNotification()).toMatchObject({ ok: true });
+    // The question's text, on request.
+    await client.setNotifications(true, true);
+    await until(() => client.notifications.get().preview);
+    await client.setNotifications(false, true);
+    await until(() => !client.notifications.get().on);
+    expect(browser.state.sub).toBeNull();
+    expect(JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8")).phones).toEqual({});
+  });
+
+  test("a browser that can't, or a blocked permission: no subscription, the reason said", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ push: { fetch: fake.fetch } });
+    const browser = fakeBrowserPush(fake, "install");
+    browser.port.subscribe = async () => {
+      throw new (await import("../phone/push.ts")).PushRefused("install", "no");
+    };
+    const { client } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().can === "install");
+    const e = await client.setNotifications(true, false).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(HubError);
+    expect((e as HubError).fix).toContain("Add to Home Screen");
+    expect(client.notifications.get().on).toBe(false);
+    expect(fake.calls).toEqual([]);
   });
 });
 

@@ -50,6 +50,7 @@ import { RefusalLog } from "./refusal-log.ts";
 import { hasApp, hasLab, LAB_HEADERS, overHttps, serveApp, serveStatic } from "./static.ts";
 import { DeviceStore, kindOf, type DeviceRecord } from "./devices.ts";
 import { OwnerService } from "./owner/service.ts";
+import { PUSH_FILE, PushService, VAPID_LOCK } from "./push/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
@@ -235,6 +236,8 @@ export interface ServeOptions {
    * 0014 open question 2, refused by default). The app's code then travels in clear.
    */
   appPlainHttp?: boolean;
+  /** Tests: Web Push's fake push service and a shorter delay (#292). Default: the real `fetch`. */
+  push?: { fetch?: typeof fetch; delayMs?: number };
   /**
    * The release check (update/checks.ts): the daily check in the data dir's scheduler, the update
    * state in `stateDir`, the settings in the config dir. Off when not given (tests): a hub that
@@ -277,6 +280,8 @@ export interface Serving {
   phonePairing: Pairing;
   /** The owner role (the phone app's link, ADR 0014). */
   owner: OwnerService;
+  /** Web Push for questions (#292). */
+  push: PushService;
   /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
   brains: Brains;
   /** The talk flow: `POST /api/say`, the talk state, the `reply` tool. */
@@ -524,6 +529,18 @@ export function serve(opts: ServeOptions): Serving {
   // The system update (#237), made below once the device updates exist; the owner role asks for
   // it per request.
   let system: SystemUpdate | null = null;
+  // Web Push for questions (#292): off until a phone turns it on; with none subscribed it never
+  // calls out (and runs no timer).
+  const push = new PushService({
+    file: opts.dataDir ? join(opts.dataDir, PUSH_FILE) : null,
+    secrets: opts.secrets ?? null,
+    lock: join(stateDir(), VAPID_LOCK),
+    phones: { lookup: (key) => directory.lookup(key) },
+    clock,
+    log,
+    ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}),
+    ...(opts.push?.delayMs !== undefined ? { delayMs: opts.push.delayMs } : {}),
+  });
   // The owner role (ADR 0014): the phone's link, its state and its requests.
   const owner = new OwnerService({
     hub,
@@ -540,10 +557,13 @@ export function serve(opts: ServeOptions): Serving {
     redirectBase: () => `http://${HOST}:${port}`,
     updates: releaseChecks,
     system: () => system,
+    push: () => push,
     clock,
     log,
     ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),
   });
+  // The questions it looks at are the phone's (the owner role's asks).
+  push.start(() => owner.asks.list());
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
     const party = { device: input.device, who: input.who, connection: input.connection };
@@ -1191,6 +1211,7 @@ export function serve(opts: ServeOptions): Serving {
     opts.devices?.watch?.(() => {
       hub.recheckDevices();
       owner.recheck();
+      push.prune();
       pruneTrust();
     }) ?? (() => {});
   const lanHost = opts.lan?.hostname.includes(":") ? `[${opts.lan.hostname}]` : opts.lan?.hostname;
@@ -1209,6 +1230,7 @@ export function serve(opts: ServeOptions): Serving {
     pairing,
     phonePairing,
     owner,
+    push,
     brains,
     talk,
     voice,
@@ -1220,6 +1242,7 @@ export function serve(opts: ServeOptions): Serving {
       pairing.close("ended");
       phonePairing.close("ended");
       owner.close();
+      push.close();
       pairRefusals.close();
       stopWatching();
       talk.close();

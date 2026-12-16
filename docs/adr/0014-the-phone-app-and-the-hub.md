@@ -563,7 +563,7 @@ paste. That registers a new redirect address and is not built here.
 - **Web Push, later and opt-in:** asks while the app is closed would be the main reason. It goes
   through Apple's or Google's push service (payloads encrypted end to end by the standard, the
   fact and time of a push visible to them), so it is a setting the owner turns on, never a
-  default (no cloud is required, principle 7).
+  default (no cloud is required, principle 7). **Built (#292):** see the amendment at the end.
 
 ### 6. The order to build it in (Iteration 3's shell)
 
@@ -634,8 +634,8 @@ remove <phone>` for every phone (`device list` shows the kind) **before** starti
    Recommended and built: **later** (not built).
 7. **The command's name:** recommended and built: **`openshrimp phone`**, with phones listed and
    removed under `device`.
-8. **Web Push for asks while the app is closed?** Recommended and built: **later, opt-in** (not
-   built).
+8. **Web Push for asks while the app is closed?** **Decided (Iteration 4, #292): yes, opt-in,
+   off by default; built** as the amendment at the end of this ADR says.
 
 Decided by the implementer in the spirit of this ADR (#156), easy to change: the phone's window
 is a core of its own reached by `?join`; the typed code is Crockford base32; the CLI writes the
@@ -674,3 +674,70 @@ MCP's client registration order; how Home Assistant, Syncthing and Plex do it.
 - How a user-installed CA is treated by Chrome on current Android (only the expert path).
 
 Task 1 (the spike) settles the first six.
+
+> **Amended 2026-12-16 (#292): Web Push for questions, as built.** The owner wants a question to
+> reach the phone (the app installed to the iPhone's Home Screen) while the app is closed. How
+> to run and test it: [agents/hub.md](../agents/hub.md#web-push-questions-on-the-phone-292) and
+> [agents/app.md](../agents/app.md#notifications-web-push-292).
+>
+> - **Off by default, one switch** (Settings › Notifications). Turning it on asks the phone's
+>   permission inside the press (iOS gives it only then, and only to an app on the Home Screen;
+>   an iPhone's Safari tab is told to add the app first). **With no phone subscribed the hub makes
+>   no outbound call for it and runs no timer** (principle 7). The screen says who sees what:
+>   the hub sends through Apple's push service (or the browser maker's), which sees that a
+>   notification was sent and when, never what it says.
+> - **Standard Web Push, no new dependency:** RFC 8291 (`aes128gcm`) and RFC 8292 (VAPID) on
+>   WebCrypto (P-256 ECDH and ECDSA, HKDF, AES-GCM, all in Bun), tested against RFC 8291's
+>   Appendix A. A library would be a few hundred lines we would still have to audit; this is
+>   about 250 with the vectors as its test.
+> - **The VAPID key** is a P-256 key in the **secret store** (ADR 0013) as `hub/push-vapid-key`,
+>   beside the firmware key, made the first time a phone asks for it (`push-key`), under a lock
+>   file. Its contact (`sub`) is the project's page, never the owner's address or the hub's name
+>   (the push service would see it). A hub without a secret store or data dir offers no push (the
+>   app hides the switch).
+> - **A subscription belongs to the phone that sent it** over the owner role (`push-subscribe`,
+>   one per phone, replacing the last), kept in `<data dir>/push.json` (mode 0600, format 1). It is
+>   dropped when the phone is removed (`device remove`: the file watch, and a check before every
+>   send) and when the push service answers 404 or 410. Its endpoint is an address from outside
+>   that the hub POSTs to, so it must be `https://` on port 443, on **one of the browsers' push
+>   services by name** (Apple, Google, Mozilla, Microsoft: a fixed list), no IP address, no user
+>   name, no fragment, at most 1,024 characters; the request has a 10 s limit, **never follows a
+>   redirect**, and its answer's body is not read. The list is the fence against a phone (or
+>   whoever holds its key) pointing the hub at the owner's own network; a browser's standard Web
+>   Push never uses anything else.
+> - **When:** a question (any of the three kinds of asks: the assistant's approval, an app's, an
+>   agent's) is pushed **once**, **5 s** after it appeared and only if it is still open then (one
+>   answered at the desk at once never buzzes the phone); to one phone **at most one push every
+>   30 s**, the questions that came meanwhile folded into the next ("2 more questions are
+>   waiting"). Questions open before push was on, or when the hub started, are not pushed. A
+>   failed send is logged, not retried (the question is still on the shrimp and in the app). The
+>   push carries `Urgency: high`, `TTL` one hour (an older question is better read in the app), and
+>   `Topic: asks` (a phone that was off gets the latest, not a pile).
+> - **What it shows:** by default **who asks in general words, never the question** ("An agent
+>   asks you something", "Open OpenShrimp to answer."), because a locked phone shows it to anyone
+>   who picks it up; a second switch, **Show the text**, adds the asker's name and the question's
+>   headline, cut to 40 and 140 characters. The push service sees neither: the payload is
+>   encrypted for the phone and **padded to 1 KB**, so its length says nothing either. Text only.
+> - **Answered or withdrawn:** iOS shows a notification for every push and takes the permission
+>   away from a page that receives one silently, so **nothing is pushed when a question is
+>   answered or withdrawn**. Instead each push carries the ids still open and the service worker
+>   closes the notifications of the others; opening the app (any time the asks change while it is
+>   connected) does the same. A tap opens `#/asks/<id>`; a question gone meanwhile says "Already
+>   answered" (after a short wait for the asks to arrive, so a cold start never says it too early).
+> - **The service worker keeps no private data at rest:** it shows the notification and keeps
+>   nothing (no cache entry, no storage); a notification's text lives in the phone's notification
+>   list only, and with the text switched off there is no question in it. The subscription is the
+>   browser's; the app re-sends it once per start (a browser may rotate it) and tells the hub it
+>   is off when the browser lost it.
+> - **Additive:** four new requests (`push-key`, `push-subscribe`, `push-unsubscribe`,
+>   `push-test`) and an optional `push {on, preview}` in the `hub` topic; the owner vocabulary
+>   stays version 1. An older hub lacks the ops (the app hides the switch; `can("push-subscribe")`);
+>   an older app never sends them. A hub before #292 ignores `push.json`; a newer format is left
+>   as it is with push off for that run.
+> - **Not done, on purpose:** no push when the app is open in front (the hub can't tell reliably;
+>   the notification then shows over the app), no push for anything but a question (principle 9),
+>   no retry, no per-question choice of phone (every subscribed phone gets it).
+> - **Not verified here:** a real push service and a real iPhone. The tests use a fake push service
+>   that checks the VAPID token and opens the message with the browser's key, as Apple's does.
+>   Whether WebKit wants `pushManager.subscribe` inside the press too (the app asks the permission
+>   first in the press, then subscribes) is the first thing the iPhone test answers.

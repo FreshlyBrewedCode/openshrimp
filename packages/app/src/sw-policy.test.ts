@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cacheKey, keep } from "./sw-policy.ts";
+import { cacheKey, hashFor, keep, shownFor } from "./sw-policy.ts";
 
 const scope = new URL("https://hub.example/app/");
 const k = (path: string, method = "GET") => keep(new URL(path, scope), scope, method);
@@ -49,5 +49,41 @@ describe("the service worker keeps the shell only", () => {
     expect(cacheKey(new URL("/app/assets/a-1.js", scope), scope)).toBe(
       "https://hub.example/app/assets/a-1.js",
     );
+  });
+});
+
+describe("what a push shows (#292)", () => {
+  test("a question: its text, its tag, the open ones; a tap opens it", () => {
+    expect(
+      shownFor({
+        v: 1,
+        kind: "ask",
+        ask: "talk:7",
+        title: "An agent asks you something",
+        body: "Open OpenShrimp to answer.",
+        open: ["talk:7", "widget:a"],
+      }),
+    ).toEqual({
+      title: "An agent asks you something",
+      body: "Open OpenShrimp to answer.",
+      tag: "ask:talk:7",
+      ask: "talk:7",
+      open: ["talk:7", "widget:a"],
+    });
+    expect(hashFor("widget:w-1")).toBe("#/asks/widget%3Aw-1");
+    expect(hashFor(undefined)).toBe("#/");
+  });
+
+  test("anything else still shows a plain notification (iOS wants one per push), as text", () => {
+    expect(shownFor(null)).toEqual({
+      title: "OpenShrimp",
+      body: "Something is waiting for you.",
+      tag: "openshrimp",
+    });
+    expect(shownFor({ kind: "test", title: "OpenShrimp", body: "Works." }).tag).toBe("test");
+    const long = shownFor({ title: "x".repeat(500), body: "a\n\n b", ask: 5 });
+    expect(long.title.length).toBe(80);
+    expect(long.body).toBe("a b");
+    expect(long.ask).toBeUndefined();
   });
 });

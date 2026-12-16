@@ -4,7 +4,9 @@ import type { HeadlineSource, HeadlinesState } from "@openshrimp/protocol";
 import type { Brains } from "../brain/index.ts";
 import { parseRoles, ROLES_FILE, STYLE_MAX, type LoadedRoles } from "../brain/roles.ts";
 import { headlineSource } from "../headlines.ts";
-import { withLock, writeAtomic } from "../secrets/document.ts";
+import { cleanText } from "../agents.ts";
+import { RolesReadOnly, writeRolesFile } from "../brain/roles-file.ts";
+import { withLock } from "../secrets/document.ts";
 import { siteOf } from "./state.ts";
 
 /**
@@ -32,7 +34,7 @@ export function headlinesState(roles: LoadedRoles): HeadlinesState {
       id: "off",
       label: "Off",
       words:
-        "Nothing of your prompt leaves the session, not even its first line. A session's own title still goes, and the screen shows it, or “On it”.",
+        "Nothing of your prompt leaves the session, not even its first line. A session's own title, a headline command's line and Claude's questions still show; a long title still goes to the cheap model to be shortened.",
     },
     {
       id: "first-line",
@@ -66,7 +68,7 @@ export function headlinesState(roles: LoadedRoles): HeadlinesState {
     ...(!roles.ok
       ? {
           problem:
-            "brain.json on your hub can't be read. Fix it there; until then this can't change here.",
+            "Your hub started with a brain.json it couldn't read. Once it is fixed there, what you change here applies when your hub starts again.",
         }
       : {}),
   };
@@ -74,7 +76,16 @@ export function headlinesState(roles: LoadedRoles): HeadlinesState {
 
 export type SetHeadlinesResult =
   | { ok: true; source: HeadlineSource; style: string; applies: "now" | "restart" }
-  | { ok: false; code: "invalid" | "unavailable"; message: string; fix: string };
+  | { ok: false; code: "invalid" | "unavailable" | "refused"; message: string; fix: string };
+
+/** How much of the prompt each source sends: off < the first line < the whole prompt. */
+const SENDS: Record<HeadlineSource, number> = { off: 0, "first-line": 1, prompt: 2 };
+
+/**
+ * The style as it is kept: cleaned as a report's text is (`cleanText`: no control, invisible or
+ * direction characters), on one line.
+ */
+export const cleanStyle = (s: string) => cleanText(s).replace(/\s+/g, " ").trim();
 
 /**
  * Change `agentHeadlineSource` and/or `agentHeadlineStyle` in `brain.json`: under its lock, the
@@ -87,6 +98,8 @@ export async function setHeadlines(
   configDir: string,
   brains: Brains,
   patch: { source?: HeadlineSource; style?: string },
+  /** The phone's trust (`device trust <name>`): a phone set to off may send less, not more. */
+  who: { name: string; trusted: boolean } = { name: "", trusted: true },
 ): Promise<SetHeadlinesResult> {
   const file = join(configDir, ROLES_FILE);
   const broken = (message: string): SetHeadlinesResult => ({
@@ -110,10 +123,23 @@ export async function setHeadlines(
     }
     const before = parseRoles(raw, file);
     if (!before.ok) return broken(before.error);
+    // ADR 0014: a phone set to not trusted may tighten, not loosen. More of the prompt to a model
+    // is loosening; the style is neither.
+    if (
+      patch.source !== undefined &&
+      !who.trusted &&
+      SENDS[patch.source] > SENDS[headlineSource(before)]
+    )
+      return {
+        ok: false,
+        code: "refused",
+        message: `${who.name} is not trusted for loosening`,
+        fix: `This phone is set to not trusted for loosening, so it can send less of your prompt, not more (openshrimp device trust ${who.name} on).`,
+      };
     const next: Record<string, unknown> = { ...raw };
     if (patch.source !== undefined) next.agentHeadlineSource = patch.source;
     if (patch.style !== undefined) {
-      const style = patch.style.trim();
+      const style = cleanStyle(patch.style);
       if (style) next.agentHeadlineStyle = style;
       else delete next.agentHeadlineStyle;
     }
@@ -125,7 +151,12 @@ export async function setHeadlines(
         message: checked.error,
         fix: `Keep the style to ${STYLE_MAX} characters.`,
       };
-    writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+    try {
+      writeRolesFile(file, `${JSON.stringify(next, null, 2)}\n`);
+    } catch (e) {
+      if (!(e instanceof RolesReadOnly)) throw e;
+      return { ok: false, code: "unavailable", message: "brain.json is read-only", fix: e.message };
+    }
     const applies = brains.headlinesChanged(checked);
     return {
       ok: true,

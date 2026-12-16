@@ -26,12 +26,11 @@ export function HeadlinesPage() {
   const [draft, setDraft] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   if (!h) return <Screen kind="settings" name="Settings" title="Not here" strip={<Strip />} />;
-  const locked = h.problem !== undefined;
   const style = draft ?? h.style;
   const changed = draft !== null && draft.trim() !== h.style;
   const tooLong = style.length > h.styleMax;
   const pick = async (source: HeadlineSource) => {
-    if (locked || busy) return;
+    if (busy) return;
     setBusy(source);
     setSaid(null);
     try {
@@ -44,7 +43,7 @@ export function HeadlinesPage() {
     }
   };
   const save = async () => {
-    if (locked || busy || !changed || tooLong) return;
+    if (busy || !changed || tooLong) return;
     setBusy("style");
     setSaid(null);
     try {
@@ -65,10 +64,7 @@ export function HeadlinesPage() {
       sub="What the cheap model writes an agent's headline from, and in what words."
       strip={
         <Strip>
-          <Key
-            disabled={locked || !changed || tooLong || busy !== null}
-            onClick={() => void save()}
-          >
+          <Key disabled={!changed || tooLong || busy !== null} onClick={() => void save()}>
             {busy === "style" ? "Saving…" : "Save"}
           </Key>
         </Strip>
@@ -79,14 +75,14 @@ export function HeadlinesPage() {
           {h.problem}
         </p>
       )}
-      <fieldset aria-label="What headlines are made from" disabled={locked}>
+      <fieldset aria-label="What headlines are made from">
         {h.sources.map((o, i) => {
           const on = h.source === o.id;
           return (
             <label
               key={o.id}
               className={`pane${i % 2 === 0 ? " alt" : ""}`}
-              style={{ minHeight: 96, cursor: locked ? "default" : "pointer" }}
+              style={{ minHeight: 96, cursor: "pointer" }}
             >
               <input
                 type="radio"
@@ -136,7 +132,6 @@ export function HeadlinesPage() {
           className="join-input style-input"
           rows={3}
           value={style}
-          disabled={locked}
           placeholder="Say Review, Fix or Plan first."
           autoCapitalize="sentences"
           enterKeyHint="done"

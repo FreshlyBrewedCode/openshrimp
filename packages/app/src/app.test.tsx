@@ -429,6 +429,25 @@ describe("headlines (#213)", () => {
     expect(button("Save").disabled).toBe(true);
   });
 
+  test("a hub that started with a broken brain.json: still changeable, said to apply at its next start", async () => {
+    const m = await open("one", "/settings/cheap/headlines");
+    const s = m.settings.get();
+    await act(async () =>
+      m.settings.set({
+        ...s,
+        headlines: {
+          ...s.headlines!,
+          problem: "Your hub started with a brain.json it couldn't read.",
+        },
+      }),
+    );
+    expect(text()).toContain("couldn't read");
+    await typeStyle("Verbs first.");
+    expect(button("Save").disabled).toBe(false);
+    await click("Save");
+    await until(() => text().includes("Saved. Your hub takes it when it starts again."), "restart");
+  });
+
   test("a wide window: the cheap model beside its headlines", async () => {
     wideWindow(1280);
     await open("one", "/settings/cheap/headlines");

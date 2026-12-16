@@ -518,7 +518,7 @@ export interface HeadlinesState {
   sources: { id: HeadlineSource; label: string; words: string }[];
   /** Said when no model writes headlines now (no cheap model, or `agentHeadlines: false`). */
   note?: string;
-  /** Why they can't be changed from the phone now (brain.json is broken). */
+  /** The hub started with a broken brain.json: a change applies at its next start (said here). */
   problem?: string;
 }
 

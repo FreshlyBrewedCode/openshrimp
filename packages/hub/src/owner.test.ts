@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { linkSync } from "@openshrimp/link/bun";
@@ -1212,6 +1221,87 @@ describe("the owner role: limits and trust (the review of #161)", () => {
     // The hub's own limits: never more than 300 characters.
     const long = await p.link.request("set-headlines", { style: "x".repeat(301) }).catch((e) => e);
     expect(long).toBeInstanceOf(OwnerRequestError);
+  });
+
+  test("set-headlines from a phone set to not trusted: less of the prompt, not more; the style (#213)", async () => {
+    const h = await hub();
+    writeFileSync(
+      join(h.config, "brain.json"),
+      JSON.stringify({ ...BRAIN, agentHeadlineSource: "first-line" }),
+    );
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const brain = () => JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    const more = await p.link.request("set-headlines", { source: "prompt" }).catch((e) => e);
+    expect((more as OwnerRequestError).code).toBe("refused");
+    expect((more as OwnerRequestError).fix).toContain("can send less of your prompt, not more");
+    expect(brain().agentHeadlineSource).toBe("first-line");
+    // Tightening, and the style, apply.
+    expect(
+      await p.link.request("set-headlines", { source: "off", style: "Verbs first." }),
+    ).toMatchObject({
+      source: "off",
+      style: "Verbs first.",
+    });
+    const back = await p.link.request("set-headlines", { source: "first-line" }).catch((e) => e);
+    expect((back as OwnerRequestError).code).toBe("refused");
+    expect(await p.link.request("set-headlines", { style: "Nouns first." })).toMatchObject({
+      source: "off",
+    });
+    // Trusted again: it loosens.
+    expect(deviceCommand(h.store, "trust", "pixel", ["on"], () => {})).toBe(0);
+    expect(await p.link.request("set-headlines", { source: "prompt" })).toMatchObject({
+      source: "prompt",
+    });
+  });
+
+  test("set-headlines keeps the style on one line, without control or direction characters (#213)", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const r = await p.link.request("set-headlines", {
+      style: " Fix\nfirst\u202e,\t\u0007then\u200bplan \r\n",
+    });
+    expect(r).toMatchObject({ style: "Fix first, thenplan" });
+    expect(JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8")).agentHeadlineStyle).toBe(
+      "Fix first, thenplan",
+    );
+  });
+
+  test("brain.json as a symlink: its target is written, its mode kept; a read-only one is refused (#213)", async () => {
+    const h = await hub();
+    const elsewhere = temp("dotfiles");
+    const real = join(elsewhere, "brain.json");
+    writeFileSync(real, JSON.stringify(BRAIN));
+    chmodSync(real, 0o640);
+    const link = join(h.config, "brain.json");
+    rmSync(link);
+    symlinkSync(real, link);
+    const p = await phone(h);
+    await p.link.request("set-headlines", { source: "off" });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8")).agentHeadlineSource).toBe("off");
+    expect(statSync(real).mode & 0o777).toBe(0o640);
+    // set-role writes the same way.
+    await p.link.request("set-role", { role: "assistant", provider: "claude-code", model: "opus" });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8"))).toMatchObject({
+      assistant: { acp: { model: "opus" } },
+      agentHeadlineSource: "off",
+    });
+    expect(statSync(real).mode & 0o777).toBe(0o640);
+    // A read-only file (a managed one): refused, saying where, and left as it is.
+    chmodSync(real, 0o440);
+    const before = readFileSync(real, "utf8");
+    const ro = await p.link.request("set-headlines", { source: "prompt" }).catch((e) => e);
+    expect((ro as OwnerRequestError).code).toBe("unavailable");
+    expect((ro as OwnerRequestError).fix).toContain(`read-only at ${real}`);
+    const role = await p.link
+      .request("set-role", { role: "assistant", provider: "claude-code", model: "sonnet" })
+      .catch((e) => e);
+    expect((role as OwnerRequestError).code).toBe("unavailable");
+    expect((role as OwnerRequestError).fix).toContain("read-only");
+    expect(readFileSync(real, "utf8")).toBe(before);
+    chmodSync(real, 0o640);
   });
 
   test("set-headlines refuses a broken brain.json and leaves it as it is (#213)", async () => {

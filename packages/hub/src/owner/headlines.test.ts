@@ -40,5 +40,5 @@ test("the default source follows the cheap model; a note when no model writes he
     words({ cheap: { acp: { agent: "claude-code" } }, agentHeadlines: false }).prompt,
   ).not.toContain("Claude Code");
   const broken = headlinesState(parseRoles({ cheap: 1 }));
-  expect(broken.problem).toContain("can't be read");
+  expect(broken.problem).toContain("applies when your hub starts again");
 });

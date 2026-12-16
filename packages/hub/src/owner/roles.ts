@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { Brains } from "../brain/index.ts";
 import { loadRoles, parseRoles, ROLES_FILE, type ProviderConfig } from "../brain/roles.ts";
-import { withLock, writeAtomic } from "../secrets/document.ts";
+import { rolesTarget, writeRolesFile } from "../brain/roles-file.ts";
+import { withLock } from "../secrets/document.ts";
 import { roleChoices } from "./state.ts";
 
 /**
@@ -75,7 +76,9 @@ export async function setRole(
   const file = join(configDir, ROLES_FILE);
   const outcome = await withLock(
     file,
-    async (): Promise<{ invalid: string } | { applied: "done" | "busy" | "no-data" }> => {
+    async (): Promise<
+      { invalid: string } | { readOnly: string } | { applied: "done" | "busy" | "no-data" }
+    > => {
       const fresh = loadRoles(configDir);
       // The file's other settings (`agentHeadlines` and its kin, fields this hub does not know) stay.
       const roles = fresh.ok
@@ -94,11 +97,21 @@ export async function setRole(
         : { [role]: next };
       const checked = parseRoles(roles, file);
       if (!checked.ok) return { invalid: checked.error };
+      // Before the brain is swapped: a file the hub can't write changes nothing.
+      const target = rolesTarget(file);
+      if (target.problem) return { readOnly: target.problem };
       const applied = await brains.reconfigure(role, next);
-      if (applied === "done") writeAtomic(file, `${JSON.stringify(roles, null, 2)}\n`);
+      if (applied === "done") writeRolesFile(file, `${JSON.stringify(roles, null, 2)}\n`);
       return { applied };
     },
   );
+  if ("readOnly" in outcome)
+    return {
+      ok: false,
+      code: "unavailable",
+      message: "brain.json is read-only",
+      fix: outcome.readOnly,
+    };
   const invalid = "invalid" in outcome ? outcome.invalid : null;
   const applied = "applied" in outcome ? outcome.applied : "done";
   if (invalid) return { ok: false, code: "invalid", message: invalid, fix: "Pick another one." };

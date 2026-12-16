@@ -272,7 +272,7 @@ export const SETTINGS: Settings = {
         id: "off",
         label: "Off",
         words:
-          "Nothing of your prompt leaves the session, not even its first line. A session's own title still goes, and the screen shows it, or “On it”.",
+          "Nothing of your prompt leaves the session, not even its first line. A session's own title, a headline command's line and Claude's questions still show; a long title still goes to the cheap model to be shortened.",
       },
       {
         id: "first-line",

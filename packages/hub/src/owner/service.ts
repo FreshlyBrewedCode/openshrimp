@@ -813,7 +813,10 @@ class OwnerSession {
         return ok({ on: true, preview: m.preview });
       }
       case "set-headlines": {
-        const r = await setHeadlines(o.configDir, o.brains, m);
+        const r = await setHeadlines(o.configDir, o.brains, m, {
+          name: phone.name,
+          trusted: this.trusted,
+        });
         if (!r.ok) return fail(r.code, r.message, r.fix);
         // Never the style's words in the log: the source and its size only.
         this.say(

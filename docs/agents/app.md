@@ -265,7 +265,14 @@ under the cheap model's models shows only when the hub sends `headlines` in the 
   once: the headlines read it at each job and each `GET /api/agents`, so the hooks follow at the
   next prompt. A hub that started with a broken `brain.json` answers `applies: "restart"`, and
   the screen says it applies at the next start. The log says the source and the style's size,
-  never its words.
+  never its words. The style is kept cleaned as a report's text is (`cleanText`: no control,
+  invisible or direction characters) and on one line. A symlinked `brain.json` stays a link: its
+  target is written, atomically in its own folder, with its mode (0600 only for a new file;
+  `brain/roles-file.ts`, which `set-role` uses too); a read-only target is refused with where it
+  is. **Trust:** a phone set to `device trust <name> off` may send less of the prompt (whole
+  prompt → first line → off), not more (`refused`, "it can send less of your prompt, not more");
+  the style it may change either way. A hub that started with a broken file still lets the
+  screen change things (it says so above the choices); they apply at its next start.
 
 ## Notifications (Web Push, #292)
 

@@ -455,7 +455,10 @@ export class MockHubClient implements HubClient {
     });
   }
 
-  async setHeadlines(patch: { source?: HeadlineSource; style?: string }): Promise<"now"> {
+  async setHeadlines(patch: {
+    source?: HeadlineSource;
+    style?: string;
+  }): Promise<"now" | "restart"> {
     await this.wait();
     const s = this.settings.get();
     const h = s.headlines;
@@ -471,7 +474,8 @@ export class MockHubClient implements HubClient {
         ...(style !== undefined ? { style } : {}),
       },
     });
-    return "now";
+    // A hub that started with a broken brain.json takes it at its next start.
+    return h.problem ? "restart" : "now";
   }
 
   on(listener: (e: HubEvent) => void): () => void {

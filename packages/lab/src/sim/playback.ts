@@ -216,6 +216,17 @@ export function remove(pb: Playback, id: string): Playback {
   return followed({ ...pb, widgets: held(pb.widgets, pb.widgets, state), state });
 }
 
+/**
+ * The control centre's tile "Clear" (#255), as the hub's `clear` does it: put away every live
+ * widget (on screen or waiting for room) that is not an open question.
+ */
+export function clearAll(pb: Playback): Playback {
+  let next = pb;
+  for (const w of pb.state.widgets)
+    if (w.hidden === undefined && w.status !== "needs-you") next = remove(next, w.id);
+  return next;
+}
+
 export function sceneNow(pb: Playback): Scene {
   return sceneOf(pb.state);
 }

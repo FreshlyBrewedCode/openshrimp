@@ -1886,6 +1886,22 @@ the side) goes the same way: a dismissal is logged and its owner hears `dismiss`
 logged as "put on the shelf"; a question answers `invalid`. What is hidden lives in the OS state
 (one scene for every device today) and not across a hub restart.
 
+**Clear** (#255, design round 9 point 3): the device's `clear` event (the control centre's tile
+"Clear") is `put_away` with `all`: the hub's `sweep()` (every live widget, the same selection the
+tool's `all` uses) through `putAway` as the hub itself, so the person on the device clears every
+owner's widgets; finished ones are dismissed, living ones hidden, open questions spared (logged
+"clear on device …: n dismissed, n hidden, n spared"). **The scene is shared, so Clear on one
+shrimp takes the widgets off every shrimp.** Clear is the person acting on the device
+(`putAway`'s `onDevice`): a widget it dismisses tells its owner `dismiss` (then `gone`) as the
+device's own dismissal does, so an app's `on["<template>.dismiss"]` runs; a hidden one hears
+`hidden`. The assistant's `put_away` stays as it is (no `dismiss`, only `gone`). Every `putAway`
+is one change of the screen (`batch`): its inputs are reduced first and every device gets one
+scene at the end, so the panes leave together. Every scene carries `clearable` (from
+`sceneOf`: the widgets on screen or waiting for room that are not open questions; absent at 0 and
+on the open shelf): the tile's line ("5 of 6") and whether it is lit. A device sends `clear` only
+while the last scene carried it, so an older hub never gets the event; an older device ignores
+the field.
+
 **The shelf screen** (#252, ADR 0017): the device's `shelf` event (a hold of left on past 1.6 s,
 or a flick right from the left edge) opens it, if anything is hidden ("shelf: empty, not opened"
 otherwise). The OS keeps it as an overlay (`OsState.shelf`) and the hub composes the widget

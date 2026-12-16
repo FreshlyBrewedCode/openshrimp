@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { type DeviceButton, type Press } from "../sim/Device.tsx";
 import {
   advance,
+  clearAll,
   clockOf,
   endOf,
   put,
@@ -19,6 +20,7 @@ import {
   type Playback,
 } from "../sim/playback.ts";
 import { ANSWERED_MS } from "@openshrimp/os";
+import { clearOf } from "../sim/clear.ts";
 import { agentWidget, SANDBOX, settledAsk, statusOf } from "../sim/sandbox.ts";
 import { ease, frameOf } from "../sim/frame.ts";
 import { HUB_OPENS, leftHold, lookedAt, putAwayOf } from "../sim/hold.ts";
@@ -31,6 +33,7 @@ import {
   SceneInfo,
   SourceSwitch,
   TouchHelp,
+  ClearRow,
   useContentMotion,
   useReducedMotion,
   type Source,
@@ -594,6 +597,10 @@ function Poke({ sim, update }: { sim: Sim; update: (f: (s: Sim) => Sim) => void 
         <button onClick={add}>Add an agent</button>
         <StatusSelect value={status} onChange={setStatusChoice} />
       </div>
+      <ClearRow
+        tile={clearOf(sceneNow(sim.pb))}
+        onClear={() => update((s) => ({ ...s, pb: clearAll(s.pb) }))}
+      />
       {ids.map((wid) => (
         <div key={wid} className="controls">
           <span className="poke-id">{wid}</span>

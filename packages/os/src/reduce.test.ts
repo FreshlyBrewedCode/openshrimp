@@ -88,6 +88,7 @@ describe("focus", () => {
       profile: "square-240",
       layout: "focus",
       panes: [{ widget: "pasta", size: "full", length: 240, surface: "black" }],
+      clearable: 1,
     });
   });
 
@@ -1531,5 +1532,50 @@ describe("the shelf's widget (#252)", () => {
 
   test("nothing on the shelf: no widget", () => {
     expect(shelfSpec(os().add("a").state, () => undefined, 0)).toBeNull();
+  });
+});
+
+describe("Clear, the control centre's tile (#255)", () => {
+  const putAway = (o: ReturnType<typeof os>, widget: string) => o.do({ type: "put-away", widget });
+
+  test("the scene counts what Clear takes: all but the open questions", () => {
+    // As round 9's board: two agents (one finished), a question, a timer and two standing
+    // widgets (the weather and the mail, calm here).
+    const o = os()
+      .add("api", "working")
+      .add("firmware", "notice")
+      .add("ask", "needs-you")
+      .add("timer", "working")
+      .add("weather", "calm")
+      .add("mail", "calm");
+    expect(o.state.widgets.filter((w) => !w.parked && w.hidden === undefined)).toHaveLength(6);
+    expect(o.scene.clearable).toBe(5);
+    // Put away one by one, as the hub does: the question alone stays, and nothing is left.
+    for (const w of o.state.widgets.map((x) => x.id)) putAway(o, w);
+    expect(o.scene.panes.map((p) => p.widget)).toEqual(["ask"]);
+    expect(shelved(o.state).map((w) => w.id)).toEqual(["api", "timer", "weather", "mail"]);
+    expect(o.scene.clearable).toBeUndefined();
+  });
+
+  test("absent with nothing to clear: the empty screen, only questions, only the shelf", () => {
+    expect(os().scene.clearable).toBeUndefined();
+    expect(os().add("q", "needs-you").scene.clearable).toBeUndefined();
+    const o = os().add("timer", "working");
+    putAway(o, "timer");
+    expect(o.scene.clearable).toBeUndefined();
+  });
+
+  test("a widget waiting for room counts too (Clear takes it, so it does not take the room)", () => {
+    const o = many(7);
+    expect(o.scene.overflow).toBe(1);
+    expect(o.scene.clearable).toBe(7);
+  });
+
+  test("the open shelf carries no count (the tiles close it first)", () => {
+    const o = many(2);
+    putAway(o, "w1");
+    o.do({ type: "shelf" });
+    expect(o.scene.panes[0]?.widget).toBe(SHELF_WIDGET);
+    expect(o.scene.clearable).toBeUndefined();
   });
 });

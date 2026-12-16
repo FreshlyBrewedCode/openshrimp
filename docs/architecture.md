@@ -210,7 +210,8 @@ the profile; the layout (`focus`, `stack`, `accordion`) and, for stacks, the dir
 in stack order, each with widget id, size class (`full`, `half`, `third`, `quarter`, `strip`),
 exact length in design units and surface, one of them `open` in an accordion; an optional `peek`
 (widget, edge, size, surface); `overflow`, the count of live widgets with no room; `shelf`, the
-count of widgets put away while alive (ADR 0017); and in focus
+count of widgets put away while alive (ADR 0017); `clearable`, what the control centre's tile
+"Clear" takes (#255: all but the open questions); and in focus
 with two or more widgets `dots`, the position dots' data (below). A renderer animates by
 matching panes by widget id. No panes is the empty screen.
 

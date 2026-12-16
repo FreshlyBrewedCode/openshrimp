@@ -46,6 +46,7 @@ const deviceMessages: DeviceMessage[] = [
   { t: "event", kind: "toggle", widget: "w-1", element: "lamp", value: true },
   { t: "event", kind: "dismiss", widget: "w-1" },
   { t: "event", kind: "tap", widget: "w-1" },
+  { t: "event", n: 11, kind: "clear" },
   { t: "event", n: 8, kind: "say", text: "Remind me to call the dentist at five" },
   { t: "event", kind: "talk", answer: "yes", approval: "ap-1" },
   { t: "event", kind: "talk", answer: "dismiss" },
@@ -93,6 +94,15 @@ const hubMessages: HubMessage[] = [
       profile: "square-240",
       layout: "focus",
       panes: [{ widget: "agent-1", size: "full", length: 240, surface: "grey" }],
+    },
+  },
+  {
+    t: "scene",
+    scene: {
+      profile: "square-240",
+      layout: "focus",
+      panes: [{ widget: "agent-1", size: "full", length: 240, surface: "grey" }],
+      clearable: 1,
     },
   },
   { t: "forget", id: "agent-1" },

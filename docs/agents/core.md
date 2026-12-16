@@ -613,6 +613,15 @@ draws the mark with "Shelf" (`shelf::mark_word`). `shelf::InUse` paces the in-us
 `IN_USE_EVERY_MS` at most while the device steps the open shelf); a `roster` grid keeps its
 pointer by item id across patches (`widget::carried`).
 
+The control centre's tile **Clear** (#255, `control::Tile::Clear`, where Speed was) reads its
+counts from the hub's scene: `Scene::on_screen` (a focus's dots, else the panes and a peek, never
+`os:shelf`, plus `overflow`) and `Scene::clearable` (absent from an older hub),
+through `control::Status::of_scene`. Lit, middle (or a tap) gives `Effect::Clear` and closes the
+tiles; the firmware sends `protocol::Event::Clear`. Muted (`clearable` 0: no hub, an older hub,
+nothing to clear) a press is `Effect::None`. Its glyph is `clear` (`glyphs.json`), baked on the
+device ladder in place of `speed`, which the device no longer draws. The lab's twin of the counts
+is `sim/clear.ts`.
+
 ## Add an element
 
 1. `widget.rs`: a `Kind` variant, its props in `Kind::parse`, its type name in `type_name`, and

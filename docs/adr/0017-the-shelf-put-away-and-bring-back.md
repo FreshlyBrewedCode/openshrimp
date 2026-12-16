@@ -253,6 +253,25 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   (a merge by item id) in the protocol, the core, the lab and a compatibility level; not worth it
   at these numbers.
 
+## Clear, the tile in the control centre (task 6, #255)
+
+- **The tile** (design round 9, point 3) is a put-away of everything, the same sweep as the
+  tool's `all` (`sweep` in the hub): finished widgets are dismissed, living ones hidden, open
+  questions spared. The device sends one additive event, `clear`, only while the hub's scene
+  carries the count `clearable` (what it takes; absent at 0). An older hub never sends that count,
+  so it never gets the event. An older device ignores the field.
+- **What the owners hear:** Clear is the person acting on the device, so a widget it dismisses
+  tells its owner `dismiss` (then `gone`) as the device's own dismissal does (an app's
+  `on["<template>.dismiss"]` runs); a hidden one hears `hidden` as always. The assistant's
+  `put_away` (also with `all`) stays as it is: no `dismiss`, only `gone` (the driver's decision
+  in the review of #299).
+- **One scene:** a sweep, from the tile or the tool, reduces all its inputs first and sends one
+  scene at the end: the panes leave together (round 9: "the clearing is one new scene").
+- **Every shrimp:** the scene is shared today, so Clear on one device clears every device's
+  screen.
+- **Never resent:** an unacknowledged `clear` is not sent again after a reconnect and is dropped
+  after a press's 10 s: later it would sweep widgets that came meanwhile, never seen.
+
 ## Consequences
 
 - The scene policy has a third place for a live widget: on screen, waiting for room (`parked`),

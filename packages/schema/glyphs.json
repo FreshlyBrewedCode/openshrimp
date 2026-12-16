@@ -616,6 +616,17 @@
         }
       ]
     },
+    "clear": {
+      "viewBox": [0, 0, 24, 24],
+      "parts": [
+        {
+          "path": "M6 6l12 12M18 6L6 18",
+          "stroke": "clear",
+          "width": 3.2,
+          "cap": "round"
+        }
+      ]
+    },
     "power": {
       "viewBox": [0, 0, 24, 24],
       "parts": [

@@ -49,7 +49,7 @@ const DEVICE_GLYPHS: &[&str] = &[
     "discCross",
     "moon",
     "sun",
-    "speed",
+    "clear",
     "power",
     "battery",
     "batteryCharging",

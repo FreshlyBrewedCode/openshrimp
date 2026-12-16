@@ -20,18 +20,18 @@
 2026-12-16. The shape, sent things, settings and connections stand as drawn. Talking gains a
 history and another key, and the order of the pieces is turned around.
 
-| Point                       | Pick                                                          | Changes against the recommendation                                                            |
-| --------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 1 · the shape               | **A**, the stack with a key to talk                           | **another key**: a tap starts, a tap sends, nothing is held. It shows the shrimp (below)      |
-| 2 · the shrimp on the phone | **yes**, while you talk                                       | none                                                                                          |
-| 2 · the empty space         | **a history of the day's session**                            | **against the recommendation**, which kept one exchange on the screen (below)                 |
-| 2 · the desk meanwhile      | **it stays quiet**, and takes a question over if you leave    | none                                                                                          |
-| 2 · "Earlier"               | **the sessions of the days before**; the desk's talks show too | **against the recommendation** ("only this phone, only today")                                |
-| 3 · a thing it sent         | **as drawn**, seven days and "Keep" included                  | how it arrives, waits and leaves is tuned in daily use                                        |
-| 3 · what a page is made of  | **a kit of its own**, on the widgets' kit                     | **new**: explored before the page format is fixed ([below](#the-page-kit-explored-first))     |
-| 4 · settings                | **as drawn**                                                  | none                                                                                          |
-| 5 · a new connection        | **as drawn**: by address, with a key; no programs             | none                                                                                          |
-| the order                   | **pages first, settings alongside, talking last**             | talking moves from the second place to the [last](#the-order)                                 |
+| Point                       | Pick                                                           | Changes against the recommendation                                                        |
+| --------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 1 · the shape               | **A**, the stack with a key to talk                            | **another key**: a tap starts, a tap sends, nothing is held. It shows the shrimp (below)  |
+| 2 · the shrimp on the phone | **yes**, while you talk                                        | none                                                                                      |
+| 2 · the empty space         | **a history of the day's session**                             | **against the recommendation**, which kept one exchange on the screen (below)             |
+| 2 · the desk meanwhile      | **it stays quiet**, and takes a question over if you leave     | none                                                                                      |
+| 2 · "Earlier"               | **the sessions of the days before**; the desk's talks show too | **against the recommendation** ("only this phone, only today")                            |
+| 3 · a thing it sent         | **as drawn**, seven days and "Keep" included                   | how it arrives, waits and leaves is tuned in daily use                                    |
+| 3 · what a page is made of  | **a kit of its own**, on the widgets' kit                      | **new**: explored before the page format is fixed ([below](#the-page-kit-explored-first)) |
+| 4 · settings                | **as drawn**                                                   | none                                                                                      |
+| 5 · a new connection        | **as drawn**: by address, with a key; no programs              | none                                                                                      |
+| the order                   | **pages first, settings alongside, talking last**              | talking moves from the second place to the [last](#the-order)                             |
 
 **The key to talk works as on the device.** It shows the shrimp, not a microphone. You tap it and
 it rises with the shrimp and becomes the pill: first a microphone, then the waves once you speak.
@@ -53,20 +53,20 @@ small screen is not enough, or when you want to go deeper. It does not push text
 
 All words, names and reports in them are invented.
 
-| Board                                    | What it shows                                                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------------ |
-| [`R11Shape`](png/R11Shape.png)           | 1 · two shapes for the app, on the same four moments                           |
-| [`R11Talk`](png/R11Talk.png)             | 2 · one conversation from start to end, and what the shrimp shows meanwhile    |
-| [`R11Morph`](png/R11Morph.png)           | 2 · the key becomes the pill; the bubble moves into the history                |
-| [`R11TalkEdge`](png/R11TalkEdge.png)     | 2 · misheard, typed, no microphone, hub away, someone else talking, large text |
-| [`R11Sent`](png/R11Sent.png)             | 3 · a report: the notification, the page, where it waits, how it leaves        |
-| [`R11Settings`](png/R11Settings.png)     | 4 · seven categories, three worked examples, a table of every setting          |
-| [`R11Connect`](png/R11Connect.png)       | 5 · a connection from its address to "Connected", and what can go wrong        |
-| [`R11Apps`](png/R11Apps.png)             | 6 · what an app does, and what the shrimps showed lately                       |
-| [`R11Desktop`](png/R11Desktop.png)       | 7 · all of it in a desktop window                                              |
-| [`R11Dark`](png/R11Dark.png)             | 8 · nine screens in dark                                                       |
-| [`R11TrueHome`](png/R11TrueHome.png)     | Home at a phone's real size, to look at on a phone                             |
-| [`R11TrueTalk`](png/R11TrueTalk.png)     | an answer at a phone's real size                                               |
+| Board                                | What it shows                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------ |
+| [`R11Shape`](png/R11Shape.png)       | 1 · two shapes for the app, on the same four moments                           |
+| [`R11Talk`](png/R11Talk.png)         | 2 · one conversation from start to end, and what the shrimp shows meanwhile    |
+| [`R11Morph`](png/R11Morph.png)       | 2 · the key becomes the pill; the bubble moves into the history                |
+| [`R11TalkEdge`](png/R11TalkEdge.png) | 2 · misheard, typed, no microphone, hub away, someone else talking, large text |
+| [`R11Sent`](png/R11Sent.png)         | 3 · a report: the notification, the page, where it waits, how it leaves        |
+| [`R11Settings`](png/R11Settings.png) | 4 · seven categories, three worked examples, a table of every setting          |
+| [`R11Connect`](png/R11Connect.png)   | 5 · a connection from its address to "Connected", and what can go wrong        |
+| [`R11Apps`](png/R11Apps.png)         | 6 · what an app does, and what the shrimps showed lately                       |
+| [`R11Desktop`](png/R11Desktop.png)   | 7 · all of it in a desktop window                                              |
+| [`R11Dark`](png/R11Dark.png)         | 8 · nine screens in dark                                                       |
+| [`R11TrueHome`](png/R11TrueHome.png) | Home at a phone's real size, to look at on a phone                             |
+| [`R11TrueTalk`](png/R11TrueTalk.png) | an answer at a phone's real size                                               |
 
 The screens are in `r11-phone.cjs`, the boards in `r11-boards.cjs`.
 
@@ -320,20 +320,20 @@ conversation is open, the list hides its own talk key: there is only ever one.
 Nothing here exists yet unless it says so. Sizes are rough: **small** is one pull request,
 **medium** two or three, **large** a stack of its own.
 
-| Part                             | In plain words                                                                                                                                                               | Size   |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| **More settings**                | the phone may read and change the headline source and style, "try it", the agents view, the language, the words to know                                                      | medium |
-| **How hard it thinks**           | the hub asks the model's program which steps it has, and sets one. The Claude Code adapter in use has this option; the hub sets its mode the same way today                  | small  |
-| **Names**                        | a label for the hub and for each shrimp, beside the fixed name that the keys hang on; removing a phone from another phone                                                                                         | small  |
-| **The page kit** | the parts a page is made of, their checks, how they draw, and how a part follows the hub's live state; the size is known after the spike | large |
-| **Sent things**                  | a tool for the assistant and for apps, a store with a limit and an end date, pictures fetched by the hub, the list and the page for the phone, a second kind of notification | large  |
-| **Talking by text**              | the phone starts a turn, hears "thinking", gets the answer, and is asked the questions of that turn                                                                          | medium |
-| **Talking by voice**             | the phone's sound goes over the link to the hub's speech to text (30 s at most today, [#295](https://github.com/FreshlyBrewedCode/openshrimp/issues/295)), with a cancel      | medium |
-| **The history** | the hub keeps the words of the day's session from every place it was spoken, with times and what came of it, sends them to the phone, and keeps the days before for a while | medium |
-| **Adding a connection**          | look at an address, add, remove, write a secret, never read one ([ADR 0014](../../adr/0014-the-phone-app-and-the-hub.md) left this open)                                          | medium |
-| **The return from a sign-in**    | the hub's own https address as the return address, so the browser comes back by itself                                                                                       | medium |
-| **Apps and Lately**              | an app's details and last results; what left the screens today                                                                                                               | small  |
-| **A shrimp's settings**          | a message that lets the hub set brightness, motion and sleep; the firmware has to learn it                                                                                   | medium |
+| Part                          | In plain words                                                                                                                                                               | Size   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| **More settings**             | the phone may read and change the headline source and style, "try it", the agents view, the language, the words to know                                                      | medium |
+| **How hard it thinks**        | the hub asks the model's program which steps it has, and sets one. The Claude Code adapter in use has this option; the hub sets its mode the same way today                  | small  |
+| **Names**                     | a label for the hub and for each shrimp, beside the fixed name that the keys hang on; removing a phone from another phone                                                    | small  |
+| **The page kit**              | the parts a page is made of, their checks, how they draw, and how a part follows the hub's live state; the size is known after the spike                                     | large  |
+| **Sent things**               | a tool for the assistant and for apps, a store with a limit and an end date, pictures fetched by the hub, the list and the page for the phone, a second kind of notification | large  |
+| **Talking by text**           | the phone starts a turn, hears "thinking", gets the answer, and is asked the questions of that turn                                                                          | medium |
+| **Talking by voice**          | the phone's sound goes over the link to the hub's speech to text (30 s at most today, [#295](https://github.com/FreshlyBrewedCode/openshrimp/issues/295)), with a cancel     | medium |
+| **The history**               | the hub keeps the words of the day's session from every place it was spoken, with times and what came of it, sends them to the phone, and keeps the days before for a while  | medium |
+| **Adding a connection**       | look at an address, add, remove, write a secret, never read one ([ADR 0014](../../adr/0014-the-phone-app-and-the-hub.md) left this open)                                     | medium |
+| **The return from a sign-in** | the hub's own https address as the return address, so the browser comes back by itself                                                                                       | medium |
+| **Apps and Lately**           | an app's details and last results; what left the screens today                                                                                                               | small  |
+| **A shrimp's settings**       | a message that lets the hub set brightness, motion and sleep; the firmware has to learn it                                                                                   | medium |
 
 **Not checked yet, and worth a look before building:**
 

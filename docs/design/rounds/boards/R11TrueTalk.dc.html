@@ -60,6 +60,16 @@ body{margin:0}
 .stage+.strip{background:var(--bg2)}
 .said{align-self:stretch;padding:0 28px;flex:none}
 .said .n2{margin-top:6px}
+.hist{flex:1;min-height:0;align-self:stretch;overflow:hidden;padding:0 28px;display:flex;flex-direction:column;gap:12px}
+.hist>*{flex:none}
+.tm{font-size:calc(var(--t)*15px);line-height:calc(var(--t)*20px);font-weight:500;letter-spacing:0em;color:var(--dim);display:flex;align-items:center;gap:12px}
+.tm::after{content:'';flex:1;height:2px;background:var(--bg2)}
+*+.tm{margin-top:12px}
+.me{align-self:flex-end;max-width:296px;background:var(--bg2);border-radius:22px;padding:11px 18px 12px;font-size:calc(var(--t)*18px);line-height:calc(var(--t)*24px);font-weight:600;letter-spacing:-0.01em}
+.it{align-self:flex-start;max-width:306px;font-size:calc(var(--t)*18px);line-height:calc(var(--t)*25px);font-weight:600;letter-spacing:-0.01em}
+.ev{font-size:calc(var(--t)*15px);line-height:calc(var(--t)*20px);font-weight:500;letter-spacing:0em;color:var(--dim);display:flex;align-items:center;gap:8px}
+.hint{flex:1;text-align:center;font-size:calc(var(--t)*17px);line-height:calc(var(--t)*22px);font-weight:600;letter-spacing:0em;color:var(--dim);white-space:nowrap}
+.float{position:absolute;z-index:5;left:0;right:0;display:flex;justify-content:center}
 .bub{position:relative;flex:none;width:max-content;max-width:334px;background:var(--inv);color:var(--oninv);border-radius:30px;padding:17px 24px 19px;margin-bottom:22px;font-size:calc(var(--t)*24px);line-height:calc(var(--t)*29px);font-weight:700;letter-spacing:-0.02em}
 .bub::after{content:'';position:absolute;left:50%;bottom:-10px;margin-left:-11px;border:11px solid transparent;border-top-color:var(--inv);border-bottom:0}
 .bub.quiet::after{display:none}
@@ -114,7 +124,7 @@ table.m b{color:#111;font-weight:600}
 <path d="M50 71L33 64L37 76L32 88L50 81Z" fill="var(--fg)" stroke="none"/>
 <path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="5" stroke-linecap="round"/>
 <circle cx="23" cy="37" r="5" fill="var(--bg)" stroke="none"/></svg><b>Your shrimp</b><div class="chip">Earlier</div></div></div>
-<div class="stage"><div style="height:26px;flex:none"></div><div class="said"><div class="lab">YOU SAID</div><div class="n2" style="color:var(--dim)">Is Friday evening free?</div></div><div style="flex:1"></div><div class="bub">Yes, from five.<br>Robin asked about<br>dinner at seven.</div><div style="width:190px;height:106px;overflow:hidden;flex:none"><svg viewBox="0 0 100 100" width="190" height="190" fill="none" stroke="#FF6A3D" style="flex:none;display:block" role="img" aria-label="Shrimp">
+<div class="stage"><div style="height:22px;flex:none"></div><div class="hist"><div class="tm">9:41</div><div class="me">Is Friday evening free?</div></div><div style="height:14px;flex:none"></div><div class="bub">Yes, from five.<br>Robin asked about<br>dinner at seven.</div><div style="width:190px;height:106px;overflow:hidden;flex:none"><svg viewBox="0 0 100 100" width="190" height="190" fill="none" stroke="#FF6A3D" style="flex:none;display:block" role="img" aria-label="Shrimp">
 <circle cx="50" cy="50" r="26" pathLength="360" stroke-width="22" stroke-dasharray="58 302" transform="rotate(174 50 50)"/>
 <circle cx="50" cy="50" r="26" pathLength="360" stroke-width="20" stroke-dasharray="34 326" transform="rotate(236 50 50)"/>
 <circle cx="50" cy="50" r="26" pathLength="360" stroke-width="19" stroke-dasharray="34 326" transform="rotate(274 50 50)"/>
@@ -124,7 +134,7 @@ table.m b{color:#111;font-weight:600}
 <circle cx="50" cy="50" r="26" pathLength="360" stroke-width="11" stroke-dasharray="26 334" transform="rotate(60 50 50)"/>
 <path d="M50 71L33 64L37 76L32 88L50 81Z" fill="#FF6A3D" stroke="none"/>
 <path d="M15 50C4 56 2 70 8 82M18 52C10 62 10 74 16 84" stroke-width="2.5" stroke-linecap="round"/>
-<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg></div></div><div class="strip"><div class="key"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="var(--fg)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="close"><path d="M6 6l12 12M18 6L6 18"/></svg></div><div class="key talk fill"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="var(--oninv)" stroke-width="2.4" stroke-linecap="round" aria-label="microphone"><rect x="8.4" y="2.6" width="7.2" height="12" rx="3.6" fill="var(--oninv)" stroke="none"/><path d="M4.8 11.4a7.2 7.2 0 0 0 14.4 0M12 18.6v3"/></svg>Hold to talk</div><div class="key"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="var(--fg)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="keyboard"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></svg></div></div></div><div style="position:absolute;bottom:8px;left:126px;width:138px;height:5px;border-radius:3px;background:#000;z-index:60"></div></div>
+<circle cx="23" cy="37" r="3.2" fill="#000" stroke="none"/></svg></div></div><div class="strip"><div class="key"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="var(--fg)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="close"><path d="M6 6l12 12M18 6L6 18"/></svg></div><div class="hint">Tap to talk</div><div class="key"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="var(--fg)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block" role="img" aria-label="keyboard"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></svg></div></div></div><div style="position:absolute;bottom:8px;left:126px;width:138px;height:5px;border-radius:3px;background:#000;z-index:60"></div></div>
 </div></div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#FF6A3D","options":["#FF6A3D"]},"$preview":{"width":390,"height":844}}'>

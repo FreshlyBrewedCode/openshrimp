@@ -1,5 +1,5 @@
 // Writes the boards of round 11 into boards/: R11*.dc.html. The phone app becomes useful (epic
-// #182): its shape (R11Shape), the conversation (R11Talk, R11TalkEdge), a thing the assistant sent
+// #182): its shape (R11Shape), the conversation (R11Talk, R11Morph, R11TalkEdge), a thing the assistant sent
 // (R11Sent), settings (R11Settings), a connection set up from the phone (R11Connect), apps and
 // what the shrimps showed lately (R11Apps), a desktop window (R11Desktop), dark (R11Dark) and two
 // screens at a phone's real size (R11TrueHome, R11TrueTalk). The screens are in r11-phone.cjs, in
@@ -60,7 +60,7 @@ return { accent: this.props.accent ?? '#FF6A3D' };
 </body>
 </html>
 `;
-const HEIGHTS = /*H*/{ R11Apps: 1635, R11Connect: 3969, R11Dark: 2268, R11Desktop: 3946, R11Sent: 3497, R11Settings: 4576, R11Shape: 1998, R11TalkEdge: 3301, R11Talk: 3116 }/*H*/;
+const HEIGHTS = /*H*/{ R11Apps: 1635, R11Connect: 3969, R11Dark: 2268, R11Desktop: 3946, R11Morph: 1553, R11Sent: 3497, R11Settings: 4576, R11Shape: 2017, R11TalkEdge: 3320, R11Talk: 3898 }/*H*/;
 if (process.env.R11_HEIGHTS) Object.assign(HEIGHTS, JSON.parse(process.env.R11_HEIGHTS));
 const cell = (html, tag, bold, rest) => `<div class="cell" style="width:${CW}px"><div class="tag">${tag}</div><div class="phz">${html}</div><div class="cap">${bold} <span>· ${rest}</span></div></div>`;
 const dcell = (html, tag, bold, rest) => `<div class="cell" style="width:${CW}px"><div class="tag">${tag}</div><div class="dev">${html}</div><div class="cap">${bold} <span>· ${rest}</span></div></div>`;
@@ -75,6 +75,7 @@ const add = (file, over, h1, sub, blocks, w = 920) => BOARDS.push({ file, w, htm
 <p style="margin: 0; font-size: 17px; line-height: 24px; color: #444; max-width: 860px">${sub}</p></div>\n${blocks.join('\n')}`) });
 
 // ---- 1 · the shape ------------------------------------------------------------------------------
+const EGGS = [P.tm('9:20', 'at Desk'), P.me('How long do soft eggs take?'), P.it('Six minutes. Timer set.')];
 // B: the app opens on the shrimp, ready to listen; the stack is one step away.
 const front = (o = {}) => ({
   kind: 'home', name: HUB, right: 'Connected',
@@ -82,87 +83,127 @@ const front = (o = {}) => ({
   strip: strip(`<div class="key">${ic('stack', 25, 'var(--fg)', 2.4)}</div>`, talkKey(o.key), kb),
 });
 const wide = (h) => `<div style="align-self:stretch">${h}</div>`;
-const HOLD = (o = {}) => talk({ right: 'Listening', bub: waves, quiet: true, key: 'Let go to send', ...o });
-add('R11Shape', '1 · ITS SHAPE', 'Where the talking lives', 'Two honest shapes, on the same four moments. Both keep Ember, the orange pane for a question, and no tab bar. They differ in one thing: what the app opens on.', [
-  sec('A · The stack, with a key to talk · recommended'),
+const LISTEN = (o = {}) => talk({ right: 'Listening', bub: waves, quiet: true, key: 'Tap to send', ...o });
+add('R11Shape', '1 · ITS SHAPE', 'Where the talking lives', 'Two honest shapes, on the same four moments; A is decided. Both keep Ember, the orange pane for a question, and no tab bar. They differ in one thing: what the app opens on.', [
+  sec('A · The stack, with a key to talk · decided'),
   grid([
-    cell(phone(false, home()), 'A · NOTHING HAPPENS', 'Home as today, plus two things', 'a wide key to talk at the bottom, and “Sent to you”. The order never changes'),
+    cell(phone(false, home()), 'A · NOTHING HAPPENS', 'Home as today, plus two things', 'a wide key with the shrimp at the bottom, and “Sent to you”. The order never changes'),
     cell(phone(false, home({ ask: {} })), 'A · A QUESTION WAITS', 'The orange pane on top', 'as decided. It opens the question; it has no Yes of its own'),
     cell(phone(false, home({ news: true })), 'A · SOMETHING WAS SENT', 'Its row grows where it stands', 'two ink lines mean news, as in round 10. Nothing else moves'),
-    cell(phone(false, HOLD()), 'A · YOU TALK', 'The conversation comes up', 'while you hold the key. Closing it leads back to where you were'),
+    cell(phone(false, LISTEN({ said: EGGS.join('') })), 'A · YOU TALK', 'The conversation comes up', 'after one tap on the key. Closing it leads back to where you were'),
   ], 4),
   sec('B · The shrimp first'),
   grid([
     cell(phone(false, front({ bub: 'Nothing needs you.' })), 'B · NOTHING HAPPENS', 'The app opens on the shrimp', 'everything else is behind the key on the left'),
     cell(phone(false, front({ bub: 'Robin’s mail waits<br>for your Yes.', top: wide(P.askPane()) })), 'B · A QUESTION WAITS', 'The same orange pane', 'and the shrimp says it too: one thing twice'),
     cell(phone(false, front({ bub: 'I sent you<br>the report.', top: wide(pane('news', `${P.icon('sheet')}${col('<div class="lab">SENT TO YOU · 1 NEW</div>', `<div class="n2" style="margin-top:4px">${P.REPORT}</div>`)}${P.chev}`, 'min-height:96px')) })), 'B · SOMETHING WAS SENT', 'A pane above the shrimp', 'a second one, and the shrimp has no room left'),
-    cell(phone(false, HOLD()), 'B · YOU TALK', 'The same conversation', 'no step in between: this is its one gain'),
+    cell(phone(false, LISTEN({ said: EGGS.join('') })), 'B · YOU TALK', 'The same conversation', 'no step in between: this is its one gain'),
   ], 4),
   notes(
-    ['Recommended: A', 'you mostly open the app because something waits: a question, a report, a setting. A shows that at once, and talking is one hold away in the same second. B puts a second shrimp in your pocket, which pulls the eye from the one on the desk, hides the shrimps’ screens and the state behind a key, and grows badly: every new thing must squeeze in above the shrimp.'],
-    ['What B does better', 'it feels alive, and it says “talk to me” without a word. A keeps that for the moment you talk: then the shrimp comes up.'],
+    ['Why A', 'you mostly open the app because something waits: a question, a report, a setting. A shows that at once, and talking is one tap away in the same second. B puts a second shrimp in your pocket, which pulls the eye from the one on the desk, hides the shrimps’ screens and the state behind a key, and grows badly: every new thing must squeeze in above the shrimp.'],
+    ['What B does better', 'it feels alive, and it says “talk to me” without a word. A keeps that for the moment you talk: then the shrimp rises out of its key.'],
     ['Not drawn', 'a place “Chat” in the list, or tabs. That would make it a chat app, and tabs were turned down in round 6.'],
-    ['Left out on purpose', 'a feed of everything, a copy of the widgets to arrange, unread counts on the icon, a chat history, a search. The app stays the place for what the small screen cannot hold.'],
+    ['Left out on purpose', 'a feed of everything, a copy of the widgets to arrange, unread counts on the icon, a search. The app stays the place for what the small screen cannot hold.'],
   ),
 ], 1240);
 
 // ---- 2 · the conversation -----------------------------------------------------------------------
 const A1 = 'Yes, from five.<br>Robin asked about<br>dinner at seven.', flat = (t) => t.replaceAll('<br>', ' ');
 const desk = (n) => (P.MY[n] ? P.mini(268, ...P.MY[n]()) : R.device(n));
-add('R11Talk', '2 · TALKING', 'You hold, you speak, it answers', 'The device’s conversation at phone size: the shrimp comes up, one bubble at a time, short answers. The phone adds one thing: it shows what it heard.', [
+const RAIN = [P.tm('8:12'), P.me('Do I need an umbrella?'), P.it('From four. Take the train.')];
+const FREE = [P.tm('9:40'), P.me(Q1), P.it(flat(A1))];
+const MAIL = [P.tm('9:41'), P.me(Q2), P.ev('You said Yes to the mail')], SENT = 'Sent. Dinner with Robin, Friday at seven.';
+const rest = (...l) => talk({ noShrimp: true, chip: 'Earlier', said: l.flat().join('') });
+const day = (cls, d, n, what) => pane(cls, `${col(`<div class="n2">${d}</div>`, `<div class="d">${n} · ${what}</div>`)}${P.chev}`, 'min-height:80px');
+add('R11Talk', '2 · TALKING', 'You tap, you speak, it answers', 'The device’s conversation at phone size: the shrimp comes up, one bubble at a time, short answers. Behind it stands the day’s history.', [
   sec('One conversation, start to end'),
   grid([
-    cell(phone(false, home()), '1 · HOME', 'One key', 'hold it and speak; let go and it is sent. Or tap it, speak, and tap again'),
-    cell(phone(false, HOLD()), '2 · YOU SPEAK', 'It listens', 'the same bars as on the shrimp. Slide your thumb away and nothing is sent'),
-    cell(phone(false, talk({ right: 'Thinking', said: said(Q1), bub: dots, quiet: true, key: 'Hold to talk', keyCls: 'line' })), '3 · IT THINKS', 'What it heard is on top', 'so a mistake shows before the answer does. Tap the words to fix them'),
-    cell(phone(false, talk({ said: said(Q1), bub: A1, chip: 'Earlier' })), '4 · THE ANSWER', 'Short, and it stays', 'the same answer the shrimp would give. Nothing runs out: you hold a phone in your hand'),
-    cell(phone(false, HOLD({ said: said(flat(A1), 'YOUR SHRIMP SAID') })), '5 · YOU GO ON', 'Hold again', 'its last words stay on top while you answer, so you need not remember the question'),
-    cell(phone(false, P.askScreen(false)), '6 · IT NEEDS YOUR YES', 'The question as decided', 'the whole screen orange, every detail, No and Yes. For the first 0.4 s the keys do nothing'),
-    cell(phone(false, P.askScreen(false, { answered: true })), '7 · YOU SAID YES', 'Held for a second', 'then back to the conversation'),
-    cell(phone(false, talk({ said: said(Q2), bub: 'Sent. Dinner with<br>Robin, Friday at seven.', chip: 'Earlier' })), '8 · DONE', 'It says what it did', 'close it with the cross, or just put the phone away'),
-    cell(phone(false, {
-      kind: 'agent', name: 'Your shrimp', right: 'Today', head: 'Earlier',
-      body: [['9:41', Q2, 'Sent. Dinner with Robin, Friday at seven.'], ['9:40', Q1, flat(A1)], ['8:12', 'Do I need an umbrella?', 'From four. Take the train.']].map(([t, q, a], i) => pane(i % 2 ? '' : 'alt', col(`<div class="d">${t} · ${q}</div>`, `<div class="t" style="margin-top:4px">${a}</div>`), 'min-height:92px')).join('') + pane('', col('<div class="d">This list starts empty every morning.</div>')), strip: P.acts(),
-    }), '9 · EARLIER', 'Today, to read again', 'what you said on this phone, newest first. Not a chat: it starts fresh every day'),
+    cell(phone(false, home()), '1 · HOME', 'One key, with the shrimp', 'tap it. Nothing is held'),
+    cell(phone(false, talk({ right: 'Listening', said: EGGS.join(''), bub: P.micPill, quiet: true, key: 'Tap to send' })), '2 · IT COMES UP', 'The key became the pill', 'a microphone, as on the device. Behind it the last exchange, here one at the desk'),
+    cell(phone(false, LISTEN({ said: EGGS.join('') })), '3 · YOU SPEAK', 'The waves', 'tap again to send: the pill, the shrimp or the words below. The cross sends nothing'),
+    cell(phone(false, talk({ right: 'Thinking', said: said(Q1), bub: dots, quiet: true, key: '' })), '4 · IT THINKS', 'Your message goes to the top', 'so a mistake shows before the answer does. Tap it to fix it'),
+    cell(phone(false, talk({ said: said(Q1), bub: A1, chip: 'Earlier' })), '5 · THE ANSWER', 'First the bubble', 'short, and for as long as on the device'),
+    cell(phone(false, rest(said(Q1, P.it(flat(A1))))), '6 · THEN THE HISTORY', 'It stands under your message', 'the shrimp is back in its key, and the screen is free to read'),
+    cell(phone(false, LISTEN({ said: FREE.join('') })), '7 · YOU GO ON', 'Tap again', 'its last words stay in view while you answer'),
+    cell(phone(false, P.askScreen(false)), '8 · IT NEEDS YOUR YES', 'The question as decided', 'the whole screen orange, every detail, No and Yes. For the first 0.4 s the keys do nothing'),
+    cell(phone(false, talk({ said: MAIL.join(''), bub: SENT.replace('with ', 'with<br>'), chip: 'Earlier' })), '9 · DONE', 'It says what it did', 'and one line keeps what you said Yes to'),
+    cell(phone(false, rest(RAIN, EGGS, FREE, MAIL, P.it(SENT))), '10 · SCROLLED UP', 'The whole day', 'a time before each exchange, and the shrimp’s name if it was said there. Sending takes you down again'),
+    cell(phone(false, { kind: 'agent', name: 'Your shrimp', head: 'Earlier', body: day('alt', 'Yesterday', '6 talks', 'trains, the dentist, a timer') + day('', 'Monday', '2 talks', 'the plumber, a reminder') + day('alt', 'Sunday', '11 talks', 'recipes, packing for the mountains') + day('', 'Friday 11 December', '4 talks', 'the weekend plan'), strip: P.acts() }), '11 · “EARLIER”', 'The days before', 'a day without a talk is not listed'),
+    cell(phone(false, { kind: 'agent', name: 'Earlier', right: '2 talks', head: 'Monday', body: `<div class="hist">${[P.tm('8:05', 'at Desk'), P.me('When does the plumber come?'), P.it('Between ten and twelve.'), P.tm('18:30'), P.me('Remind me to pay them on Friday.'), P.it('Friday at nine.')].join('')}</div>`, strip: P.acts() }), '12 · ONE DAY', 'To read', 'nothing is added to it: the key to talk is not here'),
   ]),
   sec('What the shrimp on the desk shows meanwhile'),
   grid([
-    dcell(desk('pasta'), 'WHILE YOU TALK (2 TO 5)', 'Nothing of it', 'the phone is a device of its own. A talk on it stays on it, as a talk at one shrimp stays off the other'),
-    dcell(desk('pasta'), 'WHILE THE PHONE ASKS (6)', 'Still nothing', 'you asked on the phone, so the phone asks. If you close the app with the question open, the shrimp takes it over'),
+    dcell(desk('pasta'), 'WHILE YOU TALK (2 TO 7)', 'Nothing of it', 'the phone is a device of its own. A talk on it stays on it, as a talk at one shrimp stays off the other'),
+    dcell(desk('pasta'), 'WHILE THE PHONE ASKS (8)', 'Still nothing', 'you asked on the phone, so the phone asks. If you close the app with the question open, the shrimp takes it over'),
     dcell(desk('robin'), 'AFTER “REMIND ME AT SIX”', 'What it made', 'a widget lands on the desk as always, whoever asked for it'),
   ]),
   notes(
     ['Which shrimp hears it', 'none. The phone counts as a shrimp with a bigger screen: one assistant, one memory of the day, and the answer comes back where you spoke. So you can start at the desk and go on outside.'],
+    ['What the history holds', 'the whole session of the day, the talks at the shrimps too. It is for finding again what was said; the answers do not get longer for it.'],
     ['One at a time', 'if someone is talking at the desk, the phone says so and waits (next board).'],
-    ['Why the shrimp comes up here', 'round 6 keeps it off the phone except for special moments. Being spoken to is one. It leaves with the conversation and is nowhere else.'],
-    ['Why the same short answers', 'an answer too long for a bubble becomes a thing it sends you (board 3), so this screen never fills with text.'],
+    ['Why the shrimp comes up here', 'round 6 keeps it off the phone except for special moments. Being spoken to is one. It comes out of the key and goes back into it.'],
+    ['Why the same short answers', 'an answer too long for a bubble becomes a thing it sends you (board 3), so the history stays a row of short lines.'],
   ),
 ]);
+
+const MZ = 0.47, mcell = (html, tag, bold, rest) => `<div class="cell" style="width:${Math.round(390 * MZ)}px"><div class="tag">${tag}</div><div style="zoom:${MZ};width:390px;height:844px">${html}</div><div class="cap">${bold} <span>· ${rest}</span></div></div>`;
+const typing = (right, hist, text) => talk({ kb: true, noShrimp: true, right, said: hist, after: `<div class="field" style="align-self:stretch;margin:0 24px 12px;flex:none">${text}</div>`, strip: `<div class="strip" style="padding-bottom:12px">${close}<div class="key">${P.icon('agent', 28)}</div><div class="sp"></div>${act('Send')}</div>` });
+const row6 = (cells) => `<div style="display:flex;justify-content:space-between">${cells.join('\n')}</div>`;
+const fl = (bottom, h) => `<div class="float" style="bottom:${bottom}px">${h}</div>`;
+const gap = strip('<div style="height:60px"></div>');
+const blob = (w, h, inner) => `<div style="width:${w}px;height:${h}px;border-radius:32px;background:var(--inv);display:flex;align-items:center;justify-content:center;position:relative">${inner}</div>`;
+const shrimpIn = P.icon('agent', 34, 'var(--oninv)', 'var(--inv)');
+add('R11Morph', '2 · TALKING, THE TWO MOVEMENTS', 'Out of the key, into the history', 'The same key and the same pill, not two things that swap. Times are proposals for the build. With reduced motion each step simply cuts.', [
+  sec('The key becomes the pill'),
+  row6([
+    mcell(phone(false, home()), '0 MS', 'You tap', 'the key answers at once'),
+    mcell(phone(false, { ...home(), faintBody: 0.45, strip: gap, float: fl(72, blob(236, 62, shrimpIn)) }), '80 MS', 'It lifts off', 'it gets narrower as it rises; Home steps back'),
+    mcell(phone(false, talk({ faint: 0.5, said: EGGS.join(''), show: 0.3, key: '', float: fl(176, blob(168, 80, `<div style="opacity:.35;position:absolute">${shrimpIn}</div><div style="opacity:.65">${P.icon('mic', 34, 'var(--oninv)')}</div>`)) })), '200 MS', 'The shrimp follows', 'it comes up under the key; its picture gives way to the microphone'),
+    mcell(phone(false, talk({ said: EGGS.join(''), bub: P.micPill, quiet: true, key: 'Tap to send' })), '320 MS', 'The pill', 'it listens from here on, not before'),
+    mcell(phone(false, LISTEN({ said: EGGS.join('') })), 'YOU SPEAK', 'The waves', 'they grow out of the microphone, as on the device'),
+    mcell(phone(false, typing('', EGGS.join(''), '<i></i>')), 'OR THE KEYBOARD', 'The pill goes away', 'the shrimp sinks with it, the field comes up'),
+  ]),
+  sec('The bubble moves into the history'),
+  row6([
+    mcell(phone(false, talk({ said: said(Q1), bub: dots, quiet: true, key: '' })), 'SENT', 'Your message is on top', 'what came before has scrolled up'),
+    mcell(phone(false, talk({ said: said(Q1), bub: A1 })), 'THE ANSWER', 'In the bubble', 'a second, plus 70 ms a character: here about 4 s'),
+    mcell(phone(false, talk({ said: said(Q1), show: 0.3, key: '', float: `<div style="position:absolute;z-index:5;left:46px;top:330px"><div class="bub quiet" style="margin:0;font-size:21px;line-height:26px;padding:14px 20px;opacity:.6">${A1}</div></div>` })), 'ITS TIME IS OVER', 'It travels up', 'it loses its tail and its black; the shrimp sinks. 240 ms'),
+    mcell(phone(false, rest(said(Q1, P.it(flat(A1))))), 'IN THE HISTORY', 'Under your message', 'the shrimp is in its key again'),
+    mcell(phone(false, LISTEN({ said: said(Q1, P.it(flat(A1))) })), 'YOU TAP AGAIN', 'Nothing jumps', 'the history stays where it is while you speak'),
+    mcell(phone(false, talk({ said: P.tm('9:42') + P.me(Q2), bub: dots, quiet: true, key: '' })), 'SENT AGAIN', 'The new one takes the top', 'the first exchange is one flick above'),
+  ]),
+  notes(
+    ['A tap too early', 'a second tap in the first 320 ms closes it again and sends nothing.'],
+    ['Nothing said', 'the microphone pales after 6 s and goes back into the key after 8 s, as on the device.'],
+    ['You scrolled up', 'a new answer does not pull you down. It shows as the bubble, and then waits below.'],
+    ['You tap during the bubble', 'it goes into the history at once and the pill is there.'],
+  ),
+], 1240);
 
 const under = (h) => `<div style="align-self:stretch;margin-bottom:22px">${h}</div>`;
 add('R11TalkEdge', '2 · TALKING, WHEN IT DOES NOT WORK', 'Misheard, typed, not allowed, away', 'Every one of these says what happened and what to do. Typing is always there, one quiet key on the right, and never the first thing you see.', [
   sec('It heard you wrong, or you would rather type'),
   grid([
-    cell(phone(false, talk({ right: 'Thinking', said: said('Remind me to call the <u style="text-decoration-thickness:2px;text-underline-offset:4px">density</u> at nine.'), bub: dots, quiet: true, keyCls: 'line' })), 'MISHEARD', 'You see it at once', '“density” should be “dentist”. Tap the sentence: it stops thinking'),
-    cell(phone(false, talk({ kb: true, right: 'Fix it', noShrimp: true, said: `<div class="said"><div class="lab">YOU SAID</div><div class="field" style="margin-top:8px">Remind me to call the dentist<i></i> at nine.</div><div class="d" style="margin-top:12px">Sent again, it takes the place of the first one.</div></div>`, strip: `<div class="strip" style="padding-bottom:12px">${close}<div class="sp"></div>${act('Send')}</div>` })), 'YOU FIX IT', 'Change the word, send', 'if it had already answered, it is told that you meant something else'),
-    cell(phone(false, talk({ kb: true, size: 110, said: `<div class="said"><div class="field">Is the parcel here yet?<i></i></div></div>`, strip: `<div class="strip" style="padding-bottom:12px">${close}<div class="sp"></div><div class="key">${P.icon('mic', 24)}</div>${act('Send')}</div>` })), 'TYPING', 'The quiet way', 'in a meeting, or at night. The answer comes back in the same bubble'),
+    cell(phone(false, talk({ right: 'Thinking', said: said('Remind me to call the <u style="text-decoration-thickness:2px;text-underline-offset:4px">density</u> at nine.'), bub: dots, quiet: true, key: '' })), 'MISHEARD', 'You see it at once', '“density” should be “dentist”. Tap your message: it stops thinking'),
+    cell(phone(false, typing('Fix it', P.tm('9:41') + P.me('Remind me to call the density at nine.').replace('class="me"', 'class="me" style="opacity:.45"'), 'Remind me to call the dentist<i></i> at nine.')), 'YOU FIX IT', 'Change the word, send', 'the new message takes the place of the pale one. If it had answered, it is told you meant something else'),
+    cell(phone(false, typing('', FREE.join(''), 'Is the parcel here yet?<i></i>')), 'TYPING', 'The pill goes away', 'in a meeting, or at night. The shrimp’s key on the left goes back to speaking; the answer comes as the same bubble'),
   ]),
   sec('The microphone'),
   grid([
-    cell(phone(false, talk({ bub: 'May I use the<br>microphone? Only while<br>you hold the key.', strip: strip(act('Type instead', 'line'), '<div class="sp"></div>', act('Allow')) })), 'THE FIRST TIME', 'It asks before the phone does', '“Allow” brings the phone’s own question. Sound goes to your hub and nowhere else'),
+    cell(phone(false, talk({ bub: 'May I use the<br>microphone? Only after<br>you tap the key.', strip: strip(act('Type instead', 'line'), '<div class="sp"></div>', act('Allow')) })), 'THE FIRST TIME', 'It asks before the phone does', '“Allow” brings the phone’s own question. Sound goes to your hub and nowhere else'),
     cell(phone(false, { kind: 'agent', name: 'Your shrimp', right: '', head: 'It can’t hear you', sub: 'The microphone is off for OpenShrimp on this phone.', body: pane('alt', col('<div class="lab">TO TURN IT ON</div>', '<div class="p" style="margin-top:6px">In the phone’s settings, open Apps, then OpenShrimp, and allow the microphone.</div>')) + pane('', col('<div class="d">Typing works without it. Answers are the same.</div>')), strip: P.acts(act('Type instead')) }), 'YOU SAID NO ONCE', 'Where to change it', 'the words follow the phone or browser you use. The action is what works now'),
-    cell(phone(false, talk({ bub: err('I didn’t catch<br>that.'), key: 'Hold to talk' })), 'NOTHING IN IT', 'As on the shrimp', 'the mark leads, the words are its own. Hold and say it again'),
+    cell(phone(false, talk({ bub: err('I didn’t catch<br>that.'), key: 'Tap to talk' })), 'NOTHING IN IT', 'As on the shrimp', 'the mark leads, the words are its own. Tap and say it again'),
   ]),
   sec('The other side'),
   grid([
     cell(phone(false, home({ link: 'Reconnecting…', head: 'Reconnecting', key: 'Home hub is away', keyCls: 'dim' })), 'THE HUB IS AWAY', 'The key says so', 'it does not listen then. Nothing is kept to be sent later, when you may have changed your mind'),
-    cell(phone(false, talk({ said: said(Q2), bub: err('I lost the connection.<br>One moment.'), keyCls: 'dim', key: 'One moment' })), 'IT DROPS HALFWAY', 'It waits ten seconds', 'then “I’m back. Say it again?”, or “Still no connection.” What you typed stays in the field'),
-    cell(phone(false, talk({ bub: 'I’m talking at Desk.<br>One moment.', keyCls: 'dim', key: 'In a moment', right: '' })), 'SOMEONE TALKS AT THE DESK', 'One talk at a time', 'the key comes back by itself when the other one is over. What is said there is not shown here'),
+    cell(phone(false, talk({ said: said(Q2), bub: err('I lost the connection.<br>One moment.'), keyCls: 'dim', key: 'One moment…' })), 'IT DROPS HALFWAY', 'It waits ten seconds', 'then “I’m back. Say it again?”, or “Still no connection.” What you typed stays in the field'),
+    cell(phone(false, talk({ bub: 'I’m talking at Desk.<br>One moment.', keyCls: 'dim', key: 'In a moment…', right: '' })), 'SOMEONE TALKS AT THE DESK', 'One talk at a time', 'the key comes back by itself when the other one is over. Then their talk stands in the history'),
   ]),
   sec('Long, and large'),
   grid([
     cell(phone(false, talk({ said: said('Look into quiet fans and send me a report.'), bub: 'Done. Take a tower fan.<br>The rest is here:', under: '', after: under(pane('news', `${P.icon('sheet')}${col(`<div class="n2">${P.REPORT}</div>`, '<div class="d">A report · 1 picture, 1 link</div>')}${P.chev}`, 'min-height:84px')) , size: 150 })), 'MORE THAN A BUBBLE', 'It sends it instead', 'the answer in one line, the rest as a thing to open. On the desk it says “It’s on your phone”'),
-    cell(phone(false, talk({ big: true, size: 140, said: said('Ist Freitagabend frei?', 'DU SAGTEST'), bub: 'Ja, ab fünf.<br>Robin fragt nach<br>Essen um sieben.' })), 'LARGER TEXT, IN GERMAN', 'The words come first', 'the shrimp gives way, the keys keep their place'),
+    cell(phone(false, talk({ big: true, size: 140, said: said('Ist Freitagabend frei?'), key: 'Antippen', bub: 'Ja, ab fünf.<br>Robin fragt nach<br>Essen um sieben.' })), 'LARGER TEXT, IN GERMAN', 'The words come first', 'the shrimp gives way, the keys keep their place'),
     cell(phone(false, talk({ bub: 'Voice isn’t set up<br>on your hub yet.', strip: strip(close, act('Type', 'line'), '<div class="sp"></div>', act('Set it up')) })), 'A HUB WITHOUT VOICE', 'The way out is there', '“Set it up” opens Settings, Voice, where the hub fetches what it needs'),
   ]),
 ]);
@@ -186,7 +227,7 @@ add('R11Sent', '3 · A THING IT SENT', '“Look into it and send me the report�
     cell(phone(false, P.sent()), 'SENT TO YOU', 'New, read, kept, coming', 'a long title wraps. “Coming” is what is due, and the app behind it'),
     cell(phone(false, P.report({ down: true, kept: true })), 'KEPT', 'One control', '“Keep” lets it stay. That is all the sorting there is'),
     cell(phone(false, P.sent({ empty: true })), 'EMPTY', 'It says how to fill it', 'the row on Home says “Nothing now”'),
-    cell(phone(false, { kind: 'sheet', name: 'From your assistant', head: 'This one is gone', body: pane('alt', col('<div class="p">You read it on 2 December, and it left a week later. Ask for it again if you need it.</div>')), strip: strip(back, talkKey('Hold to talk')) }), 'AN OLD NOTIFICATION', 'Never an empty page', 'it says why it is gone'),
+    cell(phone(false, { kind: 'sheet', name: 'From your assistant', head: 'This one is gone', body: pane('alt', col('<div class="p">You read it on 2 December, and it left a week later. Ask for it again if you need it.</div>')), strip: strip(back, talkKey()) }), 'AN OLD NOTIFICATION', 'Never an empty page', 'it says why it is gone'),
     cell(phone(false, P.report({ big: true })), 'LARGER TEXT', 'The page grows', 'nothing is cut. The picture keeps its width'),
   ]),
   table(['So that it never fills up', ''], [
@@ -278,7 +319,7 @@ add('R11Apps', '6 · APPS AND LATELY', 'What an app does, and what you missed', 
     cell(phone(false, P.app({ broken: true })), 'IT STOPPED', 'Why, and what happens next', 'not orange: it asks nothing of you'),
     cell(phone(false, P.shrimps()), 'SHRIMPS', '“Lately” is their last row', 'what is on a screen is in its picture; what left it is one step further'),
     cell(phone(false, P.lately()), 'LATELY', 'On the shelf, and gone', '“Show” brings a widget back to the shrimp. A gone one opens here, to read'),
-    cell(phone(false, P.lately({ empty: true })), 'LATELY, EARLY IN THE DAY', 'Empty is fine', 'it starts fresh every night, like the conversation'),
+    cell(phone(false, P.lately({ empty: true })), 'LATELY, EARLY IN THE DAY', 'Empty is fine', 'it starts fresh every night'),
   ]),
 ]);
 
@@ -286,7 +327,7 @@ add('R11Apps', '6 · APPS AND LATELY', 'What an app does, and what you missed', 
 // Beside an open conversation the list has no key to talk: there is only ever one.
 const quietList = (o) => ({ ...o, strip: strip('<div style="height:60px"></div>') });
 add('R11Desktop', '7 · A DESKTOP WINDOW', 'The list beside the place', 'The rule that is built already: what you opened stands beside the list you opened it from. Every new place fits it without a layout of its own. 1280 × 800.', [
-  wcell(win(false, quietList(home()), talk({ said: said(Q1), bub: A1, chip: 'Earlier' })), 'TALKING', 'The conversation is the opened place', 'the key to talk moves here from the list. Click to listen, click again to send, or hold it. Escape closes it'),
+  wcell(win(false, quietList(home()), talk({ said: said(Q1), bub: A1, chip: 'Earlier' })), 'TALKING', 'The conversation is the opened place', 'the key to talk moves here from the list. Click to speak, click again to send. Escape closes it'),
   wcell(win(false, { ...P.report({ full: true }), strip: strip(back) }, talk({ name: P.REPORT, said: said('And what does it cost to run?'), bub: 'About two cents a night,<br>on the lowest step.' })), 'ASKING ABOUT A REPORT', 'The page beside the talk', 'back from the talk leads to the report, so the report is the column on the left. Nothing had to be designed for it'),
   wcell(win(true, P.sent({ open: true }), P.report({ full: true })), 'READING, DARK', 'A column to read in', 'never wider than 720, so a line stays readable'),
   wcell(win(false, P.settings({ open: 'assistant' }), P.assistant({ rest: true })), 'SETTINGS', 'Seven names, one page', 'moving between categories replaces the page; back leads to Home'),
@@ -298,14 +339,14 @@ add('R11Desktop', '7 · A DESKTOP WINDOW', 'The list beside the place', 'The rul
 add('R11Dark', '8 · DARK', 'The same, in dark', 'It follows the phone. In dark the phone is closest to the shrimp: black, warm white, orange only for your turn.', [
   grid([
     cell(phone(true, home({ news: true })), 'HOME, WITH NEWS', 'Two lines, warm white', 'the same form as in light'),
-    cell(phone(true, HOLD()), 'LISTENING', 'The bubble turns', 'as on the shrimp: warm white with black bars'),
-    cell(phone(true, talk({ said: said(Q1), bub: A1, chip: 'Earlier' })), 'THE ANSWER', 'The brightest thing', 'your own words step back'),
+    cell(phone(true, LISTEN({ said: EGGS.join('') })), 'LISTENING', 'The bubble turns', 'as on the shrimp: warm white with black bars'),
+    cell(phone(true, talk({ said: said(Q1), bub: A1, chip: 'Earlier' })), 'THE ANSWER', 'The brightest thing', 'your own words step back, tinted'),
     cell(phone(true, P.askScreen(true)), 'YOUR YES', 'Orange is the same', 'in both modes'),
     cell(phone(true, P.report()), 'A REPORT', 'Easy at night', 'pictures keep their own colours'),
     cell(phone(true, P.assistant()), 'ASSISTANT', 'The controls turn', 'what is chosen is filled'),
     cell(phone(true, P.found()), 'A NEW CONNECTION', 'Step 2', 'the two calm tones carry it'),
-    cell(phone(true, talk({ bub: 'I’m talking at Desk.<br>One moment.', keyCls: 'dim', key: 'In a moment' })), 'BUSY', 'A pale key', 'not orange: it is not your turn'),
-    cell(phone(true, P.sent()), 'SENT TO YOU', 'News between its lines', 'read ones are calm'),
+    cell(phone(true, talk({ bub: 'I’m talking at Desk.<br>One moment.', keyCls: 'dim', key: 'In a moment…' })), 'BUSY', 'No key to tap', 'not orange: it is not your turn'),
+    cell(phone(true, rest(RAIN, EGGS, FREE)), 'THE HISTORY', 'Two tones', 'your words tinted, the shrimp’s plain'),
   ]),
 ]);
 

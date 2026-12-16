@@ -60,6 +60,16 @@ const css = `
 .stage+.strip{background:var(--bg2)}
 .said{align-self:stretch;padding:0 28px;flex:none}
 .said .n2{margin-top:6px}
+.hist{flex:1;min-height:0;align-self:stretch;overflow:hidden;padding:0 28px;display:flex;flex-direction:column;gap:12px}
+.hist>*{flex:none}
+.tm{${ty(15, 20, 500)};color:var(--dim);display:flex;align-items:center;gap:12px}
+.tm::after{content:'';flex:1;height:2px;background:var(--bg2)}
+*+.tm{margin-top:12px}
+.me{align-self:flex-end;max-width:296px;background:var(--bg2);border-radius:22px;padding:11px 18px 12px;${ty(18, 24, 600, -0.01)}}
+.it{align-self:flex-start;max-width:306px;${ty(18, 25, 600, -0.01)}}
+.ev{${ty(15, 20, 500)};color:var(--dim);display:flex;align-items:center;gap:8px}
+.hint{flex:1;text-align:center;${ty(17, 22, 600)};color:var(--dim);white-space:nowrap}
+.float{position:absolute;z-index:5;left:0;right:0;display:flex;justify-content:center}
 .bub{position:relative;flex:none;width:max-content;max-width:334px;background:var(--inv);color:var(--oninv);border-radius:30px;padding:17px 24px 19px;margin-bottom:22px;${ty(24, 29, 700, -0.02)}}
 .bub::after{content:'';position:absolute;left:50%;bottom:-10px;margin-left:-11px;border:11px solid transparent;border-top-color:var(--inv);border-bottom:0}
 .bub.quiet::after{display:none}
@@ -113,19 +123,22 @@ const MY = {
 const back = `<div class="key">${ic('back', 24, FG, 2.6)}</div>`;
 const close = `<div class="key">${ic('close', 24, FG, 2.6)}</div>`;
 const board = `<div class="key">${ic('keyboard', 26, FG, 2.2)}</div>`;
-const talkKey = (text = 'Hold to talk', cls = 'fill') => `<div class="key talk ${cls}">${MIC(24, cls === 'fill' ? ON : 'currentColor')}${text}</div>`;
+// The key shows the shrimp; a tap makes it rise and become the pill (R11Morph).
+const talkKey = (text = 'Talk', cls = 'fill') => `<div class="key talk ${cls}">${icon('agent', 28, cls === 'fill' ? ON : 'currentColor', cls === 'fill' ? INV : PB)}${text}</div>`;
+const hint = (text) => `<div class="hint">${text}</div>`;
 const act = (text, cls = 'fill') => `<div class="key ${cls}">${text}</div>`;
 const strip = (...keys) => `<div class="strip">${keys.join('')}</div>`;
 const acts = (...keys) => strip(back, '<div class="sp"></div>', ...keys);
 const boardOff = board.replace('class="key"', 'class="key dim" style="padding:0"').replaceAll(FG, 'var(--off)');
-const stageStrip = (text, cls) => strip(close, talkKey(text, cls), cls === 'dim' ? boardOff : board);
+// While the shrimp is up its key is gone from the strip: a word says what a tap does.
+const stageStrip = (text, cls) => strip(close, text === undefined ? talkKey() : hint(text), cls === 'dim' ? boardOff : board);
 
 // ---- the frame ----------------------------------------------------------------------------------
 // o: {kind, name, right, head, sub, body, strip, need, big (larger text), kb (keyboard up),
 // over (a sheet over it)}. `screen` is the content alone: a phone or a column of a window.
 const inner = (dark, o) => `<div class="s" style="${o.need ? NEED : VARS(dark)}${o.big ? ';--t:1.25' : ''}${o.kb ? ';bottom:302px' : ''}">
 <div class="top"><div class="by">${icon(o.kind, 24, FG, 'var(--bg)')}<b>${o.name}</b>${o.chip ? `<div class="chip">${o.chip}</div>` : `<span>${o.right ?? ''}</span>`}</div>${o.head ? `<div class="h">${o.head}</div>` : ''}${o.sub ? `<div class="sub">${o.sub}</div>` : ''}</div>
-${o.stage ? `${o.stage}` : `<div class="body">${o.body ?? ''}</div>`}${o.undo ?? ''}${o.strip ?? ''}</div>`;
+${o.stage ? `${o.stage}` : `<div class="body"${o.faintBody ? ` style="opacity:${o.faintBody}"` : ''}>${o.body ?? ''}</div>`}${o.undo ?? ''}${o.strip ?? ''}${o.float ?? ''}</div>`;
 const sheetOf = (dark, o) => `<div class="scrim"></div><div class="sheet" style="${VARS(dark)};--t:1;color:var(--fg);font-family:'Space Grotesk',sans-serif">
 <div class="top"><div class="by">${icon(o.kind, 24, FG, 'var(--bg)')}<b>${o.name}</b><span>${o.right ?? ''}</span></div><div class="h">${o.head}</div>${o.sub ? `<div class="sub">${o.sub}</div>` : ''}</div><div class="body">${o.body}</div>${o.strip}</div>`;
 // The system's letters, drawn roughly: they belong to the phone.
@@ -157,12 +170,17 @@ const BARS = [12, 26, 44, 30, 54, 40, 58, 34, 46, 22, 14];
 const waves = `<div class="waves">${BARS.map((h) => `<i style="height:${h}px"></i>`).join('')}</div>`;
 const dots = '<div class="dots"><i></i><i style="opacity:.55"></i><i style="opacity:.3"></i></div>';
 const shr = (size = 190, show = 0.56) => rising(size, O, K, show);
-const said = (text, lab = 'YOU SAID', extra = '') => `<div class="said"><div class="lab">${lab}</div><div class="n2" style="color:var(--dim)">${text}</div>${extra}</div>`;
+const micPill = `<div style="height:58px;width:92px;display:flex;align-items:center;justify-content:center">${MIC(46, ON)}</div>`;
+// The history: a time before each exchange, your words tinted on the right, the shrimp's plain.
+const tm = (t, where) => `<div class="tm">${t}${where ? ` · ${where}` : ''}</div>`;
+const me = (t) => `<div class="me">${t}</div>`, it = (t) => `<div class="it">${t}</div>`;
+const ev = (t) => `<div class="ev">${ic('check', 18, DIMC, 3)}${t}</div>`;
+const said = (text, ...more) => `${tm('9:41')}${me(text)}${more.join('')}`;
 // The stage: what was said on top, the shrimp and its bubble at the bottom, behind the strip.
 const talk = (o = {}) => ({
   kind: 'agent', name: o.name ?? 'Your shrimp', right: o.right ?? '', chip: o.chip, big: o.big, kb: o.kb,
-  stage: `<div class="stage"><div style="height:26px;flex:none"></div>${o.said ?? ''}<div style="flex:1"></div>${o.under ?? ''}${o.bub === undefined ? '' : `<div class="bub${o.quiet ? ' quiet' : ''}">${o.bub}</div>`}${o.after ?? ''}${o.noShrimp ? '' : shr(o.size, o.show)}</div>`,
-  strip: o.strip ?? stageStrip(o.key ?? 'Hold to talk', o.keyCls),
+  stage: `<div class="stage"><div style="height:22px;flex:none"></div><div class="hist"${o.faint ? ` style="opacity:${o.faint}"` : ''}>${o.said ?? ''}</div><div style="height:14px;flex:none"></div>${o.under ?? ''}${o.bub === undefined ? '' : `<div class="bub${o.quiet ? ' quiet' : ''}">${o.bub}</div>`}${o.after ?? ''}${o.noShrimp ? '' : shr(o.size, o.show)}</div>`,
+  strip: o.strip ?? stageStrip(o.noShrimp ? undefined : (o.key ?? 'Tap to talk'), o.keyCls), float: o.float,
 });
 const err = (text) => `<div style="display:flex;gap:14px;align-items:center">${WARN(30, ON, INV)}<div>${text}</div></div>`;
 const Q1 = 'Is Friday evening free?', Q2 = 'Write Robin that seven works.';
@@ -317,4 +335,4 @@ const shrimps = () => ({
   body: `${shrimpPane()}${pane('', `${thumb(116, 'reminders')}${col('<div class="n" style="font-size:30px;line-height:34px">Upstairs reading corner</div>', '<div class="d" style="margin-top:2px">On the shelf · on power</div>')}`, 'min-height:156px')}${nav('alt', 'stack', 'Lately', '2 on the shelf · 3 gone today')}`, strip: acts(act('Pair')),
 });
 
-module.exports = { css, VARS, O, W, K, ic, icon, WARN, MY, phone, win, inner, strip, stageStrip, acts, act, back, close, board, talkKey, talk, said, err, waves, dots, shr, home, askPane, askScreen, report, sent, lockScreen, settings, assistant, agents, style, hubPage, rename, shrimpPage, voice, notifications, connections, address, found, provider, connected, apiKey, ownClient, program, signInStopped, paste, apps, app, lately, shrimps, pane, col, nav, chev, seg, link, Q1, Q2, HUB, REPORT, mini, SCREEN, thumb };
+module.exports = { css, VARS, O, W, K, ic, icon, WARN, MY, phone, win, inner, strip, stageStrip, acts, act, back, close, board, talkKey, hint, micPill, tm, me, it, ev, talk, said, err, waves, dots, shr, home, askPane, askScreen, report, sent, lockScreen, settings, assistant, agents, style, hubPage, rename, shrimpPage, voice, notifications, connections, address, found, provider, connected, apiKey, ownClient, program, signInStopped, paste, apps, app, lately, shrimps, pane, col, nav, chev, seg, link, Q1, Q2, HUB, REPORT, mini, SCREEN, thumb };

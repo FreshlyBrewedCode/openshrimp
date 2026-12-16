@@ -41,6 +41,7 @@ function setup() {
     connection,
     key: "desk-key",
     name: "desk",
+    model: "shrimp-c6",
     firmware: "0.2.3",
     send: (m) => sent.push(m),
     sendBinary: (b) => {

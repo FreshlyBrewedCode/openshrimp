@@ -199,6 +199,39 @@ describe("the shrimps, one at a time", () => {
     expect(s3.offers).toHaveLength(1);
     expect(s3.image).toBe(w.sha(N1.version, BOARD_S3));
     expect(unknown.offers).toHaveLength(0);
+    expect(hub.system.state().run?.shrimps[2]?.text).toBe(
+      "unknown model board: cannot choose between firmware images",
+    );
+  });
+
+  test("a C6-only release skips the S3 and updates the C6", async () => {
+    const s3 = shrimp("first", { board: BOARD_S3, chip: CHIP_S3 });
+    const c6 = shrimp("second");
+    const { hub } = await onN1([s3, c6]);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "test" });
+    await waitFor(() => ended(hub), "C6 updated");
+    expect(steps(hub)).toEqual(["first skipped", "second updated"]);
+    expect(hub.system.state().run?.shrimps[0]?.text).toBe(
+      `${N1.version} carries no firmware for ${BOARD_S3}`,
+    );
+    expect(s3.offers).toHaveLength(0);
+    expect(c6.offers).toHaveLength(1);
+  });
+
+  test("an image lost after staging is still a failure", async () => {
+    const c6 = shrimp("first");
+    const { w, hub } = await onN1([c6]);
+    c6.off = true;
+    c6.drop();
+    await hub.system.approve({ version: N1.version, by: "owner", who: "test" });
+    await waitFor(() => hub.system.state().run?.phase === "waiting", "waiting for device");
+    rmSync(join(w.dirs.data, "firmware", `${BOARD_C6}.bin`));
+    c6.off = false;
+    c6.connect(hub.hub);
+    await waitFor(() => ended(hub), "missing firmware");
+    expect(steps(hub)).toEqual(["first failed"]);
+    expect(hub.system.state().run?.shrimps[0]?.text).toContain("no longer has");
+    expect(c6.offers).toHaveLength(0);
   });
 
   test("away or below the power rule: it waits at the back, the others go on, and it is offered again when it can", async () => {
@@ -354,7 +387,7 @@ describe("only a release install updates itself", () => {
 });
 
 /** A run that reached the hub's restart (N → N+1), its state written; the hub stopped. */
-async function toRestart(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
+async function toRestart(shrimps: Shrimp[], o: { automatic?: boolean; mixed?: boolean } = {}) {
   const w = world(shrimps, o);
   const hub = await w.start(release(N));
   await trustAll(hub, shrimps);
@@ -379,6 +412,20 @@ async function onN1(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
 const ended = (r: HubRig) => !!r.system.state().run?.ended;
 
 describe("a restart at every step resumes the run or ends it in words", () => {
+  test("a saved board index from an older hub cannot steer an S3 to the C6 image", async () => {
+    const s3 = shrimp("first", { board: BOARD_S3, chip: CHIP_S3 });
+    const w = await toRestart([s3], { mixed: true });
+    w.editRun((run) => {
+      (run.shrimps as Record<string, unknown>[])[0]!.board = 0;
+    });
+    writeHealthMark(w.root, N1.version, Date.now());
+    const hub = await w.start(release(N1));
+    await waitFor(() => ended(hub), "legacy run resumes");
+    expect(steps(hub)).toEqual(["first updated"]);
+    expect(s3.offers).toHaveLength(1);
+    expect(s3.image).toBe(w.sha(N1.version, BOARD_S3));
+  });
+
   test("before the switch (the old hub again): failed, nothing changed, the staged firmware gone", async () => {
     const w = await toRestart([]);
     w.editRun((r) => {

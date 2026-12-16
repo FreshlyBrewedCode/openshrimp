@@ -262,6 +262,32 @@ export const SETTINGS: Settings = {
     others: ["Encrypted file"],
   },
   leaves: "What you say goes to Claude Code. Audio never leaves.",
+  headlines: {
+    source: "first-line",
+    isDefault: true,
+    style: "",
+    styleMax: 300,
+    sources: [
+      {
+        id: "off",
+        label: "Off",
+        words:
+          "Nothing of your prompt leaves the session, not even its first line. A session's own title, a headline command's line and Claude's questions still show; a long title still goes to the cheap model to be shortened.",
+      },
+      {
+        id: "first-line",
+        label: "First line",
+        words:
+          "Only the headline leaves the session: its title or your prompt's first line, at most 40 characters. A longer one than 28 goes to your cheap model's API at localhost:11434 to be shortened.",
+      },
+      {
+        id: "prompt",
+        label: "Whole prompt",
+        words:
+          "Your whole prompt, up to 8,000 characters, goes to your cheap model's API at localhost:11434, which writes the headline from it. Your hub uses it for that and keeps it nowhere.",
+      },
+    ],
+  },
 };
 
 /** The asks the fixtures start with or the mock brings in. */

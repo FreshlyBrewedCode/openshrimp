@@ -1,5 +1,5 @@
 {
-  "description": "Reports this Claude Code session to the local OpenShrimp hub (project, a headline from the session title or the prompt, working / needs you / done / failed; headline=off keeps it in the session). Silent when the hub isn't running.",
+  "description": "Reports this Claude Code session to the local OpenShrimp hub (project, a headline from the session title or the prompt, working / needs you / done / failed, and how many subagents work; headline=off keeps it in the session). Silent when the hub isn't running.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -87,6 +87,30 @@
       }
     ],
     "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/report.sh"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/report.sh"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {

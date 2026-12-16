@@ -416,6 +416,136 @@ describe("hook script → hub", () => {
     });
   });
 
+  test("subagents (#306): start, their tool calls and stop; the session counts those at work", async () => {
+    const { serving, send, token, url } = await setup();
+    const status = async (id: string) => {
+      const r = await fetch(`${url}/api/agents/${id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return r.status === 200 ? ((await r.json()) as Record<string, unknown>) : null;
+    };
+    await send("UserPromptSubmit", { prompt: "Look around the code" });
+    await until(() => seen(serving, SID), "session");
+    await send("SubagentStart", { agent_id: "a1", agent_type: "Explore" });
+    await until(() => seen(serving, SID)?.project === "openshrimp +1", "count 1");
+    expect(await status("a1")).toMatchObject({
+      parent: SID,
+      source: "claude-code",
+      state: "working",
+      widget: `agent-${SID}`,
+    });
+    expect(await status(SID)).toMatchObject({ source: "claude-code" });
+    // A plugin's agent (scoped type) and an internal one (no type: never reported).
+    await send("SubagentStart", { agent_id: "a2", agent_type: "my-plugin:reviewer" });
+    await send("SubagentStart", { agent_id: "a3", agent_type: "" });
+    await until(() => seen(serving, SID)?.project === "openshrimp +2", "count 2");
+    // A subagent's tool call: the session's detail as before, and the subagent is heard from.
+    await send("PreToolUse", {
+      agent_id: "a1",
+      agent_type: "Explore",
+      tool_name: "Read",
+      tool_input: { file_path: "/x/notes.md" },
+    });
+    await until(() => seen(serving, SID)?.detail === "Read · notes.md", "detail");
+    // The main thread's tool with an argument named agent_id: not a subagent.
+    await send("PreToolUse", {
+      tool_name: "mcp__tasks__stop",
+      tool_input: { agent_id: "zzz", agent_type: "Explore" },
+    });
+    await Bun.sleep(100);
+    expect(await status("zzz")).toBeNull();
+    expect(await status("a3")).toBeNull();
+    // A stop, also one that never had a start.
+    await send("SubagentStop", { agent_id: "a1", agent_type: "Explore" });
+    await send("SubagentStop", { agent_id: "nope", agent_type: "Explore" });
+    await until(() => seen(serving, SID)?.project === "openshrimp +1", "count 1 again");
+    expect(await status("a1")).toBeNull();
+    // The session's end takes the rest.
+    await send("SessionEnd", { reason: "exit" });
+    await until(() => !seen(serving, SID), "gone");
+    expect(await status("a2")).toBeNull();
+  });
+
+  test("subagents as Claude Code 2.1.346 sent them (captured, names and paths replaced)", async () => {
+    // Its own fields first, then tool_input: the script reads agent_id and agent_type only there.
+    const { serving, dir, env } = await setup();
+    const lines = readFileSync(
+      join(import.meta.dir, "fixtures/claude-code-2.1.346-subagent.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((l) => l.replaceAll('"cwd":"/home/user/src/example"', `"cwd":${JSON.stringify(dir)}`));
+    const sid = (JSON.parse(lines[0]!) as Event).session_id as string;
+    for (const l of lines) {
+      expect(l).toContain('"agent_id"');
+      if (l.includes('"tool_input"'))
+        expect(l.indexOf('"agent_id"')).toBeLessThan(l.indexOf('"tool_input"'));
+    }
+    const run = async (input: string | Event) =>
+      expect(await hook(input, env)).toMatchObject({ code: 0, out: "", err: "" });
+    await run({ ...event("UserPromptSubmit", { prompt: "Read a.txt" }, dir), session_id: sid });
+    await until(() => seen(serving, sid), "session");
+    const [start, tool, stop] = lines;
+    await run(start!);
+    await until(() => seen(serving, sid)?.project === "openshrimp +1", "count");
+    await run(tool!);
+    await until(() => seen(serving, sid)?.detail === "Read · a.txt", "detail");
+    expect(seen(serving, sid)?.project).toBe("openshrimp +1");
+    await run(stop!);
+    await until(() => seen(serving, sid)?.project === "openshrimp", "count gone");
+  });
+
+  test("subagent reports carry no project, so a hub before #306 refuses them", async () => {
+    const got: { method: string; path: string; body: string }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (req) => {
+        got.push({
+          method: req.method,
+          path: new URL(req.url).pathname,
+          body: await req.text(),
+        });
+        return new Response("{}");
+      },
+    });
+    cleanups.push(() => server.stop(true));
+    const env = { OPENSHRIMP_URL: `http://127.0.0.1:${server.port}`, OPENSHRIMP_TOKEN: "t0k" };
+    for (const [name, extra] of [
+      ["SubagentStart", { agent_id: "a1", agent_type: "Explore" }],
+      [
+        "PreToolUse",
+        { agent_id: "a1", agent_type: "Explore", tool_name: "Grep", tool_input: { pattern: "x" } },
+      ],
+      ["SubagentStop", { agent_id: "a1", agent_type: "Explore" }],
+    ] as const) {
+      const r = await hook(event(name, extra), env);
+      expect(r).toMatchObject({ code: 0, out: "", err: "" });
+    }
+    await until(() => got.length >= 4, "four calls");
+    const child = got.filter((g) => g.path === "/api/agents/a1");
+    expect(child.map((g) => g.method).sort()).toEqual(["DELETE", "PUT", "PUT"]);
+    const bodies = child.filter((g) => g.method === "PUT").map((g) => JSON.parse(g.body));
+    expect(bodies).toContainEqual({
+      parent: SID,
+      state: "working",
+      source: "claude-code",
+      headline: "Explore",
+      headlineFrom: "type",
+    });
+    expect(bodies).toContainEqual({
+      parent: SID,
+      state: "working",
+      source: "claude-code",
+      detail: "Grep",
+    });
+    for (const b of bodies) expect(b).not.toHaveProperty("project");
+    // The subagent's tool call still reports to the session, as before.
+    const session = got.find((g) => g.path === `/api/agents/${SID}`)!;
+    expect(JSON.parse(session.body)).toMatchObject({ state: "working", detail: "Grep" });
+  });
+
   test("project: the directory's name, the main repo's name in a worktree, no branch", async () => {
     const { serving, token } = start();
     const run = async (dir: string, session: string, cwd = dir) => {
@@ -1050,6 +1180,8 @@ describe("the plugin's files", () => {
         "SessionEnd",
         "Stop",
         "StopFailure",
+        "SubagentStart",
+        "SubagentStop",
         "UserPromptSubmit",
       ].sort(),
     );

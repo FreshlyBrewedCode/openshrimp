@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { HEADLINE_SOURCES, HEADLINE_STYLE_MAX, type HeadlineSource } from "@openshrimp/protocol";
 import type { BrainRole } from "./brain.ts";
 
 /**
@@ -154,11 +155,13 @@ const KNOWN_FIELDS = [
   "agentHeadlineStyle",
 ];
 
-/** What of the user's prompt an agent's headline is written from (`headlines.ts`). */
-export const HEADLINE_SOURCES = ["prompt", "first-line", "off"] as const;
-export type HeadlineSource = (typeof HEADLINE_SOURCES)[number];
-/** The most characters of `agentHeadlineStyle`: a few sentences, never a second job. */
-export const STYLE_MAX = 300;
+/**
+ * What of the user's prompt an agent's headline is written from (`headlines.ts`), and the most
+ * characters of `agentHeadlineStyle` (a few sentences, never a second job): the protocol's, so
+ * the phone (#213) and this file keep the same limits.
+ */
+export { HEADLINE_SOURCES, type HeadlineSource };
+export const STYLE_MAX = HEADLINE_STYLE_MAX;
 
 const RolesFile = z
   .object({

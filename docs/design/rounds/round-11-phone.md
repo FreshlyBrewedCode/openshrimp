@@ -6,8 +6,8 @@
 > to the shrimp, reading what it sent you, every setting, a new connection without a command.
 >
 > **Decided on 2026-12-16: see [What the user decided](#what-the-user-decided).** The text and the
-> boards below carry the decisions. No code, token or catalog changes; nothing of this round is
-> built yet. The rendered boards win over this text on how things look; the decisions win over
+> boards below carry the decisions. No code, token or catalog changes; of this round only
+> the headline settings are built (#309). The rendered boards win over this text on how things look; the decisions win over
 > the boards.
 >
 > **Taken as decided:** the Ember language and its parts (round 6); phones are added from the
@@ -322,7 +322,7 @@ Nothing here exists yet unless it says so. Sizes are rough: **small** is one pul
 
 | Part                          | In plain words                                                                                                                                                               | Size   |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| **More settings**             | the phone may read and change the headline source and style, "try it", the agents view, the language, the words to know                                                      | medium |
+| **More settings**             | the phone may read and change the agents view, the language, the words to know (the headline source and style are built: #309)                                                      | medium |
 | **How hard it thinks**        | the hub asks the model's program which steps it has, and sets one. The Claude Code adapter in use has this option; the hub sets its mode the same way today                  | small  |
 | **Names**                     | a label for the hub and for each shrimp, beside the fixed name that the keys hang on; removing a phone from another phone                                                    | small  |
 | **The page kit**              | the parts a page is made of, their checks, how they draw, and how a part follows the hub's live state; the size is known after the spike                                     | large  |
@@ -349,7 +349,7 @@ As the user decided: pages first, settings alongside, talking last.
    ([the questions](#the-page-kit-explored-first)).
 2. **Sent pages** and their notification, on the first small kit: Markdown, pictures, links, a few
    charts. Then the first part that shares its state with a widget, such as a list.
-3. **The settings, alongside:** headlines, how hard it thinks, names, voice. They do not wait for
+3. **The settings, alongside:** headlines (built, #309), how hard it thinks, names, voice. They do not wait for
    anything above and need no more decisions.
 4. **Adding a connection**, first with the copied return address, then without it.
 5. **An app's page and Lately.**

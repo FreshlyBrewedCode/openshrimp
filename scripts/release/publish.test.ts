@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { cleanUp, publish, type GitHub, type Release } from "./publish.ts";
 
 /** What happens to one call that publishes: done but the answer lost, not done, or refused. */
-type Patch = "lost" | "down" | "refused";
+type Patch = "lost" | "down" | "refused" | "limited";
 
 /** A GitHub with one release at most; its list of releases always lags (empty), as it may. */
 function fakeGitHub(
@@ -51,6 +51,7 @@ function fakeGitHub(
       if (req.method === "PATCH") {
         const what = o.patch?.shift();
         if (what === "refused") return Response.json({ message: "no" }, { status: 422 });
+        if (what === "limited") return Response.json({ message: "slow" }, { status: 429 });
         if (what === "down") return new Response("", { status: 502 });
         release = { ...release, ...((await req.json()) as object) };
         return what === "lost" ? new Response("", { status: 502 }) : Response.json(release);
@@ -162,7 +163,7 @@ describe("publishing a release", () => {
   });
 
   test("never an answer: the clean-up deletes nothing, as it may be going public", async () => {
-    const s = setup({ patch: ["down", "down", "down", "down", "down"] });
+    const s = setup({ patch: Array<Patch>(6).fill("down") });
     await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow("look at release 7");
     await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("only if it is a draft");
     expect(s.release()).not.toBeNull();
@@ -171,9 +172,34 @@ describe("publishing a release", () => {
 
   test("refused: said at once, and the clean-up deletes the draft", async () => {
     const s = setup({ patch: ["refused"] });
-    await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow("was not published: HTTP 422 no");
+    await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow(
+      "was not published (the last answer: HTTP 422 no)",
+    );
     expect(s.seen.filter((l) => l.startsWith("PATCH"))).toHaveLength(1);
     expect(await cleanUp(s.gh, "o/r", s.id)).toBe("deleted the draft 7");
+  });
+
+  test("held back by a rate limit: asked again, and deletable while only refused", async () => {
+    const s = setup({ patch: ["limited", "limited"] });
+    expect(await publish(s.gh, s.rel, s.id)).toBe(7);
+    const t = setup({ patch: Array<Patch>(6).fill("limited") });
+    await expect(publish(t.gh, t.rel, t.id)).rejects.toThrow("was not published");
+    expect(await cleanUp(t.gh, "o/r", t.id)).toBe("deleted the draft 7");
+  });
+
+  test("refused after an unknown answer: still nothing is deleted", async () => {
+    const s = setup({ patch: ["down", ...Array<Patch>(5).fill("refused")] });
+    await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow("look at release 7");
+    await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("only if it is a draft");
+    expect(s.release()).not.toBeNull();
+  });
+
+  test("published, then an old read says draft: the clean-up deletes nothing", async () => {
+    const s = setup();
+    await publish(s.gh, s.rel, s.id);
+    s.release()!.draft = true;
+    await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("only if it is a draft");
+    expect(s.release()).not.toBeNull();
   });
 
   test("the files go to GitHub's upload address only", async () => {

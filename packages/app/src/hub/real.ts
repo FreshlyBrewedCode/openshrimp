@@ -278,7 +278,7 @@ export function refusal(code: string, hub: string): Extract<LinkState, { kind: "
       return {
         kind: "refused",
         reason: "removed",
-        fix: `${hub} doesn't know this phone any more. Add it again with openshrimp phone on your hub's computer.`,
+        fix: `${hub} doesn't know this phone any more. Add it again with openshrimp device invite on your hub's computer.`,
       };
     case "version":
       return {
@@ -296,7 +296,7 @@ export function refusal(code: string, hub: string): Extract<LinkState, { kind: "
       return {
         kind: "refused",
         reason: "other",
-        fix: "Your hub turned this phone away. Add it again with openshrimp phone on your hub's computer.",
+        fix: "Your hub turned this phone away. Add it again with openshrimp device invite on your hub's computer.",
       };
   }
 }

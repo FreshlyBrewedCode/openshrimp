@@ -9,7 +9,7 @@ import { PHONE_WINDOW_MS } from "./phone-api.ts";
 import { SAY_KEY_FILE } from "./server.ts";
 
 /**
- * `openshrimp phone` (ADR 0014, section 2): enrol a phone. It opens the running hub's enrolment
+ * `openshrimp device invite` (ADR 0014, section 2): enrol a phone. It opens the running hub's enrolment
  * window (ten minutes, one phone, one use; the hub draws the 128-bit secret), prints the link,
  * a QR code of it and the same secret as a code to type, waits for the phone, asks for a name,
  * writes the phone into `devices.json` as kind `phone` (the CLI writes it, as for `device pair`),
@@ -21,11 +21,6 @@ import { SAY_KEY_FILE } from "./server.ts";
 
 type Out = (line: string) => void;
 type Event = PairingEvent & { n: number };
-
-export const PHONE_HELP = `  phone [--url https://<name>[:port]] [--name <name>]
-                                 Enrol a phone: prints a link, its QR code and a code to type,
-                                 for the OpenShrimp app on the phone (once, for 10 minutes)
-`;
 
 export interface PhoneOptions {
   port: number;
@@ -180,10 +175,10 @@ export async function phoneCommand(o: PhoneOptions): Promise<number> {
       } else if (e.kind === "closed") {
         if (e.reason === "failures")
           err(
-            `Closed: ${MAX_FAILURES} phones came without the right secret. Run openshrimp phone again.`,
+            `Closed: ${MAX_FAILURES} phones came without the right secret. Run openshrimp device invite again.`,
           );
         else if (e.reason === "time" && !paired)
-          err(`The link ran out after ${minutes} minutes. Run openshrimp phone again.`);
+          err(`The link ran out after ${minutes} minutes. Run openshrimp device invite again.`);
         else if (e.reason === "ended" && !paired) err("Closed.");
         return paired ? 0 : 1;
       }

@@ -53,7 +53,7 @@ import {
 } from "./update/install-root.ts";
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
-import { PHONE_HELP, phoneCommand } from "./cli-phone.ts";
+import { phoneCommand } from "./cli-phone.ts";
 import { runningHubLan, setupCommand } from "./device-setup.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
@@ -77,7 +77,7 @@ Commands:
                                  agents API only. assistant: also composes the screen over MCP
   token list                     List tokens and their role (never the secrets)
   token revoke <id|name>         Revoke a token
-${DEVICE_HELP}${PHONE_HELP}  connect claude-code [--role assistant|watched]
+${DEVICE_HELP}  connect claude-code [--role assistant|watched]
                                  Set up Claude Code: token, client file, plugin, and for the
                                  assistant the MCP server (asks for the role when not given)
   disconnect claude-code         Undo all of it
@@ -105,11 +105,11 @@ Options:
   --dev               serve: the development flag: the simulator (unsigned, or unpaired on
                       version 3) gets in on loopback without pairing. Never on a hub you use
   --public-url <url>  serve: the address phones use for this hub (https://<name>[:port]; env
-                      OPENSHRIMP_PUBLIC_URL): what openshrimp phone puts in its link. Default:
+                      OPENSHRIMP_PUBLIC_URL): what openshrimp device invite puts in its link. Default:
                       https://<the one --allow-host>, else this computer only
   --app-plain-http    serve: also serve the phone app on plain HTTP away from this computer (its
                       code then travels in clear). Off: HTTPS (a proxy's X-Forwarded-Proto) or loopback
-  --url <address>     phone: the address the phone should use (default: the hub's --public-url)
+  --url <address>     device invite: the address the phone should use (default: the hub's --public-url)
   --serial <port>     device setup: the shrimp's serial port (else found on USB; --port <path> too)
   --wifi-ssid <name>  device setup: the Wi-Fi network (else asked, from the networks the shrimp sees)
   --wifi-password-file <file>
@@ -120,7 +120,7 @@ Options:
   --no-pair           device setup: stop once the shrimp reached the hub (else device pair follows)
   --status            device setup: show what the shrimp has, change nothing
   --keep-open         device pair: keep the window open for the next shrimp
-  --name <name>       device pair, phone: the new device's name (else asked)
+  --name <name>       device pair, device invite: the new device's name (else asked)
   --voice-idle <min>  serve: speech to text stops this many minutes after its last use (default
                       10, env OPENSHRIMP_VOICE_IDLE); it loads again when a device listens
   --format <f>        voice transcribe, voice say: pcm16 (default) or ima-adpcm
@@ -316,8 +316,14 @@ async function main(argv: string[]): Promise<number> {
     });
   }
 
-  if (command === "phone" && !action) {
-    if (port === 0) throw new Error("phone needs the hub's real port (not 0)");
+  // `openshrimp phone`, the old name (#212): it still works for now, with a hint.
+  const oldPhone = command === "phone" && !action;
+  if ((command === "device" && action === "invite" && !arg) || oldPhone) {
+    if (oldPhone)
+      console.error(
+        "openshrimp phone is now openshrimp device invite (the old name goes away in a later release)",
+      );
+    if (port === 0) throw new Error("device invite needs the hub's real port (not 0)");
     return phoneCommand({
       port,
       dataDir: dataDir(values["data-dir"]),
@@ -749,7 +755,7 @@ async function main(argv: string[]): Promise<number> {
     );
     console.log(`  device  ws://127.0.0.1:${serving.port}/device`);
     console.log(
-      `  phone   openshrimp phone  (enrol a phone; it uses ${publicUrl ?? (allowHosts.length === 1 ? `https://${allowHosts[0]}` : "this computer only: --public-url https://<name>")})`,
+      `  phone   openshrimp device invite  (add the app on a phone or a browser; it uses ${publicUrl ?? (allowHosts.length === 1 ? `https://${allowHosts[0]}` : "this computer only: --public-url https://<name>")})`,
     );
     console.log(
       `  link    key ${linkKey.fingerprint}  (protocol version 3: /device?v=3, encrypted)`,

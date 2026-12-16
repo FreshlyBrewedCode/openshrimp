@@ -1070,7 +1070,7 @@ The phone app's vocabulary (ADR 0014; `owner.ts`, exported from the package, ver
 `OWNER_VERSION` = 1), inside the same version 3 link. A phone enrols once and then connects like
 a shrimp; the first message of a link decides the role.
 
-**Enrolment.** `openshrimp phone` prints a link and a code to type that carry a one-time
+**Enrolment.** `openshrimp device invite` prints a link and a code to type that carry a one-time
 secret (16 bytes, one use, ten minutes):
 
 ```text

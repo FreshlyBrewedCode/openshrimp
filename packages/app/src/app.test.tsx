@@ -759,7 +759,7 @@ describe("adding this phone", () => {
   test("no key: scan or type; the typed code adds it; the app opens with the greeting", async () => {
     const b = await boot();
     expect(h1()).toBe("Add this phone");
-    expect(text()).toContain("run openshrimp phone");
+    expect(text()).toContain("run openshrimp device invite");
     await click("Type it");
     expect(h1()).toBe("Type the code");
     expect(button("Add").disabled).toBe(true);
@@ -785,7 +785,7 @@ describe("adding this phone", () => {
     await click("Add");
     await until(() => text().includes("Adding this phone did not work"), "the failure");
     expect(h1()).toBe("Type the code");
-    expect(text()).toContain("Adding this phone did not work. Run openshrimp phone again");
+    expect(text()).toContain("Adding this phone did not work. Run openshrimp device invite again");
   });
 
   test("opened with the link: added at once, and the link leaves the address bar", async () => {

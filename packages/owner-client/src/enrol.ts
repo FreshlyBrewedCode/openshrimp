@@ -15,7 +15,7 @@ import type { OwnerIdentity } from "./identity.ts";
 import { frameOf, platformSocket, type HubPin, type LinkSource, type Socket } from "./socket.ts";
 
 /**
- * Enrolling a phone (ADR 0014, section 2): the phone's side of `openshrimp phone`. It opens the
+ * Enrolling a phone (ADR 0014, section 2): the phone's side of `openshrimp device invite`. It opens the
  * hub's enrolment address (`enrolUrl(origin)`: `/device?v=3&join`) in pair mode (`NX`), runs the
  * same SPAKE2 and key confirmation as a shrimp's QR path with the one-time secret as the
  * password (`join:` · 16 bytes; the hub drew it, the phone brings it), checks the hub's mac, and
@@ -25,7 +25,7 @@ import { frameOf, platformSocket, type HubPin, type LinkSource, type Socket } fr
  *
  * Failures, for the person:
  * - `closed`: the hub closed without a word: no enrolment is open (the link ran out after ten
- *   minutes, was used already, or `openshrimp phone` ended). "Run openshrimp phone again."
+ *   minutes, was used already, or `openshrimp device invite` ended). "Run openshrimp device invite again."
  * - `wrong-secret`: the hub's check failed (a typo in the typed code, an old link).
  * - `wrong-hub`: the hub that answered is not the one the link named, or its mac did not match
  *   (someone else answered): nothing was sent about the phone.
@@ -114,13 +114,13 @@ export function enrol(o: EnrolOptions): Promise<{ pin: HubPin; name: string }> {
           return finish(
             new EnrolError(
               "wrong-secret",
-              "The hub did not take this code. Check it, or run openshrimp phone again.",
+              "The hub did not take this code. Check it, or run openshrimp device invite again.",
             ),
           );
         finish(
           new EnrolError(
             "closed",
-            "This link has run out or was used already. Run openshrimp phone on your hub's computer again.",
+            "This link has run out or was used already. Run openshrimp device invite on your hub's computer again.",
           ),
         );
       };

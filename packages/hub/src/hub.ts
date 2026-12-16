@@ -19,6 +19,8 @@ import {
   type WidgetEntry,
 } from "@openshrimp/os";
 import {
+  BOARD_C6,
+  BOARD_S3,
   encode,
   fullySpoken,
   HelloHead,
@@ -1832,6 +1834,13 @@ export class Hub {
       connection: d.id,
       key: d.who.key,
       name: paired.name,
+      // ShrimpOS sends this model id in hello, independently of the paired name.
+      // It selects an offer. The receiver still verifies the signed board and chip.
+      ...(h.device === "shrimp-c6"
+        ? { board: BOARD_C6 }
+        : h.device === "shrimp-s3"
+          ? { board: BOARD_S3 }
+          : {}),
       firmware: h.firmware,
       ...(h.image !== undefined ? { image: h.image } : {}),
       ...(h.order !== undefined ? { order: h.order } : {}),

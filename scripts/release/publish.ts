@@ -12,6 +12,10 @@
  * before anything else can fail. Never look the draft up in the list of releases: GitHub's list
  * lags behind, and the first publish (2026-12-16) found no draft a second after making it, so it
  * failed and its clean-up knew no id.
+ *
+ * Before a call that publishes, a second line is added to that file. From then on the release may
+ * be public even if no answer came, so the clean-up deletes nothing (a published tag is taken for
+ * good, also when its release is deleted), unless GitHub refused every such call.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -22,7 +26,7 @@ export interface GitHub {
   /** Where a release's files go; the address GitHub answers with must start with it. */
   uploads: string;
   token: string;
-  /** The wait between the clean-up's tries. */
+  /** The wait between two tries. */
   pauseMs: number;
 }
 
@@ -36,9 +40,15 @@ export interface Release {
   files: string[];
 }
 
-const CALL_MS = 60_000;
+const CALL_MS = 30_000;
 const UPLOAD_MS = 5 * 60_000;
 const CLEAN_UP_TRIES = 5;
+/** The waits between the calls that publish, in pauses: a short outage at GitHub is sat out. */
+const PUBLISH_WAITS = [2, 5, 10, 20, 40];
+/** Refusals that may pass: not there yet (a read lags), and the rate limits. */
+const PASSING = [403, 404, 429];
+/** The draft file's second line: a call that publishes went out and was not refused. */
+const PUBLISHING = "publishing";
 
 async function call(
   gh: GitHub,
@@ -56,7 +66,9 @@ async function call(
       authorization: `Bearer ${gh.token}`,
       "x-github-api-version": "2022-11-28",
       ...(body
-        ? { "content-type": "bytes" in body ? "application/octet-stream" : "application/json" }
+        ? {
+            "content-type": "bytes" in body ? "application/octet-stream" : "application/json",
+          }
         : {}),
     },
     ...(body ? { body: "bytes" in body ? body.bytes : JSON.stringify(body.json) } : {}),
@@ -118,27 +130,61 @@ export async function publish(gh: GitHub, rel: Release, draftIdFile: string): Pr
       );
   }
 
-  const out = await call(gh, "PATCH", `${releases}/${String(id)}`, {
-    json:
-      rel.kind === "prerelease"
-        ? { draft: false, prerelease: true, make_latest: "false" }
-        : { draft: false, prerelease: false, make_latest: "true" },
-  });
-  if (out.status !== 200 || out.json.draft !== false)
-    throw failed(`${rel.tag} was not published`, out);
-  return id as number;
+  let last = "";
+  // A call went out and nothing said that it was refused: the release may be public.
+  let unsure = false;
+  for (const wait of [0, ...PUBLISH_WAITS]) {
+    if (wait > 0) await Bun.sleep(wait * gh.pauseMs);
+    let out: Awaited<ReturnType<typeof call>>;
+    try {
+      // A read that still says "draft" may be old, and publishing twice changes nothing, so it
+      // is asked again.
+      if (unsure) {
+        const now = await call(gh, "GET", `${releases}/${String(id)}`);
+        if (now.status === 200 && now.json.draft === false) return id as number;
+      }
+      writeFileSync(draftIdFile, `${String(id)}\n${PUBLISHING}\n`);
+      out = await call(gh, "PATCH", `${releases}/${String(id)}`, {
+        json:
+          rel.kind === "prerelease"
+            ? { draft: false, prerelease: true, make_latest: "false" }
+            : { draft: false, prerelease: false, make_latest: "true" },
+      });
+    } catch (e) {
+      unsure = true;
+      last = String(e);
+      continue;
+    }
+    if (out.status === 200 && out.json.draft === false) return id as number;
+    last =
+      out.status === 200 ? "GitHub still calls it a draft" : failed("the last answer", out).message;
+    if (unsure || out.status < 400 || out.status >= 500) {
+      unsure = true;
+      continue;
+    }
+    // Every call so far was refused: surely still a draft, and the clean-up may delete it.
+    writeFileSync(draftIdFile, `${String(id)}\n`);
+    if (!PASSING.includes(out.status)) break;
+  }
+  throw new Error(
+    unsure
+      ? `no answer says that ${rel.tag} is published (${last}): look at release ${id}`
+      : `${rel.tag} was not published (${last})`,
+  );
 }
 
 /**
  * After a failed or cancelled publish: deletes the draft this job made, by its id, if it still
- * is a draft. Several tries, as a read just after the draft was made may not find it yet.
+ * is a draft and the call that publishes never went out (or was refused). Several tries, as a
+ * read just after the draft was made may not find it yet.
  */
 export async function cleanUp(
   gh: GitHub,
   repository: string,
   draftIdFile: string,
 ): Promise<string> {
-  const id = existsSync(draftIdFile) ? readFileSync(draftIdFile, "utf8").trim() : "";
+  const kept = existsSync(draftIdFile) ? readFileSync(draftIdFile, "utf8").trim() : "";
+  const [id = "", state] = kept.split("\n");
   if (id === "") return "no draft was made";
   if (!/^\d+$/.test(id)) throw new Error(`${draftIdFile} holds no release id`);
   const url = `${gh.api}/repos/${repository}/releases/${id}`;
@@ -149,7 +195,9 @@ export async function cleanUp(
       const now = await call(gh, "GET", url);
       if (now.status === 200 && now.json.draft === false)
         return `release ${id} is published: left as it is`;
-      if (now.status === 200 && now.json.draft === true) {
+      if (now.status === 200 && now.json.draft === true && state === PUBLISHING) {
+        last = "it was being published and still reads as a draft";
+      } else if (now.status === 200 && now.json.draft === true) {
         const gone = await call(gh, "DELETE", url);
         if (gone.status === 204) return `deleted the draft ${id}`;
         last = `DELETE answered ${gone.status}`;
@@ -158,7 +206,9 @@ export async function cleanUp(
       last = String(e);
     }
   }
-  throw new Error(`the draft ${id} may be left behind (${last}): delete it by hand`);
+  throw new Error(
+    `the draft ${id} may be left behind (${last}): look at it, and delete it by hand only if it is a draft`,
+  );
 }
 
 function env(name: string): string {
@@ -200,7 +250,15 @@ async function main(argv: string[]): Promise<void> {
   const kind = v.prerelease ? "prerelease" : "latest";
   const id = await publish(
     gh,
-    { repository, tag, target: v.target, title: v.title, notes: v.notes, kind, files },
+    {
+      repository,
+      tag,
+      target: v.target,
+      title: v.title,
+      notes: v.notes,
+      kind,
+      files,
+    },
     draftIdFile,
   );
   console.log(`published ${tag} (release ${id}, ${files.length} files)`);

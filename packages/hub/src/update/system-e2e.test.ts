@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOARD_C6,
+  BOARD_S3,
+  CHIP_C6,
+  CHIP_S3,
   firmwareFiles,
   RELEASE_INDEX_FILE,
   RELEASE_SIG_FILE,
@@ -68,6 +71,14 @@ async function world(o: { next: Behavior; shrimps: Shrimp[]; automaticAt?: strin
     files[v.version] = makeRelease({
       ...v,
       key,
+      ...(v === N1
+        ? {
+            images: [
+              { chip: CHIP_C6, ...v },
+              { chip: CHIP_S3, ...v },
+            ],
+          }
+        : {}),
       tarball: tarball(v.version, fakeReleaseFiles(v.version, v.order, behavior)),
       runtime: { url: BUN_URL, bytes: github.elsewhere[BUN_URL]! },
     });
@@ -114,13 +125,14 @@ async function world(o: { next: Behavior; shrimps: Shrimp[]; automaticAt?: strin
     await launcher.exited;
   });
   await until(() => hubLog(root).includes(`${N.version} healthy`), 10_000, "N healthy");
-  // N+1 on GitHub; every shrimp runs N's firmware.
+  // The first release with S3 follows a C6-only release. The S3 starts on a USB build.
   publish(N1, o.next);
-  const imageOf = (version: string) =>
-    readManifest(files[version]![firmwareFiles(BOARD_C6).manifest]!);
+  const imageOf = (version: string, board: string = BOARD_C6) =>
+    readManifest(files[version]![firmwareFiles(board).manifest]!);
   const nImage = imageOf(N.version);
   if (!nImage.ok) throw new Error("N's manifest");
   for (const s of o.shrimps) {
+    if (s.rx.board === BOARD_S3) continue;
     s.rx.running = {
       order: N.order,
       sha256: Buffer.from(nImage.manifest.sha256).toString("hex"),
@@ -130,6 +142,8 @@ async function world(o: { next: Behavior; shrimps: Shrimp[]; automaticAt?: strin
   const n1Image = imageOf(N1.version);
   if (!n1Image.ok) throw new Error("N+1's manifest");
 
+  const s3Image = imageOf(N1.version, BOARD_S3);
+  if (!s3Image.ok) throw new Error("N+1's S3 manifest");
   const clock = new ManualClock(Date.now());
   const store = new MemorySecretStore();
   const log: string[] = [];
@@ -173,6 +187,7 @@ async function world(o: { next: Behavior; shrimps: Shrimp[]; automaticAt?: strin
     events,
     restarted,
     start,
+    s3Sha: Buffer.from(s3Image.manifest.sha256).toString("hex"),
     n1Sha: Buffer.from(n1Image.manifest.sha256).toString("hex"),
     nSha: Buffer.from(nImage.manifest.sha256).toString("hex"),
   };
@@ -183,9 +198,9 @@ const steps = (events: SystemUpdateEvent[]) =>
     "name" in e ? `${e.step} ${e.name}${"result" in e ? ` ${e.result}` : ""}` : e.step,
   );
 
-test("one Yes: the hub from N to N+1 under its launcher, then two shrimps, one after another", async () => {
+test("one Yes: the hub from N to N+1 under its launcher, then a C6 and an S3, one after another", async () => {
   const desk = shrimp("desk");
-  const kitchen = shrimp("kitchen");
+  const kitchen = shrimp("kitchen", { board: BOARD_S3, chip: CHIP_S3 });
   const w = await world({ next: { mode: "healthy", afterMs: 100 }, shrimps: [desk, kitchen] });
   const hubN = await w.start(N);
   await trustAll(hubN, [desk, kitchen]);
@@ -246,7 +261,9 @@ test("one Yes: the hub from N to N+1 under its launcher, then two shrimps, one a
   ]);
   expect([...desk.offers, ...kitchen.offers].map((x) => x.origin)).toEqual(["owner", "owner"]);
   expect(desk.image).toBe(w.n1Sha);
-  expect(kitchen.image).toBe(w.n1Sha);
+  expect(kitchen.image).toBe(w.s3Sha);
+  expect(kitchen.image).not.toBe(desk.image);
+  expect(existsSync(join(w.dirs.data, "firmware", `${BOARD_S3}.bin`))).toBe(true);
   // The firmware is the hub's own now; nothing staged is left.
   expect(existsSync(join(w.dirs.data, "firmware", `${BOARD_C6}.bin`))).toBe(true);
   expect(existsSync(join(w.dirs.data, "firmware", "staged"))).toBe(false);

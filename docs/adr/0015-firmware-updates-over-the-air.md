@@ -1081,6 +1081,18 @@ install <the hub's version>` (or the phone's Update for it, `rest`) updates the 
 - **Not built here:** the moments on the shrimp and in the phone app (#269, #270); one board
   today (a `board` refusal tries the next staged image).
 
+## Amendment 2026-12-16: releases for the C6 and S3
+
+The signed index already maps boards to images. Keep that format so a hub on the first
+C6-only pre-release can verify and stage both. New releases require both boards. Compare
+each image only to its own predecessor on the same channel, so adding a board does not
+change the other board's order or force an update.
+
+The hub now selects by the model in the authenticated hello before comparing orders.
+Trying images in sequence could skip an upgrade when the first image belonged to a different
+board with an older order. The model routes the offer. The receiver still verifies the
+signature, board and chip. A refusal ends that device's turn. A rollback still stops the run.
+
 ## Verified, and to test later
 
 - **Verified:** ESP-IDF v5.5.2's OTA, rollback and partition documentation for the C6; the source

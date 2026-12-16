@@ -68,6 +68,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  BOARD_C6,
+  BOARD_S3,
   encodeManifest,
   firmwareFiles,
   hubTarballFile,
@@ -419,6 +421,13 @@ function readIndexLoose(dir: string): { bytes: Uint8Array; index: ReleaseIndex }
   const r = ReleaseIndex.safeParse(body);
   if (!r.success) throw new Refused(`${INDEX_FILE} is not an index: ${r.error.issues[0]!.message}`);
   return { bytes, index: r.data };
+}
+
+// Enforce today's shipping policy at the workflow boundary. Reading a previous
+// release, including a C6-only one, must keep working on both channels.
+function requireBoards(index: ReleaseIndex) {
+  for (const board of [BOARD_C6, BOARD_S3])
+    if (!index.firmware[board]) throw new Refused(`missing firmware for ${board}`);
 }
 
 export interface SignOptions {
@@ -1163,6 +1172,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
           previousKeys,
           minHubOrder: Number(min),
         });
+        requireBoards(p.index);
         io.err(
           `Prepared ${p.index.version} (order ${p.index.order}, ${p.index.channel}) in ${v.out}, unsigned.`,
         );
@@ -1182,6 +1192,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         const newest =
           v.newest && newestTag ? (await readPrevious(v.newest, k, newestTag)).index : null;
         const { index } = readIndexLoose(dir);
+        requireBoards(index);
         const why = notPublishable({
           index,
           remoteTags,
@@ -1246,6 +1257,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
           allowOlder: v["allow-older"],
           out: v.out,
         });
+        requireBoards(p.index);
         io.err(
           `Made ${p.index.version} (order ${p.index.order}, stable) from ${p.from.version} (order ${p.from.order}, ${p.from.commit.slice(0, 12)}) in ${v.out}, unsigned. The hub's tarball holds the same files, stamped for ${p.index.version}.`,
         );
@@ -1282,6 +1294,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         }
         const seed = parseSeed(text);
         if (typeof seed === "string") return (io.err(seed), 1);
+        requireBoards(readIndexLoose(dir).index);
         for (const line of await signDir(dir, keyOf(seed), {
           dryRun: v["dry-run"],
           channel: v.for,

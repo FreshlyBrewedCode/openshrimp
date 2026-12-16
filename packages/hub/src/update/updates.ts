@@ -47,6 +47,8 @@ export interface UpdatePeer {
   /** The device's public key: who it is across connections. */
   key: string;
   name: string;
+  /** A known ShrimpOS model from hello.device, for selecting a system update. */
+  board?: string;
   /** What its `hello` said (for words only: images carry no version). */
   firmware: string;
   /**

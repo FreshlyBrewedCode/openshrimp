@@ -4,8 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanUp, publish, type GitHub, type Release } from "./publish.ts";
 
+/** What happens to one call that publishes: done but the answer lost, not done, or refused. */
+type Patch = "lost" | "down" | "refused" | "limited";
+
 /** A GitHub with one release at most; its list of releases always lags (empty), as it may. */
-function fakeGitHub(o: { failUpload?: string; hiddenReads?: number; wrongUploads?: boolean } = {}) {
+function fakeGitHub(
+  o: {
+    failUpload?: string;
+    hiddenReads?: number;
+    wrongUploads?: boolean;
+    patch?: Patch[];
+  } = {},
+) {
   const seen: string[] = [];
   let hidden = o.hiddenReads ?? 0;
   let release: Record<string, unknown> | null = null;
@@ -23,7 +33,10 @@ function fakeGitHub(o: { failUpload?: string; hiddenReads?: number; wrongUploads
         release = { ...((await req.json()) as object), id: 7 };
         const host = o.wrongUploads ? "http://elsewhere.invalid" : `${base}/uploads`;
         return Response.json(
-          { ...release, upload_url: `${host}/repos/o/r/releases/7/assets{?name,label}` },
+          {
+            ...release,
+            upload_url: `${host}/repos/o/r/releases/7/assets{?name,label}`,
+          },
           { status: 201 },
         );
       }
@@ -36,8 +49,12 @@ function fakeGitHub(o: { failUpload?: string; hiddenReads?: number; wrongUploads
       if (url.pathname !== "/api/repos/o/r/releases/7" || !release)
         return Response.json({ message: "Not Found" }, { status: 404 });
       if (req.method === "PATCH") {
+        const what = o.patch?.shift();
+        if (what === "refused") return Response.json({ message: "no" }, { status: 422 });
+        if (what === "limited") return Response.json({ message: "slow" }, { status: 429 });
+        if (what === "down") return new Response("", { status: 502 });
         release = { ...release, ...((await req.json()) as object) };
-        return Response.json(release);
+        return what === "lost" ? new Response("", { status: 502 }) : Response.json(release);
       }
       if (hidden-- > 0) return Response.json({ message: "Not Found" }, { status: 404 });
       if (req.method === "DELETE") {
@@ -48,8 +65,19 @@ function fakeGitHub(o: { failUpload?: string; hiddenReads?: number; wrongUploads
     },
   });
   const base = `http://127.0.0.1:${server.port}`;
-  const gh: GitHub = { api: `${base}/api`, uploads: `${base}/uploads`, token: "t", pauseMs: 1 };
-  return { gh, seen, assets, release: () => release, stop: () => server.stop(true) };
+  const gh: GitHub = {
+    api: `${base}/api`,
+    uploads: `${base}/uploads`,
+    token: "t",
+    pauseMs: 1,
+  };
+  return {
+    gh,
+    seen,
+    assets,
+    release: () => release,
+    stop: () => server.stop(true),
+  };
 }
 
 const open: (() => void)[] = [];
@@ -103,7 +131,11 @@ describe("publishing a release", () => {
   test("a stable release is GitHub's latest", async () => {
     const s = setup({}, "latest");
     await publish(s.gh, s.rel, s.id);
-    expect(s.release()).toMatchObject({ draft: false, prerelease: false, make_latest: "true" });
+    expect(s.release()).toMatchObject({
+      draft: false,
+      prerelease: false,
+      make_latest: "true",
+    });
   });
 
   test("a file that fails: not published, and the clean-up knows the draft", async () => {
@@ -115,6 +147,59 @@ describe("publishing a release", () => {
     expect(readFileSync(s.id, "utf8")).toBe("7\n");
     expect(await cleanUp(s.gh, "o/r", s.id)).toBe("deleted the draft 7");
     expect(s.release()).toBeNull();
+  });
+
+  test("published but the answer lost: read again, and it counts as published", async () => {
+    const s = setup({ patch: ["lost"] });
+    expect(await publish(s.gh, s.rel, s.id)).toBe(7);
+    expect(s.seen.slice(-2).map((l) => l.split(" ")[0])).toEqual(["PATCH", "GET"]);
+    expect(s.release()).toMatchObject({ draft: false });
+  });
+
+  test("GitHub down for a moment: asked to publish again", async () => {
+    const s = setup({ patch: ["down", "down"] });
+    expect(await publish(s.gh, s.rel, s.id)).toBe(7);
+    expect(s.release()).toMatchObject({ draft: false });
+  });
+
+  test("never an answer: the clean-up deletes nothing, as it may be going public", async () => {
+    const s = setup({ patch: Array<Patch>(6).fill("down") });
+    await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow("look at release 7");
+    await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("only if it is a draft");
+    expect(s.release()).not.toBeNull();
+    expect(s.seen.some((l) => l.startsWith("DELETE"))).toBe(false);
+  });
+
+  test("refused: said at once, and the clean-up deletes the draft", async () => {
+    const s = setup({ patch: ["refused"] });
+    await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow(
+      "was not published (the last answer: HTTP 422 no)",
+    );
+    expect(s.seen.filter((l) => l.startsWith("PATCH"))).toHaveLength(1);
+    expect(await cleanUp(s.gh, "o/r", s.id)).toBe("deleted the draft 7");
+  });
+
+  test("held back by a rate limit: asked again, and deletable while only refused", async () => {
+    const s = setup({ patch: ["limited", "limited"] });
+    expect(await publish(s.gh, s.rel, s.id)).toBe(7);
+    const t = setup({ patch: Array<Patch>(6).fill("limited") });
+    await expect(publish(t.gh, t.rel, t.id)).rejects.toThrow("was not published");
+    expect(await cleanUp(t.gh, "o/r", t.id)).toBe("deleted the draft 7");
+  });
+
+  test("refused after an unknown answer: still nothing is deleted", async () => {
+    const s = setup({ patch: ["down", ...Array<Patch>(5).fill("refused")] });
+    await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow("look at release 7");
+    await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("only if it is a draft");
+    expect(s.release()).not.toBeNull();
+  });
+
+  test("published, then an old read says draft: the clean-up deletes nothing", async () => {
+    const s = setup();
+    await publish(s.gh, s.rel, s.id);
+    s.release()!.draft = true;
+    await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("only if it is a draft");
+    expect(s.release()).not.toBeNull();
   });
 
   test("the files go to GitHub's upload address only", async () => {
@@ -147,5 +232,45 @@ describe("the clean-up", () => {
     const s = setup({ failUpload: "release.json", hiddenReads: 99 });
     await expect(publish(s.gh, s.rel, s.id)).rejects.toThrow();
     await expect(cleanUp(s.gh, "o/r", s.id)).rejects.toThrow("the draft 7 may be left behind");
+  });
+});
+
+describe("the command", () => {
+  const run = async (args: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "publish-cli-"));
+    open.push(() => rmSync(dir, { recursive: true, force: true }));
+    const p = Bun.spawn([process.execPath, join(import.meta.dir, "publish.ts"), ...args], {
+      env: {
+        TAG: "v0",
+        GITHUB_REPOSITORY: "o/r",
+        GH_TOKEN: "t",
+        RUNNER_TEMP: dir,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+    ]);
+    return { code: await p.exited, out, err };
+  };
+  const named = ["publish", "--title", "T", "--notes", "N", "--target", "c0ffee"];
+
+  // None of these reaches the network: they end before the first call.
+  test("exactly one of --prerelease and --latest", async () => {
+    for (const kind of [[], ["--prerelease", "--latest"]]) {
+      const r = await run([...named, ...kind, "x"]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("::error::usage:");
+    }
+  });
+
+  test("no files is an error, and a clean-up without a draft is not", async () => {
+    expect((await run([...named, "--prerelease"])).err).toContain("no files to publish");
+    expect(await run(["clean-up"])).toMatchObject({
+      code: 0,
+      out: "no draft was made\n",
+    });
   });
 });

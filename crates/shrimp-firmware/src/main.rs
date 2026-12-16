@@ -1041,8 +1041,6 @@ fn main() -> anyhow::Result<()> {
     // way into its channel (the bench's scenes).
     let mut capture = audio::Capture::new(tx.clone());
     let tx_local = tx.clone();
-    // The link thread's way back (#132).
-    let tx_link = tx.clone();
     // The network: Wi-Fi, the key, the link's plan. Off in safe mode when storage or the
     // network is the suspect; a Wi-Fi driver that does not start leaves the device offline.
     let net_on = mode.on(Stage::Network) && nvs.is_some();
@@ -1072,6 +1070,7 @@ fn main() -> anyhow::Result<()> {
     let mut set_up = shrimp_core::setup::Setup::new(&boot_values, baked);
     // The station starts whenever the network is on, set up or not (`wifi-scan` needs it, and
     // the key's RNG the radio).
+    let mut handshakes = net_on.then(|| link::Worker::new(tx.clone()));
     let mut net = match nvs.clone().filter(|_| net_on) {
         Some(n) => match net::Net::start(p.modem, sysloop, n, tx, boot_values.net.as_ref()) {
             Ok(n) => Some(n),
@@ -1201,9 +1200,9 @@ fn main() -> anyhow::Result<()> {
     stack::log_marks("stack|up");
     // Healthy once: the loop drew a frame and a minute has passed (`shrimp_core::boot`).
     let mut healthy = false;
-    // The link thread of the current version 3 connection, what the connection's end means
+    // The handshake of the current version 3 connection, what the connection's end means
     // (set before the close when the device knows), and whether a code was shown on it.
-    let mut link_thread: Option<link::Thread> = None;
+    let mut handshake: Option<link::Session> = None;
     let mut ending: Option<Ending> = None;
     let mut pair_shown = false;
     // The hub id of the challenge we last signed: bound to on `welcome` if we have none yet.
@@ -1357,7 +1356,7 @@ fn main() -> anyhow::Result<()> {
             let t: i64 = $t;
             let e: Ending = $e;
             let attempt = $n.asks;
-            link_thread = None;
+            handshake = None;
             pair_shown = false;
             ending = None;
             if link != Link::Down {
@@ -2342,6 +2341,8 @@ fn main() -> anyhow::Result<()> {
                         touch::counters()
                     );
                     log::info!("NUM|status_boot|{}|audio={audio_on}", boot::fields());
+                    #[cfg(esp32s3)]
+                    log_heap("status");
                     stack::log_marks("status_stack");
                     continue;
                 }
@@ -2688,7 +2689,7 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                     } else {
-                        match &link_thread {
+                        match &handshake {
                             Some(th) => {
                                 th.frame(frame);
                             }
@@ -2743,7 +2744,7 @@ fn main() -> anyhow::Result<()> {
                     }
                     let sent = net::send_raw(g, &done.hello, 1000);
                     n.install(done.link);
-                    link_thread = None;
+                    handshake = None;
                     link = Link::Hello;
                     log::info!(
                         "NUM|link|nk_up|hub={:?}|hello_sent={sent}|since_open_ms={}",
@@ -2836,7 +2837,7 @@ fn main() -> anyhow::Result<()> {
                         clock.start_sntp();
                     } else {
                         log::warn!("wifi: link down");
-                        if link != Link::Down || link_thread.is_some() {
+                        if link != Link::Down || handshake.is_some() {
                             // Wi-Fi is down already: the screen says so (or the plan's own).
                             link_ended!(n, t, Ending::Lost);
                         } else if set_up.not_set_up() {
@@ -2884,8 +2885,8 @@ fn main() -> anyhow::Result<()> {
                         hello: hello_v3,
                     };
                     link = Link::Handshake;
-                    link_thread = job.and_then(|j| link::start(g, j, setup, tx_link.clone()));
-                    if link_thread.is_none() {
+                    handshake = job.and_then(|j| handshakes.as_mut()?.open(g, j, setup));
+                    if handshake.is_none() {
                         n.abandon(now_us(), "no-link-thread");
                         link_ended!(n, t, Ending::Lost);
                     }
@@ -3359,7 +3360,7 @@ fn main() -> anyhow::Result<()> {
                     dirty = true;
                     // The connection on the old values ends here; the plan picks it up again
                     // once the new ones have joined.
-                    if link != Link::Down || link_thread.is_some() {
+                    if link != Link::Down || handshake.is_some() {
                         n.abandon(now_us(), "setup");
                         link_ended!(n, now_us(), Ending::Lost);
                     }
@@ -3374,7 +3375,7 @@ fn main() -> anyhow::Result<()> {
                 SetupAction::Leave => {
                     let Some(n) = net.as_mut() else { continue };
                     dirty = true;
-                    if link != Link::Down || link_thread.is_some() {
+                    if link != Link::Down || handshake.is_some() {
                         n.abandon(now_us(), "setup-cleared");
                         link_ended!(n, now_us(), Ending::Lost);
                     }
@@ -4940,7 +4941,7 @@ fn main() -> anyhow::Result<()> {
                 dirty = true;
             }
         }
-        if os_now && panel_awake && preview.is_none() && dirty {
+        handler! { if os_now && panel_awake && preview.is_none() && dirty {
             let t0 = now_us();
             let hub_now = clock.now().unwrap_or(0);
             let st = cc_status!();
@@ -5052,7 +5053,7 @@ fn main() -> anyhow::Result<()> {
                 d.rows,
                 view.is_some_and(|v| v.mark.is_some() || v.fill.is_some())
             );
-        }
+        } Ok::<(), anyhow::Error>(()) }?;
 
         let ticked = tick_at.is_some_and(|t| now >= t);
         let dots_due = dots_at.is_some_and(|t| now_ms >= t);
@@ -5071,7 +5072,7 @@ fn main() -> anyhow::Result<()> {
         let dots_on: Option<SceneDots> = matches!(showing, Showing::Hub(None))
             .then(|| hub.scene.as_ref().and_then(|s| s.dots.clone()))
             .flatten();
-        if draw {
+        handler! { if draw {
             let dirty_before = dirty;
             let t0 = now_us();
             let hub_now = clock.now().unwrap_or(0);
@@ -5424,7 +5425,7 @@ fn main() -> anyhow::Result<()> {
                     d.strips
                 );
             }
-        }
+        } Ok::<(), anyhow::Error>(()) }?;
 
         // An update is written and checked and `done` went out: "Restarting" is drawn (above),
         // the link closes cleanly (the hub's echo of the close says `done` arrived before it),

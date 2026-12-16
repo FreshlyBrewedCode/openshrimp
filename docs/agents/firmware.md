@@ -35,7 +35,7 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 | `main.rs`             | The loop: network, button and serial events over one channel; at rest a redraw per batch and per tick, a move's frames on their schedule                                                                                                                                                                                    |
 | `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132); joins with the values setup gives it, scans for `wifi-scan`                                                                     |
 | `setup.rs`            | Setup over USB: the record in NVS (key `setup`), the migration of a build's values at boot; the rules and the trial are `shrimp_core::setup`                                                                                                                                                                                |
-| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a 12 KB thread, frames in over a channel                                                                                                                                                                                                    |
+| `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a task per connection (C6) or one reserved task (S3), with a frame channel per connection                                                                                                                                                   |
 | `hub.rs` (core)       | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device; the version a change replaced (lean for a grid). It lives in `shrimp_core::hub`, so the host tests it                                                                                                                 |
 | `ota.rs`              | Updates over the air (ADR 0015, #186): the hub's offer and image chunks into the free slot (`esp_ota_*` under `shrimp_core::update`), the proof and the rollback, the report, what is kept in NVS, the trusted keys, the image's own app description                                                                        |
 | `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                                                                                                                                              |
@@ -409,9 +409,10 @@ so a power cut leaves the board unpaired, never half paired. Firmware from befor
 of the new keys: **a downgrade boots and connects the old way** (version 2 with `hub_id`, its key
 still in `devices.json`), and an upgrade again finds the pin.
 
-**Threads and memory:** the handshakes run on the **link thread** (`link.rs`, 12 KB stack from
-the heap while it lives; `NK` ends after frame 2, pairing lives as long as the session). Its
-`NUM|link|thread_end|stack_used=…` line is the high-water mark. After `NK` the main loop sends the
+**Threads and memory.** Both handshakes run on the link thread (`link.rs`). A job ends after
+frame 2 for `NK` or when pairing ends for `NX`. The C6 creates a task with a 12 KiB stack per
+job. On the S3 one task with a 16 KiB stack waits for jobs from the start of networking.
+The frame channel and generation belong to a single socket on both chips. After `NK` the main loop sends the
 sealed `hello` and owns the link: every message is sealed under the socket's lock (main loop,
 audio task) into a buffer kept with the socket, and opened in place into a buffer `Net` keeps
 (no allocation per message once grown).
@@ -1814,8 +1815,9 @@ in bytes. `NUM|stack|up|main=…|sys_evt=…|tiT=…|wifi=…|ws=…|esp_timer=�
 after start-up, `NUM|stack|healthy|…` once the boot is healthy (a minute in), and
 `NUM|status_stack|…` with the console's `status`; each of those adds a warning
 `NUM|stack|low|task=…|left=…|at=…` for a task with less than 512 B left (and a `deep` call
-that had less, `at=deep`). The link thread logs its own at its end
-(`NUM|link|thread_end|stack_used=…`), the audio task at its (`NUM|capture|…|stack used`). Read
+that had less, `at=deep`). The link thread reports `stack_used` per job on C6
+(`NUM|link|thread_end`) and the highest use since it started on S3 (`NUM|link|handshake_end`,
+also `link=` bytes left in `status_stack`). The audio task reports `NUM|capture|…|stack used`. Read
 `main=` after a busy minute (a full grid, an update): below about 2 KB is a finding, before a
 board ever overflows. Measured on the board with #283 (an update, its first boot, a grid of 12 of 32 agents): main
 7,648 B left at least (of 16 KB), the keys' own stack used 6,804 of 10,240 B, the proof's 7,260;
@@ -1902,12 +1904,18 @@ and [examples](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16) befo
 - **Memory** 16 MiB flash, 8 MiB octal PSRAM at 80 MHz. Large allocations can use PSRAM.
   The panel writes the same ten 48-column strips as the C6. Watch `NUM|internal` as well as
   `NUM|heap`. Plenty of free PSRAM does not guarantee room for a task stack or DMA.
+  After a long stretch of failed connections the board had 43,223 bytes free internally,
+  but its largest block measured only 16,384 bytes just before thread creation failed.
+  The S3 allocates the handshake stack before Wi-Fi starts to avoid needing that block
+  on reconnect. Check `status` for internal RAM and stack minima. To exercise a reconnect
+  with a paired board, send `wifi-drop 1`, wait for `NUM|internal|link_up`, then confirm
+  `link=Live`, `encrypted=true`, `pinned=true` and increasing uptime in `status`.
 - **First board (#286)** With the USB setup build the splash took 8.6 ms to render and
   24.6 ms to write, the main task had 11,156 bytes left at the 60 s healthy mark and the
   battery reported voltage, percentage and USB charging. USB setup joined Wi-Fi. Both the
-  setup and a speed change survived a reflash. Verify panel orientation, the scan direction
-  during motion, all three switches and touch coordinates by hand. A successful write proves
-  only that the SPI transfer completed. Microphone tests require room consent.
+  setup and a speed change survived a reflash. The owner confirmed orientation, smooth
+  motion, touch and all three buttons with both boards on the same hub. Check the scan
+  direction separately before changing pacing. Microphone tests require room consent.
 
 ## Board facts (ESP32-C6-Touch-AMOLED-2.16)
 

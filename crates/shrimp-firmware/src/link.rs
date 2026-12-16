@@ -1,18 +1,18 @@
 //! The link thread (#132, ADR 0010 "Which task runs the handshake"): the version 3 handshakes
 //! run here, not on the main task (it draws) and not on the WebSocket client's event task (4 KB
-//! of stack). One short-lived thread per version 3 connection, with a 12 KB stack taken from
-//! the heap only while it lives (spike #110: the whole pairing session used 8.8 KB of it).
+//! of stack). The C6 creates a task per connection. On S3, reserve a task
+//! before Wi-Fi starts so a reconnect needs no new 16 KiB internal stack.
 //!
 //! - **Connect** (`NK`): frame 1, then frame 2 from the main loop, the `hello` signed over `h`
 //!   and sealed; the link and the sealed `hello` go back to the main loop ([`Event::LinkUp`]),
-//!   which sends the `hello` and seals and opens everything after it. The thread ends there.
+//!   which sends the `hello` and seals and opens everything after it. The job ends there.
 //! - **Pair** (`NX`): frame 1, then every frame of the session; the screens (the code,
 //!   "Checking…") go to the main loop as they change ([`Event::PairShow`]); the end
-//!   ([`Event::LinkEnd`], with the pin after `paired`). The thread lives as long as the session
+//!   ([`Event::LinkEnd`], with the pin after `paired`). The job lives as long as the session
 //!   (it waits for the person to type the code).
 //!
 //! The thread sends its frames itself (`net::send_raw`, on its generation's socket only). When
-//! the socket closes the main loop drops the thread's channel, and the thread ends.
+//! the socket closes the main loop drops the session's channel, and the job ends.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -31,13 +31,13 @@ pub enum Job {
     Pair,
 }
 
-/// A running link thread: frames from the hub go in here.
-pub struct Thread {
+/// The frame channel of one handshake.
+pub struct Session {
     frames: Sender<Vec<u8>>,
 }
 
-impl Thread {
-    /// A frame from the hub for the handshake or the pairing session. False if the thread ended.
+impl Session {
+    /// A frame from the hub for the handshake or the pairing session. False if the handshake ended.
     pub fn frame(&self, f: Vec<u8>) -> bool {
         self.frames.send(f).is_ok()
     }
@@ -57,27 +57,88 @@ fn stack_left() -> u32 {
     unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as u32 }
 }
 
-/// Starts the thread for connection `g`. None if it could not start (no heap for its stack):
-/// the caller ends the connection.
-pub fn start(g: u32, job: Job, setup: Setup, events: Sender<Event>) -> Option<Thread> {
-    let (frames, rx) = channel();
+/// Each socket gets its own frame channel and generation, including when
+/// the task is reused. Dropping Session ends a wait for a pairing frame.
+struct Handshake {
+    g: u32,
+    job: Job,
+    setup: Setup,
+    rx: Receiver<Vec<u8>>,
+}
+
+#[cfg(esp32c6)]
+type Requests = std::iter::Once<Handshake>;
+#[cfg(esp32s3)]
+type Requests = Receiver<Handshake>;
+
+pub struct Worker {
+    events: Sender<Event>,
+    #[cfg(esp32s3)]
+    jobs: Option<std::sync::mpsc::SyncSender<Handshake>>,
+}
+
+impl Worker {
+    pub fn new(events: Sender<Event>) -> Self {
+        Self {
+            #[cfg(esp32s3)]
+            jobs: reserve(events.clone()),
+            events,
+        }
+    }
+
+    /// Never block the drawing loop on a previous socket. If a job cannot
+    /// start, the caller abandons this generation and backs off.
+    pub fn open(&mut self, g: u32, job: Job, setup: Setup) -> Option<Session> {
+        let (frames, rx) = channel();
+        let request = Handshake { g, job, setup, rx };
+        #[cfg(esp32c6)]
+        start(std::iter::once(request), self.events.clone())?;
+        #[cfg(esp32s3)]
+        {
+            // Retry a failed boot allocation on the next connection.
+            if self.jobs.is_none() {
+                self.jobs = reserve(self.events.clone());
+            }
+            if self.jobs.as_ref()?.try_send(request).is_err() {
+                log::warn!("link: previous handshake still queued");
+                return None;
+            }
+        }
+        Some(Session { frames })
+    }
+}
+
+/// Keep room for one new request while the previous socket winds down.
+#[cfg(esp32s3)]
+fn reserve(events: Sender<Event>) -> Option<std::sync::mpsc::SyncSender<Handshake>> {
+    let (jobs, requests) = std::sync::mpsc::sync_channel(1);
+    start(requests, events)?;
+    Some(jobs)
+}
+
+fn start(requests: Requests, events: Sender<Event>) -> Option<()> {
     let r = std::thread::Builder::new()
         .name("link".into())
         .stack_size(STACK)
         .spawn(move || {
-            let (_, min0) = heap();
-            match job {
-                Job::Connect(pin) => connect(g, &pin, &setup, &rx, &events),
-                Job::Pair => pair(g, &setup, &rx, &events),
+            #[cfg(esp32s3)]
+            let _mark = crate::stack::register("link");
+            for Handshake { g, job, setup, rx } in requests {
+                let (_, min0) = heap();
+                match job {
+                    Job::Connect(pin) => connect(g, &pin, &setup, &rx, &events),
+                    Job::Pair => pair(g, &setup, &rx, &events),
+                }
+                let (free, min) = heap();
+                let end = if cfg!(esp32s3) { "handshake_end" } else { "thread_end" };
+                log::info!(
+                    "NUM|link|{end}|stack_used={}|stack={STACK}|free={free}|min_free={min}|min_free_before={min0}",
+                    STACK as u32 - stack_left()
+                );
             }
-            let (free, min) = heap();
-            log::info!(
-                "NUM|link|thread_end|stack_used={}|stack={STACK}|free={free}|min_free={min}|min_free_before={min0}",
-                STACK as u32 - stack_left()
-            );
         });
     match r {
-        Ok(_) => Some(Thread { frames }),
+        Ok(_) => Some(()),
         Err(e) => {
             log::warn!("link: no thread ({e})");
             None

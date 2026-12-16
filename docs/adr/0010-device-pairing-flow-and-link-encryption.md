@@ -1089,6 +1089,11 @@ WebAssembly build, TypeScript).
   transport state to the main loop over the existing event channel. Encrypting and decrypting
   then run on the main task at 1.6 ms per 4 KB, on small buffers. The main loop never stalls for
   a reconnect.
+- **S3 amendment (#286).** The S3 reserves one 16 KiB internal stack for handshakes
+  before Wi-Fi starts. Creating a task for each connection failed on a fragmented heap
+  even with megabytes of PSRAM available. The C6 keeps its short-lived task. Each new
+  socket still gets a fresh frame channel and handshake state. The main loop may queue
+  one job while the last one ends. If the queue is full, it closes the socket and retries.
 
 #### Lab
 

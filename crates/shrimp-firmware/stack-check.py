@@ -91,6 +91,10 @@ ENDS = re.compile(
     r"rust_oom|unwrap_failed|expect_failed|abort|__assert_func"
 )
 
+# Xtensa puts literal pools between functions. objdump -d can decode their
+# bytes as jumps belonging to the preceding function. Use its ELF size (-t)
+# where known, retaining the full disassembly for symbols without a size.
+FUNCTION = re.compile(r"^([0-9a-f]{8}) .{6}F\s+\S+\s+([0-9a-f]{8}) ")
 HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 # A jump or call to an address objdump names: `jal 42001234 <f>`, `jalr 12(ra) # 42001234 <f>`.
 CALL = re.compile(r"\t(?:jal|jalr|call(?:0|4|8|12)?|tail|j)\s.*?([0-9a-f]{8}) <")
@@ -114,8 +118,12 @@ def parse(dis):
     """Functions by address: their names, frames (from the first 60 instructions) and direct
     calls. By address, not name: two versions of a crate give two functions of the same name."""
     lines = dis.splitlines()
-    names = {}
+    names, ends = {}, {}
     for line in lines:
+        if m := FUNCTION.match(line):
+            address, size = m.groups()
+            if int(size, 16):
+                ends[address] = max(ends.get(address, 0), int(address, 16) + int(size, 16))
         if m := HEADER.match(line):
             names[m.group(1)] = m.group(2)
     frames, calls = {}, {}
@@ -124,11 +132,15 @@ def parse(dis):
         m = HEADER.match(line)
         if m:
             fn, n, regs = m.group(1), 0, {}
+            end = ends.get(fn)
             literals = {}
             frames[fn] = 0
             calls[fn] = set()
             continue
         if fn is None:
+            continue
+        if end and line[8:9] == ":" and int(line[:8], 16) >= end:
+            fn = None
             continue
         m = CALL.search(line)
         g = m.group(1) if m else None
@@ -349,7 +361,8 @@ def self_test():
     out, fails = check(fixture(ok), lambda src: None if src == THREADS[1][2] else source(src), 16384)
     if not any(f"{THREADS[1][2]}" in f for f in fails):
         problems.append(f"a stack size not in its source: got {fails}")
-    xtensa = """42000000 <caller>:
+    xtensa = """42000000 l     F .flash.text\t00000016 caller
+42000000 <caller>:
 42000000:\tentry\ta1, 0x500
 42000003:\tcall8\t42000100 <callee>
 42000006:\tl32r\ta8, 41fffffc <pool> (42000200 <far>)
@@ -358,6 +371,7 @@ def self_test():
 4200000e:\tl32r\ta8, 41fffff8 <pool> (42000300 <other>)
 42000011:\tmov.n\ta8, a7
 42000013:\tcallx8\ta8
+42000016:\tj\t42000300 <other>
 42000100 <callee>:
 42000100:\tentry\ta1, 48
 42000200 <far>:
@@ -388,7 +402,7 @@ def main():
         HERE, os.environ.get("CARGO_TARGET_DIR", "target"), target, "release/shrimp-firmware"
     )
     dis = subprocess.run(
-        [objdump, "-d", "-C", "--no-show-raw-insn", elf],
+        [objdump, "-dt" if s3 else "-d", "-C", "--no-show-raw-insn", elf],
         check=True,
         capture_output=True,
         text=True,

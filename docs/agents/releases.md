@@ -400,9 +400,9 @@ change is not installed again).
 
 - `SHRIMP_RELEASE=1 cargo build --locked --release --no-default-features` (no TEST release key; `build.rs`
   refuses `SHRIMP_RELEASE=1` with it on), clippy the same way, then `SHRIMP_RELEASE=1 ./image.sh`;
-- the image is uploaded as the artifact **`firmware-c6-amoled-2.16`**: `shrimp-firmware-c6-amoled-2.16.bin`
-  and its `.sha256`, kept 14 days; the SHA-256 is also the workflow's output `sha256` and is in
-  the run's summary;
+- each board has its own build, artifact and digest. The artifacts `firmware-c6-amoled-2.16`
+  and `firmware-s3-amoled-2.16` each hold `shrimp-firmware-<board>.bin` and its `.sha256`
+  for 14 days. The workflow reports the digests as `sha256_c6` and `sha256_s3`.
 - it is **cold**: it restores no cache and saves none, neither the Nix store nor cargo's
   registry and `target/` (see "Caches" in [Guardrails](#guardrails)); it is never cancelled by a
   push.
@@ -418,8 +418,9 @@ firmware:
     contents: read
 ```
 
-and downloads the artifact in a later job (`actions/download-artifact`, name
-`firmware-c6-amoled-2.16`). By hand: Actions → firmware → Run workflow, tick `release`
+and downloads both artifacts into separate directories. Assembly checks each image against
+the corresponding build output and checks the chip in its header. A missing build or a mismatch
+stops the whole release. By hand: Actions → firmware → Run workflow, tick `release`
 (`gh workflow run firmware.yml --ref <branch> -f release=true`).
 
 **Reproducible images.** What made two builds of the same commit differ (absolute paths in panic
@@ -428,8 +429,8 @@ fixed is in [firmware.md](firmware.md#reproducible-images). `image.sh` refuses a
 of the build machine in it.
 
 **The `repro` job** (same workflow) runs on Mondays and by hand (`-f repro=true`, optionally
-`-f against=<commit>`). It builds the release image of the commit (`--locked`) and compares the
-SHA-256:
+`-f against=<commit>`). For each board independently it builds the release image of the commit
+(`--locked`) and compares the SHA-256 across builds.
 
 - cold: no cargo cache, an empty `target/`, from a second checkout path (a `git worktree` under
   the runner's temp directory);
@@ -457,7 +458,9 @@ there): `RELEASE_REPOSITORY`, `releaseTag`, `hubTarballFile`, `firmwareFiles`,
   - `release.json` and `release.json.sig` (the signed index, [above](#the-release-index-and-signing));
   - `openshrimp-hub-<version>.tar.gz` (the hub, [above](#the-hubs-release-tarball));
   - `shrimp-firmware-<board>.bin` and `shrimp-firmware-<board>.manifest` per board
-    (`c6-amoled-2.16` today).
+    (`c6-amoled-2.16` and `s3-amoled-2.16`). Earlier C6-only indexes remain valid for
+    verification and comparisons. New pre-releases and stable promotions require both
+    boards. To promote an older C6-only build, first ship a new pre-release with both.
   - Bun is not an asset: the index names Bun's own download per target. The
     `openshrimp-hub-<version>.json` part is a workflow artifact, not an asset.
 - **How a hub finds the newest:** one request without an account (60 calls an hour per address
@@ -489,7 +492,7 @@ releases; a release install installs them with the [system update](#the-system-u
 the hub, then every shrimp), and `openshrimp hub install` installs the hub alone ([below](#installing-a-release)).
 
 - **The keys** are compiled in (`release-keys.ts`): `STABLE_RELEASE_KEYS` (the primary and the
-  spare) and `PRERELEASE_KEYS`, **all empty** until the owner makes them. With no key for its channel a hub trusts no
+  spare) and `PRERELEASE_KEYS` (the pre-release key). With no key for its channel a hub trusts no
   release and **calls nothing**: there is no answer it could trust ("No release key is built
   into this hub yet …"). Nothing else adds a key: not the config, not the environment, not a
   flag of `serve`. Tests give their own keys to the checking code; the one command that takes a
@@ -844,7 +847,10 @@ Code: `packages/hub/src/update/system.ts` (the run), `stage.ts` (the firmware), 
    release before finds the run, reads `launch.json` for why, drops the staged firmware and ends
    the run `went-back`: no shrimp was touched.
 6. **The shrimps, one after another** (pairing order, once the hub's firmware key was read),
-   each offered the image with `origin` `owner` when it runs older firmware (never sideways or
+   each offered its own image with `origin` `owner`. The hub selects by the model in the
+   device hello (`shrimp-c6` or `shrimp-s3`) before comparing the image digest and order.
+   With multiple images, an unknown model is skipped. A refusal is recorded for that device
+   and the next device gets its turn. The hub offers only upgrades (never sideways or
    down; with automatic updates, not a shrimp that does not say its order). Proven: updated.
    Rolled back: **the run stops** there, and says how to update the rest (firmware only). Away,
    below the power rule, busy: it waits at the back (offered again when it signs in, and while
@@ -898,20 +904,22 @@ scratch systemd user units:
 
 `.github/workflows/release.yml` (#234) runs on every push to `main`, by hand (`gh workflow run
 release.yml --ref <branch>`), and on pull requests that touch it, `firmware.yml` or
-`scripts/release/`. **Today it is a dry run: it publishes nothing.** Each run that builds leaves
-the artifact `release-<version>` (one day) and says "Dry run: not published" in its summary.
+`scripts/release/`. Pull requests and manual runs stop after the dry runs. A push to
+`main` that changes what ships also publishes a signed pre-release when the gate is enabled.
+Wait for that run before merging again. Publication requires the commit still to be the tip
+of `main`. Each build leaves the artifact `release-<version>` for one day.
 
-| Job              | Does                                                                                                                                                                                                                                                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `plan`           | A full clone with tags. The newest release tag (`assemble.ts tags`); with one, its `release.json` and `.sig` from GitHub, checked with the keys the hub compiles in, give the previous order (`assemble.ts order`; none yet: `none`). Then `version.ts`: the version, or `skip`.                                   |
-| `firmware`       | `firmware.yml` with `release: true` ([Firmware builds](#firmware-builds)): cold, no cache, no TEST release key; the artifact `firmware-c6-amoled-2.16`.                                                                                                                                                            |
-| `hub`            | The lab and the phone app built, the hub packed with the real version and order (`pack-hub.ts`), the install test; the artifact `hub-<version>` (3 days).                                                                                                                                                          |
-| `assemble`       | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `sign --dry-run`, `assemble.ts verify` and, last, `openshrimp update verify-dir`; `publishable` tried; the artifact `release-<version>`.                                                                                       |
-| `stable-dry-run` | `promote.yml` on that artifact: the stable release `stable.yml` would make from it, signed by a second throwaway key, checked as a hub on the stable channel checks it; the artifact `stable-<version>` ([A stable release](#a-stable-release)).                                                                   |
-| `sign`           | **Gated, never run yet.** After both dry runs, in the environment `prerelease`, read-only: checks the artifact is this run's and that it comes next, signs it again with the pre-release key (`--for prerelease`), checks it with the hub's keys, and hands on **only the signatures** (a job output).             |
-| `publish`        | **Gated, never run yet.** No key, `contents: write`, in the group `release-publish`: puts the signatures onto the same artifact, checks it with the hub's keys (`verify --trusted`, then `verify-dir`), checks once more that it comes next, publishes a GitHub pre-release; the tag is made when it is published. |
+| Job              | Does                                                                                                                                                                                                                                                                                                |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan`           | A full clone with tags. The newest release tag (`assemble.ts tags`); with one, its `release.json` and `.sig` from GitHub, checked with the keys the hub compiles in, give the previous order (`assemble.ts order`; none yet: `none`). Then `version.ts`: the version, or `skip`.                    |
+| `firmware`       | `firmware.yml` with `release: true` ([Firmware builds](#firmware-builds)): cold, no cache, no TEST release key; one artifact for each of the C6 and S3.                                                                                                                                             |
+| `hub`            | The lab and the phone app built, the hub packed with the real version and order (`pack-hub.ts`), the install test; the artifact `hub-<version>` (3 days).                                                                                                                                           |
+| `assemble`       | Bun's zips downloaded for their sizes; `assemble.ts prepare`, then a throwaway key, `sign --dry-run`, `assemble.ts verify` and, last, `openshrimp update verify-dir`; `publishable` tried; the artifact `release-<version>`.                                                                        |
+| `stable-dry-run` | `promote.yml` on that artifact: the stable release `stable.yml` would make from it, signed by a second throwaway key, checked as a hub on the stable channel checks it; the artifact `stable-<version>` ([A stable release](#a-stable-release)).                                                    |
+| `sign`           | **Gated.** After both dry runs, in the environment `prerelease`, read-only: checks the artifact is this run's and that it comes next, signs it again with the pre-release key (`--for prerelease`), checks it with the hub's keys, and hands on **only the signatures** (a job output).             |
+| `publish`        | **Gated.** No key, `contents: write`, in the group `release-publish`: puts the signatures onto the same artifact, checks it with the hub's keys (`verify --trusted`, then `verify-dir`), checks once more that it comes next, publishes a GitHub pre-release; the tag is made when it is published. |
 
-**What a merge costs** (measured on #234's runs, 2026-12-14): a merge that changes nothing that
+**What a merge cost with the C6 alone** (measured on #234's runs, 2026-12-14): a merge that changes nothing that
 ships ends after `plan` (about 1.5 minutes). One that ships runs a cold firmware build (6 to 8
 minutes) and the hub (1.5) in parallel, then `assemble` (1.5): about 9 to 11 minutes from push
 to artifact, and about 11 minutes of runner time.

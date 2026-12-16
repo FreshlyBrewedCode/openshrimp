@@ -1610,9 +1610,9 @@ directories, component locks and `sdkconfig.defaults.<chip>` overrides. The chip
 ESP-IDF selects the pins, panel reset, task stacks and update identity in `src/board/`.
 `flash.sh` checks the generated config and detects the attached chip before writing.
 `image.sh` checks the image header. Both boards use the same partition layout and rollback
-rules. The hub checks the board and chip together. Ordinary firmware CI builds both. The
-release and reproducibility jobs still cover the C6 alone. Publishing the S3 also needs its
-own reproducibility check, artifact and digest in the signed index and promotion workflows.
+rules. The hub checks the board and chip together. [Firmware CI](releases.md#firmware-builds) builds both boards and checks
+reproducibility separately for each. A new release must include both images. An unchanged
+image keeps its own first-shipped version and order within its channel.
 
 ## Toolchain (Nix, no global installs)
 

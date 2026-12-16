@@ -103,8 +103,6 @@ interface ShrimpRec {
   retryAt?: number;
   /** Offers again so far while it waits (for the back-off). */
   tries?: number;
-  /** The board image tried (an index into the run's boards). */
-  board?: number;
 }
 
 interface Run {
@@ -210,7 +208,7 @@ function readShrimp(v: unknown): ShrimpRec | null {
   if (!str(v.name, 64) || !str(v.key, 128) || !SHRIMP_STEPS.includes(v.step as string)) return null;
   if (!str(v.text, 500)) return null;
   const s: ShrimpRec = { name: v.name, key: v.key, step: v.step as SystemShrimpStep, text: v.text };
-  for (const f of ["update", "tries", "board"] as const)
+  for (const f of ["update", "tries"] as const)
     if (v[f] !== undefined) {
       if (!u32(v[f])) return null;
       s[f] = v[f];
@@ -1258,12 +1256,17 @@ export class SystemUpdate {
 
   /** Offers `s` the release's image; true when an update started. */
   private offer(run: Run, s: ShrimpRec, peer: UpdatePeer): boolean {
-    if (peer.image !== undefined && run.boards.some((b) => b.sha256 === peer.image)) {
+    // Unchanged images keep their original orders, independently per board.
+    // Select before comparing orders, including when resuming an older hub's run.
+    if (!peer.board && run.boards.length > 1) {
+      this.shrimpEnds(s, "skipped", "unknown board: cannot choose between firmware images");
+      return false;
+    }
+    const board = peer.board ? run.boards.find((b) => b.board === peer.board) : run.boards[0];
+    if (board && peer.image === board.sha256) {
       this.shrimpEnds(s, "current", `runs ${run.version}'s firmware already`);
       return false;
     }
-    const at = s.board ?? 0;
-    const board = run.boards[at];
     const img = board ? this.o.hubFirmware.find(board.sha256) : null;
     if (!board || !img) {
       this.shrimpEnds(
@@ -1385,11 +1388,7 @@ export class SystemUpdate {
       else if (r === "gone") this.wait(s, "away: it is offered the update when it is back", 0);
       else if (r === "same")
         this.shrimpEnds(s, "current", `runs ${run.version}'s firmware already`);
-      else if (r === "board" && (s.board ?? 0) + 1 < run.boards.length) {
-        s.board = (s.board ?? 0) + 1;
-        s.step = "queued";
-        delete s.update;
-      } else this.shrimpEnds(s, "failed", ev.message);
+      else this.shrimpEnds(s, "failed", ev.message);
     } else if (ev.kind === "cancelled") {
       if (s.step === "updating") this.shrimpEnds(s, "failed", "its update was cancelled");
     }

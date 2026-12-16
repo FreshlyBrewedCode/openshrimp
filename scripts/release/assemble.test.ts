@@ -12,7 +12,7 @@ import {
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readManifest } from "../../packages/protocol/src/index.ts";
+import { BOARD_S3, CHIP_S3, readManifest } from "../../packages/protocol/src/index.ts";
 import { buildTestImage } from "../../packages/hub/src/update/image.ts";
 import {
   DRY_RUN_FILE,
@@ -53,6 +53,7 @@ function built(o: {
   version: string;
   order: number;
   image?: Uint8Array;
+  s3?: Uint8Array;
   commit?: string;
   stampCommit?: string;
 }) {
@@ -95,6 +96,7 @@ function built(o: {
   };
   writeFileSync(join(dir, "hub", `${top}.json`), JSON.stringify(part, null, 2));
   mkdirSync(join(dir, "firmware"));
+  if (o.s3) writeFileSync(join(dir, "firmware", `shrimp-firmware-${BOARD_S3}.bin`), o.s3);
   const image = o.image ?? buildTestImage({ body: new Uint8Array([1, 2, 3]) });
   writeFileSync(join(dir, "firmware", `shrimp-firmware-${BOARD}.bin`), image);
   writeFileSync(
@@ -258,6 +260,32 @@ describe("firmware that did not change keeps its manifest (within one channel)",
   const first = built({ version: "0.4.0-pre.1", order: 1, image: IMAGE_A });
   await prepare(first);
   await signDir(first.out, key, { dryRun: false });
+
+  test("adding the S3, then changing only the C6, preserves the other board's signed manifest", async () => {
+    const s3 = buildTestImage({ chip: CHIP_S3 });
+    const next = built({ version: "0.4.0-pre.2", order: 2, s3 });
+    const keys = [asKey(key)];
+    await prepare({ ...next, previous: first.out, previousKeys: keys });
+    await signDir(next.out, key, { dryRun: false });
+    expect(manifestOf(next.out)).toEqual(manifestOf(first.out));
+    expect(indexOf(next.out).firmware[BOARD_S3]).toMatchObject({
+      firstShipped: "0.4.0-pre.2",
+      order: 2,
+    });
+    expect((await verifyDir(next.out, keys, { dryRun: false })).ok).toBe(true);
+
+    const third = built({ version: "0.4.0-pre.3", order: 3, image: IMAGE_B, s3 });
+    await prepare({ ...third, previous: next.out, previousKeys: keys });
+    await signDir(third.out, key, { dryRun: false });
+    expect(indexOf(third.out).firmware[BOARD]).toMatchObject({
+      firstShipped: "0.4.0-pre.3",
+      order: 3,
+    });
+    expect(readFileSync(join(third.out, manifestFile(BOARD_S3)))).toEqual(
+      readFileSync(join(next.out, manifestFile(BOARD_S3))),
+    );
+    expect((await verifyDir(third.out, keys, { dryRun: false })).ok).toBe(true);
+  });
 
   test("the same image: the previous manifest, signed again to the same bytes", async () => {
     const next = built({ version: "0.4.0-pre.2", order: 2, image: IMAGE_A });
@@ -547,7 +575,40 @@ describe("the CLI", async () => {
   };
   const seedHex = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
   const key = keyOf(new Uint8Array(Buffer.from(seedHex, "hex")));
-  const b = built({ version: "0.4.0-pre.1", order: 1 });
+  const b = built({ version: "0.4.0-pre.1", order: 1, s3: buildTestImage({ chip: CHIP_S3 }) });
+
+  for (const missing of [BOARD, BOARD_S3]) {
+    test(`the workflow refuses to prepare or sign without ${missing}`, async () => {
+      const one = built({
+        version: "0.4.0-pre.2",
+        order: 2,
+        s3: buildTestImage({ chip: CHIP_S3 }),
+      });
+      const bin = join(one.firmware, `shrimp-firmware-${missing}.bin`);
+      rmSync(bin);
+      rmSync(bin + ".sha256", { force: true });
+      const refused = { code: 1, err: `refused: missing firmware for ${missing}` };
+      expect(
+        await run([
+          "prepare",
+          "--hub",
+          one.hub,
+          "--firmware",
+          one.firmware,
+          "--runtime",
+          one.runtime,
+          "--commit",
+          COMMIT,
+          "--out",
+          one.out,
+        ]),
+      ).toMatchObject(refused);
+      expect(
+        await run(["sign", one.out, "--for", "prerelease", "--dry-run"], { seed: seedHex }),
+      ).toMatchObject(refused);
+      expect(existsSync(join(one.out, SIG_FILE))).toBe(false);
+    });
+  }
 
   test("tags", async () => {
     expect(await run(["tags"])).toMatchObject({ code: 0, out: "newest=\nprerelease=\nstable=" });
@@ -571,7 +632,10 @@ describe("the CLI", async () => {
       "--out",
       b.out,
     ]);
-    expect(p).toMatchObject({ code: 0, out: `firmware-${BOARD}=new\nversion=0.4.0-pre.1` });
+    expect(p).toMatchObject({
+      code: 0,
+      out: `firmware-${BOARD}=new\nfirmware-${BOARD_S3}=new\nversion=0.4.0-pre.1`,
+    });
     const s = await run(["sign", b.out, "--for", "prerelease", "--dry-run"], { seed: seedHex });
     expect(s.code).toBe(0);
     expect(s.env[SEED_ENV]).toBeUndefined();
@@ -587,6 +651,8 @@ describe("the CLI", async () => {
       "openshrimp-hub-0.4.0-pre.1.tar.gz",
       `shrimp-firmware-${BOARD}.bin`,
       `shrimp-firmware-${BOARD}.manifest`,
+      `shrimp-firmware-${BOARD_S3}.bin`,
+      `shrimp-firmware-${BOARD_S3}.manifest`,
     ]);
   });
 

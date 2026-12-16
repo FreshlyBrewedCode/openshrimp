@@ -152,7 +152,7 @@ code})` → paired, wrong code with tries left, paused, no shrimp), `handOver(id
   provider's address and a promise for the hub's word), `setApproval(connection, tool, mode)`
   (both directions apply at once; the undo is the same call back).
 - `asks`, `answer(id, value)` (the first answer counts: `{counted: false, by}` when a shrimp's
-  came first); `settings`, `setRole`; `on(listener)` for transient events (announced to screen
+  came first); `settings`, `setRole`, `setHeadlines`; `on(listener)` for transient events (announced to screen
   readers).
 
 ## The real app (ADR 0014; #156 the hub's side, #162 the app's)
@@ -273,6 +273,34 @@ amendment of 2026-12-16.
   Chrome can subscribe, and the hub then really sends to Google's push service. Tests and
   screenshots never do: `startKit({push: {fetch}})` takes the hub's fake push service
   (`packages/hub/src/push/fake-push.ts`).
+
+## Headlines (#213)
+
+Settings › Cheap model › **Headlines** (`screens/headlines.tsx`, `#/settings/cheap/headlines`;
+on a wide window beside the cheap model's page): where an agent's headline is written from and
+the owner's style, as `brain.json`'s `agentHeadlineSource` and `agentHeadlineStyle`. The pane
+under the cheap model's models shows only when the hub sends `headlines` in the `settings` topic
+(a hub before #213 does not).
+
+- **The source:** three radio panes, **Off, First line, Whole prompt** (off first, as the app's
+  switches), each with the hub's own words on what it sends and where (Claude Code on the hub's
+  computer over its login, or the cheap model's API by its host), as
+  [claude-code.md](claude-code.md#privacy-what-leaves-the-session) says. "· the default" marks
+  the source when `brain.json` names none. A note says when no model writes headlines (no cheap
+  model, or `agentHeadlines: false`).
+- **The style:** one field (the typed code's look, in ordinary words), at most 300 characters
+  (`HEADLINE_STYLE_MAX`, the protocol's, which the hub's `STYLE_MAX` is), with a count that says
+  how many too many. Save in the strip, or Enter (a keyboard; a phone's Done key): the hub makes
+  the style one line anyway. An empty style removes it.
+- **The hub** (`owner/headlines.ts`, `set-headlines {source?, style?}`): under `brain.json`'s
+  lock it reads the file as it is on disk (edited by hand, perhaps), changes those two fields
+  only (every other field, unknown ones too, stays, in its order), checks it with the rules of
+  the start and writes it atomically. A file that is not JSON, or that the hub would refuse at
+  start, is refused ("Fix it there") and never replaced. The running hub takes the change at
+  once: the headlines read it at each job and each `GET /api/agents`, so the hooks follow at the
+  next prompt. A hub that started with a broken `brain.json` answers `applies: "restart"`, and
+  the screen says it applies at the next start. The log says the source and the style's size,
+  never its words.
 
 ## The service worker and the policy
 

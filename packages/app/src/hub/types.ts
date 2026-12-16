@@ -1,4 +1,4 @@
-import type { Scene } from "@openshrimp/protocol";
+import type { HeadlinesState, Scene } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import type { PairingAddress } from "../qr/address.ts";
 
@@ -237,7 +237,13 @@ export interface Settings {
   secrets: SecretStoreLine;
   /** One sentence: what leaves the hub. */
   leaves: string;
+  /** Agent headlines (#213); absent from a hub that can't change them from here. */
+  headlines?: Headlines;
 }
+
+/** Where agent headlines come from and the owner's style, with what each source sends (#213). */
+export type Headlines = HeadlinesState;
+export type HeadlineSource = HeadlinesState["source"];
 
 /** What proves the shrimp is the one in front of you: its QR code, or its six digits. */
 export type PairProof = { kind: "qr"; address: PairingAddress } | { kind: "code"; code: string };
@@ -353,6 +359,11 @@ export interface HubClient {
 
   readonly settings: Live<Settings>;
   setRole(role: Role["id"], provider: string, model: string): Promise<void>;
+  /**
+   * Changes where headlines come from and/or the style (only those given; "" removes the style).
+   * Resolves to when the hub takes it: `now`, or `restart`.
+   */
+  setHeadlines(patch: { source?: HeadlineSource; style?: string }): Promise<"now" | "restart">;
 
   /** Notifications for questions on this phone (Web Push, #292). */
   readonly notifications: Live<Notifications>;

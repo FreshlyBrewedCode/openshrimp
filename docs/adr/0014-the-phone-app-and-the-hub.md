@@ -476,6 +476,7 @@ paste. That registers a new redirect address and is not built here.
   | `hand-over {shrimp}`                                                                  | `{}`                                                                                                           |
   | `sign-in-start {connection}` / `sign-in-finish {attempt, address}` / `sign-in-cancel` | `{attempt, url, site, scopes, expiresAt, redirect}`; `{ok, text}`                                              |
   | `set-role {role, provider, model}`                                                    | `{provider, model}`                                                                                            |
+  | `set-headlines {source?, style?}` (#213)                                              | `{source, style, applies}`                                                                                     |
 
 - **Asks, three kinds, one list:** the talk flow's approval (`talk:<id>`: the brain's, or the
   hub's own before an outside action or the agent's loosening), an app's ask and an agent's

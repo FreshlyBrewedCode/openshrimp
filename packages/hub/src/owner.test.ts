@@ -1139,6 +1139,92 @@ describe("the owner role: limits and trust (the review of #161)", () => {
     expect(words).not.toContain("/");
   });
 
+  test("set-headlines: brain.json keeps everything else, the hub takes it at once (#213)", async () => {
+    const h = await hub();
+    const { token } = new TokenStore(h.config).create("hooks", { grants: [] });
+    const wanted = async () =>
+      (
+        (await (
+          await fetch(`${h.origin}/api/agents`, { headers: { authorization: `Bearer ${token}` } })
+        ).json()) as { headline: { source: string } }
+      ).headline.source;
+    // No cheap model: the first line is what the hooks send, by default.
+    expect(await wanted()).toBe("first-line");
+    // Edited by hand since the hub started: those edits stay, in their order.
+    const hand = { ...BRAIN, agentHeadlines: true, laterSetting: { a: 1 } };
+    writeFileSync(join(h.config, "brain.json"), JSON.stringify(hand, null, 2));
+    const p = await phone(h);
+    const settings = await topic<SettingsState>(p.link, "settings");
+    // The setting (the default without a cheap model) and, beside it, what that means now.
+    expect(settings.get()!.headlines).toMatchObject({
+      source: "prompt",
+      isDefault: true,
+      style: "",
+      styleMax: 300,
+    });
+    expect(settings.get()!.headlines!.note).toContain("No cheap model");
+    expect(settings.get()!.headlines!.sources.map((x) => x.id)).toEqual([
+      "off",
+      "first-line",
+      "prompt",
+    ]);
+    expect(
+      await p.link.request("set-headlines", { source: "off", style: "  Name the kind first.  " }),
+    ).toEqual({ source: "off", style: "Name the kind first.", applies: "now" });
+    const file = JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    expect(file).toEqual({
+      ...hand,
+      agentHeadlineSource: "off",
+      agentHeadlineStyle: "Name the kind first.",
+    });
+    expect(Object.keys(file)).toEqual([
+      ...Object.keys(hand),
+      "agentHeadlineSource",
+      "agentHeadlineStyle",
+    ]);
+    // At once, no restart: the hooks' next question, the phone's settings, the hub's job.
+    expect(await wanted()).toBe("off");
+    await until(() => settings.get()!.headlines!.source === "off");
+    expect(settings.get()!.headlines).toMatchObject({
+      isDefault: false,
+      style: "Name the kind first.",
+    });
+    expect(h.serving.brains.roles).toMatchObject({ agentHeadlineStyle: "Name the kind first." });
+    // The style's words never reach the log.
+    expect(
+      h.lines.some((l) => l.includes("set the headlines to off, a style of 20 characters")),
+    ).toBe(true);
+    expect(h.lines.some((l) => l.includes("Name the kind"))).toBe(false);
+    // Only what is given changes; an empty style removes it.
+    await p.link.request("set-headlines", { style: "" });
+    const after = JSON.parse(readFileSync(join(h.config, "brain.json"), "utf8"));
+    expect(after.agentHeadlineSource).toBe("off");
+    expect("agentHeadlineStyle" in after).toBe(false);
+    expect(after.laterSetting).toEqual({ a: 1 });
+    // The hub's own limits: never more than 300 characters.
+    const long = await p.link.request("set-headlines", { style: "x".repeat(301) }).catch((e) => e);
+    expect(long).toBeInstanceOf(OwnerRequestError);
+  });
+
+  test("set-headlines refuses a broken brain.json and leaves it as it is (#213)", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const broken = '{ "assistant": { "acp": { "agent": "claude-code" } }, ';
+    writeFileSync(join(h.config, "brain.json"), broken);
+    const r = await p.link.request("set-headlines", { source: "off" }).catch((e) => e);
+    expect((r as OwnerRequestError).code).toBe("unavailable");
+    expect((r as OwnerRequestError).fix).toContain("Fix it there");
+    expect(readFileSync(join(h.config, "brain.json"), "utf8")).toBe(broken);
+    // A file the hub would refuse at start (a key in it) is refused too, and kept.
+    const keyed = JSON.stringify({
+      cheap: { api: { baseUrl: "http://127.0.0.1:1/v1", model: "m", apiKey: "k" } },
+    });
+    writeFileSync(join(h.config, "brain.json"), keyed);
+    const k = await p.link.request("set-headlines", { source: "off" }).catch((e) => e);
+    expect((k as OwnerRequestError).code).toBe("unavailable");
+    expect(readFileSync(join(h.config, "brain.json"), "utf8")).toBe(keyed);
+  });
+
   test("set-role keeps a fence set at the hub: no other provider for a role with its own tools", async () => {
     const h = await hub();
     writeFileSync(

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useHub, useLive } from "../hub/react.tsx";
-import { HubError, type Role } from "../hub/types.ts";
+import { HubError, type Headlines, type Role } from "../hub/types.ts";
 import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
 import { useThisPhone } from "../phone/context.tsx";
@@ -8,6 +8,14 @@ import { thisDevice } from "../phone/support.ts";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
+
+/** The headline source in a few words: "From the first line". */
+const headlineWords = (h: Headlines) =>
+  h.source === "off"
+    ? "Off"
+    : h.source === "prompt"
+      ? "From the whole prompt"
+      : "From the first line";
 
 const roleDetail = (r: Role) =>
   r.address ? `${r.model} · ${r.address}` : `over ${r.via} · model ${r.model}`;
@@ -91,7 +99,9 @@ export function Settings() {
 export function RolePage({ id }: { id: Role["id"] }) {
   const hub = useHub();
   const say = useSay();
-  const r = useLive(hub.settings).roles.find((x) => x.id === id);
+  const settings = useLive(hub.settings);
+  const r = settings.roles.find((x) => x.id === id);
+  const headlines = settings.headlines;
   const [busy, setBusy] = useState<string | null>(null);
   if (!r) return <Screen kind="settings" name="Settings" title="Not here" strip={<Strip />} />;
   const pick = async (provider: string, model: string) => {
@@ -148,6 +158,26 @@ export function RolePage({ id }: { id: Role["id"] }) {
       <p className="d" style={{ padding: "18px 28px 0" }}>
         Other providers and models are set up on your hub's computer.
       </p>
+      {id === "cheap" && headlines && (
+        <Pane
+          alt
+          minHeight={110}
+          to={{ name: "headlines" }}
+          label={`Headlines: ${headlineWords(headlines)}`}
+          style={{ marginTop: 18 }}
+        >
+          <div className="col" style={{ padding: "14px 0" }}>
+            <div className="lab">Headlines</div>
+            <div className="n" style={{ marginTop: 5 }}>
+              {headlineWords(headlines)}
+            </div>
+            <div className="d">
+              {headlines.style ? `Your style: ${headlines.style}` : "No style of your own"}
+            </div>
+          </div>
+          <Icon name="chev" size={26} />
+        </Pane>
+      )}
     </Screen>
   );
 }

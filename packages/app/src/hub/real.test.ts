@@ -345,6 +345,18 @@ describe("requests", () => {
     expect(file().calendar.tools.create_event).toBe("asks");
     await client.setRole("assistant", "claude-code", "opus");
     await until(() => client.settings.get().roles[0]?.model === "opus");
+    // Headlines (#213): the hub writes brain.json and the settings follow.
+    expect(client.settings.get().headlines?.sources.map((x) => x.id)).toEqual([
+      "off",
+      "first-line",
+      "prompt",
+    ]);
+    expect(await client.setHeadlines({ source: "off", style: "Say the kind first." })).toBe("now");
+    await until(() => client.settings.get().headlines?.source === "off");
+    expect(client.settings.get().headlines?.style).toBe("Say the kind first.");
+    const brain = JSON.parse(readFileSync(join(k.dirs.config, "brain.json"), "utf8"));
+    expect(brain.agentHeadlineStyle).toBe("Say the kind first.");
+    expect(brain.assistant.acp.model).toBe("opus");
     const bad = await client.setRole("assistant", "api", "gpt").catch((e) => e);
     expect(bad).toBeInstanceOf(HubError);
     expect((bad as HubError).code).toBe("invalid");

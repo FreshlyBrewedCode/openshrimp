@@ -179,6 +179,26 @@ export const SHOTS_LIST: Shot[] = [
     route: "/settings/secrets",
   },
   {
+    name: "cheap-headlines",
+    caption: "The cheap model, its headlines below",
+    fixture: "one",
+    route: "/settings/cheap",
+  },
+  {
+    name: "headlines",
+    caption: "Headlines: the source and your style (#213)",
+    fixture: "one",
+    route: "/settings/cheap/headlines",
+    steps: `await window.__mock.setHeadlines({ source: "prompt", style: "Name the kind of session first: Review, Fix, Plan or Explore." });`,
+  },
+  {
+    name: "headlines-style",
+    caption: "Headlines: typing your style",
+    fixture: "one",
+    route: "/settings/cheap/headlines",
+    steps: `await window.__mock.setHeadlines({ source: "prompt", style: "Name the kind of session first: Review, Fix, Plan or Explore." }); document.querySelector("#headline-style").focus(); document.querySelector("#headline-style").scrollIntoView({ block: "center" });`,
+  },
+  {
     name: "welcome-1",
     caption: "First run, 1 of 3",
     fixture: "first-run",

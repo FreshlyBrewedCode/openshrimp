@@ -35,6 +35,7 @@ import { SettingsError, type ReleaseChecks } from "../update/checks.ts";
 import type { SystemUpdate } from "../update/system.ts";
 import { OwnerAsks } from "./asks.ts";
 import { OwnerPairFlow } from "./pair-flow.ts";
+import { setHeadlines } from "./headlines.ts";
 import { setRole } from "./roles.ts";
 import { OwnerState } from "./state.ts";
 
@@ -804,6 +805,15 @@ class OwnerSession {
         const r = await push.subscribe(who, m);
         if (!r.ok) return fail(r.code, r.message, r.fix);
         return ok({ on: true, preview: m.preview });
+      }
+      case "set-headlines": {
+        const r = await setHeadlines(o.configDir, o.brains, m);
+        if (!r.ok) return fail(r.code, r.message, r.fix);
+        // Never the style's words in the log: the source and its size only.
+        this.say(
+          `set the headlines to ${r.source}${r.style ? `, a style of ${r.style.length} characters` : ", no style"}${r.applies === "restart" ? " (at the next start)" : ""}`,
+        );
+        return ok({ source: r.source, style: r.style, applies: r.applies });
       }
       case "set-role": {
         const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model);

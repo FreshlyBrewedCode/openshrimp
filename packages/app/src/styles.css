@@ -642,6 +642,18 @@ figure {
   outline: 3px solid var(--fg);
   outline-offset: 2px;
 }
+/* The headline style (#213): the typed code's field, for ordinary words. */
+.style-input {
+  min-height: 112px;
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.style-input:disabled {
+  opacity: 0.6;
+}
 .paste-input {
   display: block;
   width: calc(100% - 56px);

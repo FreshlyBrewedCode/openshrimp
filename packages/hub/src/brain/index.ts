@@ -191,6 +191,27 @@ export class Brains {
     return "done";
   }
 
+  /**
+   * The headline settings in `brain.json` changed (the owner's phone, #213; the caller wrote the
+   * file): the running hub takes them at once, since its headlines read `roles` at each job. A
+   * hub that started with a broken file keeps its brains off: they apply at its next start.
+   */
+  headlinesChanged(file: Extract<LoadedRoles, { ok: true }>): "now" | "restart" {
+    if (!this.roles.ok) return "restart";
+    const { agentHeadlineSource: _s, agentHeadlineStyle: _t, ...rest } = this.roles;
+    this.roles = {
+      ...rest,
+      exists: true,
+      ...(file.agentHeadlineSource !== undefined
+        ? { agentHeadlineSource: file.agentHeadlineSource }
+        : {}),
+      ...(file.agentHeadlineStyle !== undefined
+        ? { agentHeadlineStyle: file.agentHeadlineStyle }
+        : {}),
+    };
+    return "now";
+  }
+
   /** The brain for a role, or null when the role has none. */
   get(role: BrainRole): Brain | null {
     return this.brains.get(role) ?? null;

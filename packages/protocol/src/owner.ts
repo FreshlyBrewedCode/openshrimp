@@ -242,6 +242,12 @@ const req = <Op extends string, S extends z.ZodRawShape>(op: Op, shape: S) =>
  * a stdio connection (it runs a program on the hub), enrolling another phone, creating a token,
  * reading a secret. There is no request for them.
  */
+/** What of the user's prompt an agent's headline is written from (`brain.json`, #209, #213). */
+export const HEADLINE_SOURCES = ["off", "first-line", "prompt"] as const;
+export type HeadlineSource = (typeof HEADLINE_SOURCES)[number];
+/** The most characters of the owner's headline style (`agentHeadlineStyle`). */
+export const HEADLINE_STYLE_MAX = 300;
+
 export const OwnerRequest = z.discriminatedUnion("op", [
   /** Start (or keep) getting these topics: a `snapshot` each, then `change`s. */
   req("subscribe", { topics: z.array(TopicName).min(1).max(16) }),
@@ -332,6 +338,15 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   req("push-unsubscribe", {}),
   /** One notification now, to this phone (at most one every 10 s). */
   req("push-test", {}),
+  /**
+   * Agent headlines (#213): where they come from and the owner's style words, as `brain.json`'s
+   * `agentHeadlineSource` and `agentHeadlineStyle`. Only those given change; an empty style
+   * removes it. The hub checks them as it does at start and keeps the file's other settings.
+   */
+  req("set-headlines", {
+    source: z.enum(HEADLINE_SOURCES).optional(),
+    style: z.string().max(HEADLINE_STYLE_MAX).optional(),
+  }),
   /** A role's provider and model, among those set up at the hub. */
   req("set-role", {
     role: z.enum(["assistant", "cheap"]),
@@ -481,6 +496,25 @@ export interface SettingsState {
   roles: RoleItem[];
   secrets: { store: string; bound: string; strongest: boolean; others: string[] };
   leaves: string;
+  /** Agent headlines (#213). Absent: a hub before them (the phone shows no Headlines). */
+  headlines?: HeadlinesState;
+}
+
+/** Agent headlines as `brain.json` has them, with what each source sends, in words (#213). */
+export interface HeadlinesState {
+  /** The source in effect. */
+  source: HeadlineSource;
+  /** `brain.json` names none: `source` is the hub's default for its cheap model. */
+  isDefault: boolean;
+  /** The owner's style words ("" when none). */
+  style: string;
+  styleMax: number;
+  /** Per source, off first: a short label and what it sends where, one or two sentences. */
+  sources: { id: HeadlineSource; label: string; words: string }[];
+  /** Said when no model writes headlines now (no cheap model, or `agentHeadlines: false`). */
+  note?: string;
+  /** Why they can't be changed from the phone now (brain.json is broken). */
+  problem?: string;
 }
 
 /**
@@ -753,6 +787,11 @@ export interface OwnerResults {
   "sign-in-finish": { ok: boolean; text: string };
   "sign-in-cancel": Record<string, never>;
   "set-role": { provider: string; model: string };
+  /**
+   * What `brain.json` says now, and when the hub takes it: `now`, or `restart` (it started with a
+   * broken brain.json, fixed since by hand).
+   */
+  "set-headlines": { source: HeadlineSource; style: string; applies: "now" | "restart" };
   /** The VAPID public key: an uncompressed P-256 point, base64url. */
   "push-key": { key: string };
   "push-subscribe": { on: true; preview: boolean };

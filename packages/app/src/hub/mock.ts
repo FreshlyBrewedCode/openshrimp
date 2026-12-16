@@ -21,6 +21,7 @@ import {
   type App,
   type Ask,
   type Connection,
+  type HeadlineSource,
   type HubClient,
   type HubEvent,
   type HubInfo,
@@ -314,6 +315,25 @@ export class MockHubClient implements HubClient {
     return this.notifications.get().on
       ? { ok: true, text: "Sent. It should show in a moment." }
       : { ok: false, text: "Notifications are off for this phone." };
+  }
+
+  async setHeadlines(patch: { source?: HeadlineSource; style?: string }): Promise<"now"> {
+    await this.wait();
+    const s = this.settings.get();
+    const h = s.headlines;
+    if (!h) throw new HubError("refused", "Your hub can't change headlines from here.");
+    const style = patch.style?.trim();
+    if (style !== undefined && style.length > h.styleMax)
+      throw new HubError("invalid", `Keep the style to ${h.styleMax} characters.`);
+    this.settings.set({
+      ...s,
+      headlines: {
+        ...h,
+        ...(patch.source ? { source: patch.source, isDefault: false } : {}),
+        ...(style !== undefined ? { style } : {}),
+      },
+    });
+    return "now";
   }
 
   async setRole(role: Role["id"], provider: string, model: string): Promise<void> {

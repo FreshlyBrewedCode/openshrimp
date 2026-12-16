@@ -28,6 +28,7 @@ import {
   type App,
   type Ask,
   type Connection,
+  type HeadlineSource,
   type HubClient,
   type HubErrorCode,
   type HubEvent,
@@ -226,6 +227,7 @@ export const toSettings = (s: SettingsState): Settings => ({
   })),
   secrets: s.secrets,
   leaves: s.leaves,
+  ...(s.headlines ? { headlines: s.headlines } : {}),
 });
 
 /** The sentence for a link the hub ended for good. */
@@ -625,6 +627,10 @@ export class RealHubClient implements HubClient {
 
   async setRole(role: Role["id"], provider: string, model: string): Promise<void> {
     await this.req("set-role", { role, provider, model });
+  }
+
+  async setHeadlines(patch: { source?: HeadlineSource; style?: string }) {
+    return (await this.req("set-headlines", patch)).applies;
   }
 
   // ---- notifications (Web Push, #292) ----------------------------------------------------------

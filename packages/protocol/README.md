@@ -1117,7 +1117,7 @@ the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp
 / `"paused"` / `"no-shrimp"` / `"closed"`, `pair-close {session}`, `hand-over {shrimp}`,
 `sign-in-start {connection}` → `{attempt, url, site, scopes, expiresAt, redirect}`,
 `sign-in-finish {attempt, address}` → `{ok, text}`, `sign-in-cancel {attempt}`,
-`set-role {role, provider, model}`, `updates-check` → `{ok, text}` (at most one check a minute
+`set-role {role, provider, model}`, `set-headlines {source?, style?}` → `{source, style, applies}` (`brain.json`'s `agentHeadlineSource` and `agentHeadlineStyle`, #213: only the fields given change, an empty style removes it, at most 300 characters; `applies` is `now`, or `restart` for a hub that started with a broken file; the `settings` topic's `headlines` has the source, the style and each source's words), `updates-check` → `{ok, text}` (at most one check a minute
 reaches the internet; within it, the last result), `updates-settings {check?, at?, channel?,
 automatic?}` → `{settings, said}` (only the fields given change; `at` is `hh:mm` or null for
 the hub's default; `said` is what the change means, in words: the pre-release channel's

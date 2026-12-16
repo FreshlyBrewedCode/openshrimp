@@ -188,7 +188,7 @@ message of the adapter that quoted its input would reach the hub's log, cut to 3
 (the hub logs the last lines of the adapter's error output when it fails).
 
 Ways to keep more in the session: `"agentHeadlineSource": "first-line"` or `"off"` in the hub's
-`brain.json` (the hook follows it at the next prompt; restart the hub), `"agentHeadlines": false`
+`brain.json` (restart the hub; the hook follows it at the next prompt), or the same in the phone app, Settings › Cheap model › Headlines (#213: no restart; each choice there says what it sends and where), `"agentHeadlines": false`
 (nothing goes to the cheap model; the headline still shows), or the headline off here:
 `openshrimp connect claude-code --headline off` (writes `headline=off` to the client file) or
 `OPENSHRIMP_HEADLINE=off` in the environment: no headline, prompt or question leaves the session,

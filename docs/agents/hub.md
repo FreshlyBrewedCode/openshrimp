@@ -1561,8 +1561,7 @@ asks for it, the user's **whole prompt** (#209). When the prompt, or else the he
   language, the length and only describing still hold whatever the text or the style says. What
   cannot be configured away is enforced by the hub, not only asked for: a question is never sent
   (`sourceOf`), the answer is one cleaned line, used only when it fits the catalog's 40 whole,
-  the language line is dropped, the project is dropped from its start. Editing the style from the
-  phone app is a follow-up; it is kept when the phone rewrites `brain.json`.
+  the language line is dropped, the project is dropped from its start. The phone app edits both (Settings › Cheap model › Headlines, #213; `set-headlines` on the owner role, [app.md](app.md#headlines-213)): the hub rewrites only those two fields of `brain.json` and takes them at once; a hand edit of the file still needs a restart.
 - **Never blocking:** the report is applied at once with its own text; the short headline
   replaces it when it arrives, only while the agent still shows the text it was made for (a newer
   report wins; a late answer is cached but not shown). It is kept in the agent's document

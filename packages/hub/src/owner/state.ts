@@ -20,6 +20,7 @@ import type { Hub } from "../hub.ts";
 import type { SecretStore } from "../secrets/index.ts";
 import type { BackendInfo } from "../secrets/store.ts";
 import type { OwnerAsks } from "./asks.ts";
+import { headlinesState } from "./headlines.ts";
 
 /**
  * What the phone sees (ADR 0014, section 4): the state of each topic, built from the hub's parts
@@ -283,6 +284,7 @@ export class OwnerState {
       leaves: assistant
         ? `What you say goes to ${describeProvider(assistant, "assistant")}; connections reach only the services you added.`
         : "Nothing leaves the hub: no brain is set up.",
+      headlines: headlinesState(b.roles),
     };
   }
 }
@@ -332,7 +334,7 @@ function appKind(widgets: Record<string, WidgetSpec> | undefined): string {
 }
 
 /** The host of an address, never its path or query (where a key could hide). */
-function siteOf(url: string): string {
+export function siteOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {

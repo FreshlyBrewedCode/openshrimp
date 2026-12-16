@@ -29,6 +29,7 @@ import {
   type App,
   type Ask,
   type Connection,
+  type HeadlineSource,
   type HubClient,
   type HubErrorCode,
   type HubEvent,
@@ -269,6 +270,7 @@ export const toSettings = (s: SettingsState): Settings => ({
   })),
   secrets: s.secrets,
   leaves: s.leaves,
+  ...(s.headlines ? { headlines: s.headlines } : {}),
 });
 
 /** The sentence for a link the hub ended for good. */
@@ -672,6 +674,10 @@ export class RealHubClient implements HubClient {
           void this.link.request("sign-in-cancel", { attempt: r.attempt }).catch(() => {});
       },
     };
+  }
+
+  async setHeadlines(patch: { source?: HeadlineSource; style?: string }) {
+    return (await this.req("set-headlines", patch)).applies;
   }
 
   async setApproval(connection: string, tool: string, mode: ToolMode): Promise<void> {

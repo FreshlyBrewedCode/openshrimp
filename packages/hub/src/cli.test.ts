@@ -237,3 +237,21 @@ test("serve and the rest take no release key from the command line; update is in
   expect(help).toContain("update verify-dir <dir>");
   expect(help).toContain("hub install [--channel stable|prerelease] [--service]");
 });
+
+test("device invite enrols the app; openshrimp phone still works, with a hint (#212)", () => {
+  const data = tempDir();
+  const config = tempDir();
+  const args = ["--port", "7971", "--data-dir", data, "--config-dir", config];
+  // No hub runs with this data dir: both reach the command and stop at its first check.
+  const invite = run("device", "invite", ...args);
+  expect(invite.code).toBe(1);
+  expect(invite.err).toContain("no running hub with this data dir");
+  expect(invite.err).not.toContain("openshrimp phone");
+  const old = run("phone", ...args);
+  expect(old.code).toBe(1);
+  expect(old.err).toContain("openshrimp phone is now openshrimp device invite");
+  expect(old.err).toContain("no running hub with this data dir");
+  const help = run("--help").out;
+  expect(help).toContain("device invite [--url");
+  expect(help).not.toContain("  phone [--url");
+});

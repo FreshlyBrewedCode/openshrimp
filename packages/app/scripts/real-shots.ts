@@ -1,6 +1,6 @@
 // The phone app on a real hub, end to end, in pictures (390 × 844, light and dark): a hub in this
 // process (hub-kit.ts: temp dirs, a scripted brain, a simulator waiting to pair), nix Chromium
-// with a fake camera that films the enrolment QR code `openshrimp phone` drew. Per theme: add the
+// with a fake camera that films the enrolment QR code `openshrimp device invite` drew. Per theme: add the
 // phone (the screen, the typed code, the scan), the first run, pair the simulator by its digits,
 // home on real data, the reconnecting strip, an ask from the brain answered on the phone, the
 // sign-in sheet with the pasted address, a phone removed at the hub. Every console error (a

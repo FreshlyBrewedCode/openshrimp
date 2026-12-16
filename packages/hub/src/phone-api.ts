@@ -5,7 +5,7 @@ import { LoopbackFlow, MAX_WAIT_MS } from "./pair-api.ts";
 import type { Pairing, PairingSecret } from "./pairing.ts";
 
 /**
- * Enrolling a phone (ADR 0014, section 2), the hub's side of `openshrimp phone`: like the CLI's
+ * Enrolling a phone (ADR 0014, section 2), the hub's side of `openshrimp device invite`: like the CLI's
  * pairing flow (pair-api.ts), on loopback with the hub's **local key** only (only the hub's shell
  * enrols a phone, open question 5), against the **phone's core** (a `Pairing` that takes `join`
  * secrets alone, so a shrimp asking to pair never takes the phone's slot).
@@ -19,7 +19,7 @@ import type { Pairing, PairingSecret } from "./pairing.ts";
  *
  * The secret goes back to the CLI in the answer's body (loopback, the local key), inside the link
  * and the code it prints; the hub logs the window, never the secret. It is bound to this one
- * window: a second `openshrimp phone` while one is open is refused, and the window closes after
+ * window: a second `openshrimp device invite` while one is open is refused, and the window closes after
  * a pairing, after ten minutes, after three wrong attempts, or when the CLI goes.
  */
 

@@ -171,6 +171,7 @@ export {
   type UpdatesState,
 } from "./owner.ts";
 export {
+  BOARD_BY_MODEL,
   BOARD_C6,
   BOARD_S3,
   CHIP_C6,

@@ -2,7 +2,7 @@
  * `@openshrimp/owner-client`: the phone's side of the owner role (ADR 0014), without a page.
  * Apache-2.0, like the protocol, so others can write their own app.
  *
- * - `enrol()`: pair a phone with the one-time secret of `openshrimp phone`; returns the hub to pin.
+ * - `enrol()`: pair a phone with the one-time secret of `openshrimp device invite`; returns the hub to pin.
  * - `OwnerLink`: connect with the pinned hub and the phone's key; state as `Live` topics,
  *   requests with answers, events, reconnects.
  * - `newPhoneKey()` / `identityOf()`: a non-extractable Ed25519 key in WebCrypto.

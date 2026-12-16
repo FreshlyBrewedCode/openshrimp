@@ -1078,8 +1078,9 @@ install <the hub's version>` (or the phone's Update for it, `rest`) updates the 
 - **Automatic updates** run after the daily check, at its time, when it found a newer release
   that is neither held by Later nor remembered as failed here. With the daily check off nothing
   runs by itself, and turning automatic updates on then says so.
-- **Not built here:** the moments on the shrimp and in the phone app (#269, #270); one board
-  today (a `board` refusal tries the next staged image).
+- **Not built here:** the moments on the shrimp and in the phone app (#269, #270).
+- **Superseded by the 2026-12-16 amendment below.** The original single-board implementation
+  tried the next staged image on a `board` refusal.
 
 ## Amendment 2026-12-16: releases for the C6 and S3
 

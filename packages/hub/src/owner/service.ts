@@ -45,7 +45,7 @@ import { OwnerState } from "./state.ts";
  * is in `packages/protocol` (owner.ts); this file decides who may speak it and what each request
  * does.
  *
- * - **Who:** a key whose record in `devices.json` is of kind `phone` (`openshrimp phone`), its
+ * - **Who:** a key whose record in `devices.json` is of kind `phone` (`openshrimp device invite`), its
  *   signature over this link's handshake hash; a shrimp's or a simulator's key gets
  *   `owner-error not-a-phone`, an unknown one `not-paired` (after the same short delay as a
  *   device's failed sign-in). A phone removed while connected (`device remove`) is closed with
@@ -376,7 +376,7 @@ class OwnerSession {
       return this.refuse(
         "not-a-phone",
         `${rec.name} is paired as a device, not as a phone`,
-        `${rec.name} (${fp}) is not a phone: the owner role is for phones (openshrimp phone)`,
+        `${rec.name} (${fp}) is not a phone: the owner role is for phones (openshrimp device invite)`,
         delay,
       );
     this.cancelHello?.();

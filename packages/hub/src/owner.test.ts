@@ -60,7 +60,7 @@ import type { UpdatesState } from "@openshrimp/protocol";
 
 /**
  * The phone and the hub (ADR 0014, #156) end to end: a real hub (`serve`, temp dirs, port 0),
- * `openshrimp phone`'s own code for the enrolment window, and the owner client
+ * `openshrimp device invite`'s own code for the enrolment window, and the owner client
  * (`@openshrimp/owner-client`, what the phone app runs) over real sockets and the real link.
  */
 
@@ -119,7 +119,7 @@ function seededPhone(k: DeviceKey = deviceKey()): OwnerIdentity & { device: Devi
   return { key: fromBase64url(k.key)!, sign: async (p) => k.sign(p), device: k };
 }
 
-/** `openshrimp phone`, its own code: returns the link it printed and the command's end. */
+/** `openshrimp device invite`, its own code: returns the link it printed and the command's end. */
 async function openPhoneWindow(h: TestHub, name = "pixel") {
   const out: string[] = [];
   const errs: string[] = [];
@@ -257,7 +257,7 @@ const ASK = {
 
 // ---------- enrolment ----------
 
-describe("enrolling a phone (openshrimp phone)", () => {
+describe("enrolling a phone (openshrimp device invite)", () => {
   test("the link and the typed code enrol a phone of kind phone, which pins the hub", async () => {
     const h = await hub();
     const w = await openPhoneWindow(h);

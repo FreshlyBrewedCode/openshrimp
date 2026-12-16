@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  BOARD_BY_MODEL,
   RELEASE_CHANNELS,
   type ReleaseChannel,
   type SystemHubStep,
@@ -1258,23 +1259,35 @@ export class SystemUpdate {
   private offer(run: Run, s: ShrimpRec, peer: UpdatePeer): boolean {
     // Unchanged images keep their original orders, independently per board.
     // Select before comparing orders, including when resuming an older hub's run.
-    if (!peer.board && run.boards.length > 1) {
-      this.shrimpEnds(s, "skipped", "unknown board: cannot choose between firmware images");
+    const target = BOARD_BY_MODEL.get(peer.model);
+    if (!target && run.boards.length > 1) {
+      this.shrimpEnds(
+        s,
+        "skipped",
+        `unknown model ${peer.model}: cannot choose between firmware images`,
+      );
       return false;
     }
-    const board = peer.board ? run.boards.find((b) => b.board === peer.board) : run.boards[0];
-    if (board && peer.image === board.sha256) {
+    // Older devices without a known model can still check a single image themselves.
+    const board = target ? run.boards.find((b) => b.board === target) : run.boards[0];
+    if (!board) {
+      this.shrimpEnds(
+        s,
+        "skipped",
+        `${run.version} carries no firmware${target ? " for " + target : ""}`,
+      );
+      return false;
+    }
+    if (peer.image === board.sha256) {
       this.shrimpEnds(s, "current", `runs ${run.version}'s firmware already`);
       return false;
     }
-    const img = board ? this.o.hubFirmware.find(board.sha256) : null;
-    if (!board || !img) {
+    const img = this.o.hubFirmware.find(board.sha256);
+    if (!img) {
       this.shrimpEnds(
         s,
         "failed",
-        run.boards.length
-          ? `this hub no longer has ${run.version}'s firmware for it`
-          : `${run.version} carries no firmware`,
+        `this hub no longer has ${run.version}'s firmware for ${board.board}`,
       );
       return false;
     }

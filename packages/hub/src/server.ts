@@ -86,8 +86,8 @@ export const SAY_KEY_FILE = "say.key";
  *                           a strict content security policy (static.ts `APP_CSP`); refused on
  *                           plain HTTP away from this machine (ADR 0014; `appPlainHttp` allows it)
  *   WS   /device?v=3        a phone in the owner role too (its first message is `owner-hello`,
- *                           owner/service.ts); `/device?v=3&join` enrols a phone (`openshrimp phone`)
- *   POST /api/phone…        `openshrimp phone`'s window (phone-api.ts): loopback, the local key
+ *                           owner/service.ts); `/device?v=3&join` enrols a phone (`openshrimp device invite`)
+ *   POST /api/phone…        `openshrimp device invite`'s window (phone-api.ts): loopback, the local key
  *   WS   /device            the device protocol, version 2 (clear text: today's firmware, the
  *                           simulator's fallback); `/device?v=3`: version 3, encrypted (Noise)
  *   GET  /link-key          the hub's public link key, for the simulator's development path
@@ -227,7 +227,7 @@ export interface ServeOptions {
   connections?: { upstream?: ConstructorParameters<typeof Connections>[0]["upstream"] };
   /**
    * The address phones use for this hub (`serve --public-url`, env `OPENSHRIMP_PUBLIC_URL`):
-   * what `openshrimp phone` puts in its link. Default: `https://<the one --allow-host>`, else
+   * what `openshrimp device invite` puts in its link. Default: `https://<the one --allow-host>`, else
    * loopback (this computer only).
    */
   publicUrl?: string;
@@ -276,7 +276,7 @@ export interface Serving {
   linkKey: LinkKey;
   /** The pairing core (its window, for tests and the CLI flow). */
   pairing: Pairing;
-  /** The phones' enrolment core (`openshrimp phone`, ADR 0014): `join` secrets only. */
+  /** The phones' enrolment core (`openshrimp device invite`, ADR 0014): `join` secrets only. */
   phonePairing: Pairing;
   /** The owner role (the phone app's link, ADR 0014). */
   owner: OwnerService;
@@ -1049,13 +1049,16 @@ export function serve(opts: ServeOptions): Serving {
         });
       }
 
-      // Enrolling a phone (ADR 0014): `openshrimp phone`, on a loopback name with the local key
+      // Enrolling a phone (ADR 0014): `openshrimp device invite`, on a loopback name with the local key
       // only (only the hub's shell enrols a phone).
       if (path === PHONE_PATH || path.startsWith(`${PHONE_PATH}/`)) {
         const token = bearerToken(req.headers);
         if (!fromThisMachine(req.headers) || token === null || !isSayKey(token)) {
           log(`refused api phone: ${token ? "not the local key" : "no key"}`);
-          return json({ error: "a phone is enrolled on the hub's machine: openshrimp phone" }, 403);
+          return json(
+            { error: "a phone is enrolled on the hub's machine: openshrimp device invite" },
+            403,
+          );
         }
         srv.timeout(req, 0); // the events poll waits
         return handlePhone(req, path, {

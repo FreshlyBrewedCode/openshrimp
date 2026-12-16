@@ -1,13 +1,13 @@
 [package]
 name = "shrimp-firmware"
-description = "ShrimpOS on the ESP32-C6 board: the hub link, the protocol client and the screen."
+description = "ShrimpOS on the ESP32-C6 and ESP32-S3 boards: the hub link, the protocol client and the screen."
 version = "0.1.0"
 edition = "2021"
 license-file = "../../LICENSE.md"
 publish = false
 
 # Not a member of the repo's workspace (root Cargo.toml excludes it): it builds only for
-# riscv32imac-esp-espidf with its own nightly and ESP-IDF, from this directory's flake. Its own
+# the two ESP-IDF targets with their own Rust toolchains and ESP-IDF, from this directory's flake. Its own
 # workspace is crates/Cargo.toml (the profiles, Cargo.lock): see there for why.
 
 [[bin]]

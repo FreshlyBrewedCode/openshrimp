@@ -1,5 +1,5 @@
 {
-  description = "OpenShrimp spike #9: ESP32-C6 bring-up in Rust (esp-idf-svc)";
+  description = "ShrimpOS for the ESP32-C6 and ESP32-S3";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
@@ -27,26 +27,46 @@
       # ESP-IDF v5.5.2 with one upstream fix backported (spike #155, ADR 0015): an app's
       # esp_ota_end failed to verify a large image (the app description checked on every mapped
       # chunk). See the patch; drop it with ESP-IDF v5.5.5 or later (epic #174's task 14).
-      espIdf = pkgs.esp-idf-riscv.overrideAttrs (old: {
+      espIdf = idf: idf.overrideAttrs (old: {
         patches = (old.patches or [ ]) ++ [ ./patches/esp-idf-4412b59933-verify-split-mmap.patch ];
       });
-    in {
-      devShells.${system}.default = pkgs.mkShell {
+      xtensa = pkgs.callPackage ./xtensa.nix { };
+      firmwareShell = { compiler, idf, libclang, target, mcu }: pkgs.mkShell {
         packages = [
-          rust
-          espIdf # ESP-IDF v5.5.2 (+ the backported verify fix) + riscv32-esp-elf gcc; its setup hook exports IDF_PATH
+          compiler
+          (espIdf idf)
           pkgs.ldproxy
           pkgs.espflash
-          pkgs.llvmPackages.libclang
+          libclang
           pkgs.python3
         ];
-        LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+        LIBCLANG_PATH = "${libclang}/lib";
+        CARGO_BUILD_TARGET = target;
+        MCU = mcu;
         # Use the ESP-IDF and tools from the environment instead of letting esp-idf-sys download them
         # (its downloaded prebuilt gcc does not run on NixOS without nix-ld).
         ESP_IDF_TOOLS_INSTALL_DIR = "fromenv";
         shellHook = ''
           export ESP_IDF_VERSION="$(cat $IDF_PATH/version.txt)"
         '';
+      };
+    in {
+      devShells.${system} = rec {
+        default = c6;
+        c6 = firmwareShell {
+          compiler = rust;
+          idf = pkgs.esp-idf-riscv;
+          libclang = pkgs.llvmPackages.libclang.lib;
+          target = "riscv32imac-esp-espidf";
+          mcu = "esp32c6";
+        };
+        s3 = firmwareShell {
+          compiler = xtensa;
+          idf = pkgs.esp-idf-xtensa;
+          libclang = xtensa;
+          target = "xtensa-esp32s3-espidf";
+          mcu = "esp32s3";
+        };
       };
     };
 }

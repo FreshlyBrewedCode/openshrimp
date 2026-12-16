@@ -19,11 +19,12 @@
 #   starts, so a trimmed `…/src/private/…` is not taken for macOS's `/private/`.
 set -euo pipefail
 out=${1:?usage: ./image.sh <out.bin>}
-elf=target/riscv32imac-esp-espidf/release/shrimp-firmware
+source "$(dirname "$0")/target.sh"
+elf="$release_dir/shrimp-firmware"
 checkout=$(git rev-parse --show-toplevel) || { echo "image.sh: cannot tell the checkout's path (git rev-parse --show-toplevel), so cannot check that it is not in the image" >&2; exit 1; }
-espflash save-image --chip esp32c6 --flash-size 16mb --partition-table partitions.csv "$elf" "$out" >/dev/null
+espflash save-image --chip "$MCU" --flash-size 16mb --partition-table partitions.csv "$elf" "$out" >/dev/null
 python3 - "$out" "$(git rev-parse --short=7 HEAD 2>/dev/null || true)" "${SHRIMP_RELEASE:-}" \
-  "$checkout" "${HOME:-}" "${CARGO_HOME:-}" <<'PY'
+  "$checkout" "${HOME:-}" "${CARGO_HOME:-}" "$chip_id" <<'PY'
 import datetime, hashlib, re, struct, sys
 path, commit, release = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 # This build machine's own directories: anywhere in the image.
@@ -38,6 +39,7 @@ TEST_KEYS = {"5bb8534e5eeee865": "3435780a4bf3e5a94a13fcca2a30e9af77807e8af2f408
 b = open(path, "rb").read()
 d = b[32:32 + 256]
 fail = []
+if struct.unpack_from("<H", b, 12)[0] != int(sys.argv[7]): fail.append("wrong chip in image header")
 def text(f): return f.rstrip(b"\0")
 if struct.unpack("<I", d[:4])[0] != 0xABCD5432: fail.append("no app description")
 if text(d[48:80]) != b"shrimp-firmware": fail.append(f"project {text(d[48:80])!r}")

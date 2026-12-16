@@ -8,7 +8,7 @@
 //!   codec through the same port with the legacy driver's own calls: the driver takes the port's
 //!   lock per transaction, so the PMIC's reads (the battery, the power key) and the codec's
 //!   writes interleave safely (spike #88 ran both together).
-//! - **The codec:** slave (the C6 drives MCLK 4.096 MHz, BCLK, LRCK), MIC1 left and MIC2 right,
+//! - **The codec:** slave (the MCU drives MCLK 4.096 MHz, BCLK, LRCK), MIC1 left and MIC2 right,
 //!   16 bit, Philips; the gain is set while the codec is set up, **before** the stream starts
 //!   (37.5 dB, the spoken test's choice; a gain change mid-stream clicks), and the first blocks
 //!   after a fresh start are dropped while its filters settle ([`SETTLE_BLOCKS`]). MIC1 is sent.
@@ -44,7 +44,7 @@ use std::time::Duration;
 use esp_idf_svc::sys;
 use shrimp_core::audio::{self as au, Meter, BLOCK_SAMPLES};
 
-use crate::{now_us, Event};
+use crate::{board, now_us, Event};
 
 const I2C: sys::i2c_port_t = 0;
 const ES7210: u8 = 0x40;
@@ -708,7 +708,7 @@ fn es7210_init(gain_db: f32) -> Result<(), i32> {
     ] {
         wr(r, v)?;
     }
-    upd(0x08, 0x01, 0x00)?; // slave: the C6 drives MCLK, BCLK and LRCK
+    upd(0x08, 0x01, 0x00)?; // slave: the MCU drives MCLK, BCLK and LRCK
     for (r, v) in [
         (0x40, 0x43),
         (0x41, 0x70),
@@ -760,7 +760,7 @@ fn es7210_stop() -> Result<(), i32> {
     Ok(())
 }
 
-// ---- I2S RX on I2S0 (MCLK 19, BCLK 20, LRCK 22, DIN 21) ----
+// ---- I2S RX on I2S0 ----
 
 unsafe extern "C" fn on_ovf(
     _h: sys::i2s_chan_handle_t,
@@ -802,11 +802,11 @@ impl Device {
             sc.slot_cfg.ws_pol = false;
             sc.slot_cfg.bit_shift = true;
             sc.slot_cfg.left_align = true;
-            sc.gpio_cfg.mclk = 19;
-            sc.gpio_cfg.bclk = 20;
-            sc.gpio_cfg.ws = 22;
+            sc.gpio_cfg.mclk = board::MCLK;
+            sc.gpio_cfg.bclk = board::BCLK;
+            sc.gpio_cfg.ws = board::LRCK;
             sc.gpio_cfg.dout = -1;
-            sc.gpio_cfg.din = 21;
+            sc.gpio_cfg.din = board::DIN;
             let d = Device { rx };
             // From here a failure deletes the channel again.
             let fail = |d: Device, what: String| -> Result<Device, String> {

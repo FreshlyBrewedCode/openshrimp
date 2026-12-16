@@ -61,8 +61,9 @@ pub const IDLE_MS: Ms = 10 * 60_000;
 /// 50 %), is followed; the owner's override at the desk is not built.
 pub const BATTERY_ABOVE_PERCENT: u8 = 50;
 
-/// The desk board and the partition layout its firmware expects (the manifest names both).
+/// Boards and their shared partition layout (the manifest names both).
 pub const BOARD_C6: &str = "c6-amoled-2.16";
+pub const BOARD_S3: &str = "s3-amoled-2.16";
 pub const LAYOUT: &str = "ota-7m-v1";
 /// ESP-IDF's chip ids (`esp_chip_id_t`).
 pub const CHIP_C6: u16 = 13;

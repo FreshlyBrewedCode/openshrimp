@@ -2,7 +2,7 @@ name: firmware
 
 # The firmware crate is outside the root workspace (it needs the ESP toolchain: its own nightly
 # and ESP-IDF, from crates/shrimp-firmware/flake.nix), so the gate in ci.yml never builds it.
-# The `build` job does: a release build and clippy with -D warnings for riscv32imac-esp-espidf,
+# The `build` job does: a release build and clippy with -D warnings for the C6 and S3,
 # the stacks' check (stack-check.py, #283), the app image for updates over the air (image.sh),
 # and that the release checks refuse the TEST release key. ESP-IDF comes patched (patches/, ADR 0015).
 # Separate from `check`, so the main gate's time stays the same, and only when something the
@@ -65,12 +65,15 @@ concurrency:
 # Nothing by default; each job asks for what it needs (docs/agents/releases.md, Guardrails).
 permissions: {}
 
-env:
-  BOARD: c6-amoled-2.16
-
 jobs:
   build:
     if: github.event_name != 'schedule'
+    # Keep the existing single release artifact and sha256 output until the
+    # release index and promotion workflows carry both boards.
+    strategy:
+      fail-fast: false
+      matrix:
+        board: ${{ fromJSON(inputs.release && '["c6"]' || '["c6","s3"]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -81,6 +84,7 @@ jobs:
       run:
         working-directory: crates/shrimp-firmware
     env:
+      BOARD: ${{ matrix.board }}-amoled-2.16
       RELEASE: ${{ inputs.release && '1' || '' }}
     # No build-time Wi-Fi or hub values: since setup over USB (#168) the default build is the
     # secret-free one a board is set up for over the cable, and that is the one checked here.
@@ -95,7 +99,7 @@ jobs:
             keep-env-derivations = true
             keep-outputs = true
 
-      # The Nix store (ESP-IDF, the riscv gcc, the pinned nightly), keyed by the flake's inputs.
+      # The Nix store (ESP-IDF, cross gcc, the pinned Rust compiler), keyed by the flake's inputs.
       # Never for a release: caches are scoped by branch, not by workflow, so anything that runs
       # on main could write an entry a release would build from. A release build restores no
       # cache and saves none (the Nix store comes from cache.nixos.org and the flake; target/ is
@@ -104,16 +108,16 @@ jobs:
         if: ${{ !inputs.release }}
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
-          restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
+          primary-key: nix-firmware-${{ matrix.board }}-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-firmware-${{ matrix.board }}-${{ runner.os }}-
           gc-max-store-size-linux: 6G
 
       - name: Enter the firmware's dev shell (fetches the toolchain)
-        run: nix develop -c bash -c 'rustc --version && echo "IDF_PATH=$IDF_PATH"'
+        run: nix develop .#${{ matrix.board }} -c bash -c 'rustc --version && echo "IDF_PATH=$IDF_PATH"'
 
       - name: The build cache's key
         id: key
-        run: echo "key=firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=firmware-build-idf-patched-${{ matrix.board }}-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults*', 'crates/shrimp-firmware/components_esp32*.lock', 'crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
 
       # cargo's registry and the target directory (std built from source, ESP-IDF built by
       # esp-idf-sys, the downloaded components). The key's prefix names the patched ESP-IDF
@@ -131,20 +135,20 @@ jobs:
             crates/shrimp-firmware/.embuild
           key: ${{ steps.key.outputs.key }}
           restore-keys: |
-            firmware-build-idf-patched-${{ runner.os }}-
+            firmware-build-idf-patched-${{ matrix.board }}-${{ runner.os }}-
 
       # A release build turns the TEST release key off (--no-default-features); build.rs refuses
       # SHRIMP_RELEASE=1 with it on.
       - name: Clippy (-D warnings)
         run: |
           if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; set -- --no-default-features; fi
-          nix develop -c cargo clippy --locked --release "$@" -- -D warnings
+          nix develop .#${{ matrix.board }} -c cargo clippy --locked --release "$@" -- -D warnings
 
       - name: Build (release profile${{ inputs.release && ', a release' || '' }})
         run: |
           if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; set -- --no-default-features; fi
-          nix develop -c cargo build --locked --release "$@"
-          ls -l target/riscv32imac-esp-espidf/release/shrimp-firmware
+          nix develop .#${{ matrix.board }} -c cargo build --locked --release "$@"
+          nix develop .#${{ matrix.board }} -c bash -c 'ls -l target/$CARGO_BUILD_TARGET/release/shrimp-firmware'
           df -h /
 
       # The stacks (#283), from the ELF, before any board boots it: main's own frame, what the
@@ -153,8 +157,8 @@ jobs:
       # First the checker on its own fixtures: a thread it cannot find fails, not passes.
       - name: The stacks
         run: |
-          nix develop -c python3 stack-check.py --self-test
-          nix develop -c python3 stack-check.py target/riscv32imac-esp-espidf/release/shrimp-firmware
+          nix develop .#${{ matrix.board }} -c python3 stack-check.py --self-test
+          nix develop .#${{ matrix.board }} -c python3 stack-check.py
 
       # The app image a shrimp takes over the air (ADR 0015): its app description names the
       # project and carries no version, commit, date or path of the build machine; its size and
@@ -165,7 +169,7 @@ jobs:
           if [ "$RELEASE" = 1 ]; then export SHRIMP_RELEASE=1; fi
           out="$RUNNER_TEMP/image/shrimp-firmware-$BOARD.bin"
           mkdir -p "$(dirname "$out")"
-          nix develop -c ./image.sh "$out"
+          nix develop .#${{ matrix.board }} -c ./image.sh "$out"
           sha=$(sha256sum "$out" | cut -d' ' -f1)
           echo "$sha  shrimp-firmware-$BOARD.bin" > "$out.sha256"
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
@@ -189,12 +193,12 @@ jobs:
       - name: The release checks refuse the TEST release key
         if: ${{ !inputs.release }}
         run: |
-          if SHRIMP_RELEASE=1 nix develop -c ./image.sh "$RUNNER_TEMP/release.bin" > "$RUNNER_TEMP/image-release.log" 2>&1; then
+          if SHRIMP_RELEASE=1 nix develop .#${{ matrix.board }} -c ./image.sh "$RUNNER_TEMP/release.bin" > "$RUNNER_TEMP/image-release.log" 2>&1; then
             echo "image.sh took a TEST-key image under SHRIMP_RELEASE=1"; exit 1
           fi
           cat "$RUNNER_TEMP/image-release.log"
           grep -q "the TEST release key 5bb8534e5eeee865 is in the image" "$RUNNER_TEMP/image-release.log"
-          if SHRIMP_RELEASE=1 nix develop -c cargo build --locked --release > "$RUNNER_TEMP/build-release.log" 2>&1; then
+          if SHRIMP_RELEASE=1 nix develop .#${{ matrix.board }} -c cargo build --locked --release > "$RUNNER_TEMP/build-release.log" 2>&1; then
             echo "a release build with the TEST release key succeeded"; exit 1
           fi
           grep -q "a release must not trust the TEST release key" "$RUNNER_TEMP/build-release.log"
@@ -241,8 +245,8 @@ jobs:
       - name: Restore the Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-firmware-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
-          restore-prefixes-first-match: nix-firmware-${{ runner.os }}-
+          primary-key: nix-firmware-c6-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-firmware-c6-${{ runner.os }}-
           save: false
 
       # The release build of the checkout in $1, its image to $2, its SHA-256 printed.
@@ -281,7 +285,7 @@ jobs:
 
       - name: The build cache's key
         id: key
-        run: echo "key=firmware-build-idf-patched-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults', 'crates/shrimp-firmware/components_esp32c6.lock', 'crates/shrimp-firmware/flake.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=firmware-build-idf-patched-c6-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults*', 'crates/shrimp-firmware/components_esp32*.lock', 'crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore cargo and the build
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -293,7 +297,7 @@ jobs:
             crates/shrimp-firmware/.embuild
           key: ${{ steps.key.outputs.key }}
           restore-keys: |
-            firmware-build-idf-patched-${{ runner.os }}-
+            firmware-build-idf-patched-c6-${{ runner.os }}-
 
       # Built twice in the same target/: first on top of the restored cache, then again after
       # touching a source of the firmware and of shrimp-core, so the second is an incremental

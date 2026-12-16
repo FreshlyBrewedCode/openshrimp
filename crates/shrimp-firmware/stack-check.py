@@ -5,9 +5,11 @@
 
 (-v: each thread's deepest chain too.)
 
-Reads the disassembly (`riscv32-esp-elf-objdump`, from this directory's dev shell): each
+Reads the disassembly (the selected dev shell's objdump): each
 function's own frame from its prologue (`addi sp,sp,-N`, or `sub sp,sp,<reg>` for large ones),
-and the direct calls between functions. Then checks, and fails (exit 1) when one is broken:
+or Xtensa's `entry a1,N`, and the direct calls between functions. On Xtensa a long call
+loads a function address from a literal pool (`l32r`) before `callx8`. Follow those loads
+in a straight line as well as short `call8` instructions. Then checks, and fails (exit 1) when one is broken:
 
 1. `main`'s own frame (`shrimp_firmware::main`, on the main task for as long as the device runs)
    is within MAIN_FRAME.
@@ -58,10 +60,10 @@ RESERVE = 3072
 #   audio: 3,540 used (`NUM|capture|stack`) of a 2,560 chain: 980 beyond
 THREADS = [
     ("deep", "shrimp_firmware::stack::deep<", "src/stack.rs", r"pub const DEEP: usize = ([0-9_* ]+);", 1024),
-    ("link", "shrimp_firmware::link::start::", "src/link.rs", r"pub const STACK: usize = ([0-9_* ]+);", 3840),
-    ("console", "shrimp_firmware::console::start::", "src/console.rs", r"\.stack_size\(([0-9_* ]+)\)", 1024),
+    ("link", "shrimp_firmware::link::start::", "src/board/{board}.rs", r"pub const LINK_STACK: usize = ([0-9_* ]+);", 3840),
+    ("console", "shrimp_firmware::console::start::", "src/board/{board}.rs", r"pub const CONSOLE_STACK: usize = ([0-9_* ]+);", 1024),
     ("buttons", "shrimp_firmware::buttons::start::", "src/buttons.rs", r"\.stack_size\(([0-9_* ]+)\)", 1024),
-    ("touch", "shrimp_firmware::touch::start::", "src/touch.rs", r"const STACK: usize = ([0-9_* ]+);", 1024),
+    ("touch", "shrimp_firmware::touch::start::", "src/board/{board}.rs", r"pub const TOUCH_STACK: usize = ([0-9_* ]+);", 1024),
     ("audio", "<shrimp_firmware::audio::Capture>::start::", "src/audio.rs", r"pub const STACK: usize = ([0-9_* ]+);", 1536),
 ]
 # Threads that may be missing from a build (behind a feature): none today, every one is built.
@@ -89,9 +91,17 @@ ENDS = re.compile(
     r"rust_oom|unwrap_failed|expect_failed|abort|__assert_func"
 )
 
+# Xtensa puts literal pools between functions. objdump -d can decode their
+# bytes as jumps belonging to the preceding function. Use its ELF size (-t)
+# where known, retaining the full disassembly for symbols without a size.
+FUNCTION = re.compile(r"^([0-9a-f]{8}) .{6}F\s+\S+\s+([0-9a-f]{8}) ")
 HEADER = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 # A jump or call to an address objdump names: `jal 42001234 <f>`, `jalr 12(ra) # 42001234 <f>`.
-CALL = re.compile(r"\t(?:jal|jalr|call|tail|j)\s.*?([0-9a-f]{8}) <")
+CALL = re.compile(r"\t(?:jal|jalr|call(?:0|4|8|12)?|tail|j)\s.*?([0-9a-f]{8}) <")
+ENTRY = re.compile(r"\tentry\s+a1, (0x[0-9a-f]+|[0-9]+)")
+LITERAL = re.compile(r"\tl32r\s+(a\d+), .* \(([0-9a-f]{8}) <")
+CALLX = re.compile(r"\tcallx(?:0|4|8|12)\s+(a\d+)$")
+DEST = re.compile(r"\t\S+\s+(a\d+)(?:,|$)")
 ADDI_SP = re.compile(r"\taddi\s+sp,sp,(-\d+)")
 LUI = re.compile(r"\tlui\s+(\w+),0x([0-9a-f]+)")
 ADDI = re.compile(r"\taddi\s+(\w+),(\w+),(-?\d+)")
@@ -108,8 +118,12 @@ def parse(dis):
     """Functions by address: their names, frames (from the first 60 instructions) and direct
     calls. By address, not name: two versions of a crate give two functions of the same name."""
     lines = dis.splitlines()
-    names = {}
+    names, ends = {}, {}
     for line in lines:
+        if m := FUNCTION.match(line):
+            address, size = m.groups()
+            if int(size, 16):
+                ends[address] = max(ends.get(address, 0), int(address, 16) + int(size, 16))
         if m := HEADER.match(line):
             names[m.group(1)] = m.group(2)
     frames, calls = {}, {}
@@ -118,19 +132,36 @@ def parse(dis):
         m = HEADER.match(line)
         if m:
             fn, n, regs = m.group(1), 0, {}
+            end = ends.get(fn)
+            literals = {}
             frames[fn] = 0
             calls[fn] = set()
             continue
         if fn is None:
             continue
+        if end and line[8:9] == ":" and int(line[:8], 16) >= end:
+            fn = None
+            continue
         m = CALL.search(line)
         g = m.group(1) if m else None
+        if literals:
+            if x := CALLX.search(line):
+                g = literals.get(x.group(1))
+                literals.clear()
+            elif m or "\tb" in line or "\tret" in line:
+                literals.clear()
+            elif dst := DEST.search(line):
+                literals.pop(dst.group(1), None)
+        if lit := LITERAL.search(line):
+            literals[lit.group(1)] = lit.group(2)
         if g in names and g != fn and not ENDS.search(names[g]):
             calls[fn].add(g)
         n += 1
         if n > 60:
             continue
-        if m := ADDI_SP.search(line):
+        if n == 1 and (m := ENTRY.search(line)):
+            frames[fn] = int(m.group(1), 0)
+        elif m := ADDI_SP.search(line):
             frames[fn] += -int(m.group(1))
         elif m := LUI.search(line):
             regs[m.group(1)] = int(m.group(2), 16) << 12
@@ -227,6 +258,8 @@ def check(dis, source, stack, verbose=False):
             out.append(f"    {frames[f]:5d}  {short(names[f])}")
     out.append(f"  start {STARTUP} + main {own} + chain {below} = {total} B; left for what this "
                f"cannot see {stack - total} B (needs {RESERVE})")
+    if not own:
+        fails.append("main's stack frame was not recognized")
     if own > MAIN_FRAME:
         fails.append(f"main's own frame is {own} B, over its budget of {MAIN_FRAME} B")
     if total + RESERVE > stack:
@@ -297,8 +330,9 @@ def fixture(threads, main_calls="42000100", extra=""):
 
 def self_test():
     """The checker on fixtures: frames, calls by address, thread starts, failing closed."""
-    sizes = {src: re.sub(r"\(\[0-9_\* \]\+\)", "8192", rx).replace("\\", "")
-             for _, _, src, rx, _ in THREADS}
+    sizes = {}
+    for _, _, src, rx, _ in THREADS:
+        sizes[src] = sizes.get(src, "") + re.sub(r"\(\[0-9_\* \]\+\)", "8192", rx).replace("\\", "") + "\n"
     # Each thread's source, as the line its regex finds, with a stack of 8192.
     source = lambda src: sizes.get(src)
     ok = [(sym, 1000) for _, sym, _, _, _ in THREADS]
@@ -327,6 +361,27 @@ def self_test():
     out, fails = check(fixture(ok), lambda src: None if src == THREADS[1][2] else source(src), 16384)
     if not any(f"{THREADS[1][2]}" in f for f in fails):
         problems.append(f"a stack size not in its source: got {fails}")
+    xtensa = """42000000 l     F .flash.text\t00000016 caller
+42000000 <caller>:
+42000000:\tentry\ta1, 0x500
+42000003:\tcall8\t42000100 <callee>
+42000006:\tl32r\ta8, 41fffffc <pool> (42000200 <far>)
+42000009:\tmov.n\ta11, a7
+4200000b:\tcallx8\ta8
+4200000e:\tl32r\ta8, 41fffff8 <pool> (42000300 <other>)
+42000011:\tmov.n\ta8, a7
+42000013:\tcallx8\ta8
+42000016:\tj\t42000300 <other>
+42000100 <callee>:
+42000100:\tentry\ta1, 48
+42000200 <far>:
+42000200:\tentry\ta1, 32
+42000300 <other>:
+42000300:\tentry\ta1, 32
+"""
+    _, frames, calls = parse(xtensa)
+    if frames["42000000"] != 1280 or frames["42000100"] != 48 or calls["42000000"] != {"42000100", "42000200"}:
+        problems.append(f"Xtensa frame or calls: {frames}, {calls}")
     if problems:
         for p in problems:
             print(f"stack-check self-test: FAIL: {p}")
@@ -339,21 +394,26 @@ def main():
         return self_test()
     verbose = "-v" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    target = os.environ.get("CARGO_BUILD_TARGET", "riscv32imac-esp-espidf")
+    s3 = target == "xtensa-esp32s3-espidf"
+    chip = "esp32s3" if s3 else "esp32c6"
+    objdump = "xtensa-esp-elf-objdump" if s3 else "riscv32-esp-elf-objdump"
     elf = args[0] if args else os.path.join(
-        HERE, "target/riscv32imac-esp-espidf/release/shrimp-firmware"
+        HERE, os.environ.get("CARGO_TARGET_DIR", "target"), target, "release/shrimp-firmware"
     )
     dis = subprocess.run(
-        ["riscv32-esp-elf-objdump", "-d", "-C", "--no-show-raw-insn", elf],
+        [objdump, "-dt" if s3 else "-d", "-C", "--no-show-raw-insn", elf],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
     sdk = open(os.path.join(HERE, "sdkconfig.defaults")).read()
-    stack = int(re.search(r"^CONFIG_ESP_MAIN_TASK_STACK_SIZE=(\d+)$", sdk, re.M).group(1))
+    sdk += open(os.path.join(HERE, "sdkconfig.defaults." + chip)).read()
+    stack = int(re.findall(r"^CONFIG_ESP_MAIN_TASK_STACK_SIZE=(\d+)$", sdk, re.M)[-1])
 
     def source(src):
         try:
-            return open(os.path.join(HERE, src)).read()
+            return open(os.path.join(HERE, src.format(board=chip.removeprefix("esp32")))).read()
         except OSError:
             return None
 

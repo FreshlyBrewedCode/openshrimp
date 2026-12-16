@@ -76,10 +76,16 @@ const IDF_TASKS: [(&str, &core::ffi::CStr); 6] = [
 
 /// Our own threads that live as long as the device (their std name is not their FreeRTOS
 /// name: each says who it is with [`register`] when it starts).
-const OURS: [&str; 3] = ["console", "buttons", "touch"];
+const OURS: &[&str] = &[
+    "console",
+    "buttons",
+    "touch",
+    #[cfg(esp32s3)]
+    "link",
+];
 /// Their task handles (as numbers; 0: not running). Under the lock while a mark is read, so a
 /// thread that ends ([`Registered`]'s drop) is never read after it is gone.
-static HANDLES: Mutex<[usize; 3]> = Mutex::new([0; 3]);
+static HANDLES: Mutex<[usize; OURS.len()]> = Mutex::new([0; OURS.len()]);
 
 /// Keeps a long-lived thread in [`log_marks`] until it is dropped (before the thread ends).
 pub struct Registered(Option<usize>);

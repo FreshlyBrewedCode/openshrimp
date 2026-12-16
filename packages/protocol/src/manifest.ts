@@ -16,8 +16,9 @@ export const MANIFEST_SIGNED_BYTES = 192;
 export const MANIFEST_CONTEXT = "openshrimp/fw-v1";
 /** The name ShrimpOS's images carry (the manifest's and the app description's). */
 export const FIRMWARE_NAME = "shrimp-firmware";
-/** The desk board, its partition layout with two 7 MB slots, and ESP-IDF's chip ids. */
+/** The boards, their shared partition layout with two 7 MB slots, and ESP-IDF's chip ids. */
 export const BOARD_C6 = "c6-amoled-2.16";
+export const BOARD_S3 = "s3-amoled-2.16";
 export const LAYOUT_OTA_7M = "ota-7m-v1";
 export const CHIP_C6 = 13;
 export const CHIP_S3 = 9;

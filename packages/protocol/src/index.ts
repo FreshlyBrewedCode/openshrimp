@@ -166,6 +166,7 @@ export {
 } from "./owner.ts";
 export {
   BOARD_C6,
+  BOARD_S3,
   CHIP_C6,
   CHIP_S3,
   decodeManifest,

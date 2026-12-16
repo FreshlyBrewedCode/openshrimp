@@ -13,6 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BOARD_C6,
+  BOARD_S3,
+  CHIP_C6,
+  CHIP_S3,
   firmwareFiles,
   readManifest,
   type SystemUpdateEvent,
@@ -56,24 +59,38 @@ const temp = (what: string) => {
 };
 const release = (v: { version: string; order: number }): HubVersion => ({ ...v, kind: "release" });
 
-function world(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
+function world(shrimps: Shrimp[], o: { automatic?: boolean; mixed?: boolean } = {}) {
   const key = fixtureKey();
   const keys = { stable: [], prerelease: [key.public] };
   const github = new FakeGitHub();
   const files: Record<string, Record<string, Uint8Array>> = {};
   const publish = (v: { version: string; order: number }) => {
-    files[v.version] = makeRelease({ ...v, key });
+    files[v.version] = makeRelease({
+      ...v,
+      key,
+      ...(o.mixed && v !== N
+        ? {
+            images: [
+              { chip: CHIP_C6, ...N },
+              { chip: CHIP_S3, ...v },
+            ],
+          }
+        : {}),
+    });
     github.add({ version: v.version, prerelease: true, files: files[v.version]! });
   };
-  const sha = (version: string) => {
-    const m = readManifest(files[version]![firmwareFiles(BOARD_C6).manifest]!);
+  const sha = (version: string, board: string = BOARD_C6) => {
+    const m = readManifest(files[version]![firmwareFiles(board).manifest]!);
     if (!m.ok) throw new Error("manifest");
     return Buffer.from(m.manifest.sha256).toString("hex");
   };
   publish(N);
   publish(N1);
   for (const s of shrimps) {
-    s.rx.running = { order: N.order, sha256: sha(N.version) };
+    s.rx.running = {
+      order: N.order,
+      sha256: s.rx.board === BOARD_C6 ? sha(N.version) : "f".repeat(64),
+    };
     s.rx.runningRelease = N.version;
   }
   const root = temp("root");
@@ -150,6 +167,40 @@ function world(shrimps: Shrimp[], o: { automatic?: boolean } = {}) {
 const steps = (r: HubRig) => r.system.state().run?.shrimps.map((s) => `${s.name} ${s.step}`) ?? [];
 
 describe("the shrimps, one at a time", () => {
+  test("a reused C6 image cannot suppress the S3 update at a newer order", async () => {
+    const c6 = shrimp("first");
+    const s3 = shrimp("second", { board: BOARD_S3, chip: CHIP_S3 });
+    const w = world([c6, s3], { mixed: true });
+    const hub = await w.start(release(N1));
+    await trustAll(hub, [c6, s3]);
+    await hub.system.approve({ version: N1.version, by: "owner", who: "test" });
+    await waitFor(() => hub.system.state().run?.phase === "done", "both boards");
+    expect(steps(hub)).toEqual(["first current", "second updated"]);
+    expect(c6.offers).toHaveLength(0);
+    expect(s3.offers).toHaveLength(1);
+    expect(s3.image).toBe(w.sha(N1.version, BOARD_S3));
+  });
+
+  test("a refused C6 offer never tries the S3 image or prevents the S3 update", async () => {
+    const c6 = shrimp("first");
+    const s3 = shrimp("second", { board: BOARD_S3, chip: CHIP_S3 });
+    const unknown = shrimp("third", { board: "unknown" });
+    const w = world([c6, s3, unknown], { mixed: true });
+    c6.rx.running = { order: 0, sha256: "a".repeat(64) };
+    const hub = await w.start(release(N1));
+    await trustAll(hub, [c6, s3, unknown]);
+    // The device rejects an offer even if its hello claimed to be a C6.
+    c6.rx.board = BOARD_S3;
+    await hub.system.approve({ version: N1.version, by: "owner", who: "test" });
+    await waitFor(() => hub.system.state().run?.phase === "done", "all boards");
+    expect(steps(hub)).toEqual(["first failed", "second updated", "third skipped"]);
+    expect(c6.offers).toHaveLength(1);
+    expect(c6.image).toBe("a".repeat(64));
+    expect(s3.offers).toHaveLength(1);
+    expect(s3.image).toBe(w.sha(N1.version, BOARD_S3));
+    expect(unknown.offers).toHaveLength(0);
+  });
+
   test("away or below the power rule: it waits at the back, the others go on, and it is offered again when it can", async () => {
     const low = shrimp("low", { usb: false, battery: 30 });
     const away = shrimp("away");

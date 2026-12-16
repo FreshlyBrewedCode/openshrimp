@@ -7,6 +7,43 @@ import { checkWorkflows, readWorkflows } from "./workflow-guard";
 
 const real = readWorkflows();
 
+test("both release builds and reproducibility checks run, with separate artifacts and digests", () => {
+  const firmware = Bun.YAML.parse(real["firmware.yml"]!) as {
+    on: { workflow_call: { outputs: Record<string, { value: string }> } };
+    jobs: Record<
+      "build" | "repro",
+      { strategy: { matrix: { board: string[] } }; outputs: Record<string, string> }
+    >;
+  };
+  const release = Bun.YAML.parse(real["release.yml"]!) as {
+    jobs: {
+      assemble: {
+        env: Record<string, string>;
+        steps: { with?: { name?: string; path?: string } }[];
+      };
+    };
+  };
+  const boards = ["c6", "s3"];
+  const { build, repro } = firmware.jobs;
+  expect(build.strategy.matrix.board).toEqual(boards);
+  expect(repro.strategy.matrix.board).toEqual(boards);
+  const { assemble } = release.jobs;
+  for (const board of boards) {
+    const output = "sha256_" + board;
+    expect(build.outputs[output]).toBe("${{ steps.image.outputs." + output + " }}");
+    expect(firmware.on.workflow_call.outputs[output]?.value).toBe(
+      "${{ jobs.build.outputs." + output + " }}",
+    );
+    expect(assemble.env[board.toUpperCase() + "_SHA256"]).toBe(
+      "${{ needs.firmware.outputs." + output + " }}",
+    );
+    expect(assemble.steps.map((s) => s.with)).toContainEqual({
+      name: "firmware-" + board + "-amoled-2.16",
+      path: "${{ runner.temp }}/" + board,
+    });
+  }
+});
+
 /** `text` with `from` replaced by `to`; `from` must be there exactly once (or first after `after`). */
 function swap(text: string, from: string, to: string, after = ""): string {
   const start = after ? text.indexOf(after) : 0;

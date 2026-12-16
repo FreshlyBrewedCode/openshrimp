@@ -11,6 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BOARD_S3,
+  CHIP_S3,
   readManifest,
   RELEASE_INDEX_FILE,
   RELEASE_SIG_FILE,
@@ -103,7 +105,7 @@ function hubTarball(version: string, order: number, commit = COMMIT) {
 async function preRelease(
   version: string,
   order: number,
-  o: { image?: Uint8Array; key?: Key } = {},
+  o: { image?: Uint8Array; key?: Key; s3?: Uint8Array } = {},
 ) {
   const d = dir("built");
   const top = `openshrimp-hub-${version}`;
@@ -135,6 +137,7 @@ async function preRelease(
   );
   mkdirSync(join(d, "firmware"));
   writeFileSync(join(d, "firmware", `shrimp-firmware-${BOARD}.bin`), o.image ?? IMAGE);
+  if (o.s3) writeFileSync(join(d, "firmware", `shrimp-firmware-${BOARD_S3}.bin`), o.s3);
   const out = join(d, "release");
   await prepare({
     hub: join(d, "hub"),
@@ -465,7 +468,9 @@ describe("a pre-release made stable, and taken by a hub on the stable channel", 
       index: indexOf(out),
       key: { public: spare.public, channels: ["stable"] as const },
     };
-    const next = await preRelease("0.4.1-pre.1", 5);
+    const s3 = buildTestImage({ chip: CHIP_S3 });
+    const next = await preRelease("0.4.1-pre.1", 5, { s3 });
+    const both = dir("stable");
     const same = await promote({
       from: next,
       fromTag: "v0.4.1-pre.1",
@@ -477,10 +482,15 @@ describe("a pre-release made stable, and taken by a hub on the stable channel", 
       newest: indexOf(next),
       previous: prevStable,
       allowOlder: false,
-      out: dir("stable"),
+      out: both,
     });
     expect(same.index.firmware[BOARD]).toMatchObject({ firstShipped: "0.4.0", order: 4 });
     expect(same.firmware[BOARD]!.reused).toBe(true);
+    expect(same.index.firmware[BOARD_S3]).toMatchObject({ firstShipped: "0.4.1", order: 6 });
+    await signDir(both, spare, { dryRun: false, channel: "stable", lists });
+    expect(read(join(both, manifestFile(BOARD)))).toEqual(read(join(out, manifestFile(BOARD))));
+    expect(read(join(both, `shrimp-firmware-${BOARD_S3}.bin`))).toEqual(new Uint8Array(s3));
+    expect((await verifyDir(both, trustedKeys("stable", lists), { dryRun: false })).ok).toBe(true);
     const changed = await preRelease("0.4.1-pre.1", 5, { image: IMAGE_B });
     const other = await promote({
       from: changed,
@@ -557,7 +567,7 @@ describe("the CLI: promote reads the tag and main from git", async () => {
 
   /** A signed pre-release built from `commit` (prepare checks the hub's part names it). */
   async function preFrom(commit: string, key: Key = pre) {
-    const d = await preRelease("0.4.0-pre.3", 3, { key });
+    const d = await preRelease("0.4.0-pre.3", 3, { key, s3: buildTestImage({ chip: CHIP_S3 }) });
     const index = indexOf(d);
     const edited = new TextEncoder().encode(`${JSON.stringify({ ...index, commit }, null, 2)}\n`);
     writeFileSync(join(d, INDEX_FILE), edited);
@@ -619,7 +629,7 @@ describe("the CLI: promote reads the tag and main from git", async () => {
     ]);
     expect(r).toMatchObject({
       code: 0,
-      out: `firmware-${BOARD}=new\nversion=0.4.0\ntag=v0.4.0\norder=4\nfrom=v0.4.0-pre.3\ncommit=${first}`,
+      out: `firmware-${BOARD}=new\nfirmware-${BOARD_S3}=new\nversion=0.4.0\ntag=v0.4.0\norder=4\nfrom=v0.4.0-pre.3\ncommit=${first}`,
     });
     // Then signed for stable with the spare's seed, and checked with the hub's keys.
     const seed = Buffer.from(spare.seed).toString("hex");
@@ -840,7 +850,8 @@ describe("tag names from the remote: exact names only", () => {
 });
 
 describe("the signing job and the publishing job: only signatures pass between them", async () => {
-  const from = await preRelease("0.4.0-pre.3", 3);
+  const s3 = buildTestImage({ chip: CHIP_S3 });
+  const from = await preRelease("0.4.0-pre.3", 3, { s3 });
   const opts = {
     fromTag: "v0.4.0-pre.3",
     fromKeys: trusted,
@@ -885,7 +896,7 @@ describe("the signing job and the publishing job: only signatures pass between t
   });
 
   test("signatures for other files, or a manifest with other fields, are refused", async () => {
-    const other = await preRelease("0.4.0-pre.3", 3, { image: IMAGE_B });
+    const other = await preRelease("0.4.0-pre.3", 3, { image: IMAGE_B, s3 });
     const elsewhere = dir("elsewhere");
     await promote({ ...opts, from: other, newest: indexOf(other), out: elsewhere });
     await signDir(elsewhere, primary, { dryRun: false, channel: "stable", lists });

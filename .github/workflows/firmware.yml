@@ -9,8 +9,8 @@ name: firmware
 # firmware is built from changes: the firmware, its path dependency shrimp-core, or this file.
 #
 # A release's firmware (#231, epic #227): another workflow calls this one with `release: true`
-# (SHRIMP_RELEASE=1, --no-default-features: no TEST release key) and gets the image as the
-# artifact `firmware-c6-amoled-2.16`. By hand: Actions → firmware → Run workflow → release.
+# (SHRIMP_RELEASE=1, --no-default-features: no TEST release key). One artifact and one
+# digest per board. By hand: Actions → firmware → Run workflow → release.
 #
 # The `repro` job (weekly, or by hand with `repro`) proves the image is reproducible: the same
 # commit built cold from a second checkout path and warm from the cache must give the same
@@ -50,9 +50,12 @@ on:
         type: boolean
         default: false
     outputs:
-      sha256:
-        description: "The image's SHA-256"
-        value: ${{ jobs.build.outputs.sha256 }}
+      sha256_c6:
+        description: "SHA-256 of the C6 image"
+        value: ${{ jobs.build.outputs.sha256_c6 }}
+      sha256_s3:
+        description: "SHA-256 of the S3 image"
+        value: ${{ jobs.build.outputs.sha256_s3 }}
 
 concurrency:
   # A release build is never cancelled by a push, and never cancels one. Each release build has a
@@ -68,18 +71,18 @@ permissions: {}
 jobs:
   build:
     if: github.event_name != 'schedule'
-    # Keep the existing single release artifact and sha256 output until the
-    # release index and promotion workflows carry both boards.
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(inputs.release && '["c6"]' || '["c6","s3"]') }}
+        board: [c6, s3]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 60
     outputs:
-      sha256: ${{ steps.image.outputs.sha256 }}
+      # Each matrix leg sets only its own output. Completion order does not matter.
+      sha256_c6: ${{ steps.image.outputs.sha256_c6 }}
+      sha256_s3: ${{ steps.image.outputs.sha256_s3 }}
     defaults:
       run:
         working-directory: crates/shrimp-firmware
@@ -172,7 +175,7 @@ jobs:
           nix develop .#${{ matrix.board }} -c ./image.sh "$out"
           sha=$(sha256sum "$out" | cut -d' ' -f1)
           echo "$sha  shrimp-firmware-$BOARD.bin" > "$out.sha256"
-          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "sha256_${{ matrix.board }}=$sha" >> "$GITHUB_OUTPUT"
           echo "**shrimp-firmware-$BOARD.bin** ($([ "$RELEASE" = 1 ] && echo release || echo development) build): $(stat -c %s "$out") bytes, sha256 \`$sha\` (firmware ${sha:0:7})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the release image
@@ -224,11 +227,16 @@ jobs:
   # Saves no cache.
   repro:
     if: github.repository == 'FreshlyBrewedCode/openshrimp' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.repro))
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [c6, s3]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 120
     env:
+      TARGET: ${{ matrix.board }}
       AGAINST: ${{ inputs.against }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -245,8 +253,8 @@ jobs:
       - name: Restore the Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          primary-key: nix-firmware-c6-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
-          restore-prefixes-first-match: nix-firmware-c6-${{ runner.os }}-
+          primary-key: nix-firmware-${{ matrix.board }}-${{ runner.os }}-${{ hashFiles('crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml') }}
+          restore-prefixes-first-match: nix-firmware-${{ matrix.board }}-${{ runner.os }}-
           save: false
 
       # The release build of the checkout in $1, its image to $2, its SHA-256 printed.
@@ -256,9 +264,9 @@ jobs:
           set -euo pipefail
           cd "$1/crates/shrimp-firmware"
           start=$(date +%s)
-          SHRIMP_RELEASE=1 nix develop -c cargo build --locked --release --no-default-features >&2
+          SHRIMP_RELEASE=1 nix develop ".#$TARGET" -c cargo build --locked --release --no-default-features >&2
           echo "built in $(( $(date +%s) - start )) s" >&2
-          SHRIMP_RELEASE=1 nix develop -c ./image.sh "$2" >&2
+          SHRIMP_RELEASE=1 nix develop ".#$TARGET" -c ./image.sh "$2" >&2
           sha256sum "$2" | cut -d' ' -f1
           EOF
 
@@ -285,7 +293,7 @@ jobs:
 
       - name: The build cache's key
         id: key
-        run: echo "key=firmware-build-idf-patched-c6-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults*', 'crates/shrimp-firmware/components_esp32*.lock', 'crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=firmware-build-idf-patched-${{ matrix.board }}-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/shrimp-firmware/Cargo.toml', 'crates/shrimp-firmware/sdkconfig.defaults*', 'crates/shrimp-firmware/components_esp32*.lock', 'crates/shrimp-firmware/*.nix', 'crates/shrimp-firmware/flake.lock', 'crates/shrimp-firmware/patches/**', 'crates/shrimp-firmware/rust-toolchain.toml', 'crates/shrimp-firmware/.cargo/config.toml') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore cargo and the build
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -297,7 +305,7 @@ jobs:
             crates/shrimp-firmware/.embuild
           key: ${{ steps.key.outputs.key }}
           restore-keys: |
-            firmware-build-idf-patched-c6-${{ runner.os }}-
+            firmware-build-idf-patched-${{ matrix.board }}-${{ runner.os }}-
 
       # Built twice in the same target/: first on top of the restored cache, then again after
       # touching a source of the firmware and of shrimp-core, so the second is an incremental
@@ -322,7 +330,7 @@ jobs:
           UNCHANGED: ${{ steps.against.outputs.crates-unchanged }}
         run: |
           {
-            echo "### Reproducible firmware ($GITHUB_SHA, release build)"
+            echo "### Reproducible firmware for $TARGET ($GITHUB_SHA, release build)"
             echo "- cold, second checkout path: \`$COLD\`"
             echo "- on the restored cache, usual path: \`$FIRST\`"
             echo "- warm (rebuilt after touching sources), usual path: \`$WARM\`"

@@ -55,3 +55,20 @@ export async function askToPersist(): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * What the app calls the device it runs on: a phone, or a browser on a computer (a mouse, no
+ * touch first). Only the words change: either is enrolled the same way, as `openshrimp phone`
+ * adds it.
+ */
+export function thisDevice(
+  media: ((q: string) => boolean) | null = typeof matchMedia === "function"
+    ? (q) => matchMedia(q).matches
+    : null,
+  ios: boolean = typeof navigator !== "undefined" && isIos(),
+): "phone" | "browser" {
+  if (!media || ios) return "phone";
+  return media("(pointer: fine) and (hover: hover)") && !media("(any-pointer: coarse)")
+    ? "browser"
+    : "phone";
+}

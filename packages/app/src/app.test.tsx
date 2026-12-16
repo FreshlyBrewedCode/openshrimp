@@ -1,4 +1,4 @@
-import { unregisterDom } from "./test-dom.ts";
+import { unregisterDom, wideWindow } from "./test-dom.ts";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,7 +10,7 @@ import { Router } from "./nav/router.tsx";
 import { encodeJoinCode, joinLink, type JoinInput } from "@openshrimp/protocol";
 import { PhoneApp, type BootProps, type Running } from "./boot.tsx";
 import { memoryStore, type StoredPhone } from "./phone/store.ts";
-import type { Support } from "./phone/support.ts";
+import { thisDevice, type Support } from "./phone/support.ts";
 
 // The screens, rendered in a DOM (happy-dom, only for these tests) on the mock with no latency:
 // what they say, what their buttons do, where back goes. The pictures are in the PR; these pin
@@ -25,6 +25,8 @@ afterEach(async () => {
   mock?.dispose();
   root = mock = null;
   document.body.innerHTML = "";
+  // Back to a phone's window, after the screens are gone (no update outside act).
+  wideWindow(null);
 });
 
 const settle = (ms = 0) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
@@ -577,8 +579,8 @@ describe("updates (round 10, moment 8; #270)", () => {
     await click(/^Shrimps/);
     expect(text()).toContain("On your desk · 0.3.0");
     expect(text()).toContain("By your bed · 0.3.0");
-    await open("one", "/shrimps/desk");
-    expect(text()).toContain("0.2.0 · 9e41a07");
+    await click(/^Desk/);
+    expect(text()).toContain("0.3.0 · 5c25cc2");
   });
 
   test("a hub that does not update itself: no Update, and why", async () => {
@@ -807,5 +809,155 @@ describe("the link's states", () => {
     await typeInto(".paste-input", "http://127.0.0.1:7970/oauth/callback?code=abc&state=xyz");
     await click("Finish");
     await until(() => hash() === "#/connections/mail", "back on the connection");
+  });
+});
+
+// ---------- a wide window (a desktop browser): the list beside the opened place ----------
+
+describe("a wide window", () => {
+  const headlines = () => [...document.querySelectorAll(".column h1")].map((h) => h.textContent);
+  const current = () =>
+    [...document.querySelectorAll('[aria-current="page"]')].map((b) => nameOf(b).split(":")[0]);
+
+  test("the list beside the opened place, its pane marked; home waits for a choice", async () => {
+    wideWindow(1280);
+    await open("ask", "/");
+    expect(headlines()).toEqual(["Needs you"]);
+    expect(text()).toContain("Open a place on the left to see it here.");
+    await click(/^Connections/);
+    expect(hash()).toBe("#/connections");
+    expect(headlines()).toEqual(["Needs you", "Connections"]);
+    expect(current()).toEqual(["Connections"]);
+    await click(/^Mail:/);
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    expect(current()).toEqual(["Mail"]);
+    // One back key: the opened place's, and it goes up one place.
+    expect(document.querySelectorAll('[aria-label="Back"]').length).toBe(1);
+  });
+
+  test("a place beside the open one takes its column: back still goes to the list", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections");
+    await click(/^Mail:/);
+    const depth = history.length;
+    await click(/^Calendar:/);
+    expect(hash()).toBe("#/connections/calendar");
+    expect(history.length).toBe(depth);
+    expect(current()).toEqual(["Calendar"]);
+    // The open one again: nothing happens.
+    await click(/^Calendar:/);
+    expect(history.length).toBe(depth);
+    await click("Back");
+    await until(() => hash() === "#/connections", "the list");
+    expect(headlines()).toEqual(["Needs you", "Connections"]);
+  });
+
+  test("opened cold, a place beside the open one stacks: back goes to the one seen", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections/mail");
+    await click(/^Calendar:/);
+    expect(hash()).toBe("#/connections/calendar");
+    await click("Back");
+    await until(() => hash() === "#/connections/mail", "back on Mail");
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+  });
+
+  test("a sheet from a detail place stacks over it; Escape returns there, focus to its opener", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections");
+    await click(/^Mail:/);
+    // A browser focuses the button it clicks; happy-dom doesn't.
+    button(/^Something else/).focus();
+    await click(/^Something else/);
+    expect(hash()).toBe("#/connections/other");
+    // The columns behind it don't move: Mail's approvals stay.
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await until(() => hash() === "#/connections/mail", "back on Mail");
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    expect(nameOf(document.activeElement!)).toMatch(/^Something else/);
+  });
+
+  test("Sign in from a signed-out connection's approvals: the sheet over them, the pane marked", async () => {
+    wideWindow(1280);
+    await open("busy", "/connections/calendar");
+    expect(current()).toEqual(["Calendar"]);
+    await click("Sign in");
+    expect(hash()).toBe("#/connections/calendar/sign-in");
+    expect(headlines()).toEqual(["Connections", "Approvals"]);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await until(() => hash() === "#/connections/calendar", "back on Calendar");
+  });
+
+  test("the opened place's headline has the focus, after back too; one main, two named strips", async () => {
+    wideWindow(1280);
+    await open("ask", "/connections");
+    await click(/^Mail:/);
+    expect(document.activeElement?.textContent).toBe("Approvals");
+    expect(document.querySelectorAll("main").length).toBe(1);
+    expect(document.querySelector(".column.main main")).not.toBeNull();
+    expect(
+      [...document.querySelectorAll("nav.strip")].map((n) => n.getAttribute("aria-label")),
+    ).toEqual(["List actions", "Actions"]);
+    await click("Back");
+    await until(() => hash() === "#/connections", "the list");
+    expect(document.activeElement?.textContent).toBe("Connections");
+    expect(document.activeElement?.closest(".column.main")).not.toBeNull();
+  });
+
+  test("a sheet is a dialog over both columns; Escape closes it", async () => {
+    wideWindow(1280);
+    await open("two", "/shrimps");
+    await click(/^Simulator,/);
+    await click("Forget");
+    expect(hash()).toBe("#/shrimps/sim/forget");
+    expect(document.querySelectorAll("dialog").length).toBe(1);
+    expect(document.querySelectorAll(".column[inert]").length).toBe(2);
+    expect(headlines()).toEqual(["Shrimps", "Simulator"]);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await until(() => hash() === "#/shrimps/sim", "the sheet closed");
+    expect(document.querySelectorAll("dialog").length).toBe(0);
+  });
+
+  test("resizing across the breakpoint keeps the place and the history", async () => {
+    wideWindow(1280);
+    await open("ask", "/settings/assistant");
+    expect(headlines()).toEqual(["Settings", "Assistant"]);
+    const depth = history.length;
+    await act(async () => wideWindow(390));
+    await settle();
+    expect(hash()).toBe("#/settings/assistant");
+    expect(history.length).toBe(depth);
+    expect(document.querySelectorAll(".column").length).toBe(0);
+    expect(h1()).toBe("Assistant");
+    await act(async () => wideWindow(1280));
+    await settle();
+    expect(headlines()).toEqual(["Settings", "Assistant"]);
+  });
+
+  test("a flow is one column on its own", async () => {
+    wideWindow(1280);
+    await open("one", "/pair/code");
+    expect(document.querySelectorAll(".cols.one .column").length).toBe(1);
+    expect(headlines()).toEqual(["Type the code"]);
+  });
+
+  test("a browser on a computer is called a browser, a phone a phone", async () => {
+    expect(thisDevice()).toBe("phone");
+    expect(thisDevice((q) => q.includes("fine") || q.includes("hover: hover"), false)).toBe(
+      "browser",
+    );
+    expect(thisDevice(() => true, false)).toBe("phone");
+    expect(thisDevice((q) => q.includes("fine"), true)).toBe("phone");
+    wideWindow(1280);
+    await boot();
+    expect(h1()).toBe("Add this browser");
+    expect(text()).toContain("Open its link in this browser, or type its code.");
   });
 });

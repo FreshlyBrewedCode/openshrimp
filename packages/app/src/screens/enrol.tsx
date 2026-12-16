@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { parseJoin, type JoinInput } from "@openshrimp/protocol";
 import type { CameraState } from "../qr/camera.ts";
 import type { Marker } from "../phone/store.ts";
-import type { Support } from "../phone/support.ts";
+import { thisDevice, type Support } from "../phone/support.ts";
 import { Key, Screen, Strip } from "../ui/kit.tsx";
 import { blocked, Viewfinder } from "../ui/viewfinder.tsx";
 
@@ -68,7 +68,7 @@ export function Enrol({ reason, marker, join, ios, installed, add }: EnrolProps)
         kind="agent"
         name="OpenShrimp"
         right="Adding…"
-        title="Adding this phone"
+        title={`Adding this ${thisDevice()}`}
         sub="Your hub checks the code. This takes a moment."
         strip={false}
       />
@@ -125,22 +125,29 @@ export function Enrol({ reason, marker, join, ios, installed, add }: EnrolProps)
 export function enrolHead(
   reason: EnrolReason,
   marker: Marker | null,
+  device: "phone" | "browser" = thisDevice(),
 ): { title: string; sub: string } {
+  // A browser on a computer opens the link `openshrimp phone` shows, or types its code.
+  const scan =
+    device === "phone" ? "scan its code" : "open its link in this browser, or type its code";
   switch (reason) {
     case "new":
       return {
-        title: "Add this phone",
-        sub: "On your hub's computer, run openshrimp phone. Scan the code it shows.",
+        title: `Add this ${device}`,
+        sub:
+          device === "phone"
+            ? "On your hub's computer, run openshrimp phone. Scan the code it shows."
+            : "On your hub's computer, run openshrimp phone. Open its link in this browser, or type its code.",
       };
     case "lost":
       return {
-        title: "Add this phone again",
-        sub: "This phone lost its key, so your hub doesn't know it any more. Run openshrimp phone on your hub's computer and scan its code.",
+        title: `Add this ${device} again`,
+        sub: `This ${device} lost its key, so your hub doesn't know it any more. Run openshrimp phone on your hub's computer and ${scan}.`,
       };
     case "removed":
       return {
-        title: "This phone was removed",
-        sub: `${marker?.hub ?? "Your hub"} doesn't know it any more. To add it again, run openshrimp phone on your hub's computer and scan its code.`,
+        title: `This ${device} was removed`,
+        sub: `${marker?.hub ?? "Your hub"} doesn't know it any more. To add it again, run openshrimp phone on your hub's computer and ${scan}.`,
       };
   }
 }
@@ -270,6 +277,7 @@ function TypedCode({
 
 /** The browser can't hold the key: why, plainly, with what helps. */
 export function Unsupported({ why }: { why: Extract<Support, { ok: false }>["why"] }) {
+  const device = thisDevice();
   const words = {
     insecure: {
       title: "This address isn't secure",
@@ -277,11 +285,11 @@ export function Unsupported({ why }: { why: Extract<Support, { ok: false }>["why
     },
     "no-ed25519": {
       title: "This browser is too old",
-      sub: "OpenShrimp keeps this phone's key in the browser, where no page can read it. That needs Safari 17 (iOS 17), Chrome 137 or Firefox 130, or newer. Update it, then open OpenShrimp again.",
+      sub: `OpenShrimp keeps this ${device}'s key in the browser, where no page can read it. That needs Safari 17 (iOS 17), Chrome 137 or Firefox 130, or newer. Update it, then open OpenShrimp again.`,
     },
     "no-storage": {
       title: "This window keeps nothing",
-      sub: "OpenShrimp keeps this phone's key in the browser, and this window keeps no data (a private window?). Open it in a normal one.",
+      sub: `OpenShrimp keeps this ${device}'s key in the browser, and this window keeps no data (a private window?). Open it in a normal one.`,
     },
   }[why];
   return (

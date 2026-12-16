@@ -28,6 +28,9 @@ import { useSay } from "../ui/undo.tsx";
  * the open page is the older one, so it reloads itself on a calm place (`NewAppReload`).
  */
 
+/** The update, opened: its parent is Home (`nav/routes.ts`). */
+const UPDATE: Route = { name: "update" };
+
 // ---- what the moment is ----------------------------------------------------------------------
 
 /** A run that still moves: the hub's step, its restart, the shrimps' turn. */
@@ -182,25 +185,16 @@ export function UpdateHome() {
     [],
   );
   if (!u) return null;
-  const open = () => nav.push({ name: "update" });
-  if (u.question && !running(r)) return <QuestionPane u={u} shrimps={shrimps} onOpen={open} />;
+  const open = () => nav.push(UPDATE);
+  if (u.question && !running(r)) return <QuestionPane u={u} shrimps={shrimps} />;
   if (running(r) || restarting(u, info))
     return <RunPanes u={u} run={r!} shrimps={shrimps} info={info} />;
-  if (r && fresh && wentBadly(r))
-    return <WentBackPane u={u} run={r} info={info} now={now} onOpen={open} />;
+  if (r && fresh && wentBadly(r)) return <WentBackPane u={u} run={r} info={info} now={now} />;
   if (line && r) return <DoneLine run={r} onOpen={open} />;
   return null;
 }
 
-function QuestionPane({
-  u,
-  shrimps,
-  onOpen,
-}: {
-  u: Updates;
-  shrimps: Shrimp[];
-  onOpen: () => void;
-}) {
+function QuestionPane({ u, shrimps }: { u: Updates; shrimps: Shrimp[] }) {
   const q = u.question!;
   const n = q.scope.shrimps.length;
   const who = `${q.scope.hub ? "Hub" : ""}${q.scope.hub && n ? " + " : ""}${n ? `${n} ${n === 1 ? "shrimp" : "shrimps"}` : ""}`;
@@ -213,7 +207,7 @@ function QuestionPane({
     <Pane
       need
       minHeight={150}
-      onClick={onOpen}
+      to={UPDATE}
       label={`OpenShrimp asks: Update to ${q.version}? ${detail}. Open it.`}
     >
       <div className="col" style={{ padding: "18px 0" }}>
@@ -497,20 +491,18 @@ function WentBackPane({
   run,
   info,
   now,
-  onOpen,
 }: {
   u: Updates;
   run: UpdateRun;
   info: HubInfo;
   now: number;
-  onOpen: () => void;
 }) {
   const w = wentBack(run, info.name);
   const when = ago(run.ended ?? now, now);
   return (
     <Pane
       minHeight={130}
-      onClick={onOpen}
+      to={UPDATE}
       label={`${w.who}: ${w.title}. ${w.line} Open it.`}
       style={{ borderBottom: "2px solid var(--bg2)" }}
     >
@@ -850,7 +842,6 @@ export function updatesDetail(u: Updates): string {
  */
 export function UpdatesPage() {
   const hub = useHub();
-  const nav = useNav();
   const say = useSay();
   const u = useLive(hub.updates);
   const info = useLive(hub.hub);
@@ -931,7 +922,7 @@ export function UpdatesPage() {
       <Pane
         alt
         minHeight={104}
-        onClick={opens ? () => nav.push({ name: "update" } satisfies Route) : undefined}
+        to={opens ? UPDATE : undefined}
         label={
           opens ? `This hub and the app: OpenShrimp ${u.version}. ${status}. Open it.` : undefined
         }

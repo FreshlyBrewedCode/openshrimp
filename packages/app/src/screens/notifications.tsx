@@ -1,19 +1,25 @@
 import { useEffect, useState } from "react";
 import { useHub, useLive } from "../hub/react.tsx";
 import { HubError, type Notifications } from "../hub/types.ts";
-import { isIos } from "../phone/support.ts";
+import { isIos, thisDevice } from "../phone/support.ts";
 import { Key, Pane, Screen, Seg, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 
 /** Why this phone can't have notifications now, in one line; null when it can. */
-export function cannotWords(can: Notifications["can"], hub: string): string | null {
+export function cannotWords(
+  can: Notifications["can"],
+  hub: string,
+  device: "phone" | "browser" = thisDevice(),
+): string | null {
   switch (can) {
     case "yes":
       return null;
     case "install":
       return "On an iPhone, only the app on your Home Screen gets notifications: in Safari, Share › Add to Home Screen, then open it from there.";
     case "blocked":
-      return "Notifications are blocked for OpenShrimp. Allow them in your phone's settings, then come back.";
+      return device === "phone"
+        ? "Notifications are blocked for OpenShrimp. Allow them in your phone's settings, then come back."
+        : "Notifications are blocked for OpenShrimp. Allow them in the browser's settings for this site, then come back.";
     case "unsupported":
       return "This browser can't show notifications from a web app.";
     case "hub":
@@ -41,6 +47,7 @@ export function NotificationsPage() {
   const [test, setTest] = useState<string | null>(null);
   useEffect(() => hub.prepareNotifications?.(), [hub]);
   const cannot = cannotWords(n.can, info.name);
+  const device = thisDevice();
   const set = (on: boolean, preview: boolean) => {
     setBusy(true);
     setTest(null);
@@ -95,9 +102,9 @@ export function NotificationsPage() {
             {busy
               ? "One moment…"
               : n.on
-                ? "On for this phone: an agent's, an app's or your assistant's question shows here once, a few seconds after it came, if nobody answered it at the desk."
+                ? `On for this ${device}: an agent's, an app's or your assistant's question shows here once, a few seconds after it came, if nobody answered it at the desk.`
                 : n.lapsed
-                  ? `Off: ${info.name} has a new notification key, so this phone's subscription stopped working. Turn them on again.`
+                  ? `Off: ${info.name} has a new notification key, so this ${device}'s subscription stopped working. Turn them on again.`
                   : "Off. Your hub sends nothing for it."}
           </div>
           {cannot && (
@@ -133,7 +140,9 @@ export function NotificationsPage() {
               {n.preview
                 ? "Who asks and the question, cut short."
                 : "Only who asks, in general words: “An agent asks you something”."}{" "}
-              A locked phone shows notifications to anyone who picks it up.
+              {device === "phone"
+                ? "A locked phone shows notifications to anyone who picks it up."
+                : "Anyone at this computer sees them."}
             </div>
           </div>
         </Pane>
@@ -142,9 +151,8 @@ export function NotificationsPage() {
         <div className="col" style={{ padding: "14px 0" }}>
           <div className="lab">Who sees what</div>
           <div className="d ink" style={{ marginTop: 5 }}>
-            {info.name} sends each notification through {service()}. It sees that one was sent and
-            when, never what it says: the text is encrypted for this phone. Off, your hub sends
-            nothing and calls no one.
+            {info.name} sends each notification through {service()}
+            {`. It sees that one was sent and when, never what it says: the text is encrypted for this ${device}. Off, your hub sends nothing and calls no one.`}
           </div>
         </div>
       </Pane>

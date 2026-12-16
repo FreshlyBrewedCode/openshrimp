@@ -11,6 +11,7 @@ import { enrolUrl, linkUrl, type JoinInput } from "@openshrimp/protocol";
 import pkg from "../../package.json" with { type: "json" };
 import { RealHubClient, type Visibility } from "../hub/real.ts";
 import type { PushPort } from "./push.ts";
+import { thisDevice } from "./support.ts";
 import type { PhoneStore, StoredPhone } from "./store.ts";
 
 /** How the app names itself to the hub (its log, `devices.json`'s firmware field). */
@@ -77,7 +78,7 @@ export async function clientFor(p: StoredPhone, d: PhoneDeps): Promise<RealHubCl
 /** What the enrolment screen says when adding the phone failed. */
 export function enrolWords(e: unknown): string {
   if (!(e instanceof EnrolError))
-    return "Adding this phone did not work. Run openshrimp phone again and use its new code.";
+    return `Adding this ${thisDevice()} did not work. Run openshrimp phone again and use its new code.`;
   switch (e.reason) {
     case "closed":
       return "This code has run out or was used already. Run openshrimp phone again for a new one.";

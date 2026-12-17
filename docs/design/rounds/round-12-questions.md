@@ -253,8 +253,8 @@ Small is a pull request of a day or less, medium a few days.
 4. **A dictated reply.**
 5. **The whole text and the same answers on the phone.**
 6. **The ask tool** on the hub's MCP server, for a harness without a question tool.
-7. **A permission,** once #319 has said what protects an "Allow". Until then the plugin does not report
-   permissions as questions.
+7. **A permission,** once #319 has said what protects an "Allow". Until then a
+   permission shows as it does today: the agent needs you, and you answer at the computer.
 
 Pieces 3 to 7 wait for the spike's verdict, which may turn them around.
 

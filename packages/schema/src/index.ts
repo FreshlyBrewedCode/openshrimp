@@ -133,3 +133,4 @@ export {
   type PhoneTheme,
   type PhoneThemeName,
 } from "./phone.ts";
+export { Page, type PagePart } from "./page.ts";

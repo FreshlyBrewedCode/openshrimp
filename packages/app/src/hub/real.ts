@@ -1,3 +1,5 @@
+import { Page } from "@openshrimp/schema";
+import type { PageReader } from "./types.ts";
 import type { WidgetSpec } from "@openshrimp/schema";
 import {
   OwnerRequestError,
@@ -314,6 +316,7 @@ const CODES: Record<string, HubErrorCode> = {
 };
 
 export class RealHubClient implements HubClient {
+  readonly page: PageReader;
   readonly kind = "hub" as const;
   readonly hub: Live<HubInfo>;
   readonly shrimps: Live<Shrimp[]>;
@@ -356,6 +359,17 @@ export class RealHubClient implements HubClient {
 
   constructor(o: RealOptions) {
     this.link = o.link;
+    this.page = {
+      document: mapped(
+        this.link.topic<Page>("page"),
+        (value) => Page.safeParse(value).data ?? null,
+        null,
+      ),
+      check: async (rev, row, done) => {
+        await this.req("page-check", { rev, row, done });
+      },
+      offset: 0,
+    };
     this.hubName = o.hubName;
     this.visibility = o.visibility ?? documentVisibility();
     const hubTopic = this.link.topic<HubState>("hub");
@@ -435,6 +449,7 @@ export class RealHubClient implements HubClient {
         if (st.kind !== "connected") this.synced = false;
         if (st.kind !== "connected" && this.everConnected) this.droppedAt ??= Date.now();
         if (st.kind === "connected") {
+          this.page.offset = st.welcome.now - Date.now();
           if (st.welcome.owner !== OWNER_VERSION) {
             this.versionRefused = refusal("version", st.welcome.hub.name);
             this.link.stop();

@@ -267,6 +267,7 @@ export function closed(s: DeviceState): DeviceState {
 export type Action =
   | { kind: "button"; button: "top" | "middle" | "bottom"; press: "short" | "long" }
   | { kind: "choose"; widget: string; element: string; value: string }
+  | { kind: "list-check"; widget: string; element: string; index: number; done: boolean }
   | { kind: "toggle"; widget: string; element: string; value: boolean }
   | { kind: "dismiss"; widget: string }
   | { kind: "tap"; widget: string }

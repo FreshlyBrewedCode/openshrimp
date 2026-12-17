@@ -428,7 +428,14 @@ export class HubError extends Error {
   }
 }
 
+export interface PageReader {
+  document: Live<import("@openshrimp/schema").Page | null>;
+  check(rev: number, row: string, done: boolean): Promise<void>;
+  offset: number;
+}
+
 export interface HubClient {
+  readonly page?: PageReader;
   /** "mock" draws a note where the real hub would leave the app (the provider's page). */
   readonly kind: "mock" | "hub";
   /** The hub knows this request (an older hub may not): the screens hide what it lacks. */

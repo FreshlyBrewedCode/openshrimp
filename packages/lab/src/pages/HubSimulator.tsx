@@ -493,6 +493,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     if (kind === "short" && gridTakes(button)) return;
     client.press(button, kind);
   };
+  const listAtDown = useRef<number | undefined>(undefined);
   const touchDown = useRef(Number.NEGATIVE_INFINITY);
   const onTouch = (w: WidgetInput) =>
     w.widget === GO_BACK_ID
@@ -506,7 +507,10 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   // scene has been at rest for LIVE_MS (on the animation clock).
   const [touchNote, setTouchNote] = useState("");
   const onGesture = (t: Touch) => {
-    if (t.kind === "down") touchDown.current = performance.now();
+    if (t.kind === "down") {
+      touchDown.current = performance.now();
+      listAtDown.current = state.widgets.shopping?.define.rev;
+    }
     lastInput.current = performance.now();
     touching.current = t.kind === "down";
     if (t.kind === "down" || t.kind === "cancel") return;
@@ -605,6 +609,10 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       state.shelf,
     );
     switch (a.kind) {
+      case "list-check":
+        if (listAtDown.current === state.widgets[a.widget]?.define.rev)
+          client.check(a.widget, a.element, a.index, a.done);
+        return;
       case "none":
         return setTouchNote(`${what}: nothing`);
       case "tap":

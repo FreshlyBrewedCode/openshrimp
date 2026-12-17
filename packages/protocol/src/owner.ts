@@ -208,11 +208,12 @@ export const OWNER_TOPICS = [
   "apps",
   "connections",
   "asks",
+  "page",
   "settings",
   "updates",
 ] as const;
 export type ListTopic = "shrimps" | "apps" | "connections" | "asks";
-export type ObjectTopic = "hub" | "settings" | "updates";
+export type ObjectTopic = "page" | "hub" | "settings" | "updates";
 export type Topic = (typeof OWNER_TOPICS)[number] | `screen:${string}`;
 const TopicName = z.union([
   z.enum(OWNER_TOPICS),
@@ -249,6 +250,11 @@ export type HeadlineSource = (typeof HEADLINE_SOURCES)[number];
 export const HEADLINE_STYLE_MAX = 300;
 
 export const OwnerRequest = z.discriminatedUnion("op", [
+  req("page-check", {
+    row: z.string().regex(/^[a-z]{1,20}$/),
+    rev: z.number().int().positive(),
+    done: z.boolean(),
+  }),
   /** Start (or keep) getting these topics: a `snapshot` each, then `change`s. */
   req("subscribe", { topics: z.array(TopicName).min(1).max(16) }),
   req("unsubscribe", { topics: z.array(TopicName).min(1).max(16) }),
@@ -704,6 +710,7 @@ export interface ScreenState {
 }
 
 export interface TopicData {
+  page: import("@openshrimp/schema").Page | null;
   hub: HubState;
   shrimps: ShrimpItem[];
   apps: AppItem[];
@@ -781,6 +788,7 @@ export interface OwnerChange {
 
 /** Results of requests, by op (what `res.result` holds). */
 export interface OwnerResults {
+  "page-check": { changed: boolean };
   subscribe: Record<string, never>;
   unsubscribe: Record<string, never>;
   answer: { counted: true } | { counted: false; by: string; value: string; label: string };

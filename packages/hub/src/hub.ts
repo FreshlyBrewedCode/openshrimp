@@ -528,6 +528,7 @@ const wantsPairingNotice = (d: Session): boolean =>
  * The profile is `square-240` for everyone. Per-device scenes come with more profiles.
  */
 export class Hub {
+  page?: import("./live-page.ts").LivePage;
   readonly version: string;
   private readonly clock: Clock;
   private readonly log: Log;
@@ -2318,6 +2319,19 @@ export class Hub {
     // A tap on a pane (touch, #145): the middle button on that pane; the OS decides what opens.
     if (e.kind === "tap") return this.input({ type: "tap", widget: w.id });
     const el = w.spec.elements[e.element];
+    if (e.kind === "list-check") {
+      if (
+        !d.link.secure ||
+        !d.who?.key ||
+        !this.signIn.directory.lookup(d.who.key) ||
+        w.id !== "shopping" ||
+        w.owner !== "hub" ||
+        el?.type !== "List" ||
+        !this.page?.fromDevice(e.element, e.index, e.done)
+      )
+        return this.error(d, "invalid", "This list changed or is unavailable.");
+      return;
+    }
     if (e.kind === "choose") {
       if (!el || (el.type !== "Choice" && el.type !== "PhoneOption"))
         return this.error(d, "unknown-widget", `no choice "${e.element}" in "${w.id}"`);

@@ -393,7 +393,7 @@ class OwnerSession {
       hub: { id: toBase64url(this.o.hub.hubId), name: this.o.hubName, version: this.o.hub.version },
       phone: { name: rec.name, fingerprint: rec.fingerprint },
       now: this.o.clock.now(),
-      ops: [...OWNER_OPS],
+      ops: OWNER_OPS.filter((op) => op !== "page-check" || this.o.hub.page !== undefined),
     });
   }
 
@@ -415,6 +415,8 @@ class OwnerSession {
         return st.apps();
       case "connections":
         return st.connections();
+      case "page":
+        return this.o.hub.page?.snapshot() ?? null;
       case "asks":
         return this.svc.asks.list();
       case "settings":
@@ -550,6 +552,14 @@ class OwnerSession {
       case "unsubscribe":
         for (const t of m.topics) this.sent.delete(t);
         return ok();
+      case "page-check":
+        if (!this.sent.has("page") || !o.hub.page?.check(m.rev, m.row, m.done))
+          return fail(
+            "conflict",
+            "stale or absent list",
+            "The list changed. Check it and try again.",
+          );
+        return ok({ changed: true });
       case "answer": {
         const r = this.svc.asks.answer(
           m.ask,

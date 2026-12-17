@@ -299,6 +299,7 @@ const rosterLast = (n: number) => Math.min(n, metric("Entities", "places", "full
 export type Action =
   | { kind: "none" }
   | { kind: "tap"; widget: string }
+  | { kind: "list-check"; widget: string; element: string; index: number; done: boolean }
   | { kind: "answer"; widget: string; element: string; value: string }
   | { kind: "step"; button: "top" | "bottom" }
   /** A sideways flick on what can be put away: `dismiss` to the hub (it dismisses or hides). */
@@ -359,6 +360,30 @@ export function sceneAction(
     return live
       ? { kind: "answer", widget: id, element: hit.hit.key, value: String(hit.hit.value) }
       : { kind: "none" };
+  // #313. Only the experiment's full-size list takes taps. Find rendered
+  // row indices after collapse, just as rosterAt reads the drawn icons.
+  const pane = frame.panes.find((p) => p.widget === id);
+  const spec = widgets[id];
+  if (id === "shopping" && spec && pane && pane.rect.h === 240 && pane.rect.w === 240) {
+    const l = layoutWidget(resolveWidget(spec, now), pane.rect, {
+      measure,
+      surface: pane.surface,
+      corners: pane.corners ?? cornersOf(pane.rect),
+    });
+    for (const draw of l.draws) {
+      const match = /^(ticks[0-9]+)\/row(\d+)\/text$/.exec(draw.key ?? "");
+      if (!match || draw.kind !== "text" || g.y < draw.y || g.y >= draw.y + draw.lineHeight)
+        continue;
+      const element = match[1]!,
+        index = Number(match[2]);
+      const list = spec.elements[element];
+      if (list?.type !== "List") continue;
+      const rows = list.props.rows as { state: string }[];
+      return live
+        ? { kind: "list-check", widget: id, element, index, done: rows[index]!.state !== "done" }
+        : { kind: "none" };
+    }
+  }
   return (
     rosterTap(frame, widgets, live, now, measure, grid, id, g.x, g.y) ?? {
       kind: "tap",

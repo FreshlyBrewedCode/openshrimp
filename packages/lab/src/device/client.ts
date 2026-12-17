@@ -223,6 +223,10 @@ export class DeviceClient {
   choose(widget: string, element: string, value: string) {
     this.send({ kind: "choose", widget, element, value });
   }
+  check(widget: string, element: string, index: number, done: boolean) {
+    if (this.state.link === "connected")
+      this.send({ kind: "list-check", widget, element, index, done });
+  }
   toggle(widget: string, element: string, value: boolean) {
     this.send({ kind: "toggle", widget, element, value });
   }

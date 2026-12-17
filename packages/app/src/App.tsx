@@ -6,6 +6,7 @@ import { Apps } from "./screens/apps.tsx";
 import { AskScreen } from "./screens/ask.tsx";
 import { HeadlinesPage } from "./screens/headlines.tsx";
 import { Approvals, Connections, Other, SignIn } from "./screens/connections.tsx";
+import { SentPage } from "./screens/page.tsx";
 import { Home } from "./screens/home.tsx";
 import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pair.tsx";
 import { ForgetPhone, RolePage, Secrets, Settings } from "./screens/settings.tsx";
@@ -19,6 +20,8 @@ import { UndoProvider } from "./ui/undo.tsx";
 
 export function screenOf(r: Route) {
   switch (r.name) {
+    case "page":
+      return <SentPage />;
     case "home":
       return <Home />;
     case "shrimps":

@@ -78,6 +78,9 @@ export function Home() {
         <AskPane key={a.id} ask={a} now={now} />
       ))}
       <ShrimpsPane shrimps={shrimps} />
+      {hub.page && hub.can?.("page-check") && (
+        <Section kind="list" name="Sent to you" detail="Pizza for four" to={{ name: "page" }} />
+      )}
       <Section
         kind="app"
         name="Apps"
@@ -207,7 +210,7 @@ function Section({
   alt,
   need,
 }: {
-  kind: "app" | "plug" | "settings" | "device";
+  kind: "list" | "app" | "plug" | "settings" | "device";
   name: string;
   detail: string;
   to: Route;

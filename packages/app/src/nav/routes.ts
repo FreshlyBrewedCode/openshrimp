@@ -5,6 +5,7 @@
  */
 export type Route =
   | { name: "home" }
+  | { name: "page" }
   | { name: "shrimps" }
   | { name: "shrimp"; id: string }
   | { name: "forget"; id: string }
@@ -39,6 +40,7 @@ export function parse(hash: string): Route {
   const p = path.split("/").filter(Boolean).map(decodeURIComponent);
   const [a, b, c] = p;
   if (p.length === 0) return HOME;
+  if (path === "/sent/pizza") return { name: "page" };
   if (a === "shrimps") {
     if (!b) return { name: "shrimps" };
     if (c === "forget" && p.length === 3) return { name: "forget", id: b };
@@ -77,6 +79,8 @@ const enc = encodeURIComponent;
 export function format(r: Route): string {
   const q = "first" in r && r.first ? "?first" : "";
   switch (r.name) {
+    case "page":
+      return "/sent/pizza";
     case "home":
       return "/";
     case "shrimps":

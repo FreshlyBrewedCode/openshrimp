@@ -48,8 +48,8 @@ pub struct Setup {
     pub seed: [u8; 32],
     pub device: &'static str,
     pub firmware: String,
-    /// The `hello` on the encrypted link from the key, the signature and the hub's `hub` message.
-    pub hello: fn(&str, &str, &shrimp_core::protocol::HubIntro) -> String,
+    /// The main loop may have turned grid changes off after a rejected edit.
+    pub grid_patches: bool,
 }
 
 fn stack_left() -> u32 {
@@ -162,7 +162,9 @@ fn connect(g: u32, pin: &Pin, setup: &Setup, rx: &Receiver<Vec<u8>>, events: &Se
     }
     let Ok(f2) = rx.recv() else { return };
     let t1 = now_us();
-    match c.finish(&f2, &setup.seed, setup.hello) {
+    match c.finish(&f2, &setup.seed, |key, sig, intro| {
+        crate::hello_json(key, sig, Some(intro), setup.grid_patches)
+    }) {
         Ok(done) => {
             log::info!(
                 "NUM|link|nk|frame1_us={frame1_us}|frame2_and_hello_us={}|since_open_ms={}",

@@ -184,8 +184,7 @@ fn pair(peer: &mut Peer, typed: Option<&str>) -> (Ending, Option<Pin>) {
 /// The firmware's `hello`: the version the hub's `hub` message asks for, and (to a hub that
 /// announced the lifeline) the running image's hash and order.
 fn hello(key: &str, sig: &str, intro: &HubIntro) -> String {
-    let mut h = Hello::new("shrimp-c6", "0.1.0+test");
-    h.v = shrimp_core::protocol::hello_version(intro.v);
+    let mut h = Hello::for_link("shrimp-c6", "0.1.0+test", Some(intro), true);
     h.touch = false;
     h.key = Some(key);
     h.sig = Some(sig);
@@ -197,7 +196,7 @@ fn hello(key: &str, sig: &str, intro: &HubIntro) -> String {
 }
 
 /// `NK` with the pin; Ok(the first message after `hello`) or the ending.
-fn connect(peer: &mut Peer, pin: &Pin) -> Result<HubMessage, Ending> {
+fn connect(peer: &mut Peer, pin: &Pin) -> Result<String, Ending> {
     peer.send(json!({ "open": true }));
     let (c, f1) = Connect::start(pin).unwrap();
     peer.frame(&f1);
@@ -209,7 +208,7 @@ fn connect(peer: &mut Peer, pin: &Pin) -> Result<HubMessage, Ending> {
     assert_eq!(shrimp_core::protocol::hello_version(done.hub_v), 3);
     peer.frame(&done.hello);
     let f = peer.next().ok_or(Ending::Lost)?;
-    Ok(HubMessage::parse(&open_text(&mut done.link, &f)).unwrap())
+    Ok(open_text(&mut done.link, &f))
 }
 
 #[test]
@@ -272,7 +271,8 @@ fn the_desk_board_pairs_by_its_code_keeps_its_name_and_connects_encrypted() {
 
     // From now on: NK to the pinned hub, hello signed over h, welcome inside the channel.
     let pin = store::load(&nvs).unwrap();
-    let first = connect(&mut peer, &pin).unwrap();
+    let text = connect(&mut peer, &pin).unwrap();
+    let first = HubMessage::parse(&text).unwrap();
     assert!(
         matches!(first, HubMessage::Welcome { v: 3, .. }),
         "{first:?}"

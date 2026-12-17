@@ -9,6 +9,9 @@ import {
 } from "@openshrimp/schema";
 import { createState, reduce, shelfSpec } from "./index.ts";
 
+/** Half way from `START` to `T`. */
+const NOW = "2026-12-14T11:45:00Z";
+
 type El = [ElementType, Record<string, unknown>];
 
 /** A widget of `els`, in this order, under a root with `props`. */
@@ -27,8 +30,11 @@ function widget(props: Record<string, unknown>, els: El[], state?: object): Widg
   return checked.widget!;
 }
 
-/** The shelf item `spec` folds to, on a shelf one hour east of UTC; the shelf itself is valid. */
-function item(spec: WidgetSpec): EntityItem {
+/**
+ * The shelf item `spec` folds to, at `now` on a shelf one hour east of UTC; the shelf itself is
+ * valid.
+ */
+function item(spec: WidgetSpec, now = NOW): EntityItem {
   const { status } = spec.elements.w!.props as { status: "working" | "calm" };
   let s = createState();
   s = reduce(s, { type: "add", widget: "a", status }, 0);
@@ -36,6 +42,7 @@ function item(spec: WidgetSpec): EntityItem {
   const shelf = shelfSpec(
     s,
     () => spec,
+    Date.parse(now),
     () => 60,
   )!;
   expect(validateWidget(shelf).issues).toEqual([]);
@@ -120,6 +127,16 @@ describe("what a widget says on the shelf (#327)", () => {
       widget({}, [label("Oven"), ["Detail", { text: ["Bread", { $countdown: T }] }]]),
       "Oven",
       "Bread · until 13:00",
+    ],
+    [
+      "a detail that repeats the name, and one that does not",
+      widget({}, [
+        label("Oven"),
+        ["Detail", { text: "Oven" }],
+        ["Detail", { text: "Bread inside" }],
+      ]),
+      "Oven",
+      "Bread inside",
     ],
     ["a list", widget({}, [["List", { rows }], label("Packing")]), "Packing", "1 of 3 done"],
     [
@@ -213,6 +230,44 @@ describe("what a widget says on the shelf (#327)", () => {
     expect(ELEMENT_TYPES.filter((t) => !seen.has(t))).toEqual(["Entities"]);
   });
 
+  test("100% only when all of it is there, 0% only when nothing is", () => {
+    const says = (value: number) =>
+      item(widget({}, [["Bar", { value }], label("Backup")])).headline;
+    expect([0, 0.001, 0.004, 0.5, 0.995, 0.999, 1].map(says)).toEqual([
+      ...["0%", "1%", "1%", "50%", "99%", "99%", "100%"],
+    ]);
+  });
+
+  describe("a clock time only where it means one moment", () => {
+    const countdown = (more: El[] = []) =>
+      widget({}, [["Value", { text: { $countdown: T } }], label("Tea"), ...more]);
+    const elapsed = (more: El[] = []) =>
+      widget({}, [["Value", { text: { $elapsed: T } }], label("Run"), ...more]);
+    const bar = widget({}, [["Bar", { value: { $progress: START, to: T } }], label("Laundry")]);
+    const detail = widget({}, [label("Oven"), ["Detail", { text: ["Bread", { $countdown: T }] }]]);
+
+    test("an end that has passed is not said", () => {
+      expect(item(countdown(), "2026-12-14T11:59:59Z").headline).toBe("until 13:00");
+      expect(item(countdown(), T).headline).toBe("Tea");
+      expect(item(countdown([["Toggle", { on: true }]]), T).headline).toBe("On");
+      expect(item(bar, T).headline).toBe("Laundry");
+      expect(item(detail, T).headline).toBe("Bread");
+    });
+
+    test("nor an end a day or more ahead", () => {
+      expect(item(countdown(), "2026-12-13T12:00:01Z").headline).toBe("until 13:00");
+      expect(item(countdown(), "2026-12-13T12:00:00Z").headline).toBe("Tea");
+    });
+
+    test("nor a start a day or more ago, or still to come; the byline runs on", () => {
+      expect(item(elapsed(), "2026-12-15T11:59:59Z").headline).toBe("since 13:00");
+      const old = item(elapsed(), "2026-12-15T12:00:00Z");
+      expect(old).toMatchObject({ headline: "Run", since: { $elapsed: T } });
+      expect(item(elapsed([["Bar", { value: 0.4 }]]), "2026-12-17T12:00:00Z").headline).toBe("40%");
+      expect(item(elapsed(), NOW).headline).toBe("Run");
+    });
+  });
+
   test("an elapsed value runs on in the byline, unless the widget has a time of its own", () => {
     const run = (props: object) =>
       item(widget({ ...props }, [["Value", { text: { $elapsed: T } }]]));
@@ -232,6 +287,8 @@ describe("a grid on the shelf (#327)", () => {
   const asks: Partial<EntityItem> = { status: "needs-you" };
   const failed: Partial<EntityItem> = { status: "notice", mark: "cross" };
   const done: Partial<EntityItem> = { status: "notice", mark: "check" };
+  const warning: Partial<EntityItem> = { status: "notice", mark: "warning" };
+  const warned: Partial<EntityItem> = { status: "needs-you", mark: "warning" };
   const quiet: Partial<EntityItem> = { status: "calm" };
   const grid = (items: Partial<EntityItem>[], props: object = {}, root: object = {}) =>
     item(
@@ -246,14 +303,14 @@ describe("a grid on the shelf (#327)", () => {
       [asks, failed, done, done, {}, quiet],
       { name: "webapp" },
       "webapp",
-      "1 asks, 1 failed, 2 done, 1 at work",
+      "1 asking, 1 failed, 2 done, 1 at work",
     ],
     [
-      "several ask; the empty states left out",
+      "several asking; the empty states left out",
       [asks, asks, {}],
       { name: "webapp" },
       "webapp",
-      "2 ask, 1 at work",
+      "2 asking, 1 at work",
     ],
     ["all at work", [{}, {}, {}], { name: "webapp", count: { n: 3 } }, "webapp", "3 at work"],
     ["all quiet", [quiet, quiet], { name: "webapp" }, "webapp", "2 quiet"],
@@ -283,15 +340,38 @@ describe("a grid on the shelf (#327)", () => {
       [asks, {}],
       { name: "infra", count: { n: 9, question: 2, cross: 1, check: 3 } },
       "infra",
-      "2 ask, 1 failed, 3 done, 1 at work",
+      "2 asking, 1 failed, 3 done, 1 at work",
     ],
     ["no name: what they are", [{}, {}], {}, "Agents", "2 at work"],
+    ["an ask with a warning is an ask", [warned, {}], { name: "x" }, "x", "1 asking, 1 at work"],
     [
-      "no state to name: how many",
-      [{ status: "notice" }, { status: "notice" }],
+      "the same with a count, which takes it by its mark",
+      [warned, asks, {}],
+      { name: "x", count: { n: 5, question: 1 } },
+      "x",
+      "2 asking, 1 at work, 2 more",
+    ],
+    [
+      "an ask with a cross has failed",
+      [{ ...asks, mark: "cross" }, {}],
       { name: "x" },
       "x",
-      "2 agents",
+      "1 failed, 1 at work",
+    ],
+    ["a warning", [warning, quiet, quiet], { name: "x" }, "x", "1 warning, 2 quiet"],
+    [
+      "warnings, with a count: every item sent has a word",
+      [done, warning, warning],
+      { name: "x", count: { n: 3, check: 1 } },
+      "x",
+      "2 warnings, 1 done",
+    ],
+    [
+      "a notice without a state",
+      [{ status: "notice" }, { status: "notice", mark: "info" }, {}],
+      { name: "x" },
+      "x",
+      "2 notices, 1 at work",
     ],
   ];
   test.each(lines)("%s", (_, items, props, name, headline) => {
@@ -304,7 +384,7 @@ describe("a grid on the shelf (#327)", () => {
   test("the longest line drops its calmest parts, whole, and fits", () => {
     const many = { n: 65535, question: 9999, cross: 9999, check: 9999 };
     const { headline } = grid([{}, quiet], { name: "x", count: many });
-    expect(headline).toBe("9999 ask, 9999 failed, 9999 done");
+    expect(headline).toBe("9999 asking, 9999 failed, 9999 done");
     expect(headline.length).toBeLessThanOrEqual(HEADLINE_MAX);
   });
 

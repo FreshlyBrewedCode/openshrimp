@@ -730,10 +730,10 @@ describe("a grid's name and count (#316: which grid it is, in a third)", () => {
     expect(line()).toMatchObject({ headline: "4 at work" });
     ok(agents.report("s0", { project: "openshrimp", state: "needs-you", question: "Merge?" }));
     expect(hub.where(A)).toBe("shelf");
-    expect(line()).toMatchObject({ headline: "1 asks, 3 at work" });
+    expect(line()).toMatchObject({ headline: "1 asking, 3 at work" });
     // A change past the cap: only the count moves.
     for (let i = 4; i < 14; i++) ok(agents.report(`s${i}`, work("openshrimp")));
-    expect(line()).toMatchObject({ headline: "1 asks, 11 at work, 2 more" });
+    expect(line()).toMatchObject({ headline: "1 asking, 11 at work, 2 more" });
     // Nothing the shelf shows changed: nothing sent.
     ok(agents.report("s1", { ...work("openshrimp"), headline: "On the next step" }));
     expect(line()).toBeUndefined();

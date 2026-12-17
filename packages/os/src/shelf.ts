@@ -39,9 +39,10 @@ const KIND_NAMES: Record<Kind, string> = {
  * what its other elements say in words ("2 of 4 done", "60%", "On"). The name stands twice only
  * when the widget has nothing else to say (#327). A time would stand still on the shelf, so it is
  * not copied: a countdown says when it ends and an elapsed time when it began, as a clock time
- * worked out once ("until 18:12", "since 17:40", in the hub's time zone: `utcOffset`, minutes
- * east of UTC); an elapsed Value is also the item's `since` (the byline's time runs), if the
- * root has none. The Detail of a time is never the headline (it explains the time: "of 20
+ * worked out at `now` ("until 18:12", "since 17:40", in the hub's time zone: `utcOffset`, minutes
+ * east of UTC), and nothing once it has ended or when it is a day or more away: a clock time has
+ * no day. An elapsed Value is also the item's `since` (the byline's time runs), if the root has
+ * none. The Detail of a time is never the headline (it explains the time: "of 20
  * minutes"). A grid says which grid it is and its counts by state (`gridLine`). The element is
  * a `roster` (the hero and the roster from the first item) with the caption "Shelf". The item
  * ids are `shelfItemId`s, short and stable whatever the widget's id; `choose` with one brings
@@ -51,6 +52,7 @@ const KIND_NAMES: Record<Kind, string> = {
 export function shelfSpec(
   s: OsState,
   specOf: (id: string) => WidgetSpec | undefined,
+  now: number,
   utcOffset: (ms: number) => number = () => 0,
 ): WidgetSpec | null {
   const order = shelved(s)
@@ -61,7 +63,7 @@ export function shelfSpec(
     if (items.length >= ENTITIES_MAX) break;
     const spec = specOf(w.id);
     if (!spec) continue;
-    items.push(shelfItem(spec, shelfItemId(w), w.status, utcOffset));
+    items.push(shelfItem(spec, shelfItemId(w), w.status, now, utcOffset));
   }
   if (!items.length) return null;
   return {
@@ -79,9 +81,10 @@ function shelfItem(
   spec: WidgetSpec,
   id: string,
   status: EntityItem["status"],
+  now: number,
   utcOffset: (ms: number) => number,
 ): EntityItem {
-  const said = reader(spec, utcOffset);
+  const said = reader(spec, now, utcOffset);
   const root = spec.elements[spec.root];
   const props = root?.props as { kind?: Kind; mark?: Mark; since?: unknown } | undefined;
   const own = {
@@ -123,7 +126,7 @@ function widgetLine(
     said.text("Headline"),
     value && unit ? `${value} ${unit}` : value,
     // A Value that is a time is explained by its Detail ("of 20 minutes"), never replaced by it.
-    time ? "" : said.text("Detail"),
+    ...(time ? [] : said.texts("Detail")),
     ...children.map((key) => said.element(key)),
   ];
   return { name, headline: lines.find((l) => l && l !== name) ?? name, since };
@@ -144,10 +147,10 @@ function gridLine(grid: Record<string, unknown>, kind: Kind | undefined): Line {
 }
 
 /**
- * "1 asks, 1 failed, 2 done, 3 at work": a grid's states in the words and the order of the
- * roster (asks, failed, done, at work, quiet), the empty ones left out. `count` stands for all
- * its entities and knows only the first three; how the rest are only the items say, and those it
- * does not send are "2 more", never guessed. What is past `HEADLINE_MAX` is dropped, the calmest
+ * "1 asking, 1 failed, 2 done, 3 at work": a grid's states in the words and the order of the
+ * roster, the empty ones left out. Every item sent is in one of them. `count` stands for all its
+ * entities but knows only the questions, the failed and the done, so those not sent whose state it
+ * does not tell are "2 more", never guessed. What is past `HEADLINE_MAX` is dropped, the calmest
  * first.
  */
 function countLine(
@@ -155,30 +158,39 @@ function countLine(
   count: EntityCount | undefined,
   kind: Kind | undefined,
 ): string {
-  const badge = (i: EntityItem) => i.mark ?? (i.status === "needs-you" ? "question" : undefined);
-  const having = (b: string) => items.filter((i) => badge(i) === b).length;
-  const total = count?.n ?? items.length;
-  const asks = count ? (count.question ?? 0) : having("question");
-  const failed = count ? (count.cross ?? 0) : having("cross");
-  const done = count ? (count.check ?? 0) : having("check");
-  let rest = Math.max(0, total - asks - failed - done);
-  const proven = (status: EntityItem["status"]) => {
-    const n = Math.min(rest, items.filter((i) => i.status === status).length);
-    rest -= n;
-    return n;
-  };
+  const n = { asking: 0, failed: 0, warning: 0, done: 0, working: 0, notice: 0, calm: 0 };
+  for (const i of items) n[stateOf(i)]++;
+  if (count) {
+    // `count` takes an ask with a warning by its mark, so not as a question: add those sent.
+    const warned = items.filter((i) => i.status === "needs-you" && i.mark === "warning").length;
+    n.asking = Math.max(n.asking, (count.question ?? 0) + warned);
+    n.failed = Math.max(n.failed, count.cross ?? 0);
+    n.done = Math.max(n.done, count.check ?? 0);
+  }
   const parts = [
-    [asks, asks === 1 ? "asks" : "ask"],
-    [failed, "failed"],
-    [done, "done"],
-    [proven("working"), "at work"],
-    [proven("calm"), "quiet"],
+    [n.asking, "asking"],
+    [n.failed, "failed"],
+    [n.warning, n.warning === 1 ? "warning" : "warnings"],
+    [n.done, "done"],
+    [n.notice, n.notice === 1 ? "notice" : "notices"],
+    [n.working, "at work"],
+    [n.calm, "quiet"],
   ] as const;
-  const said = parts.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`);
+  const said = parts.filter(([k]) => k > 0).map(([k, word]) => `${k} ${word}`);
+  const total = count?.n ?? items.length;
   if (!said.length) return `${total} ${kindNames(kind).toLowerCase()}`;
-  if (rest) said.push(`${rest} more`);
+  const more = total - parts.reduce((sum, [k]) => sum + k, 0);
+  if (more > 0) said.push(`${more} more`);
   while (said.length > 1 && said.join(", ").length > HEADLINE_MAX) said.pop();
   return said.join(", ");
+}
+
+/** The one state an entity counts as: a cross is failed even when it asks, else an ask is an ask. */
+function stateOf({ status, mark }: EntityItem) {
+  if (mark === "cross") return "failed";
+  if (status === "needs-you") return "asking";
+  if (mark === "check") return "done";
+  return mark === "warning" ? mark : status;
 }
 
 /** Several of a kind, in the words of the grid's count line ("4 agents"). */
@@ -189,29 +201,36 @@ type Reader = ReturnType<typeof reader>;
 
 /**
  * A widget's elements as words that stay true while they stand still: `$state` read from the
- * widget's state, a time as a clock time ("until 18:12", "since 17:40").
+ * widget's state, a time as a clock time ("until 18:12", "since 17:40"). A clock time is said
+ * only where it can mean one moment: an end in the next 24 hours, a start in the last 24.
  */
-function reader(spec: WidgetSpec, utcOffset: (ms: number) => number) {
+function reader(spec: WidgetSpec, now: number, utcOffset: (ms: number) => number) {
   const read = (v: unknown): unknown =>
     isObject(v) && typeof v.$state === "string" ? pointer(spec.state, v.$state) : v;
   const timed = (v: unknown): TimeDirective | null => {
     const t = bindTimes(v, (p) => pointer(spec.state, p));
     return isTimeDirective(t) ? t : null;
   };
-  const at = (word: string, time: string): string => {
+  const until = (time: string): string => {
     const ms = Date.parse(time);
-    return Number.isNaN(ms) ? "" : `${word} ${clockTime(ms, utcOffset(ms))}`;
+    return ms > now && ms - now < DAY_MS ? `until ${clockTime(ms, utcOffset(ms))}` : "";
+  };
+  const since = (time: string): string => {
+    const ms = Date.parse(time);
+    return ms <= now && now - ms < DAY_MS ? `since ${clockTime(ms, utcOffset(ms))}` : "";
   };
   const words = (v: unknown): string => {
     const t = timed(v);
-    if (t && "$countdown" in t) return at("until", t.$countdown);
-    if (t && "$elapsed" in t) return at("since", t.$elapsed);
-    if (t) return at("until", t.to);
+    if (t && "$countdown" in t) return until(t.$countdown);
+    if (t && "$elapsed" in t) return since(t.$elapsed);
+    if (t) return until(t.to);
     const plain = read(v);
     if (Array.isArray(plain)) return plain.map(words).filter(Boolean).join(" · ");
     return typeof plain === "string" || typeof plain === "number" ? String(plain).trim() : "";
   };
   const find = (type: ElementType) => Object.values(spec.elements).find((e) => e.type === type);
+  const textOf = (el: WidgetSpec["elements"][string]) =>
+    words((el.props as { text?: unknown }).text);
   const propsOf = (el: WidgetSpec["elements"][string]): Record<string, unknown> =>
     Object.fromEntries(Object.entries(el.props).map(([k, v]) => [k, read(v)]));
   return {
@@ -228,7 +247,13 @@ function reader(spec: WidgetSpec, utcOffset: (ms: number) => number) {
     /** A text element's words; "" without one. */
     text(type: ElementType): string {
       const el = find(type);
-      return el ? words((el.props as { text?: unknown }).text) : "";
+      return el ? textOf(el) : "";
+    },
+    /** The words of every text element of `type`, in the widget's order. */
+    texts(type: ElementType): string[] {
+      return Object.values(spec.elements)
+        .filter((e) => e.type === type)
+        .map(textOf);
     },
     /** What the element `key` says in words when nothing beside it does; "" if nothing. */
     element(key: string): string {
@@ -247,7 +272,7 @@ function reader(spec: WidgetSpec, utcOffset: (ms: number) => number) {
             : "";
         case "Bar":
         case "EdgeGauge":
-          return typeof p.value === "number" ? `${Math.round(p.value * 100)}%` : words(p.value);
+          return typeof p.value === "number" ? percent(p.value) : words(p.value);
         case "Toggle":
           return typeof p.on === "boolean" ? (p.on ? "On" : "Off") : "";
         case "Trend": {
@@ -284,6 +309,15 @@ function pointer(state: unknown, p: string): unknown {
       typeof cur === "object" && cur !== null ? (cur as Record<string, unknown>)[part] : undefined;
   }
   return cur;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** A share of 1 in percent: "100%" only when it is all there, "0%" only when nothing is. */
+function percent(value: number): string {
+  if (value <= 0) return "0%";
+  if (value >= 1) return "100%";
+  return `${Math.min(99, Math.max(1, Math.round(value * 100)))}%`;
 }
 
 /** `HH:MM` of `ms` at `offset` minutes east of UTC (24 hours, as the tiles' clock). */

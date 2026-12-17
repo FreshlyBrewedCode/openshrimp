@@ -240,17 +240,19 @@ itself](builds/shelf-hint.png)
   the widget's label, its headline, its kind icon and its time. Where the widget has no headline:
   a countdown shows its end as a clock time the hub works out once (**"until 18:12"**, in the
   hub's time zone as every clock time), an elapsed time its start (**"since 17:40"**, while the
-  item's own time, the byline's, runs on), any other value its text with its unit; else its
+  item's own time, the byline's, runs on), neither once the end has passed or when it is a day or
+  more away (a clock time has no day), any other value its text with its unit; else its
   detail. A time value never falls back to its detail (a timer read "of 20 minutes"). **The name
   never stands twice while the widget has something else to say** (#327): without any of these
-  its first element speaks in words, a list or steps "1 of 3 done", a bar "60%" (one over time:
-  "until 18:12"), a toggle "On", a trend its latest value, a short code the code, a choice its
+  its first element speaks in words, a list or steps "1 of 3 done", a bar "60%" ("100%" only
+  when it is full, "0%" only when it is empty; one over time: "until 18:12"), a toggle "On", a trend its latest value, a short code the code, a choice its
   options ("No / Yes"), a handoff "On your phone", a code to scan "Code to scan". Only a label
   alone repeats itself. **An agents' grid** says which grid it is (its project; "Agents" without
   a name) and what is going on in it, in the words and the order of the roster's states, the
-  empty ones left out: **"1 asks, 1 failed, 2 done, 3 at work"**. The numbers are the whole
-  grid's (`count`); it may hold more agents than the hub sends, and those whose state is not
-  known are "3 more", never guessed. Over 40 characters the calmest parts go. A grid of one says
+  empty ones left out: **"1 asking, 1 failed, 2 done, 3 at work"**. The numbers are the whole
+  grid's (`count`); it may hold more agents than the hub sends, and those not sent whose
+  state is not known are "3 more", never guessed. Rarer states have their word too: "1 warning"
+  before done, "1 notice" after it. Over 40 characters the calmest parts go. A grid of one says
   that agent's headline and time. Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
   **brings it back** full screen and the shelf closes. The pointer stays on its item when the
   shelf changes (a hidden widget reports): it goes by the item's id, to the first item if its own

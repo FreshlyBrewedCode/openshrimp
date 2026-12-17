@@ -106,6 +106,7 @@ function withShelf(pb: Playback): LiveWidgets {
   const shelf = shelfSpec(
     pb.state,
     (id) => pb.widgets[id],
+    clockOf(pb),
     (ms) => -new Date(ms).getTimezoneOffset(),
   );
   return shelf ? { ...pb.widgets, [SHELF_WIDGET]: shelf } : pb.widgets;

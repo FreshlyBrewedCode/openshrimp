@@ -183,10 +183,12 @@ a restart, what "finished" means before widgets have a leave time, and what goes
     its unit. Else its Detail, else what its other elements say in words (#327: "1 of 3 done",
     "60%", "On"), and only then the name. A time value never falls back to its Detail (a
     timer read "of 20 minutes"), and a running time is not copied as text: on the shelf it would
-    stand still;
-  - an agents' grid (#327) is named by its `name` and says its counts by state, "1 asks, 2 done,
-    3 at work", from its `count` (all it stands for). `count` tells asks, failed and done only, so
-    "at work" and "quiet" are counted from the items sent and the rest is "2 more"; a grid of one
+    stand still. A clock time has no day, so an end that has passed, and an end or a start a day
+    or more away, is left out and the next of these is said;
+  - an agents' grid (#327) is named by its `name` and says its counts by state, "1 asking, 2 done,
+    3 at work", from its `count` (all it stands for). `count` tells questions, failed and done
+    only, so the other states ("1 warning", "at work", "quiet") are counted from the items sent,
+    and "2 more" are those not sent; a grid of one
     says its agent's headline and `since`;
   - its kind, its `since` and its mark are the widget's.
 
@@ -195,7 +197,7 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   while it shows, so no hint is drawn over it. The hub defines the widget only while the shelf is
   open and forgets it when it closes: closed, it costs the device nothing. While it is open the
   hub patches it when a hidden widget changes, and only when an item changed (a change the shelf
-  does not show sends nothing). Ids starting `os:` are the OS's; `show` refuses them.
+  does not show sends nothing), at most once in 500 ms for what the items say. Ids starting `os:` are the OS's; `show` refuses them.
 
 - **Choosing.** Left and right step the pointer on the device, as on every grid. Middle, or a tap
   on the hero or on the pointed icon, chooses: the device sends `choose` on `os:shelf` with the

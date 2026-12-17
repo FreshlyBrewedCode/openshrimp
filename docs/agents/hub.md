@@ -1944,10 +1944,13 @@ or a flick right from the left edge) opens it, if anything is hidden ("shelf: em
 otherwise). The OS keeps it as an overlay (`OsState.shelf`) and the hub composes the widget
 `os:shelf` from the OS state (`shelfSpec` in `packages/os`: a roster grid titled "Shelf", one
 item `w<seq>` per hidden widget), defines it on every device while it is open and forgets it when
-it closes; while open it patches it only when an item changed (`flush` re-composes it when a
-hidden widget changes). A countdown's item says its end as a clock time in the hub's time zone
-("until 18:12", `utcOffset`); a grid's its counts by state ("1 asks, 3 at work", #327), patched
-when they change. A `choose` on `os:shelf` brings that widget back (logged "shelf:
+it closes; while open it patches it only when an item changed (`updateShelf`, after every change
+of a hidden widget). What the items say is held to one patch per `PATCH_INTERVAL_MS` (500 ms) for
+the whole shelf, however many hidden widgets change, and the last state is always sent; opening,
+closing and a change in which widgets are on it go out at once. Its timer ends with the shelf and
+with the last device. A countdown's item says its end as a clock time in the hub's time zone
+("until 18:12", `utcOffset`; nothing once it has ended); a grid's its counts by state ("1 asking,
+3 at work", #327). A `choose` on `os:shelf` brings that widget back (logged "shelf:
 brought back …"); any other press or tap closes it, as do 60 s from the last use and the last
 hidden widget leaving. While it is open the `shelf` event again means the device steps through it
 ("shelf: in use", the 60 s restart), and `shelf` with `open: false` that the device covered it

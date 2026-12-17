@@ -554,9 +554,11 @@ export async function callTool(
       const r = ctx.agents.showView(a.data);
       if (!r.ok) return text(r.error, true);
       const replaced = r.replaced ? ` It replaced the oldest view (${r.replaced}).` : "";
-      return text(
-        `Showing ${r.agents} ${r.agents === 1 ? "agent" : "agents"} as "${r.id}"; the hub keeps it current.${replaced}`,
-      );
+      // A session's subagents while none works: the view shows the session until one starts.
+      const what = r.agents
+        ? `${r.agents} ${r.agents === 1 ? "agent" : "agents"}`
+        : "the session (no subagent at work now)";
+      return text(`Showing ${what} as "${r.id}"; the hub keeps it current.${replaced}`);
     }
     case "bring_back": {
       const a = BringBackArgs.safeParse(args);

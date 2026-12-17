@@ -214,7 +214,8 @@ view's widget current from the agents it knows, and no integration knows views e
   back by itself: an agent that finishes or fails in it does not wake it. It ends when its last
   agent goes (a view of a session's subagents: when the session goes; between two subagents it
   shows the session), and 24 hours after it was asked for. **At most 3**: a fourth replaces the
-  oldest, and the answer says so. They are a lens, not a second home for agents, so they must
+  oldest on the shelf, else the oldest not on the screen, never one on the screen (then it is
+  refused), and the answer says so. They are a lens, not a second home for agents, so they must
   never crowd out the projects (#307's review: twelve of them once took every place). A filter
   that matches nothing is refused with the projects the hub knows, so a misspelling gets a
   useful answer; a project's case is forgiven. An empty filter in the setting `grid` is refused

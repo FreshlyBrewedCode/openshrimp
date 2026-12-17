@@ -665,14 +665,24 @@ function gridStatus(agents: readonly AgentView[]): Status {
   return "calm";
 }
 
-/** The grid widget: one Entities element with the items in the order given. */
-export function gridWidget(items: EntityItem[], status: Status): WidgetSpec {
+/** The longest grid title (`Entities.title`, the catalog's 24). */
+export const GRID_TITLE_MAX = 24;
+
+/**
+ * The grid widget: one Entities element with the items in the order given. `title` (#316):
+ * which grid it is, for the one-line form in a third ("openshrimp 2"); cut to the catalog's 24.
+ */
+export function gridWidget(items: EntityItem[], status: Status, title?: string): WidgetSpec {
+  const t = title?.trim();
   return {
     schemaVersion: SCHEMA_VERSION,
     root: "widget",
     elements: {
       widget: { type: "Widget", props: { status, kind: "agent" }, children: ["agents"] },
-      agents: { type: "Entities", props: { items } },
+      agents: {
+        type: "Entities",
+        props: { items, ...(t ? { title: cut(t, GRID_TITLE_MAX) } : {}) },
+      },
     },
   } as WidgetSpec;
 }
@@ -1294,6 +1304,7 @@ export class Agents {
     const spec = gridWidget(
       ordered.map((e) => e.item),
       status,
+      this.titleOf(g),
     );
     const current = this.hub.get(g.id);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec)) {
@@ -1317,6 +1328,16 @@ export class Agents {
     });
     if (shown.ok) g.newsShown = new Set(newsKeys);
     return shown;
+  }
+
+  /**
+   * A grid's title (#316): its project; an asked view's project, else its session's project
+   * (a session's subagents), else its source. A view of every agent has none ("3 agents").
+   */
+  private titleOf(g: Grid): string | undefined {
+    const w = g.where;
+    const parent = w.parent !== undefined ? this.known.get(w.parent) : undefined;
+    return w.project ?? parent?.project ?? w.source;
   }
 
   /** An asked view is on the shelf: put away (being put away now), not brought back since. */

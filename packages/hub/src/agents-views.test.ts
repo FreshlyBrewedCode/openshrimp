@@ -589,3 +589,27 @@ describe("asked views, bounded (#307's review)", () => {
     expect(name()).toBe("openshrimp +1");
   });
 });
+
+describe("a grid's title (#316: which grid it is, in a third)", () => {
+  const title = (hub: Hub, id: string) =>
+    (hub.get(id)?.spec as Spec | undefined)?.elements.agents?.props.title;
+
+  test("a project's grid: its project, cut to 24; a view: its project, its session's, its source", () => {
+    const { hub, agents } = setup();
+    const long = "a-project-name-longer-than-the-title-allows";
+    ok(agents.report("s1", { ...work("openshrimp"), source: "claude-code" }));
+    ok(agents.report("s2", work(long)));
+    ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
+    expect(title(hub, A)).toBe("openshrimp");
+    expect(title(hub, projectGridId(long))).toBe(`${long.slice(0, 23)}…`);
+    expect(title(hub, ok(agents.showView({ parent: "s1" })).id)).toBe("openshrimp");
+    expect(title(hub, ok(agents.showView({ source: "claude-code" })).id)).toBe("claude-code");
+  });
+
+  test("a view of every agent (one widget per agent) has none: the count says it", () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", work("openshrimp")));
+    ok(agents.report("s2", work("api")));
+    expect(title(hub, ok(agents.showView({})).id)).toBeUndefined();
+  });
+});

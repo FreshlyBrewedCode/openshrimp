@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 2,
+  "id": "grids-titled-de",
+  "title": "Ein Raster pro Projekt, in Dritteln und kleiner",
+  "description": "Raster von Agenten mit Titel (#316), deutsche Texte: unter einer Hälfte nennt jede Zeile ihr Projekt, dann die Zahl und die Zustände; ein langer Name wird gekürzt, die Zahl nie; ein Raster mit einem Agenten liest sich wie dieser.",
+  "profile": "square-240",
+  "start": "2026-12-16T09:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "g1": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s1",
+                "name": "Onlineshop",
+                "headline": "Tests bestanden",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "s2",
+                "name": "Onlineshop +2",
+                "headline": "Weiterleitung nach dem Login reparieren",
+                "status": "working",
+                "since": "3m"
+              }
+            ],
+            "title": "Onlineshop"
+          }
+        }
+      }
+    },
+    "g2": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s3",
+                "name": "Steuererklärung-Entwürfe",
+                "headline": "Den Ordner dist löschen?",
+                "status": "needs-you",
+                "since": "1m"
+              },
+              {
+                "id": "s4",
+                "name": "Steuererklärung-Entwürfe",
+                "headline": "Belege zuordnen",
+                "status": "working",
+                "since": "6m"
+              },
+              {
+                "id": "s5",
+                "name": "Steuererklärung-Entwürfe",
+                "headline": "Abhängigkeiten aktualisieren",
+                "status": "working",
+                "since": "9m"
+              }
+            ],
+            "title": "Steuererklärung-Entwürfe"
+          }
+        }
+      }
+    },
+    "g3": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s6",
+                "name": "Gartennotizen",
+                "headline": "Frühjahrsplan entwerfen",
+                "status": "working",
+                "since": "2m"
+              }
+            ],
+            "title": "Gartennotizen"
+          }
+        }
+      }
+    },
+    "g4": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s7",
+                "name": "Übersetzungen",
+                "headline": "Bau bei Migration gestoppt",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              },
+              {
+                "id": "s8",
+                "name": "Übersetzungen",
+                "headline": "Zertifikate erneuern",
+                "status": "working",
+                "since": "1m"
+              }
+            ],
+            "title": "Übersetzungen"
+          }
+        }
+      }
+    },
+    "g5": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s9",
+                "name": "Dokumentation",
+                "headline": "Links geprüft",
+                "status": "notice",
+                "mark": "check",
+                "since": "20s"
+              },
+              {
+                "id": "s10",
+                "name": "Schnittstelle",
+                "headline": "Ratenbegrenzung einbauen",
+                "status": "working",
+                "since": "4m"
+              }
+            ],
+            "title": "claude-code"
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "g1"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "g2"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "g3",
+      "note": "drei Projekte: je eine Zeile, ein Raster mit einem Agenten wie dieser"
+    },
+    {
+      "at": 3000,
+      "type": "add",
+      "widget": "g4",
+      "note": "ein viertes Raster"
+    },
+    {
+      "at": 6000,
+      "type": "add",
+      "widget": "g5",
+      "note": "ein fünftes: eine Ansicht über zwei Projekte, mit Titel"
+    }
+  ]
+}

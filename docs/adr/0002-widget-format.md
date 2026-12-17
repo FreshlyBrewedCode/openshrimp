@@ -200,8 +200,13 @@ view's widget current from the agents it knows, and no integration knows views e
   ask stays its own widget beside its project's grid. The setting `each` is unchanged.
 - **A grid of one stays a grid.** In a full or half pane the grid of one agent reads as that
   agent's widget (the hero is the item), so swapping forms as a second agent comes and goes
-  would only move things around. In a third it reads "1 agent": a follow-up for the OS and the
-  firmware, not for the hub.
+  would only move things around. In a third or smaller it is drawn as that agent's own widget
+  too (#316), not "1 agent".
+- **A grid says which it is (#316).** `Entities.title` (24, already the shelf's caption) is now
+  also the grid's name in the one-line form below a half: "webapp 2" with the states' badges,
+  the title cut first, the count and the badges never. The caption over the hero is only the
+  shelf's (`roster: true`). No catalog change: an older device draws a hub's title as a caption
+  over the hero (full or half) and "2 agents" in a third; an older hub sends no title.
 - **Views an assistant asks for: `show_agents`.** A filter the setting does not already show
   (a session's subagents, a source, a project in the setting `each`) becomes its own grid, id
   `agents-v-` and a digest of the filter, stored beside the agents so it survives a restart.

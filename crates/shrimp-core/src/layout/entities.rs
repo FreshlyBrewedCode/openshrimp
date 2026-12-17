@@ -144,6 +144,24 @@ fn icon(
     out
 }
 
+/// The count line's words with a title (#316): "openshrimp 2"; too long, the title is cut with
+/// "…" (by characters, as the lab), down to one character; past that the number alone, then cut.
+fn titled_count(ctx: &Ctx, words: &Run, title: &str, n: usize, room: f32) -> Run {
+    let whole = words.with(Str::plain(&format!("{title} {n}")));
+    if ctx.width(&whole) <= room {
+        return whole;
+    }
+    let chars: Vec<char> = title.chars().collect();
+    for k in (1..chars.len()).rev() {
+        let head: String = chars[..k].iter().collect();
+        let r = words.with(Str::plain(&format!("{head}… {n}")));
+        if ctx.width(&r) <= room {
+            return r;
+        }
+    }
+    ctx.fit(&words.with(Str::plain(&format!("{n}"))), room)
+}
+
 /// The kind word of the count: "agents", "devices", else "items".
 fn count_words(kind: WidgetKind, n: usize) -> String {
     let word = match kind {
@@ -155,8 +173,9 @@ fn count_words(kind: WidgetKind, n: usize) -> String {
 }
 
 /// Lays out the grid: the text rows, the hero and the roster, or the count. A `roster` grid
-/// (the shelf) takes the hero and the roster from the first item; a `title` is a caption over
-/// the hero (the shelf's "Shelf"), in that form only.
+/// (the shelf) takes the hero and the roster from the first item; its `title` is a caption over
+/// the hero (the shelf's "Shelf"), in that form only. Any other grid's `title` names it in the
+/// count line ("webapp 2", #316).
 pub(crate) fn entities(
     ctx: &Ctx,
     el: &El,
@@ -180,10 +199,12 @@ pub(crate) fn entities(
                 if n <= up_to {
                     text_rows(ctx, el.index, items)
                 } else {
-                    roster_form(ctx, el.index, items, pointer, title)
+                    // The caption over the hero is the shelf's (#316: a grid's title is for
+                    // the count line).
+                    roster_form(ctx, el.index, items, pointer, title.filter(|_| roster))
                 }
             }
-            _ => count(ctx, el.index, items),
+            _ => count(ctx, el.index, items, title.filter(|_| !roster)),
         }
     };
     Arranged {
@@ -732,8 +753,12 @@ pub(crate) fn draws_time(n: usize, roster: bool, w: f32, h: f32) -> bool {
         return false;
     }
     let step = Step::for_size(w, h);
-    crate::tokens::drop_form("Entities", step) == Some(Form::Roster)
-        && (roster || n > M.text_up_to.get(step) as usize)
+    match crate::tokens::drop_form("Entities", step) {
+        Some(Form::Roster) => roster || n > M.text_up_to.get(step) as usize,
+        // A grid of one in the count line's place is drawn as the agent's own widget (#316).
+        Some(_) => n == 1 && !roster,
+        None => false,
+    }
 }
 
 /// A grid in a column: no room for a hero or for words, so the roster alone, `cols` to a row,
@@ -750,7 +775,7 @@ fn column_roster(ctx: &Ctx, el: u8, items: &[EntityItem], cols: usize) -> Vec<Ke
 
 // --- below a half: the count ---------------------------------------------------------------
 
-fn count(ctx: &Ctx, el: u8, items: &[EntityItem]) -> Vec<Keyed> {
+fn count(ctx: &Ctx, el: u8, items: &[EntityItem], title: Option<&str>) -> Vec<Keyed> {
     let x = ctx.pad_x;
     let w = ctx.size.w - 2.0 * ctx.pad_x;
     let isz = metrics::ICON.size;
@@ -818,17 +843,18 @@ fn count(ctx: &Ctx, el: u8, items: &[EntityItem]) -> Vec<Keyed> {
     }
     let nx = x + isz + metrics::ICON.gap;
     let room = x + w - all - if pairs.is_empty() { 0.0 } else { M.count_gap } - nx;
-    // "6 agents"; where that does not fit beside the badges, the number alone, then cut.
     let words = Run::new(
         type_scale::LABEL,
         type_scale::LABEL.first(ctx.step, 15.0),
         text,
         Str::plain(&count_words(ctx.kind, items.len())),
     );
-    let name = if ctx.width(&words) <= room {
-        words
-    } else {
-        ctx.fit(&words.with(Str::plain(&format!("{}", items.len()))), room)
+    let name = match title {
+        // "openshrimp 2" (#316): which grid first, cut to make room, the number never cut.
+        Some(t) => titled_count(ctx, &words, t, items.len(), room),
+        // "6 agents"; where that does not fit beside the badges, the number alone, then cut.
+        None if ctx.width(&words) <= room => words,
+        None => ctx.fit(&words.with(Str::plain(&format!("{}", items.len()))), room),
     };
     let lh = name.line_box();
     out.push(Keyed {

@@ -438,8 +438,9 @@ pub enum Kind {
     /// ([`Widget::carry_pointer`]) and steps with left and right ([`Widget::step_pointer`]).
     ///
     /// `roster` (the shelf, round 9 point 5): the hero and the roster from the first item, never
-    /// text rows, so the bar is always there to step. `title`: a caption over the grid (the
-    /// shelf's "Shelf"). Both are the hub's own (the `os:shelf` widget, ADR 0017).
+    /// text rows, so the bar is always there to step. `title`: with `roster`, a caption over the
+    /// grid (the shelf's "Shelf", ADR 0017); else the grid's name in the count line below a half
+    /// (a project's grid, #316). Both are the hub's own.
     Entities {
         items: Vec<EntityItem>,
         pointer: usize,
@@ -1032,7 +1033,12 @@ impl Widget {
     /// and its name (a Label, [`OPENED_NAME`]). An item that asks wears the question badge, as
     /// in the roster and the hero. None without a pointed item ([`Widget::pointed`]).
     pub fn opened(&self) -> Option<Widget> {
-        let item = self.pointed()?;
+        self.item_widget(self.pointed()?)
+    }
+
+    /// One item of the grid as the ordinary widget (what [`Widget::opened`] opens; a grid of
+    /// one in a third is drawn as it, #316). None without an `Entities` element.
+    pub fn item_widget(&self, item: &EntityItem) -> Option<Widget> {
         let key = self
             .elements
             .iter()

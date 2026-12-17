@@ -391,6 +391,33 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
         } => Some((e, items, *pointer, *roster, title.as_deref())),
         _ => None,
     });
+    // A grid of one agent where it would be the count line (#316): drawn as that agent's own
+    // widget there, on the grid's surface, not "1 agent". Not the shelf (`roster`), not a column.
+    if let Some((e, items, _, false, _)) = grid {
+        if items.len() == 1 && e.form != Form::Roster && entities::column_cols(&ctx).is_none() {
+            if let Some(one) = widget.item_widget(&items[0]) {
+                let pane = Pane {
+                    surface: Some(surface),
+                    ..*pane
+                };
+                // Keyed and shown as the grid's element (the item widget's indexes are its own:
+                // its headline 0, its name 1, which the grid does not have).
+                let mut l = layout(&one, &pane, now, measure);
+                for d in &mut l.draws {
+                    match d.key.element {
+                        0 => d.key.element = e.index,
+                        1 => d.key = key(e.index, Part::Name),
+                        _ => {}
+                    }
+                }
+                l.shown = alloc::vec![Shown {
+                    element: e.index,
+                    form: e.form,
+                }];
+                return l;
+            }
+        }
+    }
     let a = if let Some((e, items, pointer, roster, title)) = grid {
         entities::entities(&ctx, e, items, pointer, roster, title)
     } else if narrow {

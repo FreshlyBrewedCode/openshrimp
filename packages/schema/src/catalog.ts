@@ -325,7 +325,11 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
        * point 5: the bar is always there to step). The hub's own, for `os:shelf` (ADR 0017).
        */
       roster: z.literal(true).optional(),
-      /** A caption over the hero (the shelf's "Shelf"); the hub's own, as `roster`. */
+      /**
+       * Which grid it is (the hub's own, as `roster`): with `roster`, a caption over the hero
+       * (the shelf's "Shelf"); otherwise its name in the one-line form below a half ("webapp 2",
+       * #316: the title cut first, the count never).
+       */
       title: text(24).optional(),
     }),
     description:

@@ -1117,14 +1117,14 @@ export class Hub {
    * that sent something starts the next interval.
    */
   private flush(w: Live) {
+    if (w === this.shelfLive) return this.showShelf();
     w.timer?.();
     w.timer = null;
     let sent = false;
     for (const d of this.devices) if (d.hello && this.sendWidget(d, w)) sent = true;
     if (sent) w.lastFlush = this.clock.now();
     // A hidden widget's new values: the open shelf shows them (a patch only if its item changed).
-    if (this.os.shelf && this.os.widgets.some((x) => x.id === w.id && x.hidden !== undefined))
-      this.showShelf();
+    if (this.os.widgets.some((x) => x.id === w.id && x.hidden !== undefined)) this.updateShelf();
   }
 
   /** Send what this device lacks of the widget; false when it was up to date. */
@@ -1337,7 +1337,7 @@ export class Hub {
     const next = this.arranged(reduce(this.os, input, now), now);
     if (next === this.os) {
       // A hidden widget's new content: the open shelf shows it.
-      if (!this.batching) this.showShelf();
+      if (!this.batching) this.updateShelf();
       return;
     }
     this.os = next;
@@ -1353,7 +1353,7 @@ export class Hub {
   private settle() {
     const next = this.os;
     const gone = [...this.widgets.keys()].filter((id) => !next.widgets.some((w) => w.id === id));
-    this.showShelf();
+    this.updateShelf();
     this.sendScene();
     this.forgetShelf();
     for (const id of gone) this.drop(id);
@@ -1378,13 +1378,26 @@ export class Hub {
   }
 
   /**
-   * The open shelf's widget, defined or patched on every device (before its scene). A device that
-   * has it gets a patch only when an item changed (`sendWidget`'s diff); its pointer stays on its
-   * item by id (`roster`, #252), so a patch never moves what middle brings back.
+   * Something the open shelf may show changed. It opening and a change in which widgets are on it
+   * go out at once; what they say is held to one patch per `PATCH_INTERVAL_MS` for the whole
+   * shelf, however many widgets change, and the last state is always sent (`schedule`).
    */
-  private showShelf(only?: Session) {
-    if (!this.os.shelf) return;
-    const spec = shelfSpec(
+  private updateShelf() {
+    // Without a device nothing is sent and no timer runs: a `hello` gets the shelf as it is then.
+    if (!this.os.shelf || !this.anyHello()) return;
+    const w = this.shelfLive;
+    const spec = w && this.shelfNow();
+    if (w && spec && shelfIds(spec) === shelfIds(w.spec)) this.schedule(w);
+    else this.showShelf();
+  }
+
+  private anyHello(): boolean {
+    return [...this.devices].some((d) => d.hello);
+  }
+
+  /** The shelf composed from the widgets as they are now. */
+  private shelfNow(): WidgetSpec | null {
+    return shelfSpec(
       this.os,
       (id) => {
         const w = this.widgets.get(id);
@@ -1393,6 +1406,15 @@ export class Hub {
       this.clock.now(),
       this.utcOffset,
     );
+  }
+
+  /**
+   * The open shelf's widget, defined or patched on every device (before its scene). A device that
+   * has it gets a patch only when an item changed (`sendWidget`'s diff); its pointer stays on its
+   * item by id (`roster`, #252), so a patch never moves what middle brings back.
+   */
+  private showShelf(only?: Session) {
+    const spec = this.os.shelf ? this.shelfNow() : null;
     if (!spec) return;
     const shape = shapeOf(spec);
     const w: Live = this.shelfLive ?? {
@@ -1402,7 +1424,7 @@ export class Hub {
       rev: 0,
       shape,
       owner: "hub",
-      lastFlush: 0,
+      lastFlush: -Infinity,
       timer: null,
       settled: false,
     };
@@ -1410,12 +1432,19 @@ export class Hub {
     w.spec = spec;
     w.shape = shape;
     this.shelfLive = w;
-    for (const d of only ? [only] : this.devices) if (d.hello) this.sendWidget(d, w);
+    if (!only) {
+      w.timer?.();
+      w.timer = null;
+    }
+    let sent = false;
+    for (const d of only ? [only] : this.devices) if (d.hello && this.sendWidget(d, w)) sent = true;
+    if (sent) w.lastFlush = this.clock.now();
   }
 
   /** The closed shelf's widget, forgotten on every device that has it (after the scene). */
   private forgetShelf() {
     if (this.os.shelf || !this.shelfLive) return;
+    this.shelfLive.timer?.();
     this.shelfLive = null;
     for (const d of this.devices)
       if (d.sent.delete(SHELF_WIDGET)) this.send(d, { t: "forget", id: SHELF_WIDGET });
@@ -1574,7 +1603,7 @@ export class Hub {
         if (d.who)
           this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
         this.updateHooks?.disconnected(d.id);
-        if (this.devices.delete(d) && d.who) {
+        if (this.leave(d) && d.who) {
           this.log(
             `device ${describeDevice(d.who)} disconnected (connection #${d.id}${how ? `, ${how}` : ""})`,
           );
@@ -1582,6 +1611,16 @@ export class Hub {
         }
       },
     };
+  }
+
+  /** A connection is over (false: it already was). The last device takes the shelf's timer along. */
+  private leave(d: Session): boolean {
+    const was = this.devices.delete(d);
+    if (this.shelfLive?.timer && !this.anyHello()) {
+      this.shelfLive.timer();
+      this.shelfLive.timer = null;
+    }
+    return was;
   }
 
   /** This hub's id (16 bytes): what every device signature binds to. */
@@ -1639,7 +1678,7 @@ export class Hub {
     // A device that was never signed in is a stranger; a flood of them must not flood the log.
     if (d.who) this.log(line);
     else this.refusals.line(line);
-    this.devices.delete(d);
+    this.leave(d);
     d.link.close(4000, code);
   }
 
@@ -1657,7 +1696,7 @@ export class Hub {
     this.clock.later(this.signIn.failDelayMs, () => {
       if (!this.devices.has(d)) return;
       this.send(d, { t: "error", code, message: message.slice(0, 200), fatal: true });
-      this.devices.delete(d);
+      this.leave(d);
       d.link.close(4000, code);
     });
   }
@@ -1931,7 +1970,7 @@ export class Hub {
         `device ${describeDevice(d.who)} signed in again (connection #${d.id}): closing its earlier connection #${old.id}`,
       );
       old.cancelHello?.();
-      this.devices.delete(old);
+      this.leave(old);
       old.link.close(4001, "replaced");
     }
   }
@@ -2436,6 +2475,7 @@ export class Hub {
     this.cancelTick?.();
     this.refusals.close();
     for (const w of this.widgets.values()) w.timer?.();
+    this.shelfLive?.timer?.();
     for (const set of this.waiters.values())
       for (const finish of [...set]) finish({ kind: "aborted" });
     for (const d of this.devices) {
@@ -2445,6 +2485,15 @@ export class Hub {
     }
     this.devices.clear();
   }
+}
+
+/** Which widgets a composed shelf holds, whatever their order. */
+function shelfIds(spec: WidgetSpec): string {
+  const { items } = spec.elements.items!.props as { items: { id: string }[] };
+  return items
+    .map((i) => i.id)
+    .sort()
+    .join();
 }
 
 /** The process's time zone (`TZ`, else the system's) at `ms`: minutes east of UTC. */

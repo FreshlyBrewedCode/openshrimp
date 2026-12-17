@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 import type { EntityItem } from "@openshrimp/schema";
 import {
   Agents,
@@ -707,5 +708,34 @@ describe("a grid's name and count (#316: which grid it is, in a third)", () => {
     d.take();
     ok(agents.report(hidden, { project: "openshrimp", state: "failed", headline: "Broke" }));
     expect(props(hub, A).count).toMatchObject({ n: 13, cross: 1 });
+  });
+
+  test("on the open shelf: the project and its counts, kept current as they change (#327)", () => {
+    const { hub, agents, d, clock } = setup();
+    for (let i = 0; i < 3; i++) ok(agents.report(`s${i}`, work("openshrimp")));
+    d.send({ t: "event", kind: "dismiss", widget: A });
+    expect(hub.where(A)).toBe("shelf");
+    d.send({ t: "event", kind: "shelf" });
+    const line = () => {
+      clock.advance(1000);
+      const items = d.take().flatMap((m) => {
+        if (m.t === "define" && m.id === SHELF_WIDGET) return m.elements[0]!.props.items;
+        return m.t === "patch" && m.id === SHELF_WIDGET ? m.set!.items!.items : [];
+      }) as { name: string; headline: string }[];
+      return items.at(-1);
+    };
+    expect(line()).toMatchObject({ name: "openshrimp", headline: "3 at work" });
+    // One more agent, then one asks: the grid stays on the shelf and its line follows.
+    ok(agents.report("s3", work("openshrimp")));
+    expect(line()).toMatchObject({ headline: "4 at work" });
+    ok(agents.report("s0", { project: "openshrimp", state: "needs-you", question: "Merge?" }));
+    expect(hub.where(A)).toBe("shelf");
+    expect(line()).toMatchObject({ headline: "1 asking, 3 at work" });
+    // A change past the cap: only the count moves.
+    for (let i = 4; i < 14; i++) ok(agents.report(`s${i}`, work("openshrimp")));
+    expect(line()).toMatchObject({ headline: "1 asking, 11 at work, 2 more" });
+    // Nothing the shelf shows changed: nothing sent.
+    ok(agents.report("s1", { ...work("openshrimp"), headline: "On the next step" }));
+    expect(line()).toBeUndefined();
   });
 });

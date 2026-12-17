@@ -160,7 +160,7 @@ fn main() {
 
 /// The hidden widgets on the shelf as the hub sends them (`shelfSpec` in `packages/os`): an id
 /// `w<seq>`, the widget's label as the name, its headline (else a countdown's end as a clock
-/// time, else its name with the elapsed time in `since`, else a plain value), its status, kind
+/// time, else an elapsed time's start, else a plain value), its status, kind
 /// and `since`.
 const SHELVED: [(&str, &str, &str, &str, &str, &str); 8] = [
     (

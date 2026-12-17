@@ -239,10 +239,21 @@ itself](builds/shelf-hint.png)
   below it. One item per hidden widget, the most urgent first, then the last hidden. An item shows
   the widget's label, its headline, its kind icon and its time. Where the widget has no headline:
   a countdown shows its end as a clock time the hub works out once (**"until 18:12"**, in the
-  hub's time zone as every clock time), an elapsed time leaves the time to the item's own (the
-  byline's) and the headline is the name, any other value is its text with its unit; else its
-  detail, else the name. A time value never falls back to its detail (a timer read "of 20
-  minutes"). Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
+  hub's time zone as every clock time), an elapsed time its start (**"since 17:40"**, while the
+  item's own time, the byline's, runs on), neither once the end has passed or when it is a day or
+  more away (a clock time has no day), any other value its text with its unit; else its
+  detail. A time value never falls back to its detail (a timer read "of 20 minutes"). **The name
+  never stands twice while the widget has something else to say** (#327): without any of these
+  its first element speaks in words, a list or steps "1 of 3 done", a bar "60%" ("100%" only
+  when it is full, "0%" only when it is empty; one over time: "until 18:12"), a toggle "On", a trend its latest value, a short code the code, a choice its
+  options ("No / Yes"), a handoff "On your phone", a code to scan "Code to scan". Only a label
+  alone repeats itself. **An agents' grid** says which grid it is (its project; "Agents" without
+  a name) and what is going on in it, in the words and the order of the roster's states, the
+  empty ones left out: **"1 asking, 1 failed, 2 done, 3 at work"**. The numbers are the whole
+  grid's (`count`); it may hold more agents than the hub sends, and those not sent whose
+  state is not known are "3 more", never guessed. Rarer states have their word too: "1 warning"
+  before done, "1 notice" after it. Over 40 characters the calmest parts go. A grid of one says
+  that agent's headline and time. Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
   **brings it back** full screen and the shelf closes. The pointer stays on its item when the
   shelf changes (a hidden widget reports): it goes by the item's id, to the first item if its own
   is gone, and a middle press already under way then brings nothing back. **Ways out without
@@ -260,6 +271,10 @@ with the shelf's glyph, the shelf at 1.6 s); the shelf with one widget and with 
 at the top; the pointer stepped to the timer ("until 10:20"); the timer chosen, back full screen;
 an even split held at 0.55 and 0.79 s (the mark with "Shelf"; the shelf at 0.8 s); a question
 peeking over the open shelf](builds/shelf-screen.png)
+
+![What a widget says on the shelf, before (rows 1 and 3) and since #327 (rows 2 and 4): a grid with
+every state, one all at work, one that holds more agents than were sent, a grid of one; a list, a
+bar, an elapsed time, a toggle](builds/shelf-says.png)
 
 ### The shrimp overlay (talking)
 

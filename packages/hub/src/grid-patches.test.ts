@@ -119,6 +119,126 @@ test("the open shelf sends only the changed hidden widget", () => {
   expect(changes[0]?.order).toBeUndefined();
 });
 
+/** The open shelf with a bar on it, and `set` to move it; everything sent is taken. */
+function openShelf() {
+  const bar = (value: number) => ({
+    schemaVersion: 2,
+    root: "w",
+    elements: {
+      w: { type: "Widget", props: { status: "working" }, children: ["bar", "name"] },
+      bar: { type: "Bar", props: { value: { $state: "/share" } } },
+      name: { type: "Label", props: { text: "Backup" } },
+    },
+    state: { share: value },
+  });
+  const t = setup(0);
+  const { clock, hub, d, old } = t;
+  expect(hub.show(bar(0), { id: "backup" }).ok).toBe(true);
+  hub.show(cpuSpec(10), { id: "cpu" });
+  for (const widget of ["backup", "cpu"]) d.send({ t: "event", kind: "dismiss", widget });
+  clock.advance(5000);
+  d.send({ t: "event", kind: "shelf" });
+  expect(old.of("define").some((m) => m.id === SHELF_WIDGET)).toBe(true);
+  clock.advance(PATCH_INTERVAL_MS);
+  d.take();
+  old.take();
+  const set = (share: number) => expect(hub.update("backup", { state: { share } }).ok).toBe(true);
+  /** What the shelf said of the bar in each patch since the last call. */
+  const said = () =>
+    old.take().flatMap((m) => {
+      if (m.t !== "patch" || m.id !== SHELF_WIDGET) return [];
+      const items = Object.values(m.set!).flatMap((p) => (p as { items: EntityItem[] }).items);
+      return items.filter((i) => i.name === "Backup").map((i) => i.headline);
+    });
+  return { ...t, set, said };
+}
+
+test("the open shelf is held to one patch per interval, and the last state is sent", () => {
+  const { clock, set, said } = openShelf();
+  // A hidden bar every 50 ms for a second: it was a shelf patch each, 20 of them.
+  for (let i = 1; i <= 20; i++) {
+    set(i / 100);
+    clock.advance(50);
+  }
+  expect(said()).toEqual(["1%", "10%", "20%"]);
+  set(0.21);
+  set(0.22);
+  clock.advance(PATCH_INTERVAL_MS - 1);
+  expect(said()).toEqual([]);
+  clock.advance(1);
+  expect(said()).toEqual(["22%"]);
+  // Nothing left to send: nothing sent.
+  clock.advance(5 * PATCH_INTERVAL_MS);
+  expect(said()).toEqual([]);
+});
+
+test("the limit is the whole shelf's, and a status change does not go around it", () => {
+  const { clock, hub, set, old } = openShelf();
+  const patches = () => old.take().filter((m) => "id" in m && m.id === SHELF_WIDGET).length;
+  set(0.5);
+  expect(patches()).toBe(1);
+  for (let i = 0; i < 4; i++) {
+    const widget = cpuSpec(50 + i);
+    widget.elements.widget.props.status = i % 2 ? "calm" : "working";
+    expect(hub.update("cpu", { widget }).ok).toBe(true);
+    clock.advance(50);
+  }
+  expect(patches()).toBe(0);
+  clock.advance(PATCH_INTERVAL_MS);
+  expect(patches()).toBe(1);
+});
+
+test("which widgets are on the open shelf changes at once, with what waited", () => {
+  const { clock, hub, set, old, said } = openShelf();
+  set(0.1);
+  set(0.2);
+  expect(said()).toEqual(["10%"]);
+  hub.dismiss("cpu");
+  const items = old
+    .take()
+    .flatMap((m) => (m.t === "patch" && m.id === SHELF_WIDGET ? Object.values(m.set!) : []))
+    .flatMap((p) => (p as { items: EntityItem[] }).items);
+  expect(items.map((i) => i.headline)).toEqual(["20%"]);
+  // The waiting patch went with it.
+  clock.advance(PATCH_INTERVAL_MS);
+  expect(said()).toEqual([]);
+});
+
+test("no shelf patch waits once the shelf is closed or the last device is gone", () => {
+  const due = (how: (t: ReturnType<typeof openShelf>) => void) => {
+    const t = openShelf();
+    // The widget's own patch is sent and none waits: only the shelf's does.
+    t.set(0.1);
+    t.clock.advance(PATCH_INTERVAL_MS - 10);
+    t.hub.update("cpu", { state: { cpu: 11 } });
+    const waits = t.clock.now() + 10;
+    expect(t.clock.nextTimer()).toBeLessThanOrEqual(waits);
+    t.clock.advance(1);
+    expect(t.clock.nextTimer()).toBe(waits);
+    how(t);
+    const next = t.clock.nextTimer();
+    expect(next === undefined || next > waits).toBe(true);
+    return t;
+  };
+  const closed = due(({ d }) => d.send({ t: "event", kind: "shelf", open: false }));
+  closed.old.take();
+  closed.clock.advance(PATCH_INTERVAL_MS);
+  expect(closed.said()).toEqual([]);
+
+  const gone = due(({ d, old }) => {
+    d.handle.closed();
+    old.handle.closed();
+  });
+  // Changes without a device arm nothing; one that comes back gets the shelf as it is.
+  gone.hub.update("cpu", { state: { cpu: 12 } });
+  const back = new FakeDevice(gone.hub);
+  back.send(hello());
+  const shelf = back.of("define").find((m) => m.id === SHELF_WIDGET);
+  expect(JSON.stringify(shelf)).toContain('"12"');
+
+  due(({ hub }) => hub.close());
+});
+
 test("batch sizing counts UTF-8 bytes and preserves send order across frames", () => {
   const { clock, d, ids, show } = setup(4);
   for (const id of ids) show(id, [item("a", "画".repeat(28)), item("b", "面".repeat(28))]);

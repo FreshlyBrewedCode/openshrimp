@@ -26,6 +26,7 @@ import {
   type App,
   type Ask,
   type Connection,
+  type HeadlineSource,
   type HubClient,
   type HubEvent,
   type HubInfo,
@@ -452,6 +453,29 @@ export class MockHubClient implements HubClient {
           : x,
       ),
     });
+  }
+
+  async setHeadlines(patch: {
+    source?: HeadlineSource;
+    style?: string;
+  }): Promise<"now" | "restart"> {
+    await this.wait();
+    const s = this.settings.get();
+    const h = s.headlines;
+    if (!h) throw new HubError("refused", "Your hub can't change headlines from here.");
+    const style = patch.style?.trim();
+    if (style !== undefined && style.length > h.styleMax)
+      throw new HubError("invalid", `Keep the style to ${h.styleMax} characters.`);
+    this.settings.set({
+      ...s,
+      headlines: {
+        ...h,
+        ...(patch.source ? { source: patch.source, isDefault: false } : {}),
+        ...(style !== undefined ? { style } : {}),
+      },
+    });
+    // A hub that started with a broken brain.json takes it at its next start.
+    return h.problem ? "restart" : "now";
   }
 
   on(listener: (e: HubEvent) => void): () => void {

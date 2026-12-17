@@ -212,18 +212,18 @@ describe("agents across a restart (store level)", () => {
     b.stop();
   });
 
-  test("a newer hub's document (format 2) is left as it is, never set aside (a hub that went back)", () => {
+  test("a newer hub's document (format 3) is left as it is, never set aside (a hub that went back)", () => {
     const d = dir();
     const clock = new ManualClock();
     mkdirSync(join(d, "agents"), { recursive: true });
-    const newer = JSON.stringify({ v: 2, writtenBy: "0.5.0-pre.1", state: "orbiting" });
+    const newer = JSON.stringify({ v: 3, writtenBy: "0.5.0-pre.1", state: "orbiting" });
     writeFileSync(join(d, "agents", "agent-newer.json"), newer);
     const a = run(d, clock);
     expect(a.hub.ids()).toEqual([]);
     expect(readFileSync(join(d, "agents", "agent-newer.json"), "utf8")).toBe(newer);
     expect(readdirSync(join(d, "agents"))).toEqual(["agent-newer.json"]);
     expect(a.lines).toContain(
-      "agents: agent-newer is in format 2 (written by openshrimp 0.5.0-pre.1); this hub reads format 1: left as it is (a newer hub wrote it), skipped",
+      "agents: agent-newer is in format 3 (written by openshrimp 0.5.0-pre.1); this hub reads format 2: left as it is (a newer hub wrote it), skipped",
     );
     a.stop();
   });

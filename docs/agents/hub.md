@@ -340,7 +340,7 @@ transport). Tests: `pairing.test.ts` and, end to end with the simulator's client
 `packages/lab/src/device/pair.test.ts`.
 
 - They live in `devices.json` next to `tokens.json` (mode 0600, written atomically): public keys
-  only, nothing secret. The CLI writes it (`pair`, `add`, `remove`, `phone`) and, since the phone
+  only, nothing secret. The CLI writes it (`pair`, `add`, `remove`, `invite`) and, since the phone
   pairs and forgets shrimps, the hub does too; both read, change and replace it under
   `devices.json.lock`, so neither puts back a removed device or loses an added one. A running hub
   reads it on every sign-in and watches it (once a second), so changes work without a restart.
@@ -775,7 +775,7 @@ TimeoutStopSec=30
 ## Phones: enrolment and the owner role (ADR 0014)
 
 A phone is **a paired peer of kind `phone`**: its own Ed25519 key (WebCrypto, not extractable),
-enrolled by `openshrimp phone`, speaking the **owner role** inside the same encrypted link a
+enrolled by `openshrimp device invite`, speaking the **owner role** inside the same encrypted link a
 shrimp uses ([ADR 0014](../adr/0014-the-phone-app-and-the-hub.md); messages:
 [packages/protocol/README.md, "The owner role"](../../packages/protocol/README.md#the-owner-role)).
 A paired phone is a trusted device (the user's decision, #104).
@@ -788,7 +788,8 @@ nix develop -c bun run hub device list                            # phones show 
 nix develop -c bun run hub device remove pixel                    # its link closes at once (not-paired)
 ```
 
-- **`openshrimp phone`** reaches the running hub like `device pair` (loopback, the local key;
+- **`openshrimp device invite`** (the app on a phone or a browser; the old name `openshrimp phone`
+  still works for now and says the new one, #212) reaches the running hub like `device pair` (loopback, the local key;
   `POST /api/phone`, `GET /api/phone/events`, `POST /api/phone/name`, `DELETE /api/phone`;
   `phone-api.ts`, `cli-phone.ts`). The hub opens the **phone window** (its own pairing core,
   `accepts: ["join"]`: a shrimp asking to pair never takes it) and draws a 128-bit secret; the
@@ -1560,8 +1561,7 @@ asks for it, the user's **whole prompt** (#209). When the prompt, or else the he
   language, the length and only describing still hold whatever the text or the style says. What
   cannot be configured away is enforced by the hub, not only asked for: a question is never sent
   (`sourceOf`), the answer is one cleaned line, used only when it fits the catalog's 40 whole,
-  the language line is dropped, the project is dropped from its start. Editing the style from the
-  phone app is a follow-up; it is kept when the phone rewrites `brain.json`.
+  the language line is dropped, the project is dropped from its start. The phone app edits both (Settings › Cheap model › Headlines, #213; `set-headlines` on the owner role, [app.md](app.md#headlines-213)): the hub rewrites only those two fields of `brain.json` and takes them at once; a hand edit of the file still needs a restart.
 - **Never blocking:** the report is applied at once with its own text; the short headline
   replaces it when it arrives, only while the agent still shows the text it was made for (a newer
   report wins; a late answer is cached but not shown). It is kept in the agent's document
@@ -2071,7 +2071,15 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 
 - `PUT /api/agents/:id` (`POST` works too), id = 1–57 of `A-Za-z0-9._-` (a session id); the
   widget id is `agent-<id>`. Body (JSON; unknown fields are ignored):
-  - `project` (required): the project's name, no branch; the byline's name. Cut at 24 characters.
+  - `project` (required, unless `parent` is given): the project's name, no branch; the byline's
+    name. Cut at 24 characters.
+  - `source` (#306): the integration the agent comes from (`claude-code`). Kept once said (a
+    report that leaves it out keeps it); cleaned and cut at 40 characters, never refused.
+  - `parent` (#306): the id of the agent that started this one: a **subagent** (below). Said in
+    the agent's first report and fixed then: a later report may leave it out, and one that names
+    another (or gives a top-level agent one) is `400`. The parent is a top-level agent (a
+    subagent's own subagents are reported on the session); an id that is not one, the agent's
+    own, or a subagent's is `400`.
   - `state` (required): `working` (grey), `needs-you` (orange, peeks in), `done` (white with the
     check badge; the OS lets it go quiet after five minutes) or `failed` (black with the cross).
   - `headline`: what the session is doing, in plain words ("Fix the login redirect"). Cut at a
@@ -2109,6 +2117,8 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
     signal for the same thing changes nothing); a new state starts without them.
   - Answers `200 {"widget":"agent-<id>"}`, or `400 {"error":…}`. Idempotent: the same report
     again changes nothing on the screen, so hooks may report as often as they like.
+  - Reports without `source` or `parent` (an integration from before #306) are top-level agents,
+    as before.
   - **The shape from before #67** (`label` "project · branch", no `headline`) still works for one
     version: the project is the label's first part and the detail stands in for the headline, as
     it did then. The hub logs once per agent that its integration is old.
@@ -2117,8 +2127,31 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   when it would be used (`agentHeadlineSource` `"prompt"`, by default only for a cheap role over
   ACP; headlines on; a cheap role configured), `"off"` when `brain.json` says so, else `"first-line"`. Bearer token, like the rest.
   The Claude Code plugin asks at every prompt; an older hub answers 404 and gets the first line.
-- `GET /api/agents/:id`: `{widget, state, shown, answer?}` (`answer`: `{value, label, choice}`
-  once the user answered the ask), `404` for an agent the hub does not know.
+- `GET /api/agents/:id`: `{widget, state, shown, answer?, source?, parent?}` (`answer`:
+  `{value, label, choice}` once the user answered the ask), `404` for an agent the hub does not
+  know. A subagent's `widget` and `shown` are its parent's.
+- **Subagents** (#306; an agent with a `parent`, for now Claude Code's own from its Agent tool)
+  belong to their parent:
+  - they never have a widget or a grid item of their own and never wake the screen; the parent's
+    byline counts those at work after the project: **"openshrimp +2"** (the project is cut to 12
+    characters first, so the count shows whole in a half pane's byline; nothing at 0). A change of the count redraws
+    the parent as no news (a quiet notice stays quiet, a finished agent that left stays away);
+  - they never ask: a subagent's `needs-you` is kept as `working`, its `question` and `choices`
+    dropped (Claude Code asks through the session: the plugin reports that on the parent);
+  - a report with a `parent` may leave out `project`: the parent's is taken. Without either, a
+    parent the hub does not know is `400` ("report it first, or say the project"). A hub from
+    before #306 refuses such a report for want of a project, so a newer integration's subagents
+    never show on an older hub as agents of their own;
+  - they go with their parent: its `DELETE` or its six hours of silence remove them too, and a
+    report for one after that is refused (its parent is unknown). A subagent silent for **30
+    minutes** is dropped on its own (a stop that never came: the Claude Code plugin reports
+    each of its tool calls, and none runs that long). A finished one (`done`, `failed`) is
+    forgotten after the done time (ten minutes);
+  - in the data dir a subagent's document is **format 2** (`"v": 2`, with its `parent`): the
+    release before reads format 1 only, so it skips such a document (and logs that a newer hub
+    wrote it) instead of showing a subagent as an agent of its own; the top-level agents stay
+    format 1 (with `source`, which the release before drops). After a restart a subagent whose
+    parent did not come back is dropped, and the counts come back with their parents.
 - `DELETE /api/agents/:id`: removes it. Always `204`, also when it was already gone.
 - **Finished agents leave by themselves:** ten minutes after `done` or `failed` (`serve
 --agents-done-after <minutes>`, env `OPENSHRIMP_AGENTS_DONE_AFTER`; `0` keeps them), unless the

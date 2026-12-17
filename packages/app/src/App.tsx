@@ -4,6 +4,7 @@ import { useNav } from "./nav/router.tsx";
 import type { Route } from "./nav/routes.ts";
 import { Apps } from "./screens/apps.tsx";
 import { AskScreen } from "./screens/ask.tsx";
+import { HeadlinesPage } from "./screens/headlines.tsx";
 import { Approvals, Connections, Other, SignIn } from "./screens/connections.tsx";
 import { Home } from "./screens/home.tsx";
 import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pair.tsx";
@@ -48,6 +49,8 @@ export function screenOf(r: Route) {
       return <Settings />;
     case "role":
       return <RolePage id={r.id} />;
+    case "headlines":
+      return <HeadlinesPage />;
     case "secrets":
       return <Secrets />;
     case "notifications":

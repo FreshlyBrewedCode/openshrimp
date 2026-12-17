@@ -387,6 +387,86 @@ describe("settings", () => {
   });
 });
 
+describe("headlines (#213)", () => {
+  const typeStyle = (value: string) => typeInto("#headline-style", value);
+  const source = (label: string) =>
+    [...document.querySelectorAll<HTMLLabelElement>("fieldset label")].find((l) =>
+      l.textContent?.startsWith(label),
+    )!;
+
+  test("under the cheap model: the source, off first, with what each sends; the style", async () => {
+    const m = await open("one", "/settings/cheap");
+    await click(/^Headlines: From the first line/);
+    expect(hash()).toBe("#/settings/cheap/headlines");
+    expect(h1()).toBe("Headlines");
+    // Off first, as the app's switches; each says what it sends and where.
+    expect([...document.querySelectorAll("fieldset label .n")].map((n) => n.textContent)).toEqual([
+      "Off",
+      "First line · the default",
+      "Whole prompt",
+    ]);
+    expect(source("Whole prompt").textContent).toContain("up to 8,000 characters");
+    expect(source("Whole prompt").textContent).toContain("localhost:11434");
+    await act(async () => source("Off").querySelector("input")!.click());
+    await until(() => m.settings.get().headlines!.source === "off", "the source");
+    expect(source("Off").querySelector("input")!.checked).toBe(true);
+    // The style: Save only once it changed; Enter saves too (a keyboard, a phone's Done).
+    expect(button("Save").disabled).toBe(true);
+    await typeStyle("Say Review, Fix or Plan first.");
+    expect(text()).toContain("30 of 300 characters.");
+    expect(button("Save").disabled).toBe(false);
+    const t = document.querySelector("#headline-style")!;
+    const props = Object.entries(t).find(([k]) => k.startsWith("__reactProps$"))![1] as {
+      onKeyDown: (e: { key: string; preventDefault: () => void }) => void;
+    };
+    await act(async () => props.onKeyDown({ key: "Enter", preventDefault: () => {} }));
+    await until(() => m.settings.get().headlines!.style !== "", "the style");
+    expect(m.settings.get().headlines!.style).toBe("Say Review, Fix or Plan first.");
+    await until(() => text().includes("Saved. The next headline uses it."), "saved");
+    // More than the hub takes: said, and Save stays off.
+    await typeStyle("x".repeat(301));
+    expect(text()).toContain("301 of 300 characters: 1 too many.");
+    expect(button("Save").disabled).toBe(true);
+  });
+
+  test("a hub that started with a broken brain.json: still changeable, said to apply at its next start", async () => {
+    const m = await open("one", "/settings/cheap/headlines");
+    const s = m.settings.get();
+    await act(async () =>
+      m.settings.set({
+        ...s,
+        headlines: {
+          ...s.headlines!,
+          problem: "Your hub started with a brain.json it couldn't read.",
+        },
+      }),
+    );
+    expect(text()).toContain("couldn't read");
+    await typeStyle("Verbs first.");
+    expect(button("Save").disabled).toBe(false);
+    await click("Save");
+    await until(() => text().includes("Saved. Your hub takes it when it starts again."), "restart");
+  });
+
+  test("a wide window: the cheap model beside its headlines", async () => {
+    wideWindow(1280);
+    await open("one", "/settings/cheap/headlines");
+    expect([...document.querySelectorAll(".column h1")].map((h) => h.textContent)).toEqual([
+      "Cheap model",
+      "Headlines",
+    ]);
+  });
+
+  test("a hub that can't change them: no Headlines under the cheap model", async () => {
+    const m = await open("one", "/settings");
+    const { headlines: _h, ...rest } = m.settings.get();
+    await act(async () => m.settings.set(rest));
+    await click(/^The cheap model/);
+    expect(h1()).toBe("Cheap model");
+    expect(() => button(/^Headlines/)).toThrow();
+  });
+});
+
 describe("notifications (#292)", () => {
   const seg = (label: string, value: "on" | "off") =>
     document.querySelector<HTMLInputElement>(
@@ -759,7 +839,7 @@ describe("adding this phone", () => {
   test("no key: scan or type; the typed code adds it; the app opens with the greeting", async () => {
     const b = await boot();
     expect(h1()).toBe("Add this phone");
-    expect(text()).toContain("run openshrimp phone");
+    expect(text()).toContain("run openshrimp device invite");
     await click("Type it");
     expect(h1()).toBe("Type the code");
     expect(button("Add").disabled).toBe(true);
@@ -785,7 +865,7 @@ describe("adding this phone", () => {
     await click("Add");
     await until(() => text().includes("Adding this phone did not work"), "the failure");
     expect(h1()).toBe("Type the code");
-    expect(text()).toContain("Adding this phone did not work. Run openshrimp phone again");
+    expect(text()).toContain("Adding this phone did not work. Run openshrimp device invite again");
   });
 
   test("opened with the link: added at once, and the link leaves the address bar", async () => {

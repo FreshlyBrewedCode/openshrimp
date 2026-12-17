@@ -6,7 +6,7 @@
   **a paired phone is a trusted device**: it may answer every ask, including the one where the
   agent asks to loosen a tool, and a loosening the owner makes on the phone applies at once, with
   an undo. **Built** (task [#156](https://github.com/FreshlyBrewedCode/openshrimp/issues/156)):
-  enrolment (`openshrimp phone`), the owner role on the encrypted link, the hub's side of pairing
+  enrolment (`openshrimp device invite`), the owner role on the encrypted link, the hub's side of pairing
   a shrimp from the phone and of signing in from it, serving the app over HTTPS only; where this
   text says "as built" it means that. **Built in the app** (task
   [#162](https://github.com/FreshlyBrewedCode/openshrimp/issues/162)): its real client, adding
@@ -26,7 +26,7 @@
 
 The phone app is a **paired peer of the hub, like a shrimp, of a different kind: an owner.** It
 is served by the hub over **HTTPS** (a tailnet name first) or on loopback, it has its **own key**
-made in the browser and never shown to a script, it is enrolled by **`openshrimp phone`**, which
+made in the browser and never shown to a script, it is enrolled by **`openshrimp device invite`**, which
 prints a QR code, a link and a code to type that work once, and it talks to the hub **inside the
 same Noise link** the shrimps use, with a second vocabulary of messages for the owner. **A paired
 phone is a trusted device** (the user's decision): it does the everyday things an owner does from
@@ -40,7 +40,7 @@ hub's shell.
 
 _For someone who has never heard of a tailnet, a PWA or Noise._
 
-**The first time.** On the computer that runs your hub you type `openshrimp phone`. It shows a
+**The first time.** On the computer that runs your hub you type `openshrimp device invite`. It shows a
 QR code, a link and a code to type. You point your phone's camera at the QR code and open the link. The
 OpenShrimp app opens in the phone's browser; on an iPhone it first asks you to add it to your
 Home Screen and open it from there, then to scan the same code once more (or paste the link, or type the code) inside the app. A
@@ -61,11 +61,11 @@ When **your assistant** asks to let a tool run without asking, that is a questio
 
 **Losing the phone, or a new phone.** On the hub's computer: `openshrimp device list` shows your
 shrimps and your phones; `openshrimp device remove phone` locks that phone out at once. A new
-phone is another `openshrimp phone`. If your phone's browser ever forgets the app's data, the app
-says so, and you run `openshrimp phone` again.
+phone is another `openshrimp device invite`. If your phone's browser ever forgets the app's data, the app
+says so, and you run `openshrimp device invite` again.
 
 **What you need.** The phone must reach the hub by a **secure address** (one starting with
-`https://`). If you already use Tailscale, `openshrimp phone` offers to set that up. If you
+`https://`). If you already use Tailscale, `openshrimp device invite` offers to set that up. If you
 don't, this is the one step that is not yet easy: see "Reaching the hub" for what works today
 and what comes later.
 
@@ -230,17 +230,17 @@ documented expert path, B refused for the phone app.**
 - The phone app is **served only over HTTPS or on loopback** (as built: the hub refuses `/app/`
   on plain HTTP away from its machine with that page, section 5). A page that finds itself
   insecure anyway (`window.isSecureContext` false) shows one screen: "This address isn't secure.
-  Open OpenShrimp through the address `openshrimp phone` gives you." and does not enrol.
+  Open OpenShrimp through the address `openshrimp device invite` gives you." and does not enrol.
 - **Inside, always the link (D).** The page's transport security (TLS) and its identity (the
   link) are independent: a proxy that ends TLS elsewhere, a relay or Bluetooth later change
   nothing above the link.
-- **`openshrimp phone` knows the address** (as built): `openshrimp phone --url https://<name>`,
+- **`openshrimp device invite` knows the address** (as built): `openshrimp device invite --url https://<name>`,
   else the setting `serve --public-url https://<name>[:port]` (env `OPENSHRIMP_PUBLIC_URL`; it
   implies `--allow-host <name>`), else, with exactly one `--allow-host`, `https://<that name>`,
   else loopback, and the command says that works on that computer only. **Not built yet:** with
   Tailscale installed and HTTPS on for the tailnet, the offer "Serve this hub on your tailnet at
   https://… ? [Y/n]" that runs `tailscale serve` for the hub's port (stopped by
-  `openshrimp phone --stop-serving`) and saves the setting, and a guide for those without it.
+  `openshrimp device invite --stop-serving`) and saves the setting, and a guide for those without it.
 - **Honest about principle 8.** For someone who has never heard of a tailnet, A is one app to
   install and one account, and that is the easiest secure path a **browser** allows today; there
   is no zero-setup HTTPS on a LAN without a service on the internet (Plex's answer is such a
@@ -282,10 +282,10 @@ protocol package's `signInPayload` (the same 110 bytes as the crate's `signedPay
 missing (Chrome before 137), the app refuses with "Update your browser" rather than fall back to
 a seed in storage. The simulator keeps its seed in `localStorage`, as a development tool may.
 
-**Enrolment: `openshrimp phone`** (as built, #156).
+**Enrolment: `openshrimp device invite`** (as built, #156, as `openshrimp phone`; renamed by #212).
 
 1. On the hub's machine (the local key over loopback, as `device pair`; `POST /api/phone`):
-   `openshrimp phone` opens the **phone window**: **ten minutes, one phone, one use**, one window
+   `openshrimp device invite` opens the **phone window**: **ten minutes, one phone, one use**, one window
    at a time. The hub draws a **128-bit secret** from its random source, bound to this window.
    The phone window is a **pairing core of its own** (`Pairing` with `accepts: ["join"]`), next
    to the shrimps' core: a shrimp that asks to pair never takes the phone's slot or costs it an
@@ -296,7 +296,7 @@ a seed in storage. The simulator keeps its seed in `localStorage`, as a developm
    (`EKCZ-7JV2-0TPA-VYBJ-51EX-DAK1-74`; case, dashes, I/L and O are forgiven), for the installed
    app on iOS, which has storage of its own. The secret is in the **fragment**: browsers never
    send it in a request. The hub logs the window, never the secret. `origin` is the address the
-   phone should use: `openshrimp phone --url`, else `serve --public-url` (env
+   phone should use: `openshrimp device invite --url`, else `serve --public-url` (env
    `OPENSHRIMP_PUBLIC_URL`), else `https://<the one --allow-host>`, else loopback (this computer
    only; the command says so). It says plainly "Open this on the phone, inside the installed
    OpenShrimp app", with the iOS order.
@@ -349,7 +349,7 @@ made in a Safari tab would stay behind in Safari. So:
 
 **When the browser forgets.** The app asks for persistent storage (`navigator.storage.persist()`)
 after enrolment. If the key is gone anyway (storage cleared, the app removed, a new phone), the
-app shows its first run with "This phone isn't paired. Run `openshrimp phone` on your hub's
+app shows its first run with "This phone isn't paired. Run `openshrimp device invite` on your hub's
 computer." The old entry stays in `device list` with its last-seen time (as a simulator's does);
 remove it there. **As built (#162):** `persist()` is asked after every enrolment and a refusal
 is not mentioned (nothing the person can act on). A marker in `localStorage` (the phone's and the
@@ -380,25 +380,26 @@ stays at the hub's shell.** The guard against loosening is aimed at the **agent*
 injection asking the hub's MCP server to let a tool run): its request is an ordinary orange ask,
 answerable on the phone or on a shrimp.
 
-| Action                                                                                        | A paired phone (as built)                                                                                                              | Why                                                                                                                                                                      |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| See the shrimps' screens, live; the asks; the apps; the connections; the settings             | **yes** (pushed per topic; a screen only while subscribed)                                                                             | the owner's view. The scene can hold private content, which is why only a paired phone sees it.                                                                          |
-| Answer an ask: the talk flow's approval, an app's ask, an agent's widget ask                  | **yes**: whichever of phone and shrimp answers first counts                                                                            | an answer names the ask, so a late one never answers a newer one; the loser hears who won.                                                                               |
-| Yes to **a single outside action** (a connection's tool that asks), or a hub approval         | **yes**                                                                                                                                | decided (#104): an authenticated, confidential link to a key the owner enrolled is what makes a shrimp's Yes count (#129); the phone has the same (`mayApproveOutside`). |
-| Yes to **the agent's request to loosen** a tool                                               | **yes** (as a shrimp's would; `device trust <name> off` takes it back)                                                                 | decided (#104): it is an ordinary ask (`mayConfirmLoosening`: a trusted paired device).                                                                                  |
-| No to anything                                                                                | **yes**                                                                                                                                | a No only narrows.                                                                                                                                                       |
-| **Loosen** a tool (asks → runs), tighten it (runs → asks)                                     | **yes, at once**; the reply carries the setting before, for the undo; a phone set to `device trust <name> off` may tighten, not loosen | decided (#104). Logged as an audit line with the phone's name.                                                                                                           |
-| Pause or resume an app                                                                        | **yes**                                                                                                                                | resuming restores the grants it had; new grants are approved at the shell (`app approve`).                                                                               |
-| Forget a shrimp                                                                               | **yes**                                                                                                                                | narrows; the hub writes `devices.json` under its lock.                                                                                                                   |
-| Open a pairing window for a shrimp, relay its QR code or typed code                           | **yes**; the hub names it (`shrimp`, `shrimp-2`; a known key keeps its name)                                                           | ADR 0010's PWA flows, the hub's side (`OwnerPairFlow`). Their precondition (a confidential link) is met by HTTPS and the link.                                           |
-| Sign in to a connection (OAuth)                                                               | **yes**: the hub starts it, the phone hands back the address it ended on                                                               | below.                                                                                                                                                                   |
-| Change provider and model per role                                                            | **yes, among those set up at the hub**                                                                                                 | choosing among known brains and their models; a new ACP command or a new API address (where your words go) is set at the shell.                                          |
-| See the updates, check now; the channel, the daily check, automatic updates (#235)            | **yes**; set to `device trust <name> off`, it may tighten (stable, automatic off), not loosen (pre-release, automatic on)              | pre-release builds and installing without asking loosen what runs on the hub. The check's switch and time are neither.                                                   |
-| Add a connection over **HTTP**; enter a secret (write-only)                                   | **not built yet** (later tasks of #105)                                                                                                | recommended yes: the default is safe (#129), a value is never sent back (ADR 0013).                                                                                      |
-| Add a **stdio** connection (a program the hub runs)                                           | **no**: the hub's shell                                                                                                                | it runs a program of the phone's choosing as the hub's user, with secrets in its environment.                                                                            |
-| Read the brain log                                                                            | **no** (not in the owner role)                                                                                                         | it holds everything (mail content included); later, paged and in memory only.                                                                                            |
-| Read a secret                                                                                 | **no**                                                                                                                                 | the hub never sends a value back to anyone (ADR 0013).                                                                                                                   |
-| Enrol another phone; create or revoke a token for a harness; `--lan`, `--allow-host`, `--dev` | **no**: the hub's shell                                                                                                                | new credentials and what listens where are the most powerful acts (open question 5).                                                                                     |
+| Action                                                                                        | A paired phone (as built)                                                                                                                          | Why                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| See the shrimps' screens, live; the asks; the apps; the connections; the settings             | **yes** (pushed per topic; a screen only while subscribed)                                                                                         | the owner's view. The scene can hold private content, which is why only a paired phone sees it.                                                                          |
+| Answer an ask: the talk flow's approval, an app's ask, an agent's widget ask                  | **yes**: whichever of phone and shrimp answers first counts                                                                                        | an answer names the ask, so a late one never answers a newer one; the loser hears who won.                                                                               |
+| Yes to **a single outside action** (a connection's tool that asks), or a hub approval         | **yes**                                                                                                                                            | decided (#104): an authenticated, confidential link to a key the owner enrolled is what makes a shrimp's Yes count (#129); the phone has the same (`mayApproveOutside`). |
+| Yes to **the agent's request to loosen** a tool                                               | **yes** (as a shrimp's would; `device trust <name> off` takes it back)                                                                             | decided (#104): it is an ordinary ask (`mayConfirmLoosening`: a trusted paired device).                                                                                  |
+| No to anything                                                                                | **yes**                                                                                                                                            | a No only narrows.                                                                                                                                                       |
+| **Loosen** a tool (asks → runs), tighten it (runs → asks)                                     | **yes, at once**; the reply carries the setting before, for the undo; a phone set to `device trust <name> off` may tighten, not loosen             | decided (#104). Logged as an audit line with the phone's name.                                                                                                           |
+| Pause or resume an app                                                                        | **yes**                                                                                                                                            | resuming restores the grants it had; new grants are approved at the shell (`app approve`).                                                                               |
+| Forget a shrimp                                                                               | **yes**                                                                                                                                            | narrows; the hub writes `devices.json` under its lock.                                                                                                                   |
+| Open a pairing window for a shrimp, relay its QR code or typed code                           | **yes**; the hub names it (`shrimp`, `shrimp-2`; a known key keeps its name)                                                                       | ADR 0010's PWA flows, the hub's side (`OwnerPairFlow`). Their precondition (a confidential link) is met by HTTPS and the link.                                           |
+| Sign in to a connection (OAuth)                                                               | **yes**: the hub starts it, the phone hands back the address it ended on                                                                           | below.                                                                                                                                                                   |
+| Change provider and model per role                                                            | **yes, among those set up at the hub**; set to `device trust <name> off`, not a cheap model that would get more of the prompt for headlines (#213) | choosing among known brains and their models; a new ACP command or a new API address (where your words go) is set at the shell.                                          |
+| Where agent headlines come from, and their style (#213)                                       | **yes**; set to `device trust <name> off`, it may send less of the prompt (whole prompt → first line → off), not more; the style either way        | more of the prompt to a model is loosening; the style changes only the wording.                                                                                          |
+| See the updates, check now; the channel, the daily check, automatic updates (#235)            | **yes**; set to `device trust <name> off`, it may tighten (stable, automatic off), not loosen (pre-release, automatic on)                          | pre-release builds and installing without asking loosen what runs on the hub. The check's switch and time are neither.                                                   |
+| Add a connection over **HTTP**; enter a secret (write-only)                                   | **not built yet** (later tasks of #105)                                                                                                            | recommended yes: the default is safe (#129), a value is never sent back (ADR 0013).                                                                                      |
+| Add a **stdio** connection (a program the hub runs)                                           | **no**: the hub's shell                                                                                                                            | it runs a program of the phone's choosing as the hub's user, with secrets in its environment.                                                                            |
+| Read the brain log                                                                            | **no** (not in the owner role)                                                                                                                     | it holds everything (mail content included); later, paged and in memory only.                                                                                            |
+| Read a secret                                                                                 | **no**                                                                                                                                             | the hub never sends a value back to anyone (ADR 0013).                                                                                                                   |
+| Enrol another phone; create or revoke a token for a harness; `--lan`, `--allow-host`, `--dev` | **no**: the hub's shell                                                                                                                            | new credentials and what listens where are the most powerful acts (open question 5).                                                                                     |
 
 There is no request for what the phone may not do: an unknown request is answered `unknown`.
 
@@ -476,6 +477,7 @@ paste. That registers a new redirect address and is not built here.
   | `hand-over {shrimp}`                                                                  | `{}`                                                                                                           |
   | `sign-in-start {connection}` / `sign-in-finish {attempt, address}` / `sign-in-cancel` | `{attempt, url, site, scopes, expiresAt, redirect}`; `{ok, text}`                                              |
   | `set-role {role, provider, model}`                                                    | `{provider, model}`                                                                                            |
+  | `set-headlines {source?, style?}` (#213)                                              | `{source, style, applies}`                                                                                     |
 
 - **Asks, three kinds, one list:** the talk flow's approval (`talk:<id>`: the brain's, or the
   hub's own before an outside action or the agent's loosening), an app's ask and an agent's
@@ -628,12 +630,20 @@ remove <phone>` for every phone (`device list` shows the kind) **before** starti
 4. **Should a paired simulator count as a shrimp for confirming loosening?** Answered by #104's
    default: every paired device is trusted; `device trust <name> off` per device (#143).
 5. **Who may enrol a phone?** Recommended and built: **only the hub's shell**
-   (`openshrimp phone`, `/api/phone` with the local key from this machine only). The owner role
+   (`openshrimp device invite`, `/api/phone` with the local key from this machine only). The owner role
    has no request for it.
 6. **A passkey as a second factor for sensitive Yeses on the phone** (Face ID before a send)?
    Recommended and built: **later** (not built).
-7. **The command's name:** recommended and built: **`openshrimp phone`**, with phones listed and
-   removed under `device`.
+7. **The command's name:** built first as **`openshrimp phone`** (#156), with phones listed and
+   removed under `device`. **Changed by the owner (#212): `openshrimp device invite`**, because
+   the app runs in a desktop browser as well (#300), so a command named after phones is wrong,
+   and enrolling belongs where devices are paired, listed and removed. _Invite_ rather than
+   _enrol_, _join_ or _add_: `device add` already pairs a key by hand; _enrol_ and _pair_ say
+   the same thing to a newcomer; _join_ reads as if this computer joins something. An invitation
+   is what the command makes: a link and a code, for one guest, that run out. Beside `device
+pair` (a shrimp shows six digits, you confirm them here) it reads as the other direction (the
+   hub hands out a link, the app opens it). `openshrimp phone` still works for now and says its
+   new name in one line; it goes away in a later release.
 8. **Web Push for asks while the app is closed?** **Decided (Iteration 4, #292): yes, opt-in,
    off by default; built** as the amendment at the end of this ADR says.
 

@@ -8,7 +8,7 @@ import { blocked, Viewfinder } from "../ui/viewfinder.tsx";
 
 /**
  * Adding this phone to the hub (ADR 0014, section 2): the app's first screen while it has no
- * key. On the hub's computer `openshrimp phone` shows a QR code and, under it, the same secret as
+ * key. On the hub's computer `openshrimp device invite` shows a QR code and, under it, the same secret as
  * a code to type; the app scans the one with its own camera and decoder, or takes the other typed
  * (or a pasted link). A link the app was opened with is used at once, except in an iPhone's
  * Safari tab: there the installed app is a phone of its own, so the screen says so first and adds
@@ -127,7 +127,7 @@ export function enrolHead(
   marker: Marker | null,
   device: "phone" | "browser" = thisDevice(),
 ): { title: string; sub: string } {
-  // A browser on a computer opens the link `openshrimp phone` shows, or types its code.
+  // A browser on a computer opens the link `openshrimp device invite` shows, or types its code.
   const scan =
     device === "phone" ? "scan its code" : "open its link in this browser, or type its code";
   switch (reason) {
@@ -136,18 +136,18 @@ export function enrolHead(
         title: `Add this ${device}`,
         sub:
           device === "phone"
-            ? "On your hub's computer, run openshrimp phone. Scan the code it shows."
-            : "On your hub's computer, run openshrimp phone. Open its link in this browser, or type its code.",
+            ? "On your hub's computer, run openshrimp device invite. Scan the code it shows."
+            : "On your hub's computer, run openshrimp device invite. Open its link in this browser, or type its code.",
       };
     case "lost":
       return {
         title: `Add this ${device} again`,
-        sub: `This ${device} lost its key, so your hub doesn't know it any more. Run openshrimp phone on your hub's computer and ${scan}.`,
+        sub: `This ${device} lost its key, so your hub doesn't know it any more. Run openshrimp device invite on your hub's computer and ${scan}.`,
       };
     case "removed":
       return {
         title: `This ${device} was removed`,
-        sub: `${marker?.hub ?? "Your hub"} doesn't know it any more. To add it again, run openshrimp phone on your hub's computer and ${scan}.`,
+        sub: `${marker?.hub ?? "Your hub"} doesn't know it any more. To add it again, run openshrimp device invite on your hub's computer and ${scan}.`,
       };
   }
 }
@@ -174,7 +174,7 @@ function ScanJoin({
   const found = (text: string) => {
     const j = parseJoin(text);
     if (!j) {
-      setNote("That isn't your hub's code. Scan the one openshrimp phone shows.");
+      setNote("That isn't your hub's code. Scan the one openshrimp device invite shows.");
       return false;
     }
     onFound(j);
@@ -258,7 +258,7 @@ function TypedCode({
         autoCorrect="off"
         spellCheck={false}
         enterKeyHint="go"
-        aria-label="The code openshrimp phone shows, or its link"
+        aria-label="The code openshrimp device invite shows, or its link"
         aria-describedby="join-note"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -281,7 +281,7 @@ export function Unsupported({ why }: { why: Extract<Support, { ok: false }>["why
   const words = {
     insecure: {
       title: "This address isn't secure",
-      sub: "OpenShrimp opens only over https://, or on your hub's own computer. Use the address openshrimp phone gives you.",
+      sub: "OpenShrimp opens only over https://, or on your hub's own computer. Use the address openshrimp device invite gives you.",
     },
     "no-ed25519": {
       title: "This browser is too old",

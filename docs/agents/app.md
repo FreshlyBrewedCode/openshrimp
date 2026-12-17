@@ -38,7 +38,7 @@ script passes them to the hub itself, so it never reaches the real ones.
 
 **On a phone, against a hub you run:** the app needs HTTPS away from the hub's computer. Serve
 the hub through `tailscale serve` (HTTPS on the tailnet name to the hub's port), start it with
-`--allow-host <name> --public-url https://<name>`, run `openshrimp phone` on its computer and
+`--allow-host <name> --public-url https://<name>`, run `openshrimp device invite` on its computer and
 scan the QR code. On an iPhone: open the address in Safari, Share › Add to Home Screen, open
 OpenShrimp from the Home Screen and scan the code (or type it) **inside the app**: the installed
 app has storage of its own.
@@ -136,7 +136,7 @@ tested; `src/ui/columns.tsx`; the `@media (min-width: 800px)` block at the end o
 - **Words:** a browser with a mouse and no touch calls itself a browser, not a phone
   (`thisDevice()`: "Add this browser", Settings › This browser, the notification texts).
   Enrolment is unchanged: the
-  browser is added with today's `openshrimp phone` link (opened in it) or its typed code.
+  browser is added with today's `openshrimp device invite` link (opened in it) or its typed code.
 - **Below 800 nothing changes:** every phone screenshot of `app:shots` (390 and 360 wide, larger
   text) compared pixel for pixel equal before and after this layout came in.
 
@@ -155,7 +155,7 @@ code})` → paired, wrong code with tries left, paused, no shrimp), `handOver(id
   provider's address and a promise for the hub's word), `setApproval(connection, tool, mode)`
   (both directions apply at once; the undo is the same call back).
 - `asks`, `answer(id, value)` (the first answer counts: `{counted: false, by}` when a shrimp's
-  came first); `settings`, `setRole`; `on(listener)` for transient events (announced to screen
+  came first); `settings`, `setRole`, `setHeadlines`; `on(listener)` for transient events (announced to screen
   readers).
 
 ## The real app (ADR 0014; #156 the hub's side, #162 the app's)
@@ -175,7 +175,7 @@ decides which phone this is:
 
 ### Adding this phone (`screens/enrol.tsx`, `phone/`)
 
-- **The first screen** says what to do in one line: run `openshrimp phone` on the hub's computer,
+- **The first screen** says what to do in one line: run `openshrimp device invite` on the hub's computer,
   scan the code it shows. The app's own scanner (`ui/viewfinder.tsx`, shared with pairing a
   shrimp: explained before the browser asks, started at once when the camera is allowed, a denied
   or missing camera says so and "Type it" becomes the action) reads the link; **Type it** takes
@@ -193,7 +193,7 @@ decides which phone this is:
   still there is an **evicted key**: "Add this phone again", naming `openshrimp device remove
 <name>` for the stale entry (the only place the command is named). `navigator.storage.persist()`
   is asked after every enrolment and a refusal is not mentioned.
-- **Failures** (`enrolWords`): `closed` (run out or used: run `openshrimp phone` again),
+- **Failures** (`enrolWords`): `closed` (run out or used: run `openshrimp device invite` again),
   `wrong-secret`, `wrong-hub`, `unreachable`, `timeout`, each a sentence on the screen.
 - **After enrolment** the app opens with "Added to <hub> as <name>." (hidden during the first
   run, where the shrimp's bubble is the only voice); a hub with no shrimp opens the first run,
@@ -238,6 +238,41 @@ decides which phone this is:
   `http://127.0.0.1:7970/oauth/callback?code=…` (or by itself with `signInMs`).
 - **No secrets at rest** beyond the phone's own key; the service worker still caches the shell
   only (the link's WebAssembly is a hashed file of the shell, from the app's own origin).
+
+## Headlines (#213)
+
+Settings › Cheap model › **Headlines** (`screens/headlines.tsx`, `#/settings/cheap/headlines`;
+on a wide window beside the cheap model's page): where an agent's headline is written from and
+the owner's style, as `brain.json`'s `agentHeadlineSource` and `agentHeadlineStyle`. The pane
+under the cheap model's models shows only when the hub sends `headlines` in the `settings` topic
+(a hub before #213 does not).
+
+- **The source:** three radio panes, **Off, First line, Whole prompt** (off first, as the app's
+  switches), each with the hub's own words on what it sends and where (Claude Code on the hub's
+  computer over its login, or the cheap model's API by its host), as
+  [claude-code.md](claude-code.md#privacy-what-leaves-the-session) says. "· the default" marks
+  the source when `brain.json` names none. A note says when no model writes headlines (no cheap
+  model, or `agentHeadlines: false`).
+- **The style:** one field (the typed code's look, in ordinary words), at most 300 characters
+  (`HEADLINE_STYLE_MAX`, the protocol's, which the hub's `STYLE_MAX` is), with a count that says
+  how many too many. Save in the strip, or Enter (a keyboard; a phone's Done key): the hub makes
+  the style one line anyway. An empty style removes it.
+- **The hub** (`owner/headlines.ts`, `set-headlines {source?, style?}`): under `brain.json`'s
+  lock it reads the file as it is on disk (edited by hand, perhaps), changes those two fields
+  only (every other field, unknown ones too, stays, in its order), checks it with the rules of
+  the start and writes it atomically. A file that is not JSON, or that the hub would refuse at
+  start, is refused ("Fix it there") and never replaced. The running hub takes the change at
+  once: the headlines read it at each job and each `GET /api/agents`, so the hooks follow at the
+  next prompt. A hub that started with a broken `brain.json` answers `applies: "restart"`, and
+  the screen says it applies at the next start. The log says the source and the style's size,
+  never its words. The style is kept cleaned as a report's text is (`cleanText`: no control,
+  invisible or direction characters) and on one line. A symlinked `brain.json` stays a link: its
+  target is written, atomically in its own folder, with its mode (0600 only for a new file;
+  `brain/roles-file.ts`, which `set-role` uses too); a read-only target is refused with where it
+  is. **Trust:** a phone set to `device trust <name> off` may send less of the prompt (whole
+  prompt → first line → off), not more (`refused`, "it can send less of your prompt, not more");
+  the style it may change either way. A hub that started with a broken file still lets the
+  screen change things (it says so above the choices); they apply at its next start.
 
 ## Notifications (Web Push, #292)
 
@@ -339,7 +374,7 @@ DOM (`app.test.tsx`, happy-dom, test-only: what they say, what their buttons do,
 goes; adding this phone, an evicted key, a removed phone, the link's states, the paste sign-in).
 **`src/hub/real.test.ts` runs the real client against a real hub** (`scripts/hub-kit.ts`: `serve`
 in the test's process, temp dirs, port 0, a scripted brain, the simulator's own client as the
-shrimp, `openshrimp phone`'s own code): enrolment by link and by code, every topic, an ask
+shrimp, `openshrimp device invite`'s own code): enrolment by link and by code, every topic, an ask
 answered on the phone and one the shrimp answered first, apps, approvals, a role, pairing a
 shrimp (a wrong code, then its QR code), signing in at the fake provider with the pasted
 address, a request while the link is down, a removed phone, notifications on and off through the

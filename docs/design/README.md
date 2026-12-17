@@ -1344,7 +1344,7 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
   scan) and at the hand-over that ends every pairing (it sinks off the phone in 640 ms, a 300 ms
   beat, then "Continue on your shrimp's screen"). With reduced motion it goes without moving.
 - **Adding this phone** (#162; not on the boards, drawn in their language): the first screen
-  while the app has no key is a step ("Add this phone", one line: run `openshrimp phone`, scan
+  while the app has no key is a step ("Add this phone", one line: run `openshrimp device invite`, scan
   its code), the scanner the pairing uses, "Type it" as the strip's action; the typed code in one
   calm field. No shrimp here: it comes after, in the first run. Its variants keep the layout:
   "Add this phone again" (the key was lost), "This phone was removed", "Add it in the app" (an
@@ -1384,6 +1384,9 @@ The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R
 `R6rOpen`, `R6rTrueLight`, `R6rTrueDark`; the first pass's four directions `R6aEmber`,
 `R6bGlass`, `R6cMaterial`, `R6dHybrid` and `R6Screen1..5` as history;
 [round-6-mobile.md](rounds/round-6-mobile.md)).
-Drawn, **not decided yet**: round 12, an agent's question in the grid and answered (`R12Grid`,
+Decided, mostly not built yet (the round says what the user decided): round 11, the phone app becomes
+useful (`R11Shape`, `R11Talk`, `R11Morph`, `R11TalkEdge`, `R11Sent`, `R11Settings`, `R11Connect`, `R11Apps`, `R11Desktop`, `R11Dark`,
+`R11TrueHome`, `R11TrueTalk`; [round-11-phone.md](rounds/round-11-phone.md)).
+Decided, not built yet: round 12, an agent's question in the grid and answered (`R12Grid`,
 `R12Moments`, `R12Share`, `R12Open`, `R12Answer`, `R12After`, `R12Phone`, `R12True`;
 [round-12-questions.md](rounds/round-12-questions.md)).

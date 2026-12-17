@@ -22,6 +22,8 @@ export type Route =
   | { name: "settings" }
   | { name: "updates" }
   | { name: "role"; id: "assistant" | "cheap" }
+  /** Agent headlines (#213), under the cheap model that writes them. */
+  | { name: "headlines" }
   | { name: "secrets" }
   | { name: "notifications" }
   | { name: "this-phone" }
@@ -63,6 +65,7 @@ export function parse(hash: string): Route {
     if (b === "updates" && p.length === 2) return { name: "updates" };
     if (b === "phone" && p.length === 2) return { name: "this-phone" };
     if ((b === "assistant" || b === "cheap") && p.length === 2) return { name: "role", id: b };
+    if (b === "cheap" && c === "headlines" && p.length === 3) return { name: "headlines" };
   }
   if (a === "welcome" && p.length === 2 && (b === "1" || b === "2" || b === "3"))
     return { name: "welcome", step: Number(b) as 1 | 2 | 3 };
@@ -108,6 +111,8 @@ export function format(r: Route): string {
       return "/settings/updates";
     case "role":
       return `/settings/${r.id}`;
+    case "headlines":
+      return "/settings/cheap/headlines";
     case "secrets":
       return "/settings/secrets";
     case "notifications":
@@ -128,6 +133,8 @@ export function parentOf(r: Route): Route {
       return { name: "shrimps" };
     case "forget":
       return { name: "shrimp", id: r.id };
+    case "headlines":
+      return { name: "role", id: "cheap" };
     case "pair":
       return r.first ? { name: "welcome", step: 3 } : { name: "shrimps" };
     case "pair-code":

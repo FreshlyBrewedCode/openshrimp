@@ -1,279 +1,307 @@
 # Round 12: an agent's question, in the grid and answered
 
-> A design round for the device and, on one board, the phone app. It belongs to the epic
-> [#305](https://github.com/FreshlyBrewedCode/openshrimp/issues/305) (live views, one grid per
-> project). Today every agent that asks puts its own orange widget beside the grid, and they pile
-> up. Here the question moves into the grid, and answering it becomes more than yes or no.
+> A design round for the device and, on one board, the phone app. It is built in the epic
+> [#317](https://github.com/FreshlyBrewedCode/openshrimp/issues/317), on top of the grids per
+> project ([#305](https://github.com/FreshlyBrewedCode/openshrimp/issues/305)). Today every agent
+> that asks puts its own orange widget beside the grid, and they pile up. Here the question moves
+> into the grid, and answering it becomes more than yes or no.
 >
-> **Not decided yet.** Everything here is a recommendation for the owner to judge
-> ([For the owner to judge](#for-the-owner-to-judge)). No code, token or catalog changes. The
-> rendered boards win over this text on how things look.
+> **Decided on 2026-12-16: see [What the owner decided](#what-the-owner-decided).** The text and
+> the boards below carry the decisions. What was added while drawing and nobody has decided yet is
+> marked **proposed** and listed under [Proposed, not decided](#proposed-not-decided). No code,
+> token or catalog changes. The rendered boards win over this text on how things look; the
+> decisions win over the boards.
 >
-> **Taken as decided** (the owner, 2026-12-16): the agent itself carries its question and the grid
-> shows it; the middle button opens it on the whole screen; a grid that asks is orange and never
-> stands below first; a grid is an ordinary widget, one per project, so several can ask at once;
-> a long question arrives as a short text and may be answered by voice, or in the agent's own app.
+> **Taken as decided before the round:** the agent itself carries its question and the grid shows
+> it; the middle button opens it on the whole screen; a widget that asks never stands below one
+> that does not; a grid is an ordinary widget, one per project, so several can ask at once; a long
+> question arrives as a short text and may be answered by voice.
 
-**The thought behind it:** people with five agents rarely approve single commands. They start long
-sessions, and once in a while one of them needs a person: a decision, a sentence, the next
-instruction. The shrimp says who, says what in one breath, and takes a short answer. Everything
-longer belongs on the phone or at the computer.
+## What the owner decided
+
+2026-12-16.
+
+| Point                       | Pick                                                                        | Changes against the recommendation                                                          |
+| --------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 1 · the asking grid         | **B**, the orange head: the question on orange, the roster on black         | **against the recommendation** (A). If B confuses in daily use, A is the way back           |
+| 2 · the question opened     | **P**, two answers at hand, with the list and the spoken reply              | none                                                                                        |
+| 2 · undo                    | **none**: an answer goes out at once                                        | **against the recommendation** (three seconds)                                              |
+| 2 · how long a question stays | **as long as the agent asks**, a day later too                            | said more clearly: no timer ever takes a question away                                      |
+| 2 · "Answer it there"       | **gone**, with "Yours, over there"                                          | **against the recommendation**: you just answer at the computer, and the question goes      |
+| 3 · what counts as asking   | **the integration says so**, the hub never guesses from an agent's text     | **against the recommendation**: a finished agent is quiet news, whatever its last words are |
+| 3 · where a question comes from | **the harness's own question tool**, else an ask tool of the hub's MCP server | **new**                                                                                 |
+| 3 · "Later"                 | **back after 30 minutes**, only if the agent still asks                     | none                                                                                        |
+| 4 · what travels            | **the whole question to the own hub**; its small model may shorten it       | an agent's last message is not needed any more                                              |
+| 4 · several questions       | **all are sent, shown one after the other**                                 | **new**                                                                                     |
+| 4 · a session that waits    | **never silently for the shrimp**; how an answer gets in is a spike (#319)  | **against the recommendation** (a switch for it)                                            |
+| 5 · the first version       | **the grid asks, the middle button opens it, "Later"** (#318)               | without "Answer it there"                                                                   |
+
+**The agent's real state always wins.** A question that was answered, or whose agent went on, leaves
+the shrimp by itself and never comes back, not from "Later" either. Nothing else removes it.
 
 ## The boards
 
 Look at them in this order. All projects, names and sentences are invented.
 
-| Board                                  | What it shows                                                                    |
-| -------------------------------------- | -------------------------------------------------------------------------------- |
-| [`R12Grid`](png/R12Grid.png)           | 1 · the asking grid, three directions on the same moments                        |
-| [`R12Moments`](png/R12Moments.png)     | 1 · the recommended one: one to twelve agents, stepping, reading, going black    |
-| [`R12Share`](png/R12Share.png)         | 1 · two projects ask, an app asks, the assistant asks                            |
-| [`R12Open`](png/R12Open.png)           | 2 · the question opened, three directions on the same four questions             |
-| [`R12Answer`](png/R12Answer.png)       | 2 · the recommended one, press by press, and what a wrong press costs            |
-| [`R12After`](png/R12After.png)         | 3 · on its way, taken, the next question, answered elsewhere, not delivered      |
-| [`R12Phone`](png/R12Phone.png)         | the whole text and the same answers in the phone app (on round 11's draft shape) |
-| [`R12True`](png/R12True.png)           | twelve frames at the panel's real size, 38.8 mm, with a bar to check by          |
+| Board                            | What it shows                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------- |
+| [`R12Grid`](png/R12Grid.png)     | 1 · the asking grid, three directions: B decided, A the way back                |
+| [`R12Moments`](png/R12Moments.png) | 1 · B in every moment: one to twelve agents, stepping, reading, going black   |
+| [`R12Share`](png/R12Share.png)   | 1 · B beside others: halves, thirds, three projects, an app, the assistant      |
+| [`R12Open`](png/R12Open.png)     | 2 · the question opened, three directions: P decided                            |
+| [`R12Answer`](png/R12Answer.png) | 2 · P press by press, several questions in one ask, the first version           |
+| [`R12After`](png/R12After.png)   | 3 · on its way, taken, the next question, answered at the computer, not delivered |
+| [`R12Phone`](png/R12Phone.png)   | the whole text and the same answers in the phone app                            |
+| [`R12True`](png/R12True.png)     | twelve frames at the panel's real size, 38.8 mm, with a bar to check by         |
 
 The boards are written by `r12-boards.cjs` from the pieces of the earlier rounds: no new colour, no
 new type size. Every device frame is the panel's 480 × 480 pixels.
-
-## The recommendations in short
-
-| Moment                  | Recommended                                                                               |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| the asking grid         | **A**: the whole grid turns orange, its headline is the question                          |
-| several questions       | the oldest first, "1 of 3" in the byline, right goes to the next                          |
-| while you read          | nothing moves until a minute after your last press                                        |
-| the question opened     | **P**: the text gets the screen, the two likeliest answers sit under left and right       |
-| a choice                | a list of the agent's own options, nothing picked at first                                |
-| a reply                 | hold, speak, read what it heard, send                                                     |
-| a wrong press           | three seconds to undo a picked answer; a spoken one is shown first                        |
-| not now                 | "Later": quiet for 30 minutes. "Answer it there": quiet until the agent asks anew         |
-| after the answer        | a check only when the agent really has it; "Not delivered" if not                         |
-| the first small version | the grid asks and you can read the question; you still answer at the computer             |
 
 # 1 · The asking grid
 
 Three directions ([`R12Grid`](png/R12Grid.png)), each with one question, with three, and in a half
 beside a timer:
 
-- **A · The grid turns orange (recommended).** The whole widget is orange, the headline is the
-  question, and in the roster those who ask are black while the others step back.
-- **B · An orange head.** The question stands on orange, the roster stays on black with all its
-  colours. It shows the others best, but it looks like two widgets, and in a half like three.
-- **C · The list.** The questions are the rows, the roster is one line of words. The only one where
-  you read all questions without a press, but at 15 units, and it is full with three.
+- **A · The grid turns orange.** The whole widget is orange and its headline is the question. In the
+  roster those who ask are black, the others step back.
+- **B · An orange head (decided).** The question stands on orange, the roster stays on black with all
+  its colours.
+- **C · The list.** The questions are the rows, the roster is one line of words. You read all of them
+  without a press, but at 15 units, and it is full with three.
 
-**Why A:** it follows the one rule every widget follows: the surface says how urgent it is. It looks
-the same in every size, and it is the grid you know. The price: while something asks, a finished or
-failed agent in the same project is pale.
+**Why B:** it is the most useful one. The question stands out, and you still see how the others are: a
+failed agent keeps its orange cross. **The price:** two colours in one widget, which no widget has
+done before. Daily use must show whether that confuses. **The way back is A.** Only the drawing would
+change; the question, the order and the buttons are the same in both. A's frames stay on the board.
 
 **How it behaves** ([`R12Moments`](png/R12Moments.png)):
 
-- **One agent:** only the question, no roster. **From two on:** the question and the roster. The
-  calm grid's rows of text for two or three would hide the question.
+- **One agent in the project:** there is no roster, so the whole widget is the head. **From two on:**
+  head and roster, with two rows of icons for seven to twelve.
 - **Stepping:** the pointer starts on the oldest question. Right is the next question, then the other
   agents, then the next widget. The middle button opens what is pointed at.
-- **While you read nothing moves.** If another agent asks, its icon turns black where it stands and
-  the count goes up. The order lands a minute after your last press. The pointer is never pulled off
-  a question; today it jumps to whoever changed last.
-- **Waking:** each new question lights a dark screen once. The same question again, new words for it,
-  or an agent at work do not. If the grid is already on the screen, only the count changes.
-- **It stops being orange** when nobody in the project asks: answered, withdrawn, "Later" or "Answer
-  it there". A question put off keeps a white question mark in the black grid.
+- **The head has the colour of what it shows** (proposed): step on to an agent that does not ask, and
+  it is black. The others still call in orange from the roster.
+- **While you read nothing moves.** If another agent asks, its icon turns orange where it stands and
+  the count goes up. A minute after your last press the order lands and the pointer goes back to the
+  oldest question. Today it jumps to whoever changed last.
+- **Waking:** each new question lights a dark screen once. New words for the same question do not, and
+  neither does one that comes back from "Later" (proposed): it is orange when you look.
+- **The orange goes** when nobody in the project asks any more, or with "Later". A question put off
+  keeps a white question mark in the black grid.
 - **It cannot be put away** while it asks. "Later" is the way.
 
-**What counts as asking.** A permission, a choice, a plan to approve, and an agent that ended its
-turn **with a question**. An agent that is simply finished stays white news, as today. You can still
-open it and give it the next instruction; it only does not call you.
+**What counts as asking.** What the integration reports as a question, and nothing else. An agent that
+has finished is white news, as today, even if its last sentence ends with a question mark.
 
-**With others on the screen** ([`R12Share`](png/R12Share.png)):
+**Beside other widgets** ([`R12Share`](png/R12Share.png)). Checked where B is hardest:
 
-- Who asks stands above everyone who does not. Among those who ask, the oldest question is on top.
-  A question from an app joins the same order.
-- Two projects get a half each. When there are more widgets, one is open and the others are strips,
-  and an asking strip stays orange and says "3 ask".
+- **In a half beside a calm widget B fails without a rule.** The roster and a black timer below it run
+  into one, and the icons could belong to either. **Rule 1 (proposed): a roster counts as a black
+  pane, so the calm widget under it takes the second dark tone,** as two calm widgets on top of each
+  other already do. Orange and black are then one widget and grey is the other. The two dark tones are
+  close; whether the step is seen on the real panel must be tried.
+- **Two asking projects in halves** need no rule: each orange head starts a new widget.
+- **In a third there is no room for head and roster.** A calm grid is one line there, with its project's
+  name (#320). **Rule 2 (proposed): below a half an asking grid is the head alone:** the whole pane
+  orange, with its name, the count and the question on two lines. So two colours show only on the full
+  screen, in a half and in the open pane of a stack.
+- **Three projects in thirds:** one, two or all three may ask, and each says its name and its question.
+- **In a quarter** the question has one line and is cut. **In a strip** it is the name, and "3 ask".
 - With two questions on the screen a hold answers nothing until one of them is open.
 - The assistant stands on top of everything, because you are talking to it. The grid waits, dimmed.
 
 # 2 · The question opened
 
-Three directions ([`R12Open`](png/R12Open.png)) on a permission, a choice of three, a long open
-question and a finished agent:
+Three directions ([`R12Open`](png/R12Open.png)) on a permission, a choice of three and a long open
+question:
 
-- **P · Two answers at hand (recommended).** The text has the screen, about 100 characters. The two
-  likeliest answers are pills under the left and the right button: "Deny" and "Allow", or "Later"
-  and "Reply". The middle button opens the rest. More than two options become a list.
-- **L · One list.** Every question is a list of answers: step, then the middle button. One grammar
-  for all, but the list takes half the room, so the long question shrinks to a headline.
-- **T · Talk.** The shrimp asks in its bubble and listens at once. The shortest way for an
-  instruction, but it needs a quiet room and a model that understands "the second one".
-
-**Why P:** you open the question to read it, so the text gets the room. Answering is the hold or tap
-that apps and updates already use. And only the agent gets your words.
+- **P · Two answers at hand (decided).** The text has the screen, about 100 characters. The two
+  likeliest answers are pills under the left and the right button: "Later" and "Reply", or "Deny" and
+  "Allow". More than two options become a list.
+- **L · One list.** Every question is a list of answers. One way for all, but the list takes half the
+  room, so the long question shrinks to a headline.
+- **T · Talk.** The shrimp asks in its bubble and listens at once. It needs a quiet room and a model
+  that understands "the second one".
 
 **The short text.**
 
 - If the agent's words fit (about 100 characters), they stand there as they are.
-- If not, the hub's small model writes a short version, in the agent's language. Without a model:
-  the last question in the text, cut at a word.
+- If not, the hub's small model writes a short version, in the agent's language. Without a model the
+  text is cut at a word.
 - **A permission shows the command itself**, never a summary. If it does not fit, the shrimp offers
-  "Deny" and "Read all of it", not "Allow": nobody should allow what they could not read. (This
-  case is not drawn.)
-- The options are the agent's own labels. Their explanations are on the phone.
-- The whole text is in the phone app ([`R12Phone`](png/R12Phone.png)), and "Read all of it" opens it
-  there. The shrimp never scrolls.
+  "Deny" but not "Allow" (proposed, not drawn): nobody should allow what they could not read.
+- The options are the agent's own labels. Their explanations, and the whole text, are in the phone app
+  ([`R12Phone`](png/R12Phone.png)). The shrimp never scrolls.
 
 **The ways to answer** ([`R12Answer`](png/R12Answer.png)):
 
-| Way               | With the buttons                                | By touch                      | What protects it                                          |
-| ----------------- | ----------------------------------------------- | ----------------------------- | --------------------------------------------------------- |
-| yes or no         | hold left or right, 0.8 s                       | tap the pill                  | three seconds with "Undo"; nothing has left the shrimp    |
-| a choice          | step, then middle                               | tap a row, tap it again       | nothing is picked at first; then the same three seconds   |
-| a reply           | hold right, speak, press, read, hold right      | tap "Reply", "Done", "Send"   | it shows what it heard; "Again" says it anew              |
-| "Answer it there" | middle, step, middle                            | tap the text, then the row    | the question stays with the agent and on the phone        |
-| "Later"           | hold left                                       | tap "Later"                   | it comes back after 30 minutes                            |
+| Way       | With the buttons                           | By touch                    | What protects it                                |
+| --------- | ------------------------------------------ | --------------------------- | ----------------------------------------------- |
+| yes or no | hold left or right, 0.8 s                  | "Deny" by a tap, see below  | the hold, and 0.4 s in which a new card is deaf |
+| a choice  | step, then middle                          | tap a row, tap it again     | nothing is picked at first                      |
+| a reply   | hold right, speak, press, read, hold right | tap "Reply", "Done", "Send" | it shows what it heard; "Again" says it anew    |
+| "Later"   | hold left                                  | tap "Later"                 | it comes back after 30 minutes                  |
 
+- **An answer goes out at once** and cannot be undone.
+- **"Allow" by the whole hold only, never by a tap (proposed).** The update questions of round 10 that
+  hand over the firmware have the same rule. Without an undo a brush of the glass must not allow a
+  command. #319 asks what else a permission needs.
+- **Several questions in one ask** come one after the other. The byline of an opened question counts
+  them, "1 of 2"; in the grid the same place counts the agents that ask (proposed). The agent gets all
+  its answers together, after the last one. Leave before, and what you picked is kept (proposed).
+- **Where more than one option may be picked,** the middle button sets a check, and "Send 2" after the
+  options sends them (proposed).
 - While you reply the card stays orange and no shrimp comes up: you are talking to the agent, not to
   the assistant. The speech becomes text on the hub, as today.
-- A press that began before the question stood there for 0.4 s does nothing.
-- An opened question left alone for a minute goes back to the grid, unanswered. Words you spoke but
-  did not send stay with the question.
-- "Answer it there" says where: "In Claude Code, on studio". The shrimp cannot open a window on your
-  computer. The phone has the question on top, with "Open it" if the session has a web address.
+- Left alone for a minute, the opened card closes back into the grid. The question stays, orange. Words
+  you spoke but did not send stay with it.
 
 # 3 · What comes after
 
 Board [`R12After`](png/R12After.png):
 
 - **On its way, then taken.** "On its way" has no check. The check comes only when the agent has the
-  answer. Today's "got it" comes from the press; for an agent that would be a promise we cannot
-  keep. Where an integration cannot tell, the screen says "Sent", without a check.
-- **The next question** comes by itself one second later, if the same project has one. Left leads
+  answer. Where an integration cannot tell, the screen says "Sent", without a check.
+- **The next question** of the same project comes by itself one second later. The middle button leads
   back to the grid.
-- **Answered elsewhere.** "Answered there", with the answer if the integration tells it, for two
-  seconds. If you were speaking: "Your words were not sent". The first answer counts, always.
-- **Not delivered.** After ten seconds without a sign the question is orange again, with "Again".
-  If it can only be answered at the computer now, it says so. If the session has ended, your words
-  wait on the phone for a day.
+- **You answered at the computer.** The agent reports that it works again, and the question is gone from
+  the grid, without a message. Only if you have it open at that moment does the card say "It went on"
+  for two seconds, and "Your words were not sent" if you were speaking. The first answer counts, always.
+- **Not delivered.** After ten seconds without a sign the question is orange again, with "Again". If the
+  session has ended, your words wait on the phone until you drop them.
 - Nothing is sent a second time by itself.
 
 # 4 · What an integration must report
 
 In plain words, for any agent program:
 
-1. **Who:** the session, its project, what it is working on, on which computer.
-2. **The question, with an id of its own:** what kind (yes or no, a choice, open), the whole text, the
-   options with their explanations. A new question has a new id.
-3. **How it can be answered:** from outside (a pick, free words, both) or only there.
-4. **When it is over:** answered there (and with what), withdrawn, or the session ended.
-5. **Taken:** that an answer sent by us has arrived.
+1. **Who:** the session, its project, what it is working on.
+2. **That it asks,** only while it really sits in its question tool. The hub does not look for questions
+   in other text.
+3. **The questions,** all of one ask, each with the whole text, its options with their explanations, and
+   whether more than one may be picked. A new ask has a new id.
+4. **That it goes on:** any other state ends the question.
+5. **Later: how it can be answered** from outside, and that an answer sent by us has arrived.
 
-Only 1 and a text are required. An agent that gives no more still gets the orange grid and "Answer it
-there"; "Reply" and the options show only where they work.
+**First the harness's own question tool.** Where a harness has none, **an ask tool on the hub's MCP
+server** does the same: the agent calls it when it needs a person.
 
 ## What Claude Code can do
 
 Read in its documentation on 2026-12-16 ([hooks](https://code.claude.com/docs/en/hooks),
-[channels](https://code.claude.com/docs/en/channels)). **Nothing here was tried.**
+[channels](https://code.claude.com/docs/en/channels)). What our plugin does today is in daily
+use; **nothing else was tried.**
 
-| We need                                     | Our plugin today             | What the documentation offers                                                                                          |
-| ------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| that it asks                                | yes                          | yes                                                                                                                    |
-| the whole question and its options          | the first line only          | **yes**: the hook gets all questions, options and explanations, and a plan's whole text                                |
-| the last message of a finished turn         | no                           | **yes**: the `Stop` hook gets it                                                                                       |
-| answer a permission                         | no                           | **yes**: a `PermissionRequest` hook may wait and say allow or deny, with a reason                                      |
-| answer a choice                             | no                           | **yes**: a `PreToolUse` hook may hand back the picked option. Own words instead of an option: not documented for hooks |
-| send a reply into a session that waits      | no                           | **yes, by a side door**: a background `Stop` hook with `asyncRewake` wakes the idle session with a text                |
-| send a message at any time, like typing     | no                           | only with **channels**: a research preview, switched on at every start, approved plugins only                          |
-| that it was answered at the computer        | partly, from its next report | the same; the answer itself comes with the tool's result                                                               |
-| that our answer was taken                   | no                           | nothing direct: the hook handed it over, and then the session goes on                                                  |
+| We need                                 | Our plugin today    | What the documentation offers                                                                                             |
+| --------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| that it sits in its question tool       | yes                 | yes: the tool is `AskUserQuestion`, with one to four questions                                                            |
+| all questions and their options         | the first line only | **yes**: the hook gets all of it                                                                                          |
+| that it went on                         | yes, the next state | yes                                                                                                                       |
+| answer a choice                         | no                  | **yes**: a `PreToolUse` hook may hand back the picked options. Own words instead: not documented for hooks                |
+| answer a permission                     | no                  | **yes**: a `PermissionRequest` hook may say allow or deny, with a reason                                                  |
+| that the terminal still shows it        | no                  | **not while a `PreToolUse` hook waits**: it runs before the question shows. For a permission the documentation is silent |
+| send a message at any time, like typing | no                  | only with **channels**: a research preview, switched on at every start, approved plugins only                             |
 
-**So: can a reply be sent into a running session at all?** Into one that has finished its turn: yes,
-by the documentation. But it reaches Claude as a system reminder, not as a message from you, so we
-must see how well it follows it. Into one in the middle of its work: no, except with channels.
+**So the open part is the way back.** A hook can answer, but a hook that waits hides the question from
+the person at the computer, and that is not wanted: both places should be able to answer, and the first
+answer wins. The spike [#319](https://github.com/FreshlyBrewedCode/openshrimp/issues/319) looks for the
+way, the ask tool, channels and the Agent SDK included, and for a clean interface that another harness
+can use too.
 
-**The catch.** A hook that answers must wait for you. For a choice, the question does not show in the
-terminal while it waits: someone at the computer would look at a silent session. For a permission the
-documentation does not say whether both show. "Answer it there" ends the wait, and the terminal then
-asks as usual. So waiting must be something you switch on, at least until we have tried it.
-
-**Privacy.** Today the plugin sends the hub a headline and the question's first line. For this the
-whole question, and the last message of a turn, would go to your own hub, and to its small model if
-it shortens them. They are kept only while the question is open. It needs its own switch, like
-`headline=off` today, and a line in the README.
-
-## The first small version
-
-**The grid asks, and you can read it.** The question moves into the grid, the grid turns orange, the
-middle button opens the question with its short text, and there are "Later" and "Answer it there". No
-answer leaves the shrimp, so it depends on nothing we have not tried. It already ends the pile, and
-it works for every integration there is.
+**Privacy.** Today the plugin sends the question's first line. From the first version on it sends the
+whole ask to your own hub, and the hub's small model may read it to shorten it. It is kept only while the
+agent asks (proposed). Whether this gets a switch of its own beside the headline settings is settled in
+#318. The README says what is sent.
 
 # What it needs
 
-Small is a pull request of a day or less, medium a few days, large needs an epic of its own.
+Small is a pull request of a day or less, medium a few days.
 
-| Part         | What                                                                                                                                     | Size        |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| hub          | the agent's entry carries its question; no own widget any more; order and waking by question; "Later" and its 30 minutes                 | medium      |
-| hub          | the short text: the small model, the rule without it, kept only while open                                                               | small       |
-| hub          | the way back: an integration waits for an answer; sent, taken, not delivered, first answer counts                                        | medium      |
-| hub          | a dictated reply that goes to the agent and not to the assistant                                                                         | medium      |
-| schema       | an entity may ask (text, kind, options); a grid that asks is orange. Reverses a rule, see below                                          | small       |
-| protocol     | "this question was opened", "put off", "picked n", "reply to this question"; all added, nothing changed                                  | small       |
-| firmware     | the orange grid, its black icons, the pointer that stays on a question                                                                   | medium      |
-| firmware     | the opened card with pills (they exist), the list with pages (new), undo, "what it heard"                                                | medium      |
-| phone app    | one pane per project, the whole text, choices, "Yours, over there"; talking comes with round 11                                          | medium      |
-| plugin       | send the whole question; then wait for an answer, behind a switch                                                                        | small, then medium |
+| Part      | What                                                                                                             | Size   |
+| --------- | ---------------------------------------------------------------------------------------------------------------- | ------ |
+| hub       | the agent's entry carries its questions; no own widget any more; order and waking by question; "Later"           | medium |
+| hub       | the short text: the small model, the cut without it, kept only while asked                                       | small  |
+| hub       | the way back: sent, taken, not delivered, the first answer counts                                                | medium |
+| hub       | a dictated reply that goes to the agent and not to the assistant                                                 | medium |
+| hub       | an ask tool on the MCP server                                                                                    | small  |
+| schema    | an entity may ask (text, options, several); reverses a rule, see below                                           | small  |
+| protocol  | "this question was opened", "put off", later "picked", "reply to this question"; all added, nothing changed      | small  |
+| firmware  | the orange head over the black roster, the head alone below a half, the dark tone under a roster, the pointer    | medium |
+| firmware  | the opened card with "Later" (the pills exist)                                                                   | small  |
+| firmware  | the list with pages and checks (new), "what it heard"                                                            | medium |
+| phone app | one pane per project, the whole text, choices; talking comes with round 11                                       | medium |
+| plugin    | send the whole ask, only while the question tool is open; later the way back                                     | small, then as #319 finds |
 
-- **It reverses a rule.** [ADR 0002](../../adr/0002-widget-format.md) says of the grid's element: "the
-  root never asks (an item that asks has its own ask widget beside the grid)". If the owner agrees,
-  the first pull request amends it.
-- **Memory on the small board:** several grids at once are already tight there (#305). An opened
-  question is sent when you open it, not with every grid. To be measured, not assumed.
+- **It reverses a rule.** [ADR 0002](../../adr/0002-widget-format.md), amendment 3: "the root never asks
+  (an item that asks has its own ask widget beside the grid)", and "the pane is always black". #318
+  amends both, and says that a grid may have two surfaces.
+- **Keep A within reach:** the surface of the roster is one decision in one place, not spread over the
+  layout.
+- **Memory on the small board:** several grids at once are already tight there (#305). An opened question
+  is sent when you open it, not with every grid. To be measured, not assumed.
 - **Older firmware** does not know an asking grid. For it the hub keeps today's widget beside the grid.
 
 ## The order of small pieces
 
-1. **The spike, half a day:** does a waiting hook silence the terminal, and does a woken session follow
-   a reply? It changes pieces 4 to 6, not 2 and 3.
-2. **The grid asks** (hub, schema, firmware): orange, the question, the order, waking.
-3. **The question opened, to read:** the short text, "Later", "Answer it there". With this the first
-   small version is done.
-4. **The whole text on the phone.**
-5. **Yes, no and a choice** from the shrimp, with undo and "taken", behind the switch.
-6. **A dictated reply** to an agent that waits.
-7. **Later:** channels when they are no longer a preview, and other agent programs.
+1. **The first version** ([#318](https://github.com/FreshlyBrewedCode/openshrimp/issues/318)): the grid
+   asks with the orange head, the middle button opens the question to read, "Later" is the only answer.
+   You answer at the computer and the question goes by itself. The plugin sends every question of an ask.
+2. **The spike** ([#319](https://github.com/FreshlyBrewedCode/openshrimp/issues/319)), beside it: how an
+   answer gets into a waiting session while the terminal stays usable.
+3. **A choice and several questions,** answered from the shrimp.
+4. **A dictated reply.**
+5. **The whole text and the same answers on the phone.**
+6. **The ask tool** on the hub's MCP server, for a harness without a question tool.
+7. **A permission,** once #319 has said what protects an "Allow". Until then the plugin does not report
+   permissions as questions.
+
+Pieces 3 to 7 wait for the spike's verdict, which may turn them around.
 
 ## Against the principles
 
-- **1, glanceable:** one headline, the question. Reading more is a press away, and is meant to be.
-- **2, the OS owns layout:** the hub says "this agent asks, these are the options". Where they stand
-  is the shrimp's business.
-- **5, safe by default:** nothing is answered by one careless press, a command is never summed up, and
-  waiting for answers is off until switched on.
-- **6, bring your own brain:** every program that can report a text gets the orange grid.
+- **1, glanceable:** one headline, the question. Reading more is a press away.
+- **2, the OS owns layout:** the hub says "this agent asks, these are the options". Where they stand, and
+  which part is orange, is the shrimp's business.
+- **5, safe by default:** a command is never summed up, and allowing one takes the whole hold.
+- **6, bring your own brain:** any program that can report a question gets the orange head.
 - **9, playful, not noisy:** a question lights the screen once. A finished agent does not call you.
 
-# For the owner to judge
+# The questions for the owner, answered
 
-1. **The grid: A, B or C?** Recommended: **A**, the whole grid turns orange.
-2. **The opened question: P, L or T, and is the three-second "Undo" right?** Recommended: **P, with the
-   undo**.
-3. **Does a finished agent call you only when its last message asks something?** Recommended: **yes**;
-   otherwise every finished turn is orange.
-4. **May the whole question and an agent's last message go to your hub and its small model?**
-   Recommended: **yes, with a switch to turn it off**.
-5. **Does "Later" come back by itself after 30 minutes?** Recommended: **yes**; "Answer it there" does
-   not.
-6. **May a session wait silently for the shrimp's answer while the terminal shows nothing?**
-   Recommended: **only where you switch it on**, until the spike shows that both can ask.
+1. **The grid: A, B or C?** Recommended was A. **B**, with A as the way back.
+2. **The opened question: P, L or T, and a three-second "Undo"?** Recommended was P with the undo. **P,
+   without it**, and without "Answer it there".
+3. **Does a finished agent call you when its last message asks something?** Recommended was yes. **No.**
+   The integration says what is a question; the hub does not read an agent's text.
+4. **May the whole question go to your hub and its small model?** Recommended was yes. **Yes.** The last
+   message of a turn is no longer needed.
+5. **Does "Later" come back after 30 minutes?** Recommended was yes. **Yes**, unless the question was
+   answered or the agent went on.
+6. **May a session wait silently for the shrimp's answer?** Recommended was only where you switch it on.
+   **No.** The spike looks for a way in which both places can answer.
+
+## Proposed, not decided
+
+Added while redrawing, each to be judged in the build or in daily use:
+
+1. **The widget under a roster takes the second dark tone,** so that the orange head and its roster read
+   as one.
+2. **Below a half an asking grid is the orange head alone,** with its name and the question.
+3. **The head is black while it shows an agent that does not ask.**
+4. **"Allow" on a permission takes the whole hold, never a tap;** and no "Allow" for a command that does
+   not fit.
+5. **An opened question counts the questions of its ask,** the grid counts the agents; picked answers are
+   kept until the last one is sent; checks and "Send 2" where several may be picked.
+6. **A question that comes back from "Later" does not light a dark screen.**
+7. **The whole ask is kept on the hub only while the agent asks.**
 
 ## Not checked
 
-- Nothing was tried with a real session; section 4 is from the documentation alone.
-- The pale icons on orange must be seen on the real panel. On the board at real size they are faint.
+- Nothing was tried with a real session; section 4 is from the documentation, apart from what the plugin
+  reports today.
+- Whether two colours read as one widget, and whether the second dark tone under the roster can be seen,
+  on the real panel.
 - Whether a small model shortens a long technical question well enough.
 - The heap on the small board with an opened question and several grids.
 
@@ -282,6 +310,5 @@ Small is a pull request of a day or less, medium a few days, large needs an epic
 - Answering straight from the grid, without opening: with several agents you would not know which one
   you answer.
 - One answer for all who ask, and "always allow": both are too easy to press and hard to take back.
-- Several questions in one go (Claude Code may ask up to four): they come one after the other, as
-  "the next question" does.
+- Giving a finished agent its next instruction from the shrimp. It does not ask, so it has no card here.
 - Reading the question aloud.

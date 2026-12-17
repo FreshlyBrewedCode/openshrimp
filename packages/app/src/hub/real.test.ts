@@ -24,7 +24,7 @@ import {
 
 /**
  * The phone app's real client against a real hub (#162): `serve` in this process (temp dirs,
- * port 0, a scripted brain), `openshrimp phone`'s own code for the enrolment, the simulator's own
+ * port 0, a scripted brain), `openshrimp device invite`'s own code for the enrolment, the simulator's own
  * client as the shrimp, the owner link over real sockets and the real link (WebAssembly in Bun).
  */
 
@@ -483,6 +483,18 @@ describe("requests", () => {
     expect(file().calendar.tools.create_event).toBe("asks");
     await client.setRole("assistant", "claude-code", "opus");
     await until(() => client.settings.get().roles[0]?.model === "opus");
+    // Headlines (#213): the hub writes brain.json and the settings follow.
+    expect(client.settings.get().headlines?.sources.map((x) => x.id)).toEqual([
+      "off",
+      "first-line",
+      "prompt",
+    ]);
+    expect(await client.setHeadlines({ source: "off", style: "Say the kind first." })).toBe("now");
+    await until(() => client.settings.get().headlines?.source === "off");
+    expect(client.settings.get().headlines?.style).toBe("Say the kind first.");
+    const brain = JSON.parse(readFileSync(join(k.dirs.config, "brain.json"), "utf8"));
+    expect(brain.agentHeadlineStyle).toBe("Say the kind first.");
+    expect(brain.assistant.acp.model).toBe("opus");
     const bad = await client.setRole("assistant", "api", "gpt").catch((e) => e);
     expect(bad).toBeInstanceOf(HubError);
     expect((bad as HubError).code).toBe("invalid");
@@ -769,7 +781,7 @@ describe("the client without a hub", () => {
 
   test("the hub's refusals become sentences; an ask keeps its first and last answers", () => {
     expect(refusal("not-paired", "Home hub")).toMatchObject({ reason: "removed" });
-    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp phone");
+    expect(refusal("not-paired", "Home hub").fix).toContain("openshrimp device invite");
     expect(refusal("version", "Home hub").fix).toContain("too old");
     const a = toAsk({
       id: "widget:x",

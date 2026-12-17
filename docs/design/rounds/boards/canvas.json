@@ -127,7 +127,15 @@
     "R11Desktop.dc.html": {"h": 3946, "title": "A desktop window", "w": 920, "x": 8640, "y": 0, "page": "r11"},
     "R11Dark.dc.html": {"h": 2268, "title": "Dark", "w": 920, "x": 9640, "y": 0, "page": "r11"},
     "R11TrueHome.dc.html": {"h": 844, "title": "Home at real size", "w": 390, "x": 10640, "y": 0, "page": "r11"},
-    "R11TrueTalk.dc.html": {"h": 844, "title": "Talking at real size", "w": 390, "x": 11110, "y": 0, "page": "r11"}
+    "R11TrueTalk.dc.html": {"h": 844, "title": "Talking at real size", "w": 390, "x": 11110, "y": 0, "page": "r11"},
+    "R12Grid.dc.html": {"h": 2243, "title": "The asking grid, three directions", "w": 920, "x": 0, "y": 0, "page": "r12"},
+    "R12Moments.dc.html": {"h": 2720, "title": "The asking grid, every moment", "w": 920, "x": 1000, "y": 0, "page": "r12"},
+    "R12Share.dc.html": {"h": 2452, "title": "The asking grid beside others", "w": 920, "x": 2000, "y": 0, "page": "r12"},
+    "R12Open.dc.html": {"h": 2150, "title": "The question opened, three directions", "w": 920, "x": 3000, "y": 0, "page": "r12"},
+    "R12Answer.dc.html": {"h": 3654, "title": "Answering, step by step", "w": 920, "x": 4000, "y": 0, "page": "r12"},
+    "R12After.dc.html": {"h": 2394, "title": "After the answer", "w": 920, "x": 5000, "y": 0, "page": "r12"},
+    "R12Phone.dc.html": {"h": 1920, "title": "The phone app's side", "w": 920, "x": 6000, "y": 0, "page": "r12"},
+    "R12True.dc.html": {"h": 1096, "title": "At the real size", "w": 920, "x": 7000, "y": 0, "page": "r12"}
   },
   "createdOnFiles": {"at": "2026-12-04T07:30:00Z", "v": 1},
   "designSystems": [],
@@ -262,8 +270,16 @@
     "R11Desktop.dc.html",
     "R11Dark.dc.html",
     "R11TrueHome.dc.html",
-    "R11TrueTalk.dc.html"
+    "R11TrueTalk.dc.html",
+    "R12Grid.dc.html",
+    "R12Moments.dc.html",
+    "R12Share.dc.html",
+    "R12Open.dc.html",
+    "R12Answer.dc.html",
+    "R12After.dc.html",
+    "R12Phone.dc.html",
+    "R12True.dc.html"
   ],
-  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}, {"id": "r10", "name": "Round 10"}, {"id": "r11", "name": "Round 11"}],
+  "pages": [{"id": "r1", "name": "Round 1"}, {"id": "r2", "name": "Round 2"}, {"id": "r3", "name": "Round 3"}, {"id": "r4", "name": "Round 4"}, {"id": "r5", "name": "Round 5"}, {"id": "r6", "name": "Round 6: mobile"}, {"id": "r7", "name": "Round 7"}, {"id": "r8", "name": "Round 8"}, {"id": "r9", "name": "Round 9"}, {"id": "r10", "name": "Round 10"}, {"id": "r11", "name": "Round 11"}, {"id": "r12", "name": "Round 12"}],
   "title": "OpenShrimp UI Atlases"
 }

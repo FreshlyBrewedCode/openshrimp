@@ -766,4 +766,4 @@ if (require.main === module) {
   }
   console.log(all.length, 'boards written:', all.map((b) => b.file).join(' '));
 }
-module.exports = { REASONS };
+module.exports = { REASONS, R10CSS, ann, finger, h2, rules, cell, rows3, tl, pill, CHECKG, phone, pane, pcol, ic, thumb, sec, shrimpPane, prowP, pcell, prows };

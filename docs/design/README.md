@@ -1387,3 +1387,6 @@ The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R
 Decided, mostly not built yet (the round says what the user decided): round 11, the phone app becomes
 useful (`R11Shape`, `R11Talk`, `R11Morph`, `R11TalkEdge`, `R11Sent`, `R11Settings`, `R11Connect`, `R11Apps`, `R11Desktop`, `R11Dark`,
 `R11TrueHome`, `R11TrueTalk`; [round-11-phone.md](rounds/round-11-phone.md)).
+Decided, not built yet: round 12, an agent's question in the grid and answered (`R12Grid`,
+`R12Moments`, `R12Share`, `R12Open`, `R12Answer`, `R12After`, `R12Phone`, `R12True`;
+[round-12-questions.md](rounds/round-12-questions.md)).

@@ -16,6 +16,7 @@ node r8-boards.cjs
 node r9-boards.cjs
 node r10-boards.cjs
 node r11-boards.cjs
+node r12-boards.cjs
 node flatten.cjs boards html
 # LD_LIBRARY_PATH is cleared because an inherited one breaks Nix's Chromium (glibc mismatch).
 env -u LD_LIBRARY_PATH nix shell nixpkgs#chromium -c bash -c '

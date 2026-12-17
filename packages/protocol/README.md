@@ -72,7 +72,10 @@ Each list has unique ids. Replaying a change immediately is harmless. A change m
 keep it, or send `null` to clear it. Adding or removing a prop changes the widget shape.
 Apply the change at `rev`, then adopt `nextRev` if present. Other props such as the shelf
 caption use ordinary patches.
-A device that loses a frame or cannot apply a change reconnects for full definitions.
+After a lost frame, reconnect for full definitions. A device that cannot apply a grid
+change reconnects once for full definitions and omits `gridPatches` from every subsequent
+`hello` until reboot. The hub then sends whole arrays, so an unreadable item cannot
+cause a reconnect loop.
 
 ## Built for a small device on a slow link
 

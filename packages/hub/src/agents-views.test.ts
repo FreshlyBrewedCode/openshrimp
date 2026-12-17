@@ -12,6 +12,7 @@ import {
   GRID_SHOWN_MAX,
   gridWidget,
   projectGridId,
+  STOPPED_MAX,
   STOPPED_MS,
   VIEW_TTL_MS,
   VIEWS_MAX,
@@ -503,7 +504,7 @@ describe("asked views, bounded (#307's review)", () => {
     expect(ids(hub, view.id)).toEqual(["a0"]);
   });
 
-  test(`at most ${VIEWS_MAX} views: a new one takes the place of the oldest, and says so`, async () => {
+  test(`at most ${VIEWS_MAX} views: a new one replaces the oldest on the shelf, never one on the screen`, async () => {
     const { hub, agents, clock } = setup({ view: "each" });
     const ps = ["p1", "p2", "p3", "p4"];
     for (const p of ps) ok(agents.report(`s-${p}`, work(p)));
@@ -511,9 +512,16 @@ describe("asked views, bounded (#307's review)", () => {
       clock.advance(1000);
       return ok(agents.showView({ project: p })).id;
     });
-    // Asked again, the first is the newest now.
-    clock.advance(1000);
-    expect(ok(agents.showView({ project: "p1" }))).not.toHaveProperty("replaced");
+    for (const v of vs) expect(hub.where(v)).toBe("screen");
+    // All three on the screen: the user may be looking at any of them, so none goes.
+    expect(agents.showView({ project: "p4" })).toEqual({
+      ok: false,
+      error:
+        '3 views are on the screen (project "p1"; project "p2"; project "p3"); put one away first.',
+    });
+    // Two on the shelf: the older of those goes, though p1 on the screen is older still.
+    for (const v of [vs[2]!, vs[1]!])
+      expect(hub.putAway([v], assistant, { named: true })).toMatchObject({ hidden: [v] });
     clock.advance(1000);
     const ctx = { owner: "token:assistant", compose: true, agents };
     const r = await callTool(hub, "show_agents", { project: "p4" }, ctx);
@@ -521,8 +529,47 @@ describe("asked views, bounded (#307's review)", () => {
       `Showing 1 agent as "${viewId({ project: "p4" })}"; the hub keeps it current. It replaced the oldest view (project "p2").`,
     );
     expect(hub.has(vs[1]!)).toBe(false);
-    expect(hub.has(vs[0]!)).toBe(true);
-    expect(hub.has(vs[2]!)).toBe(true);
+    expect(hub.where(vs[0]!)).toBe("screen");
+    expect(hub.where(vs[2]!)).toBe("shelf");
+    // Asked again, a view is the newest: nothing is replaced.
+    expect(ok(agents.showView({ project: "p1" }))).not.toHaveProperty("replaced");
+  });
+
+  test("a session without subagents at work: the answer says it shows the session", async () => {
+    const { hub, agents } = setup({ view: "each" });
+    ok(agents.report("s1", work("openshrimp")));
+    const ctx = { owner: "token:assistant", compose: true, agents };
+    const r = await callTool(hub, "show_agents", { parent: "s1" }, ctx);
+    expect((r.content[0] as { text: string }).text).toBe(
+      `Showing the session (no subagent at work now) as "${viewId({ parent: "s1" })}"; the hub keeps it current.`,
+    );
+  });
+
+  test("a day by the wall clock: checked hourly and on every change; a clock stepped back is no end", () => {
+    const clock = new ManualClock();
+    const later: number[] = [];
+    const spy = {
+      now: () => clock.now(),
+      later: (ms: number, fn: () => void) => (later.push(ms), clock.later(ms, fn)),
+    };
+    const hub = new Hub({ dev: true, clock: spy, log: () => {} });
+    const agents = new Agents(hub, spy, { log: () => {}, view: "each" });
+    cleanups.push(() => (agents.close(), hub.close()));
+    ok(agents.report("s1", work("openshrimp")));
+    const before = later.length;
+    const v = ok(agents.showView({ project: "openshrimp" })).id;
+    // The view's timer is never longer than an hour (setTimeout holds 24.8 days at most, and
+    // the clock may step).
+    expect(later.length).toBeGreaterThan(before);
+    expect(Math.max(...later.slice(before))).toBeLessThanOrEqual(3_600_000);
+    // Stepped back 25 days: the view is not over (its start is in the future: counted from now).
+    clock.t -= 25 * 24 * 3_600_000;
+    ok(agents.report("s1", work("openshrimp")));
+    expect(hub.has(v)).toBe(true);
+    // Stepped forward past its day: over at the next change, before any timer.
+    clock.t += VIEW_TTL_MS;
+    ok(agents.report("s1", work("openshrimp")));
+    expect(hub.has(v)).toBe(false);
   });
 
   test("a view ends a day after it was asked for, restart or not", () => {
@@ -570,6 +617,26 @@ describe("asked views, bounded (#307's review)", () => {
     // Asked for while none works: the session, for now.
     ok(agents.report("s2", work("api")));
     expect(ids(hub, ok(agents.showView({ parent: "s2" })).id)).toEqual(["s2"]);
+  });
+
+  test("a stop before the subagent's first report: its late reports are refused too, bounded", () => {
+    const { hub, agents, clock } = setup({ view: "each" });
+    const name = () => (hub.get("agent-s1")!.spec as Spec).elements.name!.props.text as string;
+    ok(agents.report("s1", work("openshrimp")));
+    agents.remove("a1");
+    expect(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }).ok).toBe(
+      false,
+    );
+    expect(name()).toBe("openshrimp");
+    // A top-level agent of that id is not a subagent's late report: taken.
+    agents.remove("s2");
+    ok(agents.report("s2", work("api")));
+    // Bounded: many stops of unknown ids keep at most STOPPED_MAX, the oldest go first.
+    for (let i = 0; i < STOPPED_MAX + 10; i++) agents.remove(`x${i}`);
+    ok(agents.report("x0", { parent: "s1", state: "working", headline: "Explore" }));
+    expect(agents.report(`x${STOPPED_MAX + 9}`, { parent: "s1", state: "working" }).ok).toBe(false);
+    clock.advance(STOPPED_MS);
+    ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
   });
 
   test("a subagent's report that its stop overtook does not bring it back", () => {

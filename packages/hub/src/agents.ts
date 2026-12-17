@@ -178,6 +178,10 @@ export const CHILD_TTL_MS = 30 * 60 * 1000;
  * parent's count until its silence ran out.
  */
 export const STOPPED_MS = 60 * 1000;
+/** At most this many stopped subagents are remembered (the oldest go first). */
+export const STOPPED_MAX = 256;
+/** An asked view's age is looked at least this often (a timer never longer: the clock may step). */
+const VIEW_CHECK_MS = 60 * 60 * 1000;
 /** At most this many views an assistant asked for (`showView`); a new one replaces the oldest. */
 export const VIEWS_MAX = 3;
 /** An asked view ends this long after it was asked for (asked again: from then), restart or not. */
@@ -935,11 +939,12 @@ export class Agents {
     }
     const prev = this.known.get(id);
     // A subagent stopped just now: a report it sent before its stop, overtaken (no log: a beat).
+    // Only a subagent's report (a stop can come before its first one: the id was unknown then).
     const stoppedUntil = this.stopped.get(id);
     if (stoppedUntil !== undefined) {
-      if (stoppedUntil > this.clock.now())
+      if (stoppedUntil <= this.clock.now()) this.stopped.delete(id);
+      else if ((parsed.data.parent ?? prev?.parent) !== undefined)
         return { ok: false, error: `subagent "${id}" stopped; reports sent before are ignored` };
-      this.stopped.delete(id);
     }
     // A subagent (#306): its parent is fixed by its first report (a known agent never gains one
     // or changes it: its widget, its count and its removal hang on it) and is a top-level agent
@@ -1235,6 +1240,7 @@ export class Agents {
         wanted.push({ g, all: gridOrder(list, this.order) });
       }
     }
+    for (const g of [...this.asked.values()]) this.viewOver(g);
     for (const g of this.asked.values()) {
       let all = gridOrder(
         entries.filter((e) => matches(e.a, g.where)),
@@ -1406,11 +1412,19 @@ export class Agents {
     let g = this.asked.get(id);
     let replaced: string | undefined;
     if (!g) {
-      // At most VIEWS_MAX: a new one takes the place of the oldest.
+      // At most VIEWS_MAX: a new one takes the place of the oldest on the shelf, else of the
+      // oldest not on the screen; never of one the user sees.
       if (this.asked.size >= VIEWS_MAX) {
-        const oldest = [...this.asked.values()].sort((x, y) => x.at - y.at)[0]!;
-        replaced = describe(oldest.where);
-        this.endView(oldest);
+        const byAge = [...this.asked.values()].sort((x, y) => x.at - y.at);
+        const at = (g: Grid) => this.hub.where(g.id);
+        const old = byAge.find((g) => at(g) === "shelf") ?? byAge.find((g) => at(g) !== "screen");
+        if (!old)
+          return {
+            ok: false,
+            error: `${VIEWS_MAX} views are on the screen (${byAge.map((g) => describe(g.where)).join("; ")}); put one away first.`,
+          };
+        replaced = describe(old.where);
+        this.endView(old);
       }
       this.asked.set(id, (g = newGrid(id, where, "asked", now)));
     }
@@ -1425,16 +1439,34 @@ export class Agents {
     return { ok: true, id, agents: n, ...(replaced !== undefined ? { replaced } : {}) };
   }
 
-  /** The asked view ends {@link VIEW_TTL_MS} after it was asked for. */
+  /**
+   * The asked view ends {@link VIEW_TTL_MS} after it was asked for, by the wall clock: looked at
+   * on every render and at least hourly (a timer is never longer, so a clock stepped either way
+   * is noticed within the hour). A start in the future (a clock stepped back) counts from now.
+   */
   private endViewLater(g: Grid) {
     this.viewEnds.get(g.id)?.();
+    if (this.viewOver(g)) return;
+    const left = g.at + VIEW_TTL_MS - this.clock.now();
     this.viewEnds.set(
       g.id,
-      this.clock.later(Math.max(0, g.at + VIEW_TTL_MS - this.clock.now()), () => {
+      this.clock.later(Math.min(Math.max(0, left), VIEW_CHECK_MS), () => {
         this.viewEnds.delete(g.id);
-        if (this.asked.get(g.id) === g) this.endView(g);
+        if (this.asked.get(g.id) === g && !this.viewOver(g)) this.endViewLater(g);
       }),
     );
+  }
+
+  /** Whether an asked view's day is over (then it is ended); a start in the future is now. */
+  private viewOver(g: Grid): boolean {
+    const now = this.clock.now();
+    if (g.at > now) {
+      g.at = now;
+      this.saveView(g);
+    }
+    if (now - g.at < VIEW_TTL_MS) return false;
+    if (this.asked.get(g.id) === g) this.endView(g);
+    return true;
   }
 
   private saveView(g: Grid) {
@@ -1471,7 +1503,7 @@ export class Agents {
       const g = newGrid(name, parsed.data.where, "asked", parsed.data.at);
       this.asked.set(name, g);
       // Its day over while the hub was down: it ends (and its document goes) as it would have.
-      if (this.clock.now() - g.at >= VIEW_TTL_MS) this.endView(g);
+      this.viewOver(g);
     }
     // Never more than VIEWS_MAX (documents from elsewhere): the newest stay.
     const newest = [...this.asked.values()].sort((x, y) => y.at - x.at);
@@ -1589,10 +1621,17 @@ export class Agents {
    */
   remove(id: string): boolean {
     const a = this.known.get(id);
-    if (a?.parent !== undefined) {
+    // A subagent stopped, or an id not known yet (a stop that came before the first report): its
+    // late reports are refused for a while (only those with a parent, see `report`).
+    if (a?.parent !== undefined || !a) {
       const now = this.clock.now();
       for (const [k, until] of this.stopped) if (until <= now) this.stopped.delete(k);
+      this.stopped.delete(id);
       this.stopped.set(id, now + STOPPED_MS);
+      for (const k of this.stopped.keys()) {
+        if (this.stopped.size <= STOPPED_MAX) break;
+        this.stopped.delete(k);
+      }
     }
     for (const [k, c] of [...this.known]) if (c.parent === id) this.removeOne(k);
     const shown = this.removeOne(id);

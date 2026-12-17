@@ -2153,7 +2153,9 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   - a subagent its integration stopped (`DELETE`) is remembered for **a minute**: a report for it
     in that minute is `400` and changes nothing (the plugin sends in the background, so the stop
     can overtake the subagent's last tool-call report, which would bring it back as a ghost in
-    the count);
+    the count). A stop for an id the hub does not know yet (it came before the subagent's first
+    report) is remembered too; it refuses only reports with a `parent`, so a top-level agent of
+    that id is taken. At most 256 are remembered, the oldest go first;
   - in the data dir a subagent's document is **format 2** (`"v": 2`, with its `parent`): the
     release before reads format 1 only, so it skips such a document (and logs that a newer hub
     wrote it) instead of showing a subagent as an agent of its own; the top-level agents stay
@@ -2284,9 +2286,14 @@ session's agent id), "every Claude Code session" (`source`). It answers `Showing
   project's grid (order, the shared cap, waking, patches). In the shared cap the views on the
   screen get their first agent first, then **every project's grid its first** (by their most
   urgent), and only then the rest by attention: a view never takes a project's grid off.
-- **At most 3 views.** A fourth takes the place of the oldest, and the answer says so (`It
-replaced the oldest view (project "api").`). A view **ends 24 hours after it was asked for**
-  (asked again: from then), restart or not.
+- **At most 3 views.** A fourth takes the place of the oldest on the shelf, else of the oldest
+  not on the screen (waiting for room), and the answer says so (`It replaced the oldest view
+(project "api").`); never of one on the screen, which the user may be looking at: with all
+  three there, a fourth is refused ("put one away first"). A view **ends 24 hours after it was
+  asked for** (asked again: from then), restart or not, by the wall clock: looked at on every
+  change and at least hourly (no timer is longer, so a clock stepped either way is noticed); a
+  start in the future (a clock stepped back) counts from now. A view of a session with no
+  subagent at work answers `Showing the session (no subagent at work now) …`.
 - The same filter again gives the same widget (brought back if it was put away). With the view
   `grid`, a filter of a project alone is that project's own grid, not a second one.
 - It **leaves like any widget**: dismissed, or when no agent is left in it; it is then over and

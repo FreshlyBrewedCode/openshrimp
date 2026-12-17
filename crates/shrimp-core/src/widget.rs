@@ -1233,7 +1233,8 @@ impl Widget {
                 },
             )
             .transpose()?;
-        let order = change.order.as_deref();
+        let order = change.read_order()?;
+        let order = order.as_deref();
         let position = |id: &str| match order {
             Some(ids) => ids.iter().position(|v| v == id),
             None => items.iter().position(|i| i.id == id),

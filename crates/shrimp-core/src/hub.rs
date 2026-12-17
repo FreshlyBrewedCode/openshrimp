@@ -126,6 +126,8 @@ pub struct Hub {
     opened: Option<Opened>,
     /// The hub's shelf level (`welcome`'s `shelf`, [`crate::shelf`]): 0 for an older hub.
     pub shelf: u8,
+    /// Kept across reconnects for this boot, even when the hub offers grid changes again.
+    whole_grids: bool,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the
@@ -238,6 +240,17 @@ impl Hub {
         })
     }
 
+    /// Whether to echo an offer of grid patches on the next link.
+    pub fn grid_patches(&self) -> bool {
+        !self.whole_grids
+    }
+
+    fn reject_grid(&mut self, reason: &str) -> Effect {
+        self.whole_grids = true;
+        log::warn!("hub: grid change rejected ({reason}), using whole arrays until reboot");
+        Effect::Resync
+    }
+
     pub fn apply(&mut self, msg: HubMessage) -> Effect {
         self.apply_on(msg, None)
     }
@@ -298,7 +311,9 @@ impl Hub {
                     Effect::None
                 }
             }
-            HubMessage::InvalidGrids => Effect::Resync,
+            // Even a peer that ignores the new hello cannot force a reconnect loop.
+            HubMessage::InvalidGrids | HubMessage::Grids(_) if self.whole_grids => Effect::None,
+            HubMessage::InvalidGrids => self.reject_grid("invalid frame"),
             HubMessage::Grids(changes) => {
                 let settled = still.filter(|f| Some(*f) == self.frame.as_ref());
                 let mut redraw = false;
@@ -326,10 +341,7 @@ impl Hub {
                     }) {
                         Ok(GridEdit::Same) => continue,
                         Ok(edit) => edit,
-                        Err(e) => {
-                            log::warn!("hub: grid change rejected: {e}");
-                            return Effect::Resync;
-                        }
+                        Err(e) => return self.reject_grid(e),
                     };
                     if skip(edit) {
                         self.note_change(id);
@@ -987,31 +999,44 @@ mod tests {
     }
 
     #[test]
-    fn a_future_status_missing_from_a_definition_needs_a_fresh_definition() {
+    fn an_unreadable_item_causes_only_one_resync_per_boot() {
+        use crate::protocol::{Hello, HubIntro};
+        let intro =
+            HubIntro::parse(br#"{"t":"hub","v":3,"hubId":"test","name":"Hub","gridPatches":true}"#)
+                .unwrap();
+        let hello =
+            |h: &Hub| Hello::for_link("device", "test", Some(&intro), h.grid_patches()).to_json();
         let a = item("a", "working", "A");
-        let b = item("b", "paused", "B");
+        let b = item("b", "paused", "B"); // A future status this reader skips.
         let c = item("c", "working", "C");
-        let mut h = hub(&[
-            &define(&[a.clone(), b.clone()], 1),
-            &scene(&[("g", "full")]),
-        ]);
-        let ids = |h: &Hub| {
-            h.widget("g")
-                .unwrap()
-                .entities()
-                .unwrap()
-                .0
-                .iter()
-                .map(|i| i.id.clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(ids(&h), ["a"]);
         let edit = delta(core::slice::from_ref(&c), &["c", "a", "b"]);
-        assert_eq!(h.apply(HubMessage::parse(&edit).unwrap()), Effect::Resync);
-        assert_eq!(ids(&h), ["a"]);
-        h.apply(HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"test","now":0}"#).unwrap());
-        h.apply(HubMessage::parse(&define(&[c, a, b], 1)).unwrap());
-        assert_eq!(ids(&h), ["c", "a"]);
+        let full = patch(&[c, a.clone(), b.clone()]);
+        let initial = define(&[a, b], 1);
+        let mut h = Hub::default();
+        let mut resyncs = 0;
+        for connection in 0..5 {
+            h.reset();
+            let offered = hello(&h).contains("gridPatches");
+            assert_eq!(offered, connection == 0);
+            h.apply(HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"test","now":0}"#).unwrap());
+            h.apply(HubMessage::parse(&initial).unwrap());
+            assert_eq!(h.widget("g").unwrap().entities().unwrap().0.len(), 1);
+            let change = if offered { &edit } else { &full };
+            if h.apply(HubMessage::parse(change).unwrap()) == Effect::Resync {
+                resyncs += 1;
+                continue;
+            }
+            let (items, _) = h.widget("g").unwrap().entities().unwrap();
+            assert_eq!(
+                items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+                ["c", "a"]
+            );
+            // Stray frames after opt-out cannot drop this link.
+            assert_eq!(h.apply(HubMessage::parse(&edit).unwrap()), Effect::None);
+            assert_eq!(h.apply(HubMessage::InvalidGrids), Effect::None);
+        }
+        assert_eq!(resyncs, 1);
+        assert!(hello(&Hub::default()).contains("gridPatches"));
     }
 
     #[test]
@@ -1089,8 +1114,6 @@ mod tests {
 
     #[test]
     fn a_bad_change_never_applies_half_a_grid() {
-        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
-        let before = h.widget("g").unwrap().clone();
         let change = item("s1", "calm", "Updated");
         for text in [
             delta(&[change.clone(), "{}".into()], &[]),
@@ -1101,6 +1124,8 @@ mod tests {
             delta(core::slice::from_ref(&change), &["s1", "new"]),
             delta(&[], &["s1"]).replace(r#"["s1"]"#, "[]"),
         ] {
+            let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+            let before = h.widget("g").unwrap().clone();
             assert_eq!(h.apply(HubMessage::parse(&text).unwrap()), Effect::Resync);
             assert_eq!(h.widget("g"), Some(&before));
             assert!(!h.changed());

@@ -1865,14 +1865,18 @@ means whole-array patches. See [ADR 0003](../adr/0003-device-protocol-and-contro
 `HubMessage::Grids` borrows the received frame. Each change names a widget revision
 and an element. `Widget::patch_grid` validates the ids and replacements before editing
 the vector, decoding one item at a time a second time to apply it. The trade is CPU
-time for bounded temporary storage even if every headline changes. A change can also
+time for keeping only one extra decoded item at a time. A change can also
 set or clear the grid name and count, advancing to `nextRev` when their presence changes.
-Lists of changes, replacements and ordered ids are bounded at 32 during decode. A
-rejected change invalidates later diffs. The board logs `grid-resync`, leaves the link
-and waits five seconds before reconnecting for full definitions.
+Each list of changes, replacements or ordered ids is limited to 32 entries. The reader
+borrows order lists from the frame and decodes one grid's ids at a time. A batch of
+32 orders of 32 ids peaked at 6,656 extra bytes on the 64-bit host.
 
-Old words needed
-by a visible animation still cost memory. A settled hidden grid needs no snapshot.
+A rejected change invalidates later diffs. The board logs `grid-resync` and reconnects
+once for full definitions. It leaves `gridPatches` out of every subsequent `hello` until
+reboot. Whole arrays skip unreadable items just as a definition does, so a future item
+status cannot cause repeated disconnects.
+
+Old words needed by a visible animation still cost memory. A settled hidden grid needs no snapshot.
 In count-only panes with multiple items a headline can change without changing any
 pixels. The device keeps the new words and pointer and skips that animation. During
 a move it keeps the old layout available for both ends.
@@ -1880,7 +1884,7 @@ a move it keeps the old layout available for both ends.
 To check the allocation cost on a host, run
 `nix develop -c cargo test -p shrimp-core --test memory -- --nocapture`. The 64-bit
 test with 32 items at the CJK limits measured 25,650 extra bytes for a whole array,
-5,696 for one replacement and 6,144 for all replacements. This counts from decode
+5,664 for one replacement and 6,112 for all replacements. This counts from decode
 through apply with the previous state needed for animation. It excludes the receive
 buffer and the subsequent layout and drawing.
 

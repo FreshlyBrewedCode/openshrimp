@@ -184,7 +184,7 @@ fn pair(peer: &mut Peer, typed: Option<&str>) -> (Ending, Option<Pin>) {
 /// The firmware's `hello`: the version the hub's `hub` message asks for, and (to a hub that
 /// announced the lifeline) the running image's hash and order.
 fn hello(key: &str, sig: &str, intro: &HubIntro) -> String {
-    let mut h = Hello::for_link("shrimp-c6", "0.1.0+test", Some(intro));
+    let mut h = Hello::for_link("shrimp-c6", "0.1.0+test", Some(intro), true);
     h.touch = false;
     h.key = Some(key);
     h.sig = Some(sig);

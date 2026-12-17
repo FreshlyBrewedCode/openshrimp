@@ -246,10 +246,6 @@ where
     d.deserialize_seq(List(core::marker::PhantomData))
 }
 
-fn order<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    bounded(d).map(Some)
-}
-
 // Keep explicit null ("clear") distinct from an absent field ("leave alone").
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<&'de str>, D::Error> {
     <&RawValue>::deserialize(d).map(|v| Some(v.get()))
@@ -270,8 +266,19 @@ pub struct GridChange<'a> {
     pub count: Option<&'a str>,
     #[serde(borrow, deserialize_with = "raw_items")]
     pub upsert: Vec<&'a str>,
-    #[serde(default, deserialize_with = "order")]
-    pub order: Option<Vec<String>>,
+    #[serde(default, borrow, deserialize_with = "present")]
+    order: Option<&'a str>,
+}
+
+impl GridChange<'_> {
+    /// Borrow the order until this change is applied. Only one grid's ids are live at once.
+    pub(crate) fn read_order(&self) -> Result<Option<Vec<String>>, &'static str> {
+        self.order
+            .map(|raw| {
+                bounded(&mut serde_json::Deserializer::from_str(raw)).map_err(|_| "invalid order")
+            })
+            .transpose()
+    }
 }
 
 fn raw_items<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<&'de str>, D::Error> {
@@ -862,11 +869,16 @@ impl<'a> Hello<'a> {
 
     /// Speak the version and optional extensions both peers understand. The
     /// clear-text link has no intro. Older hubs reject extra fields in hello.
-    pub fn for_link(device: &'a str, firmware: &'a str, intro: Option<&HubIntro>) -> Self {
+    pub fn for_link(
+        device: &'a str,
+        firmware: &'a str,
+        intro: Option<&HubIntro>,
+        grid_patches: bool,
+    ) -> Self {
         let mut hello = Self::new(device, firmware);
         if let Some(hub) = intro {
             hello.v = hello_version(hub.v);
-            hello.grid_patches = hub.grid_patches.then_some(true);
+            hello.grid_patches = (grid_patches && hub.grid_patches).then_some(true);
         }
         hello
     }
@@ -1667,7 +1679,7 @@ mod tests {
 
     #[test]
     fn only_a_hub_that_offers_grid_patches_gets_the_echo() {
-        let hello = |intro| Hello::for_link("device", "test", intro).to_json();
+        let hello = |intro| Hello::for_link("device", "test", intro, true).to_json();
         let old = HubIntro::parse(br#"{"t":"hub","v":3,"hubId":"test","name":"Hub","lifeline":1}"#)
             .unwrap();
         let new = HubIntro::parse(

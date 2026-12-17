@@ -528,9 +528,9 @@ enum Link {
 
 /// A signed `hello` for this link, with the public key and signature in unpadded
 /// base64url.
-fn hello_json(key: &str, sig: &str, intro: Option<&HubIntro>) -> String {
+fn hello_json(key: &str, sig: &str, intro: Option<&HubIntro>, grid_patches: bool) -> String {
     let firmware = firmware();
-    let mut h = Hello::for_link(DEVICE, &firmware, intro);
+    let mut h = Hello::for_link(DEVICE, &firmware, intro, grid_patches);
     // The running image and its order, to a hub that reads them (its `hub` message said
     // `lifeline`); an older hub's `hello` is strict and gets neither.
     if let (Some(true), Some((image, order))) = (intro.map(|i| i.lifeline.is_some()), IMAGE.get()) {
@@ -544,13 +544,6 @@ fn hello_json(key: &str, sig: &str, intro: Option<&HubIntro>) -> String {
     h.key = Some(key);
     h.sig = Some(sig);
     h.to_json()
-}
-
-/// The `hello` on the encrypted link (signed over `h`), for the link thread: the message
-/// version follows the hub's `hub` message ([`hello_version`]: its own when that is this core's
-/// N−1, else this core's N).
-fn hello_v3(key: &str, sig: &str, intro: &HubIntro) -> String {
-    hello_json(key, sig, Some(intro))
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -2888,7 +2881,7 @@ fn main() -> anyhow::Result<()> {
                         seed: *keys.identity.seed(),
                         device: DEVICE,
                         firmware: firmware(),
-                        hello: hello_v3,
+                        grid_patches: hub.grid_patches(),
                     };
                     link = Link::Handshake;
                     handshake = job.and_then(|j| handshakes.as_mut()?.open(g, j, setup));
@@ -2942,12 +2935,10 @@ fn main() -> anyhow::Result<()> {
                     match hub.apply_on(msg, moving.is_none().then_some(&on_screen)) {
                         Effect::None => {}
                         Effect::Resync => {
-                            // A later diff assumes all earlier ones landed. Pace retries
-                            // even if an incompatible hub accepts every hello immediately.
+                            // The next handshake asks for whole arrays for the rest of this boot.
                             if g != LOCAL {
                                 n.abandon(now_us(), "grid-resync");
                                 link_ended!(n, t, Ending::Lost);
-                                n.set_next(Some(Attempt::Connect), Some(5_000));
                             }
                         }
                         Effect::Redraw => {
@@ -3226,6 +3217,7 @@ fn main() -> anyhow::Result<()> {
                                 &public_key,
                                 &to_base64url(&sig),
                                 None,
+                                false,
                             ));
                             log::info!(
                                 "NUM|signed_hello|sign_us={sign_us}|total_us={}|sent={sent}",

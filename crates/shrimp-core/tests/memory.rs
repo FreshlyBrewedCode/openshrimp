@@ -622,16 +622,19 @@ fn oversized_grid_lists_are_bounded_while_reading() {
     let bad = |list: &str| {
         let text = format!(r#"{{"t":"grids","changes":[{list}]}}"#);
         assert!(text.len() <= 65536);
-        let (msg, bytes) = peak_of(|| HubMessage::parse(&text).unwrap());
-        assert!(matches!(msg, HubMessage::InvalidGrids));
+        let mut hub = Hub::default();
+        apply(&mut hub, &grid_define(1, 1, "working", false));
+        let (effect, bytes) = peak_of(|| hub.apply(HubMessage::parse(&text).unwrap()));
+        assert_eq!(effect, shrimp_core::hub::Effect::Resync);
+        assert!(!hub.grid_patches());
         println!(
             "{} byte invalid grid frame: {bytes} bytes to reject",
             text.len()
         );
         assert!(bytes < 12 * 1024, "used {bytes} bytes");
     };
-    let change = |props: &str| format!(r#"{{"id":"g","key":"e","rev":1,{props}}}"#);
-    bad(&vec![change(r#""upsert":[]"#); 1400].join(","));
+    let change = |props: &str| format!(r#"{{"id":"agents","key":"widget","rev":1,{props}}}"#);
+    bad(&vec![change(r#""upsert":[]"#); 1200].join(","));
     bad(&change(&format!(
         r#""upsert":[{}]"#,
         vec!["0"; 32700].join(",")
@@ -640,6 +643,21 @@ fn oversized_grid_lists_are_bounded_while_reading() {
         r#""upsert":[],"order":[{}]"#,
         vec![r#""a""#; 16350].join(",")
     )));
+}
+
+#[test]
+fn a_batch_borrows_all_but_the_current_grids_order() {
+    let mut hub = Hub::default();
+    apply(&mut hub, &grid_define(32, 1, "working", false));
+    let ids = (0..32).map(uuid).collect::<Vec<_>>();
+    let order = serde_json::to_string(&ids).unwrap();
+    let change = format!(r#"{{"id":"agents","key":"widget","rev":1,"upsert":[],"order":{order}}}"#);
+    let list = vec![change; 32].join(",");
+    let text = format!(r#"{{"t":"grids","changes":[{list}]}}"#);
+    let (effect, bytes) = peak_of(|| hub.apply(HubMessage::parse(&text).unwrap()));
+    assert_eq!(effect, shrimp_core::hub::Effect::None);
+    println!("32 orders of 32 ids: {bytes} bytes over idle");
+    assert!(bytes < 12 * 1024, "used {bytes} bytes");
 }
 
 #[test]

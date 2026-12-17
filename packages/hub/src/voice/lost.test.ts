@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AUDIO_RATE, encodeAudioFrame, pcm16Bytes, SAY_MAX, type Talk } from "@openshrimp/protocol";
@@ -225,5 +225,90 @@ describe("voice #323: a sentence refused or lost after the recording is said on 
     expect(env.device.of("stop")).toEqual([{ t: "stop", reason: "cap" }]);
     await until(() => env.talk().state === "error");
     expect(env.told().at(-1)).toMatchObject({ state: "error", text: BUBBLES.tooLong });
+  });
+});
+
+describe("voice #323: a lost sentence never takes over what another device shows", () => {
+  /**
+   * The review's scene: A presses send and its words are still being heard; a sentence from the
+   * API gets the "no brain" error (nobody's); B starts to listen; then A's words come.
+   */
+  async function scene(speech: FakeSpeech, held: { release: () => void }) {
+    const env = await start({ speech, brain: null });
+    env.speak();
+    expect(env.talk().state).toBe("thinking");
+    const r = await env.serving.talk.say("typed meanwhile", "the CLI");
+    expect(r).toMatchObject({ ok: false, code: "off" });
+    expect(env.talk().state).toBe("error");
+    const b = new FakeDevice(env.serving.hub);
+    b.send(hello({ device: "side", audio: true }));
+    b.send({ t: "event", kind: "listen-start", format: "pcm16", rate: 16000 });
+    expect(env.talk().state).toBe("listening");
+    b.take();
+    env.device.take();
+    held.release();
+    return { env, b };
+  }
+
+  for (const [what, speech, text] of [
+    [
+      "too long",
+      (load: () => Promise<void>) => new FakeSpeech({ load, text: words(SPOKEN_MAX + 1) }),
+      BUBBLES.tooLong,
+    ],
+    [
+      "speech to text failed",
+      (load: () => Promise<void>) => new FakeSpeech({ load, fail: () => true }),
+      BUBBLES.voiceFailed,
+    ],
+  ] as const)
+    test(`${what}: B keeps listening; A alone is told`, async () => {
+      const held = { release: () => {} };
+      const gate = new Promise<void>((r) => (held.release = r));
+      const { env, b } = await scene(
+        speech(() => gate),
+        held,
+      );
+      await until(() => env.told().some((t) => t.state === "error"));
+      expect(env.told().find((t) => t.state === "error")).toMatchObject({ text, mine: false });
+      expect(env.talk().state).toBe("listening");
+      expect(b.of("talk").filter((t) => t.state !== "listening")).toEqual([]);
+    });
+
+  test("on an idle screen a lost sentence shows nothing", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const env = await start({ speech: new FakeSpeech({ load: () => gate, fail: () => true }) });
+    env.speak();
+    env.serving.talk.quiet("a test", "closed by hand");
+    expect(env.talk().state).toBe("idle");
+    env.device.take();
+    release();
+    await until(() => env.lines.some((l) => l.includes("speech to text failed")));
+    await Bun.sleep(20);
+    expect(env.told()).toEqual([]);
+    expect(env.talk().state).toBe("idle");
+  });
+
+  test("a dismiss by the API (openshrimp say --dismiss) drops the words still being heard: no error, no turn after it", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const env = await start({ speech: new FakeSpeech({ load: () => gate }) });
+    env.speak();
+    expect(env.talk().state).toBe("thinking");
+    const key = readFileSync(join(env.data, "brain", "say.key"), "utf8").trim();
+    const res = await fetch(`${env.serving.url}/api/say/dismiss`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    expect(res.status).toBe(200);
+    expect(env.talk().state).toBe("idle");
+    env.device.take();
+    release();
+    await until(() => env.lines.some((l) => l.includes("ms to text")));
+    await Bun.sleep(20);
+    expect(env.sent()).toEqual([]);
+    expect(env.told()).toEqual([]);
+    expect(env.talk().state).toBe("idle");
   });
 });

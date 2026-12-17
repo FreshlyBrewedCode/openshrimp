@@ -1798,17 +1798,24 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   **A sentence lost after the press is always said** (#323): the device shows the dots after
   its press until the hub's next `talk`, so every way out ends in one:
 
-  | After the press                                   | The device shows                                                                                              |
-  | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-  | a press under 0.3 s, or no speech found           | the overlay closes (quiet)                                                                                    |
-  | speech, but no words                              | "I didn't catch that." and it listens once more; a second miss closes                                         |
-  | speech to text failed (or its model did not load) | "I couldn't hear you just now. Try again?"                                                                    |
-  | longer than `SPOKEN_MAX`                          | "That was too long for me. Try it shorter?"                                                                   |
-  | no brain (the assistant off)                      | "I have no brain set up yet."                                                                                 |
-  | busy: another sentence took the shrimp meanwhile  | to it alone: "I'm still on the last one. Say it again in a moment." (failed: the voice error), then that turn |
-  | another device holds the exchange by now          | to it alone: "I'm talking on your other shrimp.", then what shows                                             |
-  | dismissed meanwhile (left)                        | the overlay is closed already; the sentence counts for nothing                                                |
-  | the device went away                              | nothing to tell; what it sent is still heard                                                                  |
+  | After the press                                      | The device shows                                                                                              |
+  | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+  | a press under 0.3 s, or no speech found              | the overlay closes (quiet)                                                                                    |
+  | speech, but no words                                 | "I didn't catch that." and it listens once more; a second miss closes                                         |
+  | speech to text failed (or its model did not load)    | "I couldn't hear you just now. Try again?"                                                                    |
+  | longer than `SPOKEN_MAX`                             | "That was too long for me. Try it shorter?"                                                                   |
+  | no brain (the assistant off)                         | "I have no brain set up yet."                                                                                 |
+  | busy: another sentence took the shrimp meanwhile     | to it alone: "I'm still on the last one. Say it again in a moment." (failed: the voice error), then that turn |
+  | another device holds the exchange by now             | to it alone: "I'm talking on your other shrimp.", then what shows                                             |
+  | dismissed meanwhile (left, `say --dismiss`, the API) | the overlay is closed already; the sentence counts for nothing                                                |
+  | the device went away                                 | nothing to tell; what it sent is still heard                                                                  |
+
+  An error bubble ("couldn't hear", "too long") takes the screen only while it still shows this
+  sentence's dots and the device may act on it (`TalkFlow.voiceFailed`). Once something else
+  shows (another sentence's turn, an error, another device listening), only the device that
+  heard it gets the words, as a note to it alone, and then sees what shows again. On an idle
+  screen it gets nothing. Every device signs in with an identity (`hello`), so each one that
+  can send audio can be told.
 
   Listening is refused (`stop` `busy`) while the user's turn runs before its first reply, while a
   sentence already waits, or while a question waits; after a reply it is taken (the talk flow,

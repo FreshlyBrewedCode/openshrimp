@@ -918,16 +918,17 @@ export class TalkFlow {
   /**
    * A spoken sentence is lost after the recording (speech to text failed, or it is too long:
    * `text`): a short error bubble on the overlay that waits on it, never the dots on and on
-   * (#323). When something else shows by now (a sentence from the API took the shrimp meanwhile),
-   * the device that heard it is told alone (`talkNoteTo`) and then sees that again.
+   * (#323). Only while the screen still shows that sentence's thinking and this device may act
+   * on it; when something else shows by now (a sentence from the API took the shrimp, another
+   * device listens), the device that heard it is told alone (`talkNoteTo`) and then sees that
+   * again; on an idle screen nothing (the overlay closed already).
    */
   voiceFailed(p?: Party, text: string = BUBBLES.voiceFailed) {
     if (this.closed) return;
-    if (this.busy && !this.following) {
-      if (p) this.opts.hub.talkNoteTo(p.connection, text);
-      return;
-    }
-    this.show({ t: "talk", state: "error", text }, errorTime(text));
+    const state = this.view().state;
+    const waits = state === "thinking" && (!this.busy || this.following) && this.mayAct(p);
+    if (waits) return this.show({ t: "talk", state: "error", text }, errorTime(text));
+    if (p && state !== "idle") this.opts.hub.talkNoteTo(p.connection, text);
   }
 
   /**

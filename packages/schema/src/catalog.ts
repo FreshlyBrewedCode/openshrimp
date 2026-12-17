@@ -150,6 +150,7 @@ export const EntityCount = z.strictObject({
   cross: z.number().int().min(0).max(65535).optional(),
   check: z.number().int().min(0).max(65535).optional(),
 });
+export type EntityCount = z.infer<typeof EntityCount>;
 
 export const ELEMENTS: Record<ElementType, ElementDef> = {
   Label: {

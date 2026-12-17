@@ -1946,7 +1946,8 @@ otherwise). The OS keeps it as an overlay (`OsState.shelf`) and the hub composes
 item `w<seq>` per hidden widget), defines it on every device while it is open and forgets it when
 it closes; while open it patches it only when an item changed (`flush` re-composes it when a
 hidden widget changes). A countdown's item says its end as a clock time in the hub's time zone
-("until 18:12", `utcOffset`). A `choose` on `os:shelf` brings that widget back (logged "shelf:
+("until 18:12", `utcOffset`); a grid's its counts by state ("1 asks, 3 at work", #327), patched
+when they change. A `choose` on `os:shelf` brings that widget back (logged "shelf:
 brought back …"); any other press or tap closes it, as do 60 s from the last use and the last
 hidden widget leaving. While it is open the `shelf` event again means the device steps through it
 ("shelf: in use", the 60 s restart), and `shelf` with `open: false` that the device covered it

@@ -178,11 +178,16 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   - its name is the widget's Label;
   - its headline is the widget's Headline. Else, for a Value: a countdown shows its end as a
     clock time the hub works out once when it composes the shelf, "until 18:12", in the hub's
-    time zone as every clock time (`utcOffset`); an elapsed value leaves the time to the item's
-    `since` (the byline runs it) and the headline is the name; any other value is its text with
-    its unit. Else its Detail, else the name. A time value never falls back to its Detail (a
+    time zone as every clock time (`utcOffset`); an elapsed value shows its start, "since 17:40",
+    and runs in the item's `since` (the byline); any other value is its text with
+    its unit. Else its Detail, else what its other elements say in words (#327: "1 of 3 done",
+    "60%", "On"), and only then the name. A time value never falls back to its Detail (a
     timer read "of 20 minutes"), and a running time is not copied as text: on the shelf it would
     stand still;
+  - an agents' grid (#327) is named by its `name` and says its counts by state, "1 asks, 2 done,
+    3 at work", from its `count` (all it stands for). `count` tells asks, failed and done only, so
+    "at work" and "quiet" are counted from the items sent and the rest is "2 more"; a grid of one
+    says its agent's headline and `since`;
   - its kind, its `since` and its mark are the widget's.
 
   The caption stands at the top, at the pane's top padding, whatever the item count (round 9);

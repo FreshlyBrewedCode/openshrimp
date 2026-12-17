@@ -20,7 +20,7 @@ sceneOf(state); // focus on pasta, fix-auth peeking from the bottom
   place freed; back by itself when it rings, asks, finishes or fails) and spares a question
   (`putAwayAs`); `bring-back` puts it on screen, full screen; `shelved(state)` lists the shelf.
   `shelf` (#252) opens the shelf screen over what is on screen (`state.shelf`): the scene shows
-  `os:shelf` (`SHELF_WIDGET`), the grid `shelfSpec(state, specOf, now)` composes (one item per
+  `os:shelf` (`SHELF_WIDGET`), the grid `shelfSpec(state, specOf)` composes (one item per
   hidden widget, its id `shelfItemId`); a `choose` on it brings that widget back, any other press
   or tap closes it, as do `ORDER_CALM_MS` and an empty shelf.
   `add` and `update` carry the widget's status and

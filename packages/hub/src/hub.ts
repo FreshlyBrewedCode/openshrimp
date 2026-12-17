@@ -1390,7 +1390,6 @@ export class Hub {
         const w = this.widgets.get(id);
         return w && ({ ...w.spec, state: w.state } as WidgetSpec);
       },
-      this.clock.now(),
       this.utcOffset,
     );
     if (!spec) return;

@@ -239,14 +239,13 @@ function answersOf(state: OsState): Record<string, Answer> {
 }
 
 /** The widgets the device has: `live`, and the shelf's while it is open (`os:shelf`, #252). */
-function withShelf(live: LiveWidgets, state: OsState, now: number): LiveWidgets {
-  const shelf = state.shelf ? shelfSpec(state, (id) => live[id], now) : null;
+function withShelf(live: LiveWidgets, state: OsState): LiveWidgets {
+  const shelf = state.shelf ? shelfSpec(state, (id) => live[id]) : null;
   return shelf ? { ...live, [SHELF_WIDGET]: shelf } : live;
 }
 
 /** `playScenario`, keeping the live widgets and answers of each scene. */
 function play(scenario: Scenario): Played[] {
-  const start = Date.parse(scenario.start);
   const hint = scenario.sceneHint;
   let state = createState({
     profile: scenario.profile,
@@ -259,14 +258,14 @@ function play(scenario: Scenario): Played[] {
     for (let d = nextDeadline(state); d !== null && d < step.at; d = nextDeadline(state)) {
       state = reduce(state, { type: "tick" }, d);
       live = held(live, live, state);
-      const device = withShelf(live, state, start + d);
+      const device = withShelf(live, state);
       out.push({ at: d, scene: sceneOf(state), live: device, answers: answersOf(state) });
     }
     const before = live;
     live = applyStep(live, step, scenario);
     state = reduce(state, toInput(step, live), step.at);
     live = held(live, before, state);
-    const device = withShelf(live, state, start + step.at);
+    const device = withShelf(live, state);
     out.push({ at: step.at, scene: sceneOf(state), live: device, answers: answersOf(state) });
   }
   return out;

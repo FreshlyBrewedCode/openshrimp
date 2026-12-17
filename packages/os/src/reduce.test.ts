@@ -1460,7 +1460,7 @@ describe("the shelf's widget (#252)", () => {
     o.at(10).do({ type: "put-away", widget: "pasta" });
     o.at(20).do({ type: "put-away", widget: "mail" });
     o.at(30).do({ type: "put-away", widget: "api" });
-    const s = shelfSpec(o.state, (id) => specs[id], 0)!;
+    const s = shelfSpec(o.state, (id) => specs[id])!;
     expect(validateWidget(s).ok).toBe(true);
     const el = s.elements.items!.props as {
       items: { id: string; name: string; headline: string; status: string }[];
@@ -1515,7 +1515,6 @@ describe("the shelf's widget (#252)", () => {
     const s = shelfSpec(
       o.state,
       (id) => more[id],
-      0,
       () => 60,
     )!;
     const items = (s.elements.items!.props as { items: Record<string, unknown>[] }).items;
@@ -1523,7 +1522,7 @@ describe("the shelf's widget (#252)", () => {
     expect(by("Pasta").headline).toBe("until 13:00");
     expect(by("Tea").headline).toBe("until 12:58");
     expect(by("Run")).toMatchObject({
-      headline: "Run",
+      headline: "since 12:00",
       since: { $elapsed: "2026-12-14T11:00:00Z" },
     });
     expect(by("CPU").headline).toBe("21");
@@ -1531,7 +1530,7 @@ describe("the shelf's widget (#252)", () => {
   });
 
   test("nothing on the shelf: no widget", () => {
-    expect(shelfSpec(os().add("a").state, () => undefined, 0)).toBeNull();
+    expect(shelfSpec(os().add("a").state, () => undefined)).toBeNull();
   });
 });
 

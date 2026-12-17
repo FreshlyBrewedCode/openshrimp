@@ -1,0 +1,288 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,134 lh92 w297+7/16 88@700 #F4EFE8 "Sorting"
+    text 60,226 lh92 w137+3/16 88@700 #F4EFE8 "the"
+    text 60,318 lh92 w223+11/16 88@700 #F4EFE8 "inbox"
+  unclip
+unclip
+== scene 1 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,46 44x44 #F4EFE8/#2A2826
+    text 122,49 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,100 lh58 w289+2/16 56@700 #F4EFE8 "Sorting the"
+    text 60,158 lh58 w142+6/16 56@700 #F4EFE8 "inbox"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    glyph kindAgent 60,264 44x44 #F4EFE8/#2A2826
+    text 122,267 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,318 lh58 w286+2/16 56@700 #F4EFE8 "Writing the"
+    text 60,376 lh58 w144+12/16 56@700 #F4EFE8 "guide"
+  unclip
+unclip
+== scene 2 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #2A2826
+    glyph kindAgent 60,43 44x44 #F4EFE8/#2A2826
+    text 122,46 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,93 lh46 w348+14/16 44@700 #F4EFE8 "Sorting the inbox"
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #2A2826
+    glyph kindAgent 60,193 44x44 #F4EFE8/#2A2826
+    text 122,196 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,243 lh46 w348+6/16 44@700 #F4EFE8 "Writing the guide"
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #2A2826
+    glyph kindAgent 60,342 44x44 #F4EFE8/#2A2826
+    text 122,345 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 60,392 lh46 w341+4/16 44@700 #F4EFE8 "Fixing the login…"
+  unclip
+unclip
+== scene 3 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,46 44x44 #F4EFE8/#2A2826
+    text 122,49 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,100 lh58 w286+2/16 56@700 #F4EFE8 "Writing the"
+    text 60,158 lh58 w144+12/16 56@700 #F4EFE8 "guide"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    glyph kindAgent 60,264 44x44 #F4EFE8/#2A2826
+    text 122,267 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 60,318 lh58 w252+13/16 56@700 #F4EFE8 "Fixing the"
+    text 60,376 lh58 w340+1/16 56@700 #F4EFE8 "login redirect"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 4 at 6000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,46 44x44 #F4EFE8/#2A2826
+    text 122,49 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,100 lh58 w286+2/16 56@700 #F4EFE8 "Writing the"
+    text 60,158 lh58 w144+12/16 56@700 #F4EFE8 "guide"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,280 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,303 30x30 #FF6A3D/#000000/#FF6A3D
+    text 128,266 lh36 w125+11/16 34@700 #000000 "Run the"
+    text 128,302 lh36 w173+13/16 34@700 #000000 "migration?"
+    stroke 60,352 170x80 r40 w4 #000000
+    text 123+4/16,372 lh40 w43+9/16 34@600 #000000 "No"
+    fill 250,352 170x80 r40 #000000
+    stroke 250,352 170x80 r40 w4 #000000
+    text 307+2/16,372 lh40 w55+12/16 34@600 #FF6A3D "Yes"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 5 at 20000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 202+8/16,60 lh38 w75+1/16 30@600 #8A8580 "Shelf"
+    glyph kindAgent 60,133 44x44 #F4EFE8/#000000
+    text 122,136 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,187 lh58 w289+2/16 56@700 #F4EFE8 "Sorting the"
+    text 60,245 lh58 w142+6/16 56@700 #F4EFE8 "inbox"
+    glyph kindAgent 68,339 44x44 #F4EFE8/#000000
+    fill 74,395 32x6 r3 #F4EFE8
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,421 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,438 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,424 lh38 w44+5/16 30@600 #000000 "api"
+    text 198,427 lh32 w222 30@700 #000000 "Run the migra…"
+  unclip
+unclip
+== scene 6 at 20384 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,134 lh92 w297+7/16 88@700 #F4EFE8 "Sorting"
+    text 60,226 lh92 w137+3/16 88@700 #F4EFE8 "the"
+    text 60,318 lh92 w223+11/16 88@700 #F4EFE8 "inbox"
+  unclip
+unclip
+== scene 7 at 20672 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,336 480x4 #000000
+  fill 0,408 480x4 #000000
+  clip 0,0 480x336 r92/92/0/0
+    fill 0,0 480x336 r92/92/0/0 #2A2826
+    glyph kindAgent 60,95 44x44 #F4EFE8/#2A2826
+    text 122,98 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,149 lh58 w289+2/16 56@700 #F4EFE8 "Sorting the"
+    text 60,207 lh58 w142+6/16 56@700 #F4EFE8 "inbox"
+  unclip
+  clip 0,340 480x68
+    fill 0,340 480x68 #2A2826
+    glyph kindAgent 60,352 44x44 #F4EFE8/#2A2826
+    text 122,355 lh38 w71 30@600 #F4EFE8 "docs"
+    text 236+11/16,358 lh32 w183+5/16 30@700 #F4EFE8 "Writing the…"
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,421 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,438 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,424 lh38 w44+5/16 30@600 #000000 "api"
+    text 198,427 lh32 w222 30@700 #000000 "Run the migra…"
+  unclip
+unclip
+== scene 8 at 40000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,336 480x4 #000000
+  fill 0,408 480x4 #000000
+  clip 0,0 480x336 r92/92/0/0
+    fill 0,0 480x336 r92/92/0/0 #2A2826
+    glyph kindAgent 60,95 44x44 #F4EFE8/#2A2826
+    text 122,98 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,149 lh58 w289+2/16 56@700 #F4EFE8 "Sorting the"
+    text 60,207 lh58 w142+6/16 56@700 #F4EFE8 "inbox"
+  unclip
+  clip 0,340 480x68
+    fill 0,340 480x68 #2A2826
+    glyph kindAgent 60,352 44x44 #F4EFE8/#2A2826
+    text 122,355 lh38 w71 30@600 #F4EFE8 "docs"
+    text 236+11/16,358 lh32 w183+5/16 30@700 #F4EFE8 "Writing the…"
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #2A2826
+    glyph kindAgent 60,421 44x44 #F4EFE8/#2A2826
+    text 122,424 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 195+5/16,427 lh32 w224+11/16 30@700 #F4EFE8 "Fixing the logi…"
+  unclip
+unclip
+== scene 9 at 44000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #2A2826
+    glyph kindAgent 60,46 44x44 #F4EFE8/#2A2826
+    text 122,49 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,100 lh58 w286+2/16 56@700 #F4EFE8 "Writing the"
+    text 60,158 lh58 w144+12/16 56@700 #F4EFE8 "guide"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #2A2826
+    glyph kindAgent 60,264 44x44 #F4EFE8/#2A2826
+    text 122,267 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 60,318 lh58 w252+13/16 56@700 #F4EFE8 "Fixing the"
+    text 60,376 lh58 w340+1/16 56@700 #F4EFE8 "login redirect"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 10 at 46000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w44+5/16 30@600 #F4EFE8 "api"
+    text 60,134 lh92 w240+7/16 88@700 #F4EFE8 "Fixing"
+    text 60,226 lh92 w354+12/16 88@700 #F4EFE8 "the login"
+    text 60,318 lh92 w316+13/16 88@700 #F4EFE8 "redirect"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 11 at 60000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 202+8/16,60 lh38 w75+1/16 30@600 #8A8580 "Shelf"
+    glyph kindAgent 60,133 44x44 #F4EFE8/#000000
+    text 122,136 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,187 lh58 w286+2/16 56@700 #F4EFE8 "Writing the"
+    text 60,245 lh58 w144+12/16 56@700 #F4EFE8 "guide"
+    glyph kindAgent 68,339 44x44 #F4EFE8/#000000
+    glyph kindAgent 128,339 44x44 #F4EFE8/#000000
+    fill 74,395 32x6 r3 #F4EFE8
+  unclip
+unclip
+== scene 12 at 60432 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 202+8/16,60 lh38 w75+1/16 30@600 #8A8580 "Shelf"
+    glyph kindAgent 60,133 44x44 #F4EFE8/#000000
+    text 122,136 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,187 lh58 w286+2/16 56@700 #F4EFE8 "Writing the"
+    text 60,245 lh58 w144+12/16 56@700 #F4EFE8 "guide"
+    glyph kindAgent 68,339 44x44 #F4EFE8/#000000
+    glyph kindAgent 128,339 44x44 #F4EFE8/#000000
+    fill 74,395 32x6 r3 #F4EFE8
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,421 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,438 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,424 lh38 w44+5/16 30@600 #000000 "api"
+    text 198,427 lh32 w222 30@700 #000000 "Run the migra…"
+  unclip
+unclip
+== scene 13 at 70000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #2A2826
+    glyph kindAgent 60,70 44x44 #F4EFE8/#2A2826
+    text 122,73 lh38 w71 30@600 #F4EFE8 "docs"
+    text 60,134 lh92 w292+11/16 88@700 #F4EFE8 "Writing"
+    text 60,226 lh92 w137+3/16 88@700 #F4EFE8 "the"
+    text 60,318 lh92 w227+8/16 88@700 #F4EFE8 "guide"
+  unclip
+  fill 12,216 8x48 r4 #8A8580
+unclip
+== scene 14 at 70288 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    text 202+8/16,60 lh38 w75+1/16 30@600 #8A8580 "Shelf"
+    glyph kindAgent 60,133 44x44 #F4EFE8/#000000
+    text 122,136 lh38 w58+10/16 30@600 #F4EFE8 "mail"
+    text 60,187 lh58 w289+2/16 56@700 #F4EFE8 "Sorting the"
+    text 60,245 lh58 w142+6/16 56@700 #F4EFE8 "inbox"
+    glyph kindAgent 68,339 44x44 #F4EFE8/#000000
+    fill 74,395 32x6 r3 #F4EFE8
+  unclip
+  clip 0,412 480x68 r0/0/92/92
+    fill 0,412 480x68 r0/0/92/92 #FF6A3D
+    glyph kindAgent 60,421 44x44 #000000/#FF6A3D
+    glyph badgeQuestion 85,438 30x30 #FF6A3D/#000000/#FF6A3D
+    text 122,424 lh38 w44+5/16 30@600 #000000 "api"
+    text 198,427 lh32 w222 30@700 #000000 "Run the migra…"
+  unclip
+unclip

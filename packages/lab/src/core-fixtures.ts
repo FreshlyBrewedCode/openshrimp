@@ -62,6 +62,9 @@ export const CORE_FIXTURES_DIR = "crates/shrimp-core/tests/fixtures";
 /** Progress points of each transition the fixtures record. */
 const TS = [0.25, 0.5, 0.75];
 
+/** Where the moves of a scenario with the shelf are interrupted by the next scene (#328). */
+const INTERRUPTS = [0.1, 0.3, 0.45, 0.7, 0.95];
+
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const hexOrNull = (c: string | undefined) => c ?? null;
 
@@ -328,7 +331,34 @@ function fixture(scenario: Scenario): unknown {
       })),
     };
   });
-  return { id: scenario.id, start, scenes, transitions };
+  const interrupted = interruptions(played.map((p) => frameOf(p.scene)));
+  return {
+    id: scenario.id,
+    start,
+    scenes,
+    transitions,
+    ...(interrupted.length ? { interrupted } : {}),
+  };
+}
+
+/**
+ * The frames of each move with the shelf in it that the next scene interrupts: from scene `i` to
+ * `i + 1` until `at`, then to `i + 2`.
+ */
+function interruptions(frames: Frame[]): unknown[] {
+  const shelf = (f: Frame) => f.panes.some((p) => p.widget === SHELF_WIDGET);
+  return frames.slice(2).flatMap((c, i) => {
+    const [a, b] = [frames[i]!, frames[i + 1]!];
+    if (![a, b, c].some(shelf)) return [];
+    return INTERRUPTS.map((at) => {
+      const mid = interpolate(a, b, at);
+      return {
+        from: i,
+        at,
+        frames: TS.map((t) => ({ t, panes: framePanes(interpolate(mid, c, t)) })),
+      };
+    });
+  });
 }
 
 /**

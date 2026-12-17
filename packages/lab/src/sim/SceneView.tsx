@@ -9,7 +9,7 @@ import { P, surfaceColors } from "../render/tokens.ts";
 import { HitButton, Paint, WidgetPane } from "../render/WidgetPane.tsx";
 import { drawsItems, movingContent } from "./content.ts";
 import { dotsAt, type DotDraw } from "./dots.ts";
-import { cornersOf, separatorsOf, type Frame, type FramePane } from "./frame.ts";
+import { cornersOf, paneKey, separatorsOf, type Frame, type FramePane } from "./frame.ts";
 import { shelfHint } from "./shelf.ts";
 import {
   follow,
@@ -153,10 +153,11 @@ export function FrameView({
         ))}
         {frame.panes.map((p, i) => (
           <PaneView
-            // Two copies of a pane only while two frames cross-fade (an axis change).
-            key={p.opacity < 1 ? `${p.widget}:${i}` : p.widget}
+            // Two copies of a pane only while two frames cross-fade (an axis change); a pane and
+            // its peek while the shelf slides between them.
+            key={p.opacity < 1 ? `${p.widget}:${i}` : paneKey(p)}
             pane={p}
-            layer={layers.get(p.widget)}
+            layer={layers.get(paneKey(p))}
             now={now}
             contentMotion={contentMotion}
             onInput={onInput}

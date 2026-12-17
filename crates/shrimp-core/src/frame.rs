@@ -14,7 +14,10 @@
 //!   the bottom edge, and the last one leaving shrinks into it. Their content fades.
 //! - A peek slides in from its edge at its own length and back out the same way.
 //! - The shelf (`os:shelf`, ADR 0017) slides in from the left edge over what is there, as a peek
-//!   at full width, and back out to the left; the panes under it stand still ([`slides`]).
+//!   at full width, and back out to the left; the panes under it stand still ([`slides`]). A
+//!   question that is a pane on one side and peeks over the shelf on the other is both while it
+//!   slides: the pane stands under the shelf, the peek rises or sinks over it. A slide that is
+//!   interrupted leaves no hole: the panes that go stand still under the ones that come.
 //! - A pane that changes surface cross-fades the colours over `motion.durations.surface`.
 //! - Changing the stack axis cannot be tiled in between: the two frames cross-fade.
 
@@ -183,10 +186,13 @@ impl Frame {
         self.overflow > 0 || self.shelf > 0
     }
 
-    /// How far from the left the sliding shelf covers the panes under it, a unit less than whole
-    /// (its edge may lie between two pixels); 0 without one. Nothing under it needs drawing.
+    /// How far from the left the sliding shelf covers the panes under it on every row, a unit less
+    /// than whole (its edge may lie between two pixels); 0 without one, or with one that does not
+    /// hide all that is under it. Nothing under it needs drawing.
     pub(crate) fn covered(&self) -> f32 {
-        let sliding = self.panes.iter().find(|p| p.is_shelf() && !p.is_pane());
+        let sliding = self.panes.iter().find(|p| {
+            p.is_shelf() && !p.is_pane() && p.opacity >= 1.0 && p.rect.y <= 0.0 && p.rect.h >= H
+        });
         sliding.map_or(0.0, |p| (floor(p.rect.x + p.rect.w) - 1.0).max(0.0))
     }
 }
@@ -399,17 +405,10 @@ fn entry_rect(p: &FramePane, this: &Frame, other: &Frame) -> Rect {
 }
 
 /// Whether the shelf slides between `a` and `b`: it is in one of them, or still sliding in `a`.
-/// Not when a question is a pane on one side and peeks over the shelf on the other: it moves
-/// between the two, and would leave a hole where nothing stands still; then every pane grows and
-/// shrinks, as without the shelf.
 fn slides(a: &Frame, b: &Frame) -> bool {
     let from = a.panes.iter().find(|p| p.is_shelf());
     let to = b.panes.iter().any(|p| p.is_shelf());
     from.map_or(to, |p| !to || !p.is_pane())
-        && !a.panes.iter().any(|p| {
-            let there = b.panes.iter().find(|q| q.widget == p.widget);
-            !p.is_shelf() && there.is_some_and(|q| q.is_pane() != p.is_pane())
-        })
 }
 
 /// The frame between `a` and `b` at progress `t` (0…1 of the transition, linear in time; the
@@ -440,7 +439,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
     let there = slide
         && a.panes
             .iter()
-            .any(|p| p.is_shelf() && p.rect.x >= -EPS && p.rect.w >= W && p.rect.h >= H);
+            .any(|p| p.is_shelf() && p.rect.x >= 0.0 && p.rect.w >= W && p.rect.h >= H);
 
     if let (Some(da), Some(db)) = (a.direction, b.direction) {
         if da != db {
@@ -463,6 +462,25 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         }
     }
 
+    // Under and over the sliding shelf a widget is two: its pane and its peek, each on its own.
+    let same = |p: &FramePane, q: &FramePane| {
+        p.widget == q.widget && (!slide || p.is_shelf() || p.is_pane() == q.is_pane())
+    };
+    let in_b = |p: &FramePane| b.panes.iter().any(|q| same(q, p));
+    // While the shelf slides a pane that goes stands still under the ones that come, so they leave
+    // no hole; only one that lies over a pane that remains (it was still arriving) shrinks away.
+    let stands = |i: usize| {
+        let p = &a.panes[i];
+        let over = |q: &FramePane| {
+            q.is_pane()
+                && in_b(q)
+                && q.rect.y + q.rect.h > p.rect.y + EPS
+                && p.rect.y + p.rect.h > q.rect.y + EPS
+                && q.rect.x + q.rect.w > p.rect.x + EPS
+                && p.rect.x + p.rect.w > q.rect.x + EPS
+        };
+        slide && p.is_pane() && !p.is_shelf() && (stays || !a.panes[..i].iter().any(over))
+    };
     let both = |pa: &FramePane, pb: &FramePane| -> FramePane {
         let from = pa.shown();
         let mut out = FramePane::at_rest(&pb.widget, Rect::lerp(pa.rect, pb.rect, k), pb.surface);
@@ -506,7 +524,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
 
     let mut panes: Vec<FramePane> = Vec::new();
     for pb in &b.panes {
-        match a.panes.iter().find(|p| p.widget == pb.widget) {
+        match a.panes.iter().find(|p| same(p, pb)) {
             Some(pa) => panes.push(both(pa, pb)),
             None => {
                 let mut p = pb.clone();
@@ -528,14 +546,14 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         }
     }
     for (i, pa) in a.panes.iter().enumerate() {
-        if b.panes.iter().any(|p| p.widget == pa.widget) {
+        if in_b(pa) {
             continue;
         }
         let mut leaving = pa.clone();
         if slide && pa.is_shelf() {
             leaving.peek = Some(Edge::Left);
         }
-        let still = stays && pa.is_pane();
+        let still = stands(i);
         let to = if still {
             pa.rect
         } else {
@@ -550,8 +568,8 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
         leaving.open = false;
         // Leaving in the middle of another move: its ends are this move's (from where it is
         // drawn now, at its size), never the interrupted move's, so it shrinks on from that
-        // picture.
-        leaving.ends = pa.ends.map(|_| {
+        // picture. With the shelf all have ends: their content may change while they show.
+        leaving.ends = (slide || pa.ends.is_some()).then(|| {
             let end = |rect| PaneEnd {
                 rect,
                 size: pa.layout_size(),
@@ -573,6 +591,15 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
             0
         };
         panes.insert(at, leaving);
+    }
+    if slide && !stays {
+        // What stands first, then the rest of `a` as it was drawn, what comes on top.
+        let n = a.panes.len();
+        panes.sort_unstable_by_key(|p| match a.panes.iter().position(|q| same(q, p)) {
+            Some(i) if !in_b(p) && stands(i) => i,
+            Some(i) => n + i,
+            None => 2 * n + b.panes.iter().position(|q| same(q, p)).unwrap_or(0),
+        });
     }
     // Peeks (rising, settling, sinking) draw over the panes.
     peeks_last(&mut panes);

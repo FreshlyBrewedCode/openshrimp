@@ -560,7 +560,7 @@ fn a_move_that_interrupts_one_starts_from_its_picture() {
     let t = 0.4;
     let mid = first.frame_at(t);
     let shot: Snapshot = first.snapshot(&mid, t);
-    assert!(shot.panes.iter().any(|(id, _)| id == "a"));
+    assert!(shot.panes.iter().any(|((id, _), _)| id == "a"));
     let to = frame(ACCORDION_BA);
     let ms = transition_ms(&mid, &to);
     let second = Morph::new(
@@ -577,7 +577,7 @@ fn a_move_that_interrupts_one_starts_from_its_picture() {
     let f0 = second.frame_at(0.0);
     let p = f0.panes.iter().find(|p| p.widget == "a").unwrap();
     let start = second.items(p, 0.0).unwrap();
-    let (_, was) = shot.panes.iter().find(|(id, _)| id == "a").unwrap();
+    let (_, was) = shot.panes.iter().find(|((id, _), _)| id == "a").unwrap();
     // The same picture: the first move's items at the moment it was interrupted.
     assert_eq!(start, was.items);
     // And it goes on smoothly from there: nothing jumps in the first step.

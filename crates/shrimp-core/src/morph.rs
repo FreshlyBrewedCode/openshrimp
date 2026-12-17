@@ -880,7 +880,8 @@ pub struct Options {
 /// layout.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
-    pub panes: Vec<(String, End)>,
+    /// By widget and whether the pane is a peek: under and over the sliding shelf one is both.
+    pub panes: Vec<((String, bool), End)>,
 }
 
 /// What a pane's content follows from one end to the other.
@@ -908,12 +909,20 @@ struct EndSpec {
 #[derive(Clone, Debug, PartialEq)]
 struct PaneMorph {
     widget: String,
+    peek: bool,
     clock: Clock,
     pairing: Pairing,
     /// The old end is a snapshot (kept as it is when the new end is laid out again).
     snapshot: bool,
     lay_a: EndSpec,
     lay_b: EndSpec,
+}
+
+impl PaneMorph {
+    /// Whether it is the content of `p`.
+    fn is(&self, p: &FramePane) -> bool {
+        self.widget == p.widget && self.peek == p.peek.is_some()
+    }
 }
 
 /// A move of the screen from one frame to another with its content morphing (the lab's
@@ -958,12 +967,14 @@ impl Morph {
         let mut panes: Vec<PaneMorph> = Vec::new();
         for p in &probe.panes {
             let Some(e) = p.ends else { continue };
-            if panes.iter().any(|m| m.widget == p.widget) {
+            if panes.iter().any(|m| m.is(p)) {
                 continue;
             }
+            // A pane that becomes a peek (or the other way round) was the only one of its widget.
+            let twins = from.panes.iter().filter(|q| q.widget == p.widget).count() > 1;
             let snap = snaps
                 .iter()
-                .position(|(w, _)| *w == p.widget)
+                .position(|((w, peek), _)| *w == p.widget && (!twins || *peek == p.peek.is_some()))
                 .map(|i| snaps.swap_remove(i).1);
             let Some((old, new)) = widgets(&p.widget, before, after) else {
                 continue;
@@ -1003,6 +1014,7 @@ impl Morph {
             let b = lay_end(&p.widget, &lay_b, new, after, now, measure);
             panes.push(PaneMorph {
                 widget: p.widget.clone(),
+                peek: p.peek.is_some(),
                 clock,
                 pairing: Pairing::new(a, b),
                 snapshot,
@@ -1116,11 +1128,12 @@ impl Morph {
     pub fn snapshot(&self, frame: &Frame, t: f32) -> Snapshot {
         let mut panes = Vec::new();
         for p in &frame.panes {
-            if panes.iter().any(|(w, _): &(String, End)| *w == p.widget) {
+            let key = (p.widget.clone(), p.peek.is_some());
+            if panes.iter().any(|(k, _)| *k == key) {
                 continue;
             }
             if let Some(items) = self.items(p, t) {
-                panes.push((p.widget.clone(), End::snapshot(items, p.rect.size())));
+                panes.push((key, End::snapshot(items, p.rect.size())));
             }
         }
         Snapshot { panes }
@@ -1146,7 +1159,7 @@ impl Morph {
     /// The pane's morph and its progress (content, colours), for `p` of this move's frame at `t`.
     fn pane_at(&self, p: &FramePane, t: f32) -> Option<(&PaneMorph, f32, f32)> {
         let e = p.ends?;
-        let m = self.panes.iter().find(|m| m.widget == p.widget)?;
+        let m = self.panes.iter().find(|m| m.is(p))?;
         let k = match m.clock {
             Clock::Move => e.k,
             Clock::Content => {

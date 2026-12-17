@@ -259,21 +259,16 @@ function entryRect(p: FramePane, self: Frame, other: Frame): Rect {
 }
 
 /**
- * Whether the shelf slides between `a` and `b`: it is in one of them, or still sliding in `a`.
- * Not when a question is a pane on one side and peeks over the shelf on the other: it moves
- * between the two, and would leave a hole where nothing stands still; then every pane grows and
- * shrinks, as without the shelf.
+ * A pane's own name: its widget's, but for a peek. A question that is a pane on one side and
+ * peeks over the shelf on the other is both while the shelf slides.
  */
+export const paneKey = (p: FramePane) => (p.peek ? `${p.widget}~peek` : p.widget);
+
+/** Whether the shelf slides between `a` and `b`: it is in one of them, or still sliding in `a`. */
 function slides(a: Frame, b: Frame): boolean {
   const from = a.panes.find(isShelf);
   const to = b.panes.some(isShelf);
-  return (
-    (from ? !to || !isPane(from) : to) &&
-    !a.panes.some((p) => {
-      const there = b.panes.find((q) => q.widget === p.widget);
-      return !isShelf(p) && there !== undefined && isPane(there) !== isPane(p);
-    })
-  );
+  return from ? !to || !isPane(from) : to;
 }
 
 /**
@@ -296,7 +291,7 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
   const { W, H } = canvasOf(b.profile);
   const stays = slide && b.panes.some(isShelf);
   const there =
-    slide && a.panes.some((p) => isShelf(p) && p.rect.x >= -EPS && p.rect.w >= W && p.rect.h >= H);
+    slide && a.panes.some((p) => isShelf(p) && p.rect.x >= 0 && p.rect.w >= W && p.rect.h >= H);
 
   if (a.direction && b.direction && a.direction !== b.direction) {
     const fade = (f: Frame, o: number) => f.panes.map((p) => ({ ...p, opacity: p.opacity * o }));
@@ -304,6 +299,17 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
   }
 
   const panes: FramePane[] = [];
+  // Under and over the sliding shelf a widget is two: its pane and its peek, each on its own.
+  const same = (p: FramePane, q: FramePane) =>
+    p.widget === q.widget && (!slide || isShelf(p) || isPane(p) === isPane(q));
+  const inB = (p: FramePane) => b.panes.some((q) => same(q, p));
+  // While the shelf slides a pane that goes stands still under the ones that come, so they leave
+  // no hole; only one that lies over a pane that remains (it was still arriving) shrinks away.
+  const stands = (p: FramePane) => {
+    const over = (q: FramePane) => isPane(q) && inB(q) && overlap(q.rect, p.rect);
+    const below = a.panes.slice(0, a.panes.indexOf(p));
+    return slide && isPane(p) && !isShelf(p) && (stays || !below.some(over));
+  };
   const both = (pa: FramePane, pb: FramePane): FramePane => {
     const from = shown(pa);
     const out: FramePane = {
@@ -334,7 +340,7 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     return out;
   };
   for (const pb of b.panes) {
-    const pa = a.panes.find((p) => p.widget === pb.widget);
+    const pa = a.panes.find((p) => same(p, pb));
     if (pa) panes.push(both(pa, pb));
     else if (there && isPane(pb)) panes.push(pb);
     else {
@@ -349,8 +355,8 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     }
   }
   for (const pa of a.panes) {
-    if (b.panes.some((p) => p.widget === pa.widget)) continue;
-    const still = stays && isPane(pa);
+    if (inB(pa)) continue;
+    const still = stands(pa);
     const to = still
       ? pa.rect
       : entryRect(slide && isShelf(pa) ? { ...pa, peek: "left" } : pa, a, b);
@@ -362,8 +368,9 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     delete leaving.open;
     // Leaving in the middle of another move: its ends are this move's (from where it is drawn
     // now, at its size), never the interrupted move's, so it shrinks on from that picture.
+    // With the shelf all have ends: their content may change while they show.
     delete leaving.ends;
-    if (pa.ends) {
+    if (pa.ends || slide) {
       const end = { size: sizeOf(pa), corners: cornersIn(pa, a) };
       leaving.ends = {
         from: { rect: pa.rect, ...end },
@@ -376,10 +383,23 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
     const prev = i > 0 ? panes.findIndex((p) => p.widget === a.panes[i - 1]!.widget) : -1;
     panes.splice(prev + 1, 0, leaving);
   }
+  if (slide && !stays) {
+    // What stands first, then the rest of `a` as it was drawn, what comes on top.
+    const n = a.panes.length;
+    const place = (p: FramePane) => {
+      const i = a.panes.findIndex((q) => same(q, p));
+      if (i < 0) return 2 * n;
+      return !inB(p) && stands(a.panes[i]!) ? i : n + i;
+    };
+    panes.sort((x, y) => place(x) - place(y));
+  }
   // Peeks (rising, settling, sinking) draw over the panes.
   panes.sort((x, y) => Number(!isPane(x)) - Number(!isPane(y)));
   return { ...base, overflow, shelf, panes };
 }
+
+const overlap = (p: Rect, q: Rect) =>
+  p.y + p.h > q.y + EPS && q.y + q.h > p.y + EPS && p.x + p.w > q.x + EPS && q.x + q.w > p.x + EPS;
 
 const sizeOf = (p: FramePane) => p.layout ?? { w: p.rect.w, h: p.rect.h };
 

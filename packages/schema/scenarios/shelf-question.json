@@ -1,0 +1,238 @@
+{
+  "schemaVersion": 2,
+  "id": "shelf-question",
+  "title": "The shelf slides, with a question, interrupted",
+  "description": "The shelf's slide (#328) with a question on screen, its moves interrupted: over a split of docs and an asking api, mail is chosen at 0.4 of the opening and middle pressed at 0.3 of the way back; over api alone, api asks at 0.45 of the opening; docs is brought back, and the shelf opened again at 0.3 of that.",
+  "profile": "square-240",
+  "start": "2026-12-04T18:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "docs": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Writing the guide"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "docs"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "npm test"
+          }
+        }
+      }
+    },
+    "api": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Fixing the login redirect"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "npm test"
+          }
+        }
+      }
+    },
+    "api-asks": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "needs-you",
+            "kind": "agent"
+          },
+          "children": ["headline", "name", "choice"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Run the migration?"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "api"
+          }
+        },
+        "choice": {
+          "type": "Choice",
+          "props": {
+            "options": [
+              {
+                "label": "No",
+                "value": "no"
+              },
+              {
+                "label": "Yes",
+                "value": "yes"
+              }
+            ],
+            "primary": 1
+          }
+        }
+      }
+    },
+    "mail": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["headline", "name", "detail"]
+        },
+        "headline": {
+          "type": "Headline",
+          "props": {
+            "text": "Sorting the inbox"
+          }
+        },
+        "name": {
+          "type": "Label",
+          "props": {
+            "text": "mail"
+          }
+        },
+        "detail": {
+          "type": "Detail",
+          "props": {
+            "text": "npm test"
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "mail"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "docs"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "api"
+    },
+    {
+      "at": 3000,
+      "type": "put-away",
+      "widget": "mail",
+      "note": "on the shelf: the hint shows"
+    },
+    {
+      "at": 6000,
+      "type": "update",
+      "widget": "api",
+      "spec": "api-asks",
+      "note": "api asks"
+    },
+    {
+      "at": 20000,
+      "type": "shelf",
+      "note": "the shelf slides in; the question stays under it and comes up as its peek"
+    },
+    {
+      "at": 20384,
+      "type": "bring-back",
+      "widget": "mail",
+      "note": "mail chosen at 0.4 of the slide"
+    },
+    {
+      "at": 20672,
+      "type": "button",
+      "button": "middle",
+      "note": "middle at 0.3 of the way back: the stack again"
+    },
+    {
+      "at": 40000,
+      "type": "update",
+      "widget": "api",
+      "spec": "api",
+      "note": "answered elsewhere: at work again"
+    },
+    {
+      "at": 44000,
+      "type": "put-away",
+      "widget": "mail"
+    },
+    {
+      "at": 46000,
+      "type": "put-away",
+      "widget": "docs",
+      "note": "api alone, full screen"
+    },
+    {
+      "at": 60000,
+      "type": "shelf"
+    },
+    {
+      "at": 60432,
+      "type": "update",
+      "widget": "api",
+      "spec": "api-asks",
+      "note": "api asks at 0.45 of the slide: its peek comes up over the shelf"
+    },
+    {
+      "at": 70000,
+      "type": "bring-back",
+      "widget": "docs"
+    },
+    {
+      "at": 70288,
+      "type": "shelf",
+      "note": "opened again at 0.3 of the way back"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ import outcomes from "../scenarios/outcomes.json" with { type: "json" };
 import pairing from "../scenarios/pairing.json" with { type: "json" };
 import positionDots from "../scenarios/position-dots.json" with { type: "json" };
 import shelf from "../scenarios/shelf.json" with { type: "json" };
+import shelfQuestion from "../scenarios/shelf-question.json" with { type: "json" };
 import splitInMotion from "../scenarios/split-in-motion.json" with { type: "json" };
 import todoList from "../scenarios/todo-list.json" with { type: "json" };
 
@@ -35,6 +36,7 @@ export const scenarios: Record<string, unknown> = {
   "accordion-in-motion": accordionInMotion,
   "position-dots": positionDots,
   shelf,
+  "shelf-question": shelfQuestion,
   "todo-list": todoList,
   "entities-counts": entitiesCounts,
   "entities-ask": entitiesAsk,

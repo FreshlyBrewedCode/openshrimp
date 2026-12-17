@@ -7,6 +7,7 @@ import {
   ease,
   frameOf,
   interpolate,
+  paneKey,
   separatorsOf,
   transitionMs,
   type Frame,
@@ -416,15 +417,18 @@ describe("the shelf slides in from the left and leaves to the left (#328)", () =
     expect(at(f, "pasta").rect).toEqual(at(mid, "pasta").rect);
   });
 
-  test("a question on screen that then peeks over the shelf: no slide, no hole", () => {
+  test("a question on screen that peeks over the shelf: its pane stands, its peek is new", () => {
     const peeked: Scene = { ...shelf, peek: peeking.peek };
-    for (const [a, b] of [
-      [split, peeked],
-      [peeked, split],
+    const L = peeking.peek!.length;
+    for (const [a, b, up] of [
+      [split, peeked, ease(0.5)],
+      [peeked, split, 1 - ease(0.5)],
     ] as const) {
       const f = interpolate(frameOf(a), frameOf(b), 0.5);
-      expect(at(f, "os:shelf").rect.x).toBe(0);
-      expect(at(f, "os:shelf").rect.h).toBeLessThan(240);
+      expect(f.panes.map(paneKey)).toEqual(["pasta", "ask", "os:shelf~peek", "ask~peek"]);
+      expect(at(f, "os:shelf").rect.h).toBe(240);
+      expect(at(f, "ask").rect).toEqual(under);
+      expect(f.panes.at(-1)!.rect.y).toBeCloseTo(240 - up * L, 6);
     }
     // One that peeks on both sides, or comes while the shelf slides, changes nothing.
     const f = interpolate(frameOf(peeking), frameOf(peeked), 0.5);

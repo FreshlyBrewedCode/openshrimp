@@ -1,7 +1,15 @@
 import type { Scene } from "@openshrimp/os";
 import { tokens, type WidgetSpec } from "@openshrimp/schema";
 import { followDots, type DotsClock } from "./dots.ts";
-import { ease, frameOf, interpolate, transitionMs, type Frame, type FramePane } from "./frame.ts";
+import {
+  ease,
+  frameOf,
+  interpolate,
+  paneKey,
+  transitionMs,
+  type Frame,
+  type FramePane,
+} from "./frame.ts";
 
 /**
  * What a view remembers between scenes so it can animate: the transition in progress and each
@@ -31,7 +39,8 @@ export interface Transition {
   chain?: number;
   /**
    * It interrupted another transition: what each pane showed at that moment (its frame pane
-   * and its content), so its content moves on from that picture, not from a layout.
+   * and its content), so its content moves on from that picture, not from a layout. By
+   * `paneKey`.
    */
   drawn?: Record<string, Drawn>;
 }
@@ -129,23 +138,26 @@ export function follow(
 
 /**
  * What every pane of `frame` shows at `time` (a frame in motion), for the transition that
- * interrupts it. A pane that itself started from a snapshot keeps it, one level deep: older
+ * interrupts it. A pane that itself started from a snapshot keeps it, two levels deep: older
  * pictures are gone from the screen by then.
  */
 function drawnAt(m: Motion, frame: Frame, time: number): Record<string, Drawn> {
   const layers = layersAt(m, time, false, true);
   const out: Record<string, Drawn> = {};
   for (const pane of frame.panes) {
-    const layer = layers.get(pane.widget);
+    const layer = layers.get(paneKey(pane));
     if (!layer) continue;
-    let start = layer.start;
-    if (start?.layer.start) {
-      const { start: _, ...older } = start.layer;
-      start = { ...start, layer: older };
-    }
-    out[pane.widget] = { pane, layer: start ? { ...layer, start } : layer };
+    const start = layer.start && cutTo(layer.start, 1);
+    out[paneKey(pane)] = { pane, layer: start ? { ...layer, start } : layer };
   }
   return out;
+}
+
+/** `d` with the pictures it started from, at most `deep` of them. */
+function cutTo(d: Drawn, deep: number): Drawn {
+  const { start, ...layer } = d.layer;
+  if (start && deep > 0) return { ...d, layer: { ...layer, start: cutTo(start, deep - 1) } };
+  return { ...d, layer };
 }
 
 /** The frame a transition draws at `time`. */
@@ -155,7 +167,7 @@ export function frameAt(tr: Transition, time: number): Frame {
 }
 
 /**
- * Each widget's content at `time`, cross-fading over `motion.durations.content`. With `hold`
+ * Each pane's content at `time` (by `paneKey`: a widget's pane and its peek), cross-fading over `motion.durations.content`. With `hold`
  * (the content motions that move between two layouts), a change that came with a transition
  * (at or after its start, or the start of the transitions it interrupted) keeps its spec before
  * until the transition ends too: the pane's move then carries the change, and its old end stays
@@ -170,6 +182,8 @@ export function layersAt(
   const ms = reducedMotion ? 0 : tokens.motion.durations.content;
   const tr = m.transition;
   const out = new Map<string, ContentLayer>();
+  const keys = (f: Frame) => new Set(f.panes.map(paneKey));
+  const [before, here] = [keys(tr.from), keys(frameAt(tr, time))];
   for (const [id, e] of Object.entries(m.content)) {
     const t = ms <= 0 ? 1 : (time - e.since) / ms;
     const held =
@@ -182,9 +196,23 @@ export function layersAt(
       (t >= 1 && !held) || !e.previous
         ? { spec: e.spec, mix: 1 }
         : { spec: e.spec, previous: e.previous, mix: ease(Math.min(1, Math.max(0, t))) };
-    const start = tr.drawn?.[id];
-    if (start && hold && !reducedMotion && time < tr.start + tr.ms) layer.start = start;
-    out.set(id, layer);
+    const peek = `${id}~peek`;
+    const from = hold && !reducedMotion && time < tr.start + tr.ms ? tr.drawn : undefined;
+    // One that becomes the other starts from the only one there was.
+    for (const [key, other] of [
+      [id, peek],
+      [peek, id],
+    ] as const) {
+      const was = from?.[key];
+      const start = was ?? from?.[other];
+      // A pane or peek that comes beside the other one has nothing to change from: it shows the
+      // new spec at once, and goes on doing so when its move is interrupted.
+      const fresh = was
+        ? !was.layer.previous && was.layer.spec === e.spec
+        : here.has(key) && here.has(other) && !before.has(key);
+      const shows: ContentLayer = fresh ? { spec: e.spec, mix: 1 } : layer;
+      out.set(key, start ? { ...shows, start } : shows);
+    }
   }
   return out;
 }

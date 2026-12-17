@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { nextDeadline } from "@openshrimp/os";
-import { SHELF_WIDGET } from "@openshrimp/protocol";
 import { scenarios, tokens, validateScenario, type Scenario } from "@openshrimp/schema";
 import type { Draw } from "../render/draw.ts";
 import type { ContentMotion, Item } from "../render/interpolate.ts";
 import { estimateMeasure } from "../render/measure.ts";
 import { paneContent, progressOf } from "./content.ts";
-import { backgroundOf, ease } from "./frame.ts";
+import { backgroundOf, ease, paneKey, type FramePane } from "./frame.ts";
 import { follow, frameAt, layersAt, startMotion, type Motion } from "./motion.ts";
 import { advance, clockOf, sceneNow, startPlayback, type Playback } from "./playback.ts";
 
@@ -159,22 +158,36 @@ function picture(
   const frame = frameAt(m.transition, time);
   const layers = layersAt(m, time, false, mode !== "snap");
   const out: Seen[] = [];
-  // The shelf covers the panes under it up to here (it slides in and out at the left, #328).
-  const over = frame.panes.find((p) => p.widget === SHELF_WIDGET && p.rect.h === SIDE);
-  const covered = over ? over.rect.x + over.rect.w : 0;
-  for (const p of frame.panes) {
-    const layer = layers.get(p.widget);
+  // Under another pane whole, but for what one frame uncovers (the shelf slides over panes that
+  // stand still, and what it brings back grows over them, #328).
+  const covered = (p: FramePane) =>
+    frame.panes.slice(frame.panes.indexOf(p) + 1).some(({ rect: q, opacity }) => {
+      const { x, y, w, h } = p.rect;
+      const within = (a: number, b: number, c: number, d: number) =>
+        Math.max(0, a) > c - FRAME.geo && Math.min(SIDE, b) < d + FRAME.geo;
+      return opacity === 1 && within(x, x + w, q.x, q.x + q.w) && within(y, y + h, q.y, q.y + q.h);
+    });
+  const visible = (p: FramePane) => {
     const { x, y, w, h } = p.rect;
-    if (!layer || w < 0.5 || h < 0.5) continue;
+    if (w < 0.5 || h < 0.5) return false;
     // Off the screen (a peek about to rise), or less than half a unit of it: not seen.
     const seenW = Math.min(SIDE, x + w) - Math.max(0, x);
     const seenH = Math.min(SIDE, y + h) - Math.max(0, y);
-    if (seenW < 0.5 || seenH < 0.5) continue;
-    // All of it under the shelf, but for what one frame uncovers: not seen.
-    if (p !== over && !p.peek && x + w - covered < FRAME.geo) continue;
+    if (seenW < 0.5 || seenH < 0.5) return false;
+    return !covered(p);
+  };
+  const panes = frame.panes.filter(visible);
+  for (const p of panes) {
+    const key = paneKey(p);
+    const layer = layers.get(key);
+    const { x, y, w, h } = p.rect;
+    if (!layer) continue;
+    // A question's pane under the shelf and its peek over it are two things while both show.
+    const twin = p.peek && panes.some((q) => q !== p && q.widget === p.widget);
+    const name = twin ? key : p.widget;
     out.push({
-      id: `${p.widget}#pane`,
-      item: `${p.widget}#pane`,
+      id: `${name}#pane`,
+      item: `${key}#pane`,
       // The surface as it shows: mid-fade, the mix of the two.
       geometry: [x, y, w, h, ...rgb(backgroundOf(p))],
       look: "pane",
@@ -184,13 +197,13 @@ function picture(
       const tr = m.transition;
       const t = tr.ms > 0 ? Math.min(1, Math.max(0, (time - tr.start) / tr.ms)) : 1;
       const moving = tr.ms > 0 && time < tr.start + tr.ms;
-      progress.set(p.widget, progressOf(p, layer) ?? (moving ? ease(t) : 1));
+      progress.set(key, progressOf(p, layer) ?? (moving ? ease(t) : 1));
     }
     const content = paneContent(p, layer, now, mode, measure);
     const o = p.opacity * (p.content ?? 1);
     for (const it of content.items) {
       if (it.opacity * o <= 1e-9) continue;
-      out.push(seen(it, x, y, it.opacity * o, p.widget));
+      out.push({ ...seen(it, x, y, it.opacity * o, name), item: `${key}/${it.key}` });
     }
   }
   return out.sort((a, b) => (a.id + a.look < b.id + b.look ? -1 : 1));

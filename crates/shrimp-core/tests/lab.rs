@@ -262,6 +262,7 @@ fn scenes_and_layouts_match_the_lab() {
 fn frames_in_motion_match_the_lab() {
     let mut errors = Vec::new();
     let mut checked = 0;
+    let mut interrupted = 0;
     for (id, fx) in fixtures() {
         let scenes = fx["scenes"].as_array().unwrap();
         for tr in fx["transitions"].as_array().unwrap() {
@@ -280,8 +281,31 @@ fn frames_in_motion_match_the_lab() {
                 checked += 1;
             }
         }
+        // A move of the shelf interrupted by the next scene (#328).
+        for it in fx["interrupted"].as_array().into_iter().flatten() {
+            let i = it["from"].as_u64().unwrap() as usize;
+            let [a, b, c] = [i, i + 1, i + 2].map(|i| frame_of(&scene_of(&scenes[i]["scene"])));
+            let at = it["at"].as_f64().unwrap() as f32;
+            let mid = interpolate(&a, &b, at, shrimp_core::frame::transition_ms(&a, &b));
+            let ms = shrimp_core::frame::transition_ms(&mid, &c);
+            for f in it["frames"].as_array().unwrap() {
+                let t = f["t"].as_f64().unwrap() as f32;
+                let what = format!("{id} {i}, interrupted at {at}, t{t}");
+                compare_frame(
+                    &interpolate(&mid, &c, t, ms),
+                    &f["panes"],
+                    &what,
+                    &mut errors,
+                );
+                interrupted += 1;
+            }
+        }
     }
     assert!(checked > 50, "only {checked} frames checked");
+    assert!(
+        interrupted > 50,
+        "only {interrupted} interrupted frames checked"
+    );
     assert!(
         errors.is_empty(),
         "{} differences from the lab:\n{}",

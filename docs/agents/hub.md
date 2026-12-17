@@ -1414,8 +1414,9 @@ in the shrimp overlay (epic #101).
   web"; otherwise: use your own tools, a command or a file outside your folder asks). The
   brain's MCP instructions carry only the apps part.
 - **The intake:**
-  - `POST /api/say` `{"text": "…"}` (≤ 500 characters): `200 {talk, busy}`, `409` busy, `503` no
-    brain (the error bubble shows too), `400` no text.
+  - `POST /api/say` `{"text": "…"}` (≤ 500 characters, `SAY_MAX`; a spoken sentence has its own
+    bound, [Voice](#voice-speech-to-text)): `200 {talk, busy}`, `409` busy, `503` no brain (the
+    error bubble shows too), `400` no text or too long.
   - `GET /api/say`: `{talk, busy, brain, selfStarted}`. `POST /api/say/answer` `{"yes":
 true|false, "approval": id}` (the id required for a yes; a yes with the local key only):
     `409` when there is no question or it is gone. `POST /api/say/dismiss`.
@@ -1780,7 +1781,10 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   its first pass finds none, a second, more sensitive one looks for a single short word, "Ja" or
   "Stopp", which the first drops; typing, clicks and taps still give none),
   the recognizer turns the span of speech, with 0.5 s before and 0.35 s after and a second of
-  silence after that (without it short sentences came out empty: 12 of 345 test clips), into text, and the text goes to `talk.say` with `source: voice`. A press under 0.3 s is no
+  silence after that (without it short sentences came out empty: 12 of 345 test clips), into text, and the text goes to `talk.say` with `source: voice`. **A spoken sentence has a
+  bound of its own**, `SPOKEN_MAX` = 3,000 characters (talk.ts; #323), not the typed 500: people
+  speak 14–20 characters a second, the fastest ~25 (spike #295), so 30 s of speech fit with room
+  for a 120 s cap later. Longer is refused, never cut, and said. A press under 0.3 s is no
   sentence. Left (dismiss) throws the audio away, also while it is being heard. **At the 30 s
   cap** the hub says `stop` `cap` and hears the 30 s at once (`thinking`), without the press
   (the board's microphone is off by then; the playtest's user talked on into nothing); the
@@ -1791,9 +1795,25 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   the hub's own `listening` needs the device to start capture itself (protocol README,
   "Listening the hub opens"); a `listen-end` with no `listen-start` before it is logged as "no
   audio was recorded".
+  **A sentence lost after the press is always said** (#323): the device shows the dots after
+  its press until the hub's next `talk`, so every way out ends in one:
+
+  | After the press                                   | The device shows                                                                                              |
+  | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+  | a press under 0.3 s, or no speech found           | the overlay closes (quiet)                                                                                    |
+  | speech, but no words                              | "I didn't catch that." and it listens once more; a second miss closes                                         |
+  | speech to text failed (or its model did not load) | "I couldn't hear you just now. Try again?"                                                                    |
+  | longer than `SPOKEN_MAX`                          | "That was too long for me. Try it shorter?"                                                                   |
+  | no brain (the assistant off)                      | "I have no brain set up yet."                                                                                 |
+  | busy: another sentence took the shrimp meanwhile  | to it alone: "I'm still on the last one. Say it again in a moment." (failed: the voice error), then that turn |
+  | another device holds the exchange by now          | to it alone: "I'm talking on your other shrimp.", then what shows                                             |
+  | dismissed meanwhile (left)                        | the overlay is closed already; the sentence counts for nothing                                                |
+  | the device went away                              | nothing to tell; what it sent is still heard                                                                  |
+
   Listening is refused (`stop` `busy`) while the user's turn runs before its first reply, while a
   sentence already waits, or while a question waits; after a reply it is taken (the talk flow,
   "The next sentence right after a reply").
+
 - **Only on the press:** no end-of-speech detection, no auto-send after a pause (the user's
   decision for now). Everything said goes to the brain: no phrase grammar. No hosted speech to
   text.

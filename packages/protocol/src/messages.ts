@@ -236,7 +236,10 @@ export const TapEvent = z.strictObject({
   kind: z.literal("tap"),
   widget: WidgetId,
 });
-/** The longest sentence a device (or the hub's API) may say: what a short spoken request needs. */
+/**
+ * The longest typed sentence a device (or the hub's API) may say. A spoken one never crosses the
+ * link as text (the device streams audio); the hub gives it a longer bound of its own (#323).
+ */
 export const SAY_MAX = 500;
 /**
  * The person said something to the shrimp (the talk flow, #108): the simulator's text field

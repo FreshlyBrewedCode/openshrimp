@@ -347,7 +347,13 @@ device                                          hub
 - `listen-end`: the person pressed send. With `text` (the typed stand-in) that text is the
   sentence. After audio the hub turns the audio since `listen-start` into text: the voice
   detector first (silence and noise give no sentence: the overlay closes quietly), then the
-  recognizer; the text goes to the talk flow as a sentence like a typed one.
+  recognizer; the text goes to the talk flow as a sentence like a typed one, with a bound of
+  its own (the hub's, at least 3,000 characters: what fits the recording limit is never refused
+  for its length; `say` and the typed stand-in keep 500). After the press the device shows the
+  thinking dots until the hub's next `talk`: whenever the sentence is refused or lost on the
+  hub (too long, speech to text failed, the shrimp busy or on another device, no brain), that
+  `talk` is an `error` bubble (to this device alone, `mine: false`, when something else is on
+  show), never nothing.
 - `stop` `{reason}` (hub → device): stop capturing; every reason ends the device's listen at
   once. `cap`: 30 s reached; the hub hears what came at once, without waiting for the press
   (below). `refused` (this link may not talk) and `unavailable` (voice is not set up): the

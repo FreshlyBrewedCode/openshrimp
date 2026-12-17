@@ -35,6 +35,14 @@ import {
 } from "./hub.ts";
 import { localTimeZone, timeLine, wallTime } from "./wallclock.ts";
 
+/**
+ * The longest spoken sentence the talk flow takes (characters; #323): a bound of its own, apart
+ * from a typed one's `SAY_MAX`. People speak 14–20 characters a second, the fastest ~25 (spike
+ * #295), so a sentence within the recording limit never reaches it: 30 s now (~750 at most), and
+ * room for 120 s later. Longer is refused and the device is told (`BUBBLES.tooLong`), never cut.
+ */
+export const SPOKEN_MAX = 3000;
+
 /** The context line after a sentence, at most (characters). */
 export const CONTEXT_MAX = 300;
 
@@ -281,6 +289,8 @@ export const BUBBLES = {
   notNow: "I'm still on the last one. Say it again in a moment.",
   /** The person pressed send and no words were found: it listens once more (design round 8). */
   missed: "I didn't catch that.",
+  /** A spoken sentence past `SPOKEN_MAX` (#323): refused, and said, never cut. */
+  tooLong: "That was too long for me. Try it shorter?",
 } as const;
 
 /** The talk state of a reply: no text is a nod (design round 8, N1). */
@@ -321,9 +331,10 @@ export interface SettledApproval {
  * Why a device's listen, sentence or answer was refused, for what that device is told
  * (`TalkFlow.tellRefused`): `elsewhere` another device owns the exchange; `busy` the shrimp is on
  * the last sentence or a question waits; `stale` it answered something that changed; `unnamed`
- * a Yes without the ask's id and revision to an outside action.
+ * a Yes without the ask's id and revision to an outside action; `long` a sentence past its
+ * bound (`SAY_MAX` typed, `SPOKEN_MAX` spoken); `off` there is no brain (its error shows already).
  */
-export type RefusalCode = "elsewhere" | "busy" | "stale" | "unnamed";
+export type RefusalCode = "elsewhere" | "busy" | "stale" | "unnamed" | "long" | "off";
 
 export type TalkResult =
   /** `queued`: the sentence waits for the turn before it to end (it replied and works on). */
@@ -644,7 +655,11 @@ export class TalkFlow {
    * exchange as it is (the dots of the running turn, or the question), never its own listening.
    */
   tellRefused(p: Party, r: TalkResult, what: "listen" | "answer" | "say") {
-    if (!p || r.ok) return;
+    if (r.ok) return;
+    // A sentence too long for its bound: the overlay waiting on it says so (#323), with or
+    // without a device (`voice say` has none), so nothing stays on the dots.
+    if (what === "say" && r.code === "long") return this.voiceFailed(p, BUBBLES.tooLong);
+    if (!p) return;
     if (what === "listen") this.opts.hub.listenRefused(p.connection);
     if (r.code === "elsewhere") this.opts.hub.talkNoteTo(p.connection, BUBBLES.elsewhere);
     else if (r.code === "stale") this.opts.hub.talkNoteTo(p.connection, STALE_REFUSED);
@@ -713,8 +728,17 @@ export class TalkFlow {
   ): Promise<TalkResult> {
     const text = raw.replace(/\s+/g, " ").trim();
     if (!text) return { ok: false, status: 400, error: "say something: the text is empty" };
-    if (text.length > SAY_MAX)
-      return { ok: false, status: 400, error: `a sentence is at most ${SAY_MAX} characters` };
+    // A spoken sentence has a bound of its own (#323): what fits the recording limit is never
+    // refused for its length; a typed one keeps the protocol's.
+    const spoken = opts.source === "voice";
+    const max = spoken ? SPOKEN_MAX : SAY_MAX;
+    if (text.length > max)
+      return {
+        ok: false,
+        status: 400,
+        code: "long",
+        error: `a ${spoken ? "spoken " : ""}sentence is at most ${max} characters (this one has ${text.length})`,
+      };
     if (!this.mayAct(opts.party)) return this.elsewhere(opts.party);
     // After a reply, while its turn works on: the sentence waits for that turn's end.
     const follow = this.followable();
@@ -732,6 +756,7 @@ export class TalkFlow {
       return {
         ok: false,
         status: 503,
+        code: "off",
         error: `no brain: ${why} (see docs/agents/hub.md, the brain)`,
       };
     }
@@ -890,13 +915,19 @@ export class TalkFlow {
     );
   }
 
-  /** Speech to text failed: a short error bubble. */
-  voiceFailed() {
-    if ((this.busy && !this.following) || this.closed) return;
-    this.show(
-      { t: "talk", state: "error", text: BUBBLES.voiceFailed },
-      errorTime(BUBBLES.voiceFailed),
-    );
+  /**
+   * A spoken sentence is lost after the recording (speech to text failed, or it is too long:
+   * `text`): a short error bubble on the overlay that waits on it, never the dots on and on
+   * (#323). When something else shows by now (a sentence from the API took the shrimp meanwhile),
+   * the device that heard it is told alone (`talkNoteTo`) and then sees that again.
+   */
+  voiceFailed(p?: Party, text: string = BUBBLES.voiceFailed) {
+    if (this.closed) return;
+    if (this.busy && !this.following) {
+      if (p) this.opts.hub.talkNoteTo(p.connection, text);
+      return;
+    }
+    this.show({ t: "talk", state: "error", text }, errorTime(text));
   }
 
   /**

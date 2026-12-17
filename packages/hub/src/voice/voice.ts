@@ -17,6 +17,12 @@ import type { SpeechToText } from "./speech.ts";
  *                          recognizer the language setting picks (language.ts);
  *                          the text is a sentence like a typed one (`source: voice`); no speech
  *                          (silence, noise, an empty transcript) closes the overlay quietly
+ *                          (no words after the press: "I didn't catch that."); its bound is
+ *                          `SPOKEN_MAX` (talk.ts), not a typed one's
+ *   lost after the press   never the dots on and on (#323): too long, speech to text failed,
+ *                          busy, another device's exchange or no brain each end in an error
+ *                          bubble (`tellRefused`, `voiceFailed`): the overlay's when it waits on
+ *                          this sentence, else a note to the device that heard it
  *   talk dismiss           the audio is thrown away (and a transcription under way is ignored)
  *   the cap (30 s)         `stop` `cap` to the device, and the audio so far is heard at once, as
  *                          if the person had pressed (`thinking`): the device's microphone is
@@ -221,6 +227,8 @@ export class Voice {
     this.opts.talk.hearing(by);
     const speech = this.opts.speech!;
     const t0 = this.opts.clock.now();
+    const who = i.who ?? u.who;
+    const party = who ? { device: i.device, who, connection: i.connection } : undefined;
     let text: string;
     try {
       const hotwords = this.hotwords();
@@ -233,14 +241,12 @@ export class Voice {
       if (this.hearing.get(i.connection) !== ticket || this.closed) return;
       this.hearing.delete(i.connection);
       this.log(`voice: speech to text failed: ${(e as Error).message}`);
-      return this.opts.talk.voiceFailed();
+      return this.opts.talk.voiceFailed(party);
     }
     if (this.hearing.get(i.connection) !== ticket || this.closed) return; // dismissed meanwhile
     this.hearing.delete(i.connection);
     // The person pressed send and no words were found: the shrimp asks once more (H2).
     if (!text) return this.opts.talk.quiet(by, "no speech", true);
-    const who = i.who ?? u.who;
-    const party = who ? { device: i.device, who, connection: i.connection } : undefined;
     const apps = this.safe(() => this.opts.context?.() ?? "", "the context line", "");
     // The brain is told the sentence was cut at the cap (it guessed so in the spoken playtest).
     const context = capped ? cutAtCap(apps) : apps;
@@ -251,8 +257,12 @@ export class Voice {
     });
     if (!r.ok) {
       this.log(`voice: the sentence from ${by} was refused: ${r.error}`);
-      // Never lost silently: the device that heard it is told (a calm bubble).
-      this.opts.talk.tellRefused(party, r, "say");
+      // Never lost silently: the device that heard it is told (`tellRefused`: a calm bubble for
+      // another device's exchange or a busy shrimp, the error "too long", or the brain's absence
+      // the talk flow showed already), and leaves the dots. A refusal with no words of its own
+      // is said as voice's failure.
+      if (r.code) this.opts.talk.tellRefused(party, r, "say");
+      else this.opts.talk.voiceFailed(party);
     }
   }
 

@@ -48,6 +48,8 @@ fn count_only(frame: &Frame, id: &str) -> bool {
 pub enum Effect {
     /// Nothing visible changed.
     None,
+    /// A grid change could not be applied. Reconnect for a fresh set of definitions.
+    Resync,
     /// The picture may have changed: compose and draw again.
     Redraw,
     /// The hub opened the connection with this challenge: sign it and send `hello` now.
@@ -296,6 +298,7 @@ impl Hub {
                     Effect::None
                 }
             }
+            HubMessage::InvalidGrids => Effect::Resync,
             HubMessage::Grids(changes) => {
                 let settled = still.filter(|f| Some(*f) == self.frame.as_ref());
                 let mut redraw = false;
@@ -313,23 +316,22 @@ impl Hub {
                     // One snapshot per widget per draw. An opened grid already has its
                     // own snapshot of the view the user sees.
                     let hidden = settled.is_some() && !visible;
-                    let before = (!hidden && open.is_none() && !self.kept.contains_key(id))
-                        .then(|| w.before());
-                    let edit = match w.patch_grid(&change) {
+                    let compact = open.is_none() && settled.is_some_and(|f| count_only(f, id));
+                    let skip = |edit| hidden || (edit == GridEdit::Words && compact);
+                    let mut before = None;
+                    let edit = match w.patch_grid(&change, |old, edit| {
+                        if !skip(edit) && open.is_none() && !self.kept.contains_key(id) {
+                            before = Some(old.before());
+                        }
+                    }) {
                         Ok(GridEdit::Same) => continue,
                         Ok(edit) => edit,
                         Err(e) => {
-                            log::warn!("hub: grid change ignored: {e}");
-                            continue;
+                            log::warn!("hub: grid change rejected: {e}");
+                            return Effect::Resync;
                         }
                     };
-                    // Four compact grids used to start a seven-frame animation for
-                    // each burst of headlines even when no pixel changed (#285).
-                    if hidden
-                        || (edit == GridEdit::Words
-                            && open.is_none()
-                            && settled.is_some_and(|f| count_only(f, id)))
-                    {
+                    if skip(edit) {
                         self.note_change(id);
                         continue;
                     }
@@ -921,6 +923,98 @@ mod tests {
     }
 
     #[test]
+    fn grid_props_and_items_change_independently_at_the_right_revision() {
+        let compact = scene(&[("g", "quarter"), ("t", "quarter")]).replace("119", "58");
+        let mut h = hub(&[&grid(5), &compact]);
+        let frame = h.frame.clone();
+        let data = |h: &Hub| h.widget("g").unwrap().entities().unwrap().0.as_ptr();
+        let first = data(&h);
+        let send = |h: &mut Hub, rev: u32, fields: &str, upserts: &[String]| {
+            let text =
+                delta(upserts, &[]).replace(r#""rev":1"#, &format!(r#""rev":{rev}{fields}"#));
+            h.apply_on(HubMessage::parse(&text).unwrap(), frame.as_ref())
+        };
+        let check = |h: &Hub, rev, expected: Option<&str>, marks: Option<(u16, u16, u16)>| {
+            let w = h.widget("g").unwrap();
+            assert_eq!(w.rev, rev);
+            assert_eq!(data(h), first);
+            let Kind::Entities { name, count, .. } = &w.elements[0].kind else {
+                panic!()
+            };
+            assert_eq!(name.as_deref(), expected);
+            assert_eq!(count.map(|c| (c.n, c.question, c.check)), marks);
+        };
+        assert_eq!(
+            send(
+                &mut h,
+                1,
+                r#","nextRev":2,"name":"App","count":{"n":9,"check":1}"#,
+                &[]
+            ),
+            Effect::Redraw
+        );
+        check(&h, 2, Some("App"), Some((9, 0, 1)));
+        drop(h.take_kept());
+        assert_eq!(
+            send(&mut h, 2, "", &[item("s1", "working", "Revised")]),
+            Effect::None
+        );
+        check(&h, 2, Some("App"), Some((9, 0, 1)));
+        assert_eq!(
+            h.widget("g").unwrap().entities().unwrap().0[1].headline,
+            "Revised"
+        );
+        assert_eq!(
+            send(
+                &mut h,
+                2,
+                r#","count":{"n":9,"question":1}"#,
+                &[item("s1", "needs-you", "Choose")]
+            ),
+            Effect::Redraw
+        );
+        check(&h, 2, Some("App"), Some((9, 1, 0)));
+        assert_eq!(send(&mut h, 2, r#","name":"Server""#, &[]), Effect::Redraw);
+        check(&h, 2, Some("Server"), Some((9, 1, 0)));
+        assert_eq!(send(&mut h, 2, r#","count":{"n":10}"#, &[]), Effect::Redraw);
+        check(&h, 2, Some("Server"), Some((10, 0, 0)));
+        assert_eq!(
+            send(&mut h, 2, r#","nextRev":3,"name":null,"count":null"#, &[]),
+            Effect::Redraw
+        );
+        assert_eq!(send(&mut h, 2, r#","name":"Stale""#, &[]), Effect::None);
+        check(&h, 3, None, None);
+    }
+
+    #[test]
+    fn a_future_status_missing_from_a_definition_needs_a_fresh_definition() {
+        let a = item("a", "working", "A");
+        let b = item("b", "paused", "B");
+        let c = item("c", "working", "C");
+        let mut h = hub(&[
+            &define(&[a.clone(), b.clone()], 1),
+            &scene(&[("g", "full")]),
+        ]);
+        let ids = |h: &Hub| {
+            h.widget("g")
+                .unwrap()
+                .entities()
+                .unwrap()
+                .0
+                .iter()
+                .map(|i| i.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&h), ["a"]);
+        let edit = delta(core::slice::from_ref(&c), &["c", "a", "b"]);
+        assert_eq!(h.apply(HubMessage::parse(&edit).unwrap()), Effect::Resync);
+        assert_eq!(ids(&h), ["a"]);
+        h.apply(HubMessage::parse(r#"{"t":"welcome","v":3,"hub":"test","now":0}"#).unwrap());
+        h.apply(HubMessage::parse(&define(&[c, a, b], 1)).unwrap());
+        assert_eq!(ids(&h), ["c", "a"]);
+    }
+
+    #[test]
     fn grid_edits_match_whole_arrays_and_keep_unmodified_text() {
         for roster in [false, true] {
             let define = grid(5).replace(r#""items""#, &format!(r#""roster":{roster},"items""#));
@@ -1007,7 +1101,7 @@ mod tests {
             delta(core::slice::from_ref(&change), &["s1", "new"]),
             delta(&[], &["s1"]).replace(r#"["s1"]"#, "[]"),
         ] {
-            assert_eq!(h.apply(HubMessage::parse(&text).unwrap()), Effect::None);
+            assert_eq!(h.apply(HubMessage::parse(&text).unwrap()), Effect::Resync);
             assert_eq!(h.widget("g"), Some(&before));
             assert!(!h.changed());
         }

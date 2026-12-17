@@ -180,7 +180,7 @@ export interface ServeOptions {
   agentsDoneAfterMs?: number;
   /** How the agents are ordered (order.ts; default `attention`, ADR 0011). */
   agentsOrder?: WidgetOrder;
-  /** One widget per agent (`each`, the default) or one grid for all (`grid`; agents.ts, #215). */
+  /** One widget per agent (`each`, the default) or one grid per project (`grid`; agents.ts, #215, #307). */
   agentsView?: AgentsView;
   /** Install the built-in apps (Reminders); true by default. */
   builtins?: boolean;
@@ -973,6 +973,7 @@ export function serve(opts: ServeOptions): Serving {
           fullSchema: opts.mcpFullSchema,
           talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
           connections: caller.owner === BRAIN_OWNER ? connections : null,
+          agents,
         });
       }
 

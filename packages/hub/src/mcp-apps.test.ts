@@ -172,8 +172,9 @@ describe("the tool list", () => {
     // About 2,300 tokens with the instructions' ~200 (the PR has the counts). Raise this only
     // with a reason: every assistant session pays for every byte, composing or not. 9,500 until
     // #250: put_away's selection and bring_back took the place of dismiss (ADR 0017, ~700 B).
+    // 9,800 until #307: show_agents, the live views the epic asked the assistant to have (~330 B).
     const { tools } = await setup();
-    expect(bytes(toolList(true, tools))).toBeLessThan(9800);
+    expect(bytes(toolList(true, tools))).toBeLessThan(10_150);
     expect(toolList(false, tools)).toEqual([]);
     // The full schema stays an opt-in.
     expect(bytes(toolList(true, tools, { fullSchema: true }))).toBeGreaterThan(30000);

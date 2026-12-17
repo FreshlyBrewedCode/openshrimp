@@ -178,19 +178,26 @@ describe("shape and diff", () => {
   });
 
   test("grid metadata and items change independently", () => {
-    const grid = (title: string, headline: string) => ({
+    const grid = (name: string, headline: string, n = 3) => ({
       status: "working" as const,
       elements: [
         {
           key: "agents",
           type: "Entities" as const,
-          props: { title, items: [{ id: "a", name: "App", headline, status: "working" }] },
+          props: {
+            name,
+            count: { n },
+            items: [{ id: "a", name: "App", headline, status: "working" }],
+          },
         },
       ],
     });
     const first = grid("Project", "Read the logs");
     const renamed = grid("Service", "Read the logs");
-    expect(diff(first, renamed)).toEqual({ agents: { title: "Service" } });
+    expect(diff(first, renamed)).toEqual({ agents: { name: "Service" } });
+    expect(diff(renamed, grid("Service", "Read the logs", 4))).toEqual({
+      agents: { count: { n: 4 } },
+    });
     const updated = grid("Service", "Check the build");
     expect(diff(renamed, updated)).toEqual({ agents: { items: updated.elements[0]!.props.items } });
   });

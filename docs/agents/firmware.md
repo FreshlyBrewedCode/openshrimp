@@ -1865,7 +1865,13 @@ means whole-array patches. See [ADR 0003](../adr/0003-device-protocol-and-contro
 `HubMessage::Grids` borrows the received frame. Each change names a widget revision
 and an element. `Widget::patch_grid` validates the ids and replacements before editing
 the vector, decoding one item at a time a second time to apply it. The trade is CPU
-time for bounded temporary storage even if every headline changes. Old words needed
+time for bounded temporary storage even if every headline changes. A change can also
+set or clear the grid name and count, advancing to `nextRev` when their presence changes.
+Lists of changes, replacements and ordered ids are bounded at 32 during decode. A
+rejected change invalidates later diffs. The board logs `grid-resync`, leaves the link
+and waits five seconds before reconnecting for full definitions.
+
+Old words needed
 by a visible animation still cost memory. A settled hidden grid needs no snapshot.
 In count-only panes with multiple items a headline can change without changing any
 pixels. The device keeps the new words and pointer and skips that animation. During
@@ -1873,15 +1879,17 @@ a move it keeps the old layout available for both ends.
 
 To check the allocation cost on a host, run
 `nix develop -c cargo test -p shrimp-core --test memory -- --nocapture`. The 64-bit
-test with 32 items at the CJK limits measured 25,490 extra bytes for a whole array,
-5,504 for one replacement and 5,952 for all replacements. This counts from decode
+test with 32 items at the CJK limits measured 25,650 extra bytes for a whole array,
+5,696 for one replacement and 6,144 for all replacements. This counts from decode
 through apply with the previous state needed for animation. It excludes the receive
 buffer and the subsequent layout and drawing.
 
 For a board comparison, replay one grid of 12 and four grids of three, then put two
 away and open the shelf. Repeat at 32 items only in the probe. Let each scene settle
 and queue a full burst of headline changes twice a second for a minute, then try
-single edits. Compare the minimum free heap **during that window** and the smallest
+single edits. Repeat with failed and done alternating across four projects (counts
+and items change together), then working and done (the widget status also changes
+and each project needs a fresh definition). Compare the minimum free heap **during that window** and the smallest
 sampled largest free block with the reading at rest. The boot minimum includes Wi-Fi
 and sign-in. On S3 report internal byte-addressable RAM separately from the total
 including PSRAM. Check `NUM|move` and note whether the text actually appears in the

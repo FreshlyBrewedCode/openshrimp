@@ -212,26 +212,76 @@ struct RawPatch {
     set: PatchSet,
 }
 
+/// Same bound as the catalog's ENTITIES_MAX and the protocol's grids message.
+pub(crate) const ENTITIES_MAX: usize = 32;
+
+/// Reject the 33rd entry before decoding it. A length check after collecting
+/// thousands of tiny values in a single frame can already exhaust the heap.
+fn bounded<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    use serde::de::{Error, IgnoredAny, SeqAccess, Visitor};
+    struct List<T>(core::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for List<T> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+            write!(f, "at most {ENTITIES_MAX} entries")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut list = Vec::new();
+            while list.len() < ENTITIES_MAX {
+                match seq.next_element()? {
+                    Some(v) => list.push(v),
+                    None => return Ok(list),
+                }
+            }
+            if seq.next_element::<IgnoredAny>()?.is_some() {
+                return Err(A::Error::invalid_length(ENTITIES_MAX + 1, &self));
+            }
+            Ok(list)
+        }
+    }
+    d.deserialize_seq(List(core::marker::PhantomData))
+}
+
+fn order<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    bounded(d).map(Some)
+}
+
+// Keep explicit null ("clear") distinct from an absent field ("leave alone").
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<&'de str>, D::Error> {
+    <&RawValue>::deserialize(d).map(|v| Some(v.get()))
+}
+
 /// A change to one Entities element (#285). The item JSON borrows the frame until
 /// the widget has applied it. Even a burst changing every item needs no second grid.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct GridChange<'a> {
     pub id: String,
     pub rev: u32,
+    #[serde(rename = "nextRev")]
+    pub next_rev: Option<u32>,
     pub key: String,
+    #[serde(default, borrow, deserialize_with = "present")]
+    pub name: Option<&'a str>,
+    #[serde(default, borrow, deserialize_with = "present")]
+    pub count: Option<&'a str>,
     #[serde(borrow, deserialize_with = "raw_items")]
     pub upsert: Vec<&'a str>,
+    #[serde(default, deserialize_with = "order")]
     pub order: Option<Vec<String>>,
 }
 
 fn raw_items<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<&'de str>, D::Error> {
-    let items = Vec::<&RawValue>::deserialize(d)?;
+    let items: Vec<&RawValue> = bounded(d)?;
     Ok(items.into_iter().map(RawValue::get).collect())
 }
 
 #[derive(Deserialize)]
 struct Grids<'a> {
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "bounded")]
     changes: Vec<GridChange<'a>>,
 }
 
@@ -554,6 +604,7 @@ pub enum HubMessage<'a> {
         set: PatchSet,
     },
     Grids(Vec<GridChange<'a>>),
+    InvalidGrids,
     Scene(Scene),
     Forget {
         id: String,
@@ -646,8 +697,10 @@ impl<'a> HubMessage<'a> {
                 return HubMessage::define(d);
             }
             "grids" => {
-                let grids: Grids = serde_json::from_str(json).map_err(json_error)?;
-                return Ok(Self::Grids(grids.changes));
+                return Ok(match serde_json::from_str::<Grids>(json) {
+                    Ok(grids) if !grids.changes.is_empty() => Self::Grids(grids.changes),
+                    _ => Self::InvalidGrids,
+                });
             }
             "patch" => {
                 let RawPatch { id, rev, set } = serde_json::from_str(json).map_err(json_error)?;

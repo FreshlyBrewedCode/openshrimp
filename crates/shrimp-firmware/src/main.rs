@@ -2941,6 +2941,15 @@ fn main() -> anyhow::Result<()> {
                     };
                     match hub.apply_on(msg, moving.is_none().then_some(&on_screen)) {
                         Effect::None => {}
+                        Effect::Resync => {
+                            // A later diff assumes all earlier ones landed. Pace retries
+                            // even if an incompatible hub accepts every hello immediately.
+                            if g != LOCAL {
+                                n.abandon(now_us(), "grid-resync");
+                                link_ended!(n, t, Ending::Lost);
+                                n.set_next(Some(Attempt::Connect), Some(5_000));
+                            }
+                        }
                         Effect::Redraw => {
                             dirty = true;
                             pending_rx.get_or_insert(t);

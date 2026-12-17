@@ -616,3 +616,48 @@ fn grid_patches_borrow_the_frame_and_reuse_the_items() {
         assert!(one * 2 < full && every * 2 < full);
     }
 }
+
+#[test]
+fn oversized_grid_lists_are_bounded_while_reading() {
+    let bad = |list: &str| {
+        let text = format!(r#"{{"t":"grids","changes":[{list}]}}"#);
+        assert!(text.len() <= 65536);
+        let (msg, bytes) = peak_of(|| HubMessage::parse(&text).unwrap());
+        assert!(matches!(msg, HubMessage::InvalidGrids));
+        println!(
+            "{} byte invalid grid frame: {bytes} bytes to reject",
+            text.len()
+        );
+        assert!(bytes < 12 * 1024, "used {bytes} bytes");
+    };
+    let change = |props: &str| format!(r#"{{"id":"g","key":"e","rev":1,{props}}}"#);
+    bad(&vec![change(r#""upsert":[]"#); 1400].join(","));
+    bad(&change(&format!(
+        r#""upsert":[{}]"#,
+        vec!["0"; 32700].join(",")
+    )));
+    bad(&change(&format!(
+        r#""upsert":[],"order":[{}]"#,
+        vec![r#""a""#; 16350].join(",")
+    )));
+}
+
+#[test]
+fn a_settled_count_pane_never_allocates_the_old_roster_for_a_headline() {
+    let mut hub = Hub::default();
+    apply(&mut hub, &grid_define(32, 1, "working", true));
+    apply(
+        &mut hub,
+        r#"{"t":"scene","scene":{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{"widget":"agents","size":"quarter","length":58,"surface":"black"}]}}"#,
+    );
+    drop(hub.take_kept());
+    let frame = hub.frame.clone().unwrap();
+    let text = format!(
+        r#"{{"t":"grids","changes":[{{"id":"agents","key":"widget","rev":1,"upsert":[{}]}}]}}"#,
+        item(1, 1, true)
+    );
+    let (effect, bytes) = peak_of(|| hub.apply_on(HubMessage::parse(&text).unwrap(), Some(&frame)));
+    assert_eq!(effect, shrimp_core::hub::Effect::None);
+    assert!(hub.take_kept().is_empty());
+    assert!(bytes < 3000, "used {bytes} bytes");
+}

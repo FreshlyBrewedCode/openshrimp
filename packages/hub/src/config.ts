@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { AGENTS_VIEWS, AGENTS_VIEWS_LATER, type AgentsView } from "./agents.ts";
+import { AGENTS_VIEWS, type AgentsView } from "./agents.ts";
 import { WIDGET_ORDERS, type WidgetOrder } from "./order.ts";
 
 /** The hub listens here unless `--port` or `OPENSHRIMP_PORT` says otherwise. */
@@ -108,11 +108,11 @@ export function agentsOrder(
 
 /**
  * `--agents-view each|grid` (or `OPENSHRIMP_AGENTS_VIEW`): how the agents are shown (agents.ts,
- * #215). Default `each`: one widget per agent; `grid`: one grid for all of them, and an ask
+ * #215, #307). Default `each`: one widget per agent; `grid`: one grid per project, and an ask
  * widget per open question. The flag wins over the environment. Any other value refuses to start
  * with the values it takes, from the flag and from the environment alike: unlike the order, the
  * view changes what the screen holds, and a typo must not quietly give the other one.
- * `grid-per-project` is refused as not built yet.
+ * `grid-per-project` (the name it was reserved under) is refused with a word that it is `grid`.
  */
 export function agentsView(
   flag?: string,
@@ -122,9 +122,9 @@ export function agentsView(
   const raw = (flag ?? env.OPENSHRIMP_AGENTS_VIEW ?? "").trim();
   if (raw === "" && flag === undefined) return "each";
   if ((AGENTS_VIEWS as readonly string[]).includes(raw)) return raw as AgentsView;
-  const choices = `${AGENTS_VIEWS.join(" (one widget per agent, the default) or ")} (one grid for all)`;
-  if ((AGENTS_VIEWS_LATER as readonly string[]).includes(raw))
-    throw new Error(`${from}: "${raw}" is not built yet; use ${choices}`);
+  const choices = `${AGENTS_VIEWS.join(" (one widget per agent, the default) or ")} (one grid per project)`;
+  if (raw === "grid-per-project")
+    throw new Error(`${from}: "${raw}" is "grid" now (one grid per project); use ${choices}`);
   throw new Error(`${from}: "${raw}" is not ${choices}`);
 }
 

@@ -1,3 +1,4 @@
+import { OPENED_NAME, openedSpec } from "../sim/grid.ts";
 import {
   glyphs,
   timeShape,
@@ -236,6 +237,27 @@ export function layoutWidget(
   const choice = els.find((e) => e.type === "Choice" || e.type === "PhoneOption");
   const hero = has("Headline") || has("Value");
   const grid = els.find((e) => e.type === "Entities");
+  // A grid that stands for one agent where it would be the count line (#316): drawn as that agent's own
+  // widget there, on the grid's surface, not "1 agent". Not the shelf (`roster`), not a column.
+  const gridItems = (grid?.props.items ?? []) as EntityItem[];
+  if (
+    grid &&
+    gridItems.length === 1 &&
+    (gridCount(grid.props.count)?.n ?? 1) === 1 &&
+    grid.props.roster !== true &&
+    grid.form !== "roster" &&
+    entityColumnCols(ctx) === undefined
+  ) {
+    const one = layoutWidget(openedSpec(widget, gridItems[0]!, grid.key), size, {
+      ...opts,
+      surface,
+    });
+    // Keyed and shown as the grid's element: the item's name as the grid's `name` (the core's
+    // `Part::Name`), so the device and the lab pair the same draws.
+    for (const d of one.draws)
+      if (d.key === OPENED_NAME || d.key?.startsWith(`${OPENED_NAME}/`)) d.key = `${grid.key}/name`;
+    return { ...one, shown: [{ key: grid.key, type: grid.type, form: grid.form }] };
+  }
   let result: { arrangement: Arrangement; shown: El[]; draws: Draw[] };
   // The pointer: the option, else the device state the simulator draws with (`sim/grid.ts`).
   if (grid) result = layoutEntities(ctx, grid, opts.pointer ?? pointerProp(grid));
@@ -2020,6 +2042,21 @@ function entityIcon(
   return out;
 }
 
+/**
+ * The count line's words with a title (#316, `titled_count`): "openshrimp 2"; too long, the
+ * title is cut with "…" (by characters), down to one character; past that the number alone, cut.
+ */
+function titledCount(ctx: Ctx, words: Run, title: string, n: number, room: number): Run {
+  const whole = { ...words, text: `${title} ${n}` };
+  if (width(ctx, whole) <= room) return whole;
+  const chars = Array.from(title);
+  for (let k = chars.length - 1; k >= 1; k--) {
+    const r = { ...words, text: `${chars.slice(0, k).join("")}… ${n}` };
+    if (width(ctx, r) <= room) return r;
+  }
+  return fit(ctx, { ...words, text: String(n) }, room);
+}
+
 function countWords(kind: Kind, n: number): string {
   const word =
     kind === "agent" ? "agent" : kind === "device" || kind === "battery" ? "device" : "item";
@@ -2044,14 +2081,16 @@ function layoutEntities(ctx: Ctx, el: El, pointer: number) {
     );
   }
   let draws: Draw[];
+  const roster = el.props.roster === true;
+  const title = typeof el.props.title === "string" && el.props.title ? el.props.title : null;
+  const name = typeof el.props.name === "string" && el.props.name ? el.props.name : null;
   const cols = entityColumnCols(ctx);
   if (cols !== undefined) draws = entityColumnRoster(ctx, el.key, items, cols);
   else if (el.form === "roster") {
     // A `roster` grid (the shelf, round 9 point 5): the hero and the roster from the first item.
-    const upTo = el.props.roster === true ? 0 : E("textUpTo", ctx.step);
-    const title = typeof el.props.title === "string" && el.props.title ? el.props.title : null;
+    const upTo = roster ? 0 : E("textUpTo", ctx.step);
     draws = n <= upTo ? entityRows(ctx, el.key, items) : entityRoster(ctx, el.key, items, p, title);
-  } else draws = entityCount(ctx, el.key, items);
+  } else draws = entityCount(ctx, el.key, items, roster ? null : name, gridCount(el.props.count));
   return { arrangement: "entities" as const, shown: [el], draws };
 }
 
@@ -2481,7 +2520,37 @@ function entityColumnRoster(ctx: Ctx, key: string, items: EntityItem[], cols: nu
 }
 
 /** Below a half: the kind icon, "N agents", a badge with a number per state that matters. */
-function entityCount(ctx: Ctx, key: string, items: EntityItem[]): Draw[] {
+/** What a grid stands for (`count`, #316's review: the hub's shared cap may send fewer items). */
+interface GridCount {
+  n: number;
+  question: number;
+  cross: number;
+  check: number;
+}
+
+/** The `count` prop as the core reads it (`GridCount`): absent unless an object with n ≥ 1. */
+function gridCount(v: unknown): GridCount | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  const int = (x: unknown) =>
+    typeof x === "number" && Number.isInteger(x) && x >= 0 ? Math.min(x, 65535) : null;
+  const n = int(o.n);
+  if (n === null || n < 1) return null;
+  const part = (k: string) => (o[k] === undefined ? 0 : int(o[k]));
+  const [question, cross, check] = [part("question"), part("cross"), part("check")];
+  if (question === null || cross === null || check === null) return null;
+  return { n, question, cross, check };
+}
+
+function entityCount(
+  ctx: Ctx,
+  key: string,
+  items: EntityItem[],
+  title: string | null,
+  total: GridCount | null,
+): Draw[] {
+  // What the grid stands for: the hub's count, else the items.
+  const count = total?.n ?? items.length;
   const c = ctx.colors;
   const x = ctx.padX;
   const w = ctx.size.w - 2 * ctx.padX;
@@ -2509,7 +2578,9 @@ function entityCount(ctx: Ctx, key: string, items: EntityItem[]): Draw[] {
       b,
       fill,
       ink,
-      k: items.filter((i) => entityBadge(i) === b).length,
+      k: total
+        ? total[b as "question" | "cross" | "check"]
+        : items.filter((i) => entityBadge(i) === b).length,
     }))
     .filter((p) => p.k > 0)
     .map((p) => ({ ...p, r: run("headlineSmall", E("countNumber"), c.text, String(p.k)) }));
@@ -2543,15 +2614,20 @@ function entityCount(ctx: Ctx, key: string, items: EntityItem[]): Draw[] {
   });
   const nx = x + isz + metric("Icon", "gap");
   const room = x + w - all - (pairs.length ? E("countGap") : 0) - nx;
-  // "6 agents"; where that does not fit beside the badges, the number alone, then cut.
   const words = run(
     "label",
     typeSizes("label", ctx.step)[0] ?? 15,
     c.text,
-    countWords(ctx.root.kind, items.length),
+    countWords(ctx.root.kind, count),
   );
   const name =
-    width(ctx, words) <= room ? words : fit(ctx, { ...words, text: String(items.length) }, room);
+    // "openshrimp 2" (#316): which grid first, cut to make room, the number never cut.
+    title !== null
+      ? titledCount(ctx, words, title, count, room)
+      : // "6 agents"; where that does not fit beside the badges, the number alone, then cut.
+        width(ctx, words) <= room
+        ? words
+        : fit(ctx, { ...words, text: String(count) }, room);
   const lh = lineHeight("label", name.size);
   out.push({
     ...textDraw(nx, y + (isz - lh) / 2, width(ctx, name) + 1, lh, [[name]]),

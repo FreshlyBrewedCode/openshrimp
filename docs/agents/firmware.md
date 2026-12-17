@@ -37,7 +37,7 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 | `net.rs`              | Wi-Fi station (rejoins on every drop) and the WebSocket client, re-created with a backoff (0.25, 0.5, 1, 2 s, 2 s connect timeout); `/device` or `/device?v=3`, sealing and opening (#132); joins with the values setup gives it, scans for `wifi-scan`                                                                     |
 | `setup.rs`            | Setup over USB: the record in NVS (key `setup`), the migration of a build's values at boot; the rules and the trial are `shrimp_core::setup`                                                                                                                                                                                |
 | `link.rs`             | The link thread (#132): the version 3 handshakes (`NK`; pairing inside `NX`) on a task per connection (C6) or one reserved task (S3), with a frame channel per connection                                                                                                                                                   |
-| `hub.rs` (core)       | What the hub sent: widgets (`define`, `patch`, `forget`), the scene; the answers given on the device; the version a change replaced (lean for a grid). It lives in `shrimp_core::hub`, so the host tests it                                                                                                                 |
+| `hub.rs` (core)       | What the hub sent: widgets (`define`, `patch`, `grids`, `forget`), the scene; the answers given on the device; the version a change replaced (lean for a grid). It lives in `shrimp_core::hub`, so the host tests it                                                                                                        |
 | `ota.rs`              | Updates over the air (ADR 0015, #186): the hub's offer and image chunks into the free slot (`esp_ota_*` under `shrimp_core::update`), the proof and the rollback, the report, what is kept in NVS, the trusted keys, the image's own app description                                                                        |
 | `buttons.rs`          | BOOT, PWR, KEY (left to right) polled and debounced; their edges run the core's one clock for presses (`press`), the table is `buttons::TABLE`                                                                                                                                                                              |
 | `clock.rs`            | The device clock: the hub's (`welcome.now`) first, SNTP once it answers                                                                                                                                                                                                                                                     |
@@ -1854,6 +1854,52 @@ board ever overflows. Measured on the board with #283 (an update, its first boot
 sys_evt 1,080, tiT 2,656, wifi 4,008, ws 2,444, esp_timer 3,720, console 2,284, buttons 1,764,
 touch 3,028. Raising `CONFIG_ESP_MAIN_TASK_STACK_SIZE` costs its size in heap for good
 (the bar: 90 KB free with a full grid); make `main` smaller first.
+
+## Grid updates and memory (#285)
+
+The hub offers `gridPatches` in the encrypted handshake. `Hello::for_link` echoes it
+only after an offer, so a connection to an older hub still signs in. Both sides start
+from complete definitions on every connection. Missing either half of the negotiation
+means whole-array patches. See [ADR 0003](../adr/0003-device-protocol-and-controller.md).
+
+`HubMessage::Grids` borrows the received frame. Each change names a widget revision
+and an element. `Widget::patch_grid` validates the ids and replacements before editing
+the vector, decoding one item at a time a second time to apply it. The trade is CPU
+time for keeping only one extra decoded item at a time. A change can also
+set or clear the grid name and count, advancing to `nextRev` when their presence changes.
+Each list of changes, replacements or ordered ids is limited to 32 entries. The reader
+borrows order lists from the frame and decodes one grid's ids at a time. A batch of
+32 orders of 32 ids peaked at 6,656 extra bytes on the 64-bit host.
+
+A rejected change invalidates later diffs. The board logs `grid-resync` and reconnects
+once for full definitions. It leaves `gridPatches` out of every subsequent `hello` until
+reboot. Whole arrays skip unreadable items just as a definition does, so a future item
+status cannot cause repeated disconnects.
+
+Old words needed by a visible animation still cost memory. A settled hidden grid needs no snapshot.
+In count-only panes with multiple items a headline can change without changing any
+pixels. The device keeps the new words and pointer and skips that animation. During
+a move it keeps the old layout available for both ends.
+
+To check the allocation cost on a host, run
+`nix develop -c cargo test -p shrimp-core --test memory -- --nocapture`. The 64-bit
+test with 32 items at the CJK limits measured 25,650 extra bytes for a whole array,
+5,664 for one replacement and 6,112 for all replacements. This counts from decode
+through apply with the previous state needed for animation. It excludes the receive
+buffer and the subsequent layout and drawing.
+
+For a board comparison, replay one grid of 12 and four grids of three, then put two
+away and open the shelf. Repeat at 32 items only in the probe. Let each scene settle
+and queue a full burst of headline changes twice a second for a minute, then try
+single edits. Repeat with failed and done alternating across four projects (counts
+and items change together), then working and done (the widget status also changes
+and each project needs a fresh definition). Compare the minimum free heap **during that window** and the smallest
+sampled largest free block with the reading at rest. The boot minimum includes Wi-Fi
+and sign-in. On S3 report internal byte-addressable RAM separately from the total
+including PSRAM. Check `NUM|move` and note whether the text actually appears in the
+pane. The S3 replay used Wi-Fi and local synthetic messages through the event queue.
+It excludes WebSocket and Noise overhead. A C6 run with the actual link is needed
+before increasing the shared cap.
 
 ## Run a hub for the board
 

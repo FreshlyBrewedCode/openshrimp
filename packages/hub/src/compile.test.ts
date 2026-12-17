@@ -177,6 +177,31 @@ describe("shape and diff", () => {
     expect(shapeOf(c)).not.toBe(shapeOf(a));
   });
 
+  test("grid metadata and items change independently", () => {
+    const grid = (name: string, headline: string, n = 3) => ({
+      status: "working" as const,
+      elements: [
+        {
+          key: "agents",
+          type: "Entities" as const,
+          props: {
+            name,
+            count: { n },
+            items: [{ id: "a", name: "App", headline, status: "working" }],
+          },
+        },
+      ],
+    });
+    const first = grid("Project", "Read the logs");
+    const renamed = grid("Service", "Read the logs");
+    expect(diff(first, renamed)).toEqual({ agents: { name: "Service" } });
+    expect(diff(renamed, grid("Service", "Read the logs", 4))).toEqual({
+      agents: { count: { n: 4 } },
+    });
+    const updated = grid("Service", "Check the build");
+    expect(diff(renamed, updated)).toEqual({ agents: { items: updated.elements[0]!.props.items } });
+  });
+
   test("diff lists changed props only, or null for a new structure", () => {
     const a = compile(spec(cpuSpec()), { cpu: 10 });
     expect(diff(a, compile(spec(cpuSpec()), { cpu: 10 }))).toEqual({});

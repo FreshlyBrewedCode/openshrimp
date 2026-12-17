@@ -588,3 +588,94 @@ fn an_open_shelf_of_32_beside_a_grid_of_32() {
     assert!(define_peak <= 48 * KB, "the define's peak {define_peak}");
     assert!(patch_peak <= 56 * KB, "the patch's peak {patch_peak}");
 }
+
+/// Measure decode and apply as one operation, from the received frame to a ready
+/// morph. The text is already queued. Count the lean before, but no second roster.
+#[test]
+fn grid_patches_borrow_the_frame_and_reuse_the_items() {
+    for n in [12, 32] {
+        let run = |text: &str| {
+            let mut h = Hub::default();
+            apply(&mut h, &grid_define(n, 1, "working", true));
+            drop(h.take_kept());
+            let (_, peak) = peak_of(|| apply(&mut h, text));
+            assert!(h.changed());
+            peak
+        };
+        let single = item(1, 1, true);
+        let all = items(n, 1, true);
+        let delta = |items: &str| {
+            format!(
+                r#"{{"t":"grids","changes":[{{"id":"agents","key":"widget","rev":1,"upsert":[{items}]}}]}}"#
+            )
+        };
+        let one = run(&delta(&single));
+        let every = run(&delta(&all));
+        let full = run(&grid_patch(n, 1, 1, true));
+        println!("{n} CJK items, parse through apply, bytes over idle: one {one}, every {every}, whole array {full}");
+        assert!(one * 2 < full && every * 2 < full);
+    }
+}
+
+#[test]
+fn oversized_grid_lists_are_bounded_while_reading() {
+    let bad = |list: &str| {
+        let text = format!(r#"{{"t":"grids","changes":[{list}]}}"#);
+        assert!(text.len() <= 65536);
+        let mut hub = Hub::default();
+        apply(&mut hub, &grid_define(1, 1, "working", false));
+        let (effect, bytes) = peak_of(|| hub.apply(HubMessage::parse(&text).unwrap()));
+        assert_eq!(effect, shrimp_core::hub::Effect::Resync);
+        assert!(!hub.grid_patches());
+        println!(
+            "{} byte invalid grid frame: {bytes} bytes to reject",
+            text.len()
+        );
+        assert!(bytes < 12 * 1024, "used {bytes} bytes");
+    };
+    let change = |props: &str| format!(r#"{{"id":"agents","key":"widget","rev":1,{props}}}"#);
+    bad(&vec![change(r#""upsert":[]"#); 1200].join(","));
+    bad(&change(&format!(
+        r#""upsert":[{}]"#,
+        vec!["0"; 32700].join(",")
+    )));
+    bad(&change(&format!(
+        r#""upsert":[],"order":[{}]"#,
+        vec![r#""a""#; 16350].join(",")
+    )));
+}
+
+#[test]
+fn a_batch_borrows_all_but_the_current_grids_order() {
+    let mut hub = Hub::default();
+    apply(&mut hub, &grid_define(32, 1, "working", false));
+    let ids = (0..32).map(uuid).collect::<Vec<_>>();
+    let order = serde_json::to_string(&ids).unwrap();
+    let change = format!(r#"{{"id":"agents","key":"widget","rev":1,"upsert":[],"order":{order}}}"#);
+    let list = vec![change; 32].join(",");
+    let text = format!(r#"{{"t":"grids","changes":[{list}]}}"#);
+    let (effect, bytes) = peak_of(|| hub.apply(HubMessage::parse(&text).unwrap()));
+    assert_eq!(effect, shrimp_core::hub::Effect::None);
+    println!("32 orders of 32 ids: {bytes} bytes over idle");
+    assert!(bytes < 12 * 1024, "used {bytes} bytes");
+}
+
+#[test]
+fn a_settled_count_pane_never_allocates_the_old_roster_for_a_headline() {
+    let mut hub = Hub::default();
+    apply(&mut hub, &grid_define(32, 1, "working", true));
+    apply(
+        &mut hub,
+        r#"{"t":"scene","scene":{"profile":"square-240","layout":"stack","direction":"vertical","panes":[{"widget":"agents","size":"quarter","length":58,"surface":"black"}]}}"#,
+    );
+    drop(hub.take_kept());
+    let frame = hub.frame.clone().unwrap();
+    let text = format!(
+        r#"{{"t":"grids","changes":[{{"id":"agents","key":"widget","rev":1,"upsert":[{}]}}]}}"#,
+        item(1, 1, true)
+    );
+    let (effect, bytes) = peak_of(|| hub.apply_on(HubMessage::parse(&text).unwrap(), Some(&frame)));
+    assert_eq!(effect, shrimp_core::hub::Effect::None);
+    assert!(hub.take_kept().is_empty());
+    assert!(bytes < 3000, "used {bytes} bytes");
+}

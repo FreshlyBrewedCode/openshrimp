@@ -3,6 +3,9 @@ import {
   ELEMENT_KEY,
   ELEMENTS,
   ELEMENT_TYPES,
+  ENTITIES_MAX,
+  EntityItem,
+  EntityCount,
   Elapsed,
   Kind,
   Mark,
@@ -98,6 +101,8 @@ export const Hello = z.strictObject({
   profile: z.string().min(1).max(32),
   /** The widget catalog version the device implements (`SCHEMA_VERSION` in packages/schema). */
   catalog: z.number().int().positive(),
+  /** Echo only if the encrypted hub intro advertised grid patches. Older hellos are strict. */
+  gridPatches: z.literal(true).optional(),
   /**
    * The elements the device draws, when it lacks some; omitted = the whole catalog. The hub
    * replaces the missing ones by their fallbacks (Steps → Bar, …) before sending.
@@ -493,6 +498,8 @@ export const HubIntro = z.looseObject({
    * Absent from an older hub (a device then sends neither).
    */
   lifeline: z.number().int().positive().optional(),
+  /** This hub reads hello.gridPatches and can send changes by item id. */
+  gridPatches: z.literal(true).optional(),
 });
 export type HubIntro = z.infer<typeof HubIntro>;
 
@@ -568,6 +575,32 @@ export const Patch = z.strictObject({
   set: z.record(ElementKey, z.record(z.string().min(1).max(32), z.json())),
 });
 export type Patch = z.infer<typeof Patch>;
+
+/**
+ * One Entities element at the given define revision. Upsert replaces whole items by id.
+ * When membership or order changes, order lists every surviving id in display order,
+ * including additions. Otherwise all ids must already exist and keep their positions.
+ */
+export const GridChange = z.strictObject({
+  id: WidgetId,
+  rev: z.number().int().nonnegative(),
+  key: ElementKey,
+  /** A change of optional prop presence advances the definition revision. */
+  nextRev: z.number().int().nonnegative().optional(),
+  /** Omit to keep the value, null to clear it. Counts replace all previous badges. */
+  name: EntityItem.shape.name.nullable().optional(),
+  count: EntityCount.nullable().optional(),
+  upsert: z.array(EntityItem).max(ENTITIES_MAX),
+  order: z.array(EntityItem.shape.id).min(1).max(ENTITIES_MAX).optional(),
+});
+export type GridChange = z.infer<typeof GridChange>;
+
+/** Independently revisioned changes, in send order, only after hello.gridPatches. */
+export const Grids = z.strictObject({
+  t: z.literal("grids"),
+  changes: z.array(GridChange).min(1).max(ENTITIES_MAX),
+});
+export type Grids = z.infer<typeof Grids>;
 
 /** What is on screen (`Scene`, decided by the hub's scene policy). Every pane's widget is defined. */
 export const SceneMessage = z.strictObject({
@@ -671,6 +704,7 @@ export const HubMessage = z.discriminatedUnion("t", [
   Welcome,
   Define,
   Patch,
+  Grids,
   SceneMessage,
   Forget,
   Ack,
@@ -695,6 +729,7 @@ export type HubMessage =
   | Welcome
   | Define
   | Patch
+  | Grids
   | SceneMessage
   | Forget
   | Ack

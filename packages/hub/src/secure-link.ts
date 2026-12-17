@@ -224,6 +224,7 @@ export class HubLinkSession {
       // This hub serves N and N−1 and keeps the lifeline for any other version, and reads
       // `hello`'s `image` and `order` (packages/protocol `lifeline.ts`).
       lifeline: LIFELINE_VERSION,
+      gridPatches: true,
     };
     let established;
     try {

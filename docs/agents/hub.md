@@ -1927,6 +1927,17 @@ with its tiles ("shelf: closed … (covered)"). The most urgent open question pe
 shelf (`shelfPeek`). The scene is shared: the shelf opens and closes on every device at once.
 `welcome`'s `shelf` is 2 from #252. Ids starting `os:` are the OS's: `show` refuses them.
 
+**Grid updates** (#285, [wire format](../../packages/protocol/README.md#grid-patches)).
+Check the handshake first. The hub offers `gridPatches` in frame 2. Only connections whose
+`hello` echoes it get `grids` messages. All others get ordinary `patch` messages with whole
+arrays, including the lab simulator. After the usual 500 ms per-widget limit, `GridBatch`
+collects changes due on the same turn. A grid's name and count can change alongside its
+items or on their own, with an empty `upsert`. A root status change still starts a new revision
+with a full definition. It sends a batch before the next scene, define, forget
+or other message, and splits batches above 990 UTF-8 bytes to stay within one receive buffer
+after encryption. A larger change goes alone. This applies to the shelf too. A new `hello`
+discards pending changes and starts with full definitions.
+
 `show`'s description carries a **brief** generated from the catalog (`widgetBrief()` in
 `packages/schema/src/prompt.ts`): the format by a small example, the rules that matter most (flat,
 a byline over a Headline or a Value, no styling, status sets the surface, time values), the

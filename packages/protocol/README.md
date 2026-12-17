@@ -24,6 +24,7 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `welcome`   | hub → device | `v`, hub version, the hub's clock (`now`, epoch ms), its time zone (`utcOffset`, minutes east of UTC; optional), the device's name in the hub's list (`name`; optional, #147), the talk state now (`talk`; optional, #100), the shelf's level (`shelf`; optional; #251: `1`, a `dismiss` on a living widget hides it; #252: `2`, the `shelf` event opens the shelf). Drop every widget you hold.                                                                                                                                                                                                                                                                           |
 | `define`    | hub → device | a compiled widget: `id`, `rev`, `status`, `surface?`, `elements` in keep-order                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `patch`     | hub → device | `id`, `rev`, `set[elementKey][prop]` = new whole value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `grids`     | hub → device | `changes` to Entities items by id, only after `hello.gridPatches` (see below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `scene`     | hub → device | `scene`: what is on screen (`Scene`, below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `forget`    | hub → device | `id`: the widget is gone, free it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `ack`       | hub → device | `n`: the event numbered `n` is handled                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -37,9 +38,44 @@ image chunk): see [Firmware updates](#firmware-updates-version-3-the-lifeline).
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
-`define` for every live widget and the `scene`. From then on: `define`/`patch`/`scene`/`forget` as
+`define` for every live widget and the `scene`. From then on: `define`/`patch`/`grids`/`scene`/`forget` as
 things change, and `event`s from the device. A reconnect is the same: a new challenge, full state
 after every `hello`, no resume.
+
+## Grid patches
+
+A version 3 hub offers `gridPatches: true` in its encrypted handshake payload (`hub`).
+Only a device that saw the offer and can apply item changes echoes it in `hello`. An older
+hub checks `hello` strictly. Without the echo the hub sends ordinary whole-array patches.
+
+```json
+{
+  "t": "grids",
+  "changes": [
+    {
+      "id": "jobs",
+      "rev": 1,
+      "key": "agents",
+      "upsert": [{ "id": "b", "name": "App", "headline": "Run the tests", "status": "working" }],
+      "order": ["b", "a"]
+    }
+  ]
+}
+```
+
+Each change targets one widget revision and element key. Apply the changes in wire order.
+Ignore a missing target or a stale revision independently. Replace each named item in full.
+Without `order` the items keep their positions and all ids must already exist. With `order`
+the list is the complete new order. Remove absent ids and include new ones in `upsert`.
+Each list has unique ids. Replaying a change immediately is harmless. A change may replace
+`name` or the whole `count` alongside items, or on its own with `upsert: []`. Omit a field to
+keep it, or send `null` to clear it. Adding or removing a prop changes the widget shape.
+Apply the change at `rev`, then adopt `nextRev` if present. Other props such as the shelf
+caption use ordinary patches.
+After a lost frame, reconnect for full definitions. A device that cannot apply a grid
+change reconnects once for full definitions and omits `gridPatches` from every subsequent
+`hello` until reboot. The hub then sends whole arrays, so an unreadable item cannot
+cause a reconnect loop.
 
 ## Built for a small device on a slow link
 
@@ -50,7 +86,7 @@ after every `hello`, no resume.
   Each element is `{ key, type, props }` with the catalog's props; Detail text may be a list of
   parts, drawn joined with " · ".
 - **Idempotent.** The same `define` (`id` + `rev`) twice is a no-op; a `patch` replaces whole
-  values; a `scene` is always complete. Lost or repeated messages heal with the next one.
+  values; a `scene` is always complete. A reconnect restores full state.
 - **Small.** A define is a few hundred bytes (at most 8 elements); patches carry only changed
   values, at most two per second per widget. A device message is at most 1 KB.
 - **Events can be re-sent.** A device may number events (`n`, e.g. a counter starting at a random
@@ -1174,7 +1210,7 @@ takes: the widgets on screen or waiting for room that are not open questions; ab
 the open shelf and from an older hub, and a device sends `clear` only while it is set. While the shelf is open (#252) the scene shows the widget
 `os:shelf` full screen, which the hub defines while it is open and forgets after: an `Entities`
 grid with `roster` and `title`, one item `w<seq>` per hidden widget; a `choose` on it with an
-item's id brings that widget back. Its `items` are patched whole when one changes; a device keeps
+item's id brings that widget back. It uses the same [grid patches](#grid-patches) when negotiated. A device keeps
 the pointer of a `roster` grid on its item's id. Widget ids starting `os:` are the OS's. In focus with two or more widgets, `dots` (`{at, statuses}`) says
 what the one pane hides: the widgets left and right page through, by status, and which one is in
 view (the position dots, #81; [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md),

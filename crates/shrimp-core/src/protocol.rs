@@ -212,6 +212,29 @@ struct RawPatch {
     set: PatchSet,
 }
 
+/// A change to one Entities element (#285). The item JSON borrows the frame until
+/// the widget has applied it. Even a burst changing every item needs no second grid.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct GridChange<'a> {
+    pub id: String,
+    pub rev: u32,
+    pub key: String,
+    #[serde(borrow, deserialize_with = "raw_items")]
+    pub upsert: Vec<&'a str>,
+    pub order: Option<Vec<String>>,
+}
+
+fn raw_items<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<&'de str>, D::Error> {
+    let items = Vec::<&RawValue>::deserialize(d)?;
+    Ok(items.into_iter().map(RawValue::get).collect())
+}
+
+#[derive(Deserialize)]
+struct Grids<'a> {
+    #[serde(borrow)]
+    changes: Vec<GridChange<'a>>,
+}
+
 /// Only the message's type, read first (nothing else is kept).
 #[derive(Deserialize)]
 struct Tag<'a> {
@@ -500,7 +523,7 @@ impl Talk {
 
 /// A message from the hub.
 #[derive(Clone, Debug, PartialEq)]
-pub enum HubMessage {
+pub enum HubMessage<'a> {
     /// The first message on every connection (version 2): what a signed `hello` signs. The ids
     /// are unpadded base64url, as on the wire.
     Challenge {
@@ -530,6 +553,7 @@ pub enum HubMessage {
         rev: u32,
         set: PatchSet,
     },
+    Grids(Vec<GridChange<'a>>),
     Scene(Scene),
     Forget {
         id: String,
@@ -572,9 +596,9 @@ pub enum HubMessage {
     Unknown,
 }
 
-impl HubMessage {
+impl<'a> HubMessage<'a> {
     /// A `define` from the wire: each element read for its type ([`Element::from_wire`]).
-    fn define(d: RawDefine<'_>) -> Result<HubMessage, String> {
+    fn define(d: RawDefine<'_>) -> Result<Self, String> {
         let RawDefine {
             id,
             rev,
@@ -614,12 +638,16 @@ impl HubMessage {
     }
 
     /// Parses one frame from the hub.
-    pub fn parse(json: &str) -> Result<HubMessage, String> {
+    pub fn parse(json: &'a str) -> Result<Self, String> {
         let tag: Tag = serde_json::from_str(json).map_err(json_error)?;
         match &*tag.t {
             "define" => {
                 let d: RawDefine = serde_json::from_str(json).map_err(json_error)?;
                 return HubMessage::define(d);
+            }
+            "grids" => {
+                let grids: Grids = serde_json::from_str(json).map_err(json_error)?;
+                return Ok(Self::Grids(grids.changes));
             }
             "patch" => {
                 let RawPatch { id, rev, set } = serde_json::from_str(json).map_err(json_error)?;
@@ -736,6 +764,9 @@ pub struct Hello<'a> {
     pub catalog: u32,
     /// The elements the device draws; the hub sends fallbacks for the rest.
     pub elements: &'a [&'a str],
+    /// Echoed only to a hub offering grid patches. Older hubs read hello strictly.
+    #[serde(rename = "gridPatches", skip_serializing_if = "Option::is_none")]
+    pub grid_patches: Option<bool>,
     pub touch: bool,
     pub audio: bool,
     pub buttons: u8,
@@ -764,6 +795,7 @@ impl<'a> Hello<'a> {
             profile: crate::tokens::profile::ID,
             catalog: crate::widget::CATALOG,
             elements: &crate::widget::DRAWN,
+            grid_patches: None,
             touch: true,
             audio: false,
             buttons: 3,
@@ -773,6 +805,17 @@ impl<'a> Hello<'a> {
             image: None,
             order: None,
         }
+    }
+
+    /// Speak the version and optional extensions both peers understand. The
+    /// clear-text link has no intro. Older hubs reject extra fields in hello.
+    pub fn for_link(device: &'a str, firmware: &'a str, intro: Option<&HubIntro>) -> Self {
+        let mut hello = Self::new(device, firmware);
+        if let Some(hub) = intro {
+            hello.v = hello_version(hub.v);
+            hello.grid_patches = hub.grid_patches.then_some(true);
+        }
+        hello
     }
 
     pub fn to_json(&self) -> String {
@@ -1003,6 +1046,9 @@ pub struct HubIntro {
     /// version, and reads `hello`'s `image` and `order`. None from an older hub.
     #[serde(default)]
     pub lifeline: Option<u32>,
+    /// This hub can send patches by item id and accepts hello.gridPatches.
+    #[serde(default, rename = "gridPatches")]
+    pub grid_patches: bool,
 }
 
 impl HubIntro {
@@ -1486,9 +1532,8 @@ mod tests {
             (r#","shelf":999"#, 0),
             ("", 0),
         ] {
-            let m = HubMessage::parse(&alloc::format!(
-                r#"{{"t":"welcome","v":3,"hub":"0.1","now":5{field}}}"#
-            ));
+            let text = alloc::format!(r#"{{"t":"welcome","v":3,"hub":"0.1","now":5{field}}}"#);
+            let m = HubMessage::parse(&text);
             assert!(
                 matches!(m, Ok(HubMessage::Welcome { shelf, .. }) if shelf == level),
                 "{field}"
@@ -1565,6 +1610,20 @@ mod tests {
         );
         assert!(HubMessage::parse(r#"{"t":"define","id":"w"}"#).is_err());
         assert!(HubMessage::parse("not json").is_err());
+    }
+
+    #[test]
+    fn only_a_hub_that_offers_grid_patches_gets_the_echo() {
+        let hello = |intro| Hello::for_link("device", "test", intro).to_json();
+        let old = HubIntro::parse(br#"{"t":"hub","v":3,"hubId":"test","name":"Hub","lifeline":1}"#)
+            .unwrap();
+        let new = HubIntro::parse(
+            br#"{"t":"hub","v":3,"hubId":"test","name":"Hub","lifeline":1,"gridPatches":true}"#,
+        )
+        .unwrap();
+        assert!(!hello(None).contains("gridPatches"));
+        assert!(!hello(Some(&old)).contains("gridPatches"));
+        assert!(hello(Some(&new)).contains(r#""gridPatches":true"#));
     }
 
     #[test]

@@ -653,6 +653,20 @@ impl Kind {
     }
 }
 
+/// A count pane shows neither the individual words nor their times.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GridEdit {
+    Same,
+    Words,
+    Other,
+}
+
+// A time change alone never pulls the pointer away.
+fn moves_pointer(w: &EntityItem, i: &EntityItem) -> bool {
+    (w.status, w.mark, &w.name, &w.headline, w.kind)
+        != (i.status, i.mark, &i.name, &i.headline, i.kind)
+}
+
 /// Where a grid's pointer goes when items `was` (pointed at `at`) became `items`: the item that
 /// changed last (see [`Widget::carry_pointer`]). On a `roster` grid (the shelf, #252) the user
 /// is choosing: the pointer stays on its item by id, and with that item gone it goes to the
@@ -663,10 +677,9 @@ fn carried(was: &[EntityItem], at: usize, items: &[EntityItem], roster: bool) ->
         return items.iter().position(|i| Some(&i.id) == id).unwrap_or(0);
     }
     let changed = items.iter().position(|i| {
-        was.iter().find(|w| w.id == i.id).is_none_or(|w| {
-            (w.status, w.mark, &w.name, &w.headline, w.kind)
-                != (i.status, i.mark, &i.name, &i.headline, i.kind)
-        })
+        was.iter()
+            .find(|w| w.id == i.id)
+            .is_none_or(|w| moves_pointer(w, i))
     });
     let to = changed
         .or_else(|| {
@@ -1093,6 +1106,110 @@ impl Widget {
         }
         *pointer = to;
         true
+    }
+
+    /// Validate one change before mutating anything. Decode items one at a time,
+    /// twice for a real change, to bound live text to one extra item.
+    pub(crate) fn patch_grid(
+        &mut self,
+        change: &crate::protocol::GridChange<'_>,
+    ) -> Result<GridEdit, &'static str> {
+        let Some(Kind::Entities {
+            items,
+            pointer,
+            roster,
+            ..
+        }) = self
+            .elements
+            .iter_mut()
+            .find(|e| e.key == change.key)
+            .map(|e| &mut e.kind)
+        else {
+            return Ok(GridEdit::Same);
+        };
+
+        let order = change.order.as_deref();
+        let position = |id: &str| match order {
+            Some(ids) => ids.iter().position(|v| v == id),
+            None => items.iter().position(|i| i.id == id),
+        };
+        let read = |raw: &str| {
+            serde_json::from_str::<WireItem>(raw)
+                .ok()
+                .and_then(|i| i.0)
+                .ok_or("invalid item")
+        };
+        let mut changed = false;
+        // Even a compact pane may show a lone item as its own widget (#316).
+        let mut words_only = order.is_none() && items.len() > 1;
+        let mut first = usize::MAX;
+        let mut destinations = Vec::with_capacity(change.upsert.len());
+        for raw in &change.upsert {
+            let item = read(raw)?;
+            let at = position(&item.id).ok_or("item missing from order")?;
+            if destinations.contains(&at) {
+                return Err("duplicate item");
+            }
+            destinations.push(at);
+            let old = items.iter().find(|i| i.id == item.id);
+            changed |= old != Some(&item);
+            words_only &= old
+                .is_some_and(|w| (w.status, w.mark, w.kind) == (item.status, item.mark, item.kind));
+            if !*roster && old.is_none_or(|w| moves_pointer(w, &item)) {
+                first = first.min(at);
+            }
+        }
+        if let Some(ids) = order {
+            if ids.is_empty() || ids.len() > 32 {
+                return Err("invalid order length");
+            }
+            for (at, id) in ids.iter().enumerate() {
+                if ids[..at].contains(id) {
+                    return Err("duplicate id in order");
+                }
+                if !destinations.contains(&at) && !items.iter().any(|i| &i.id == id) {
+                    return Err("missing new item");
+                }
+            }
+            changed |= items.iter().map(|i| &i.id).ne(ids);
+        }
+        if !changed {
+            return Ok(GridEdit::Same);
+        }
+        // Same rule as carried: the first changed item in final display order,
+        // otherwise the old pointer by id (always by id on the shelf).
+        let next = if first != usize::MAX {
+            first
+        } else {
+            items
+                .get(*pointer)
+                .and_then(|i| position(&i.id))
+                .unwrap_or(0)
+        };
+        if let Some(ids) = order {
+            items.retain(|i| ids.contains(&i.id));
+        }
+        for raw in &change.upsert {
+            let item = read(raw)?;
+            if let Some(slot) = items.iter_mut().find(|i| i.id == item.id) {
+                *slot = item;
+            } else {
+                items.push(item);
+            }
+        }
+        if let Some(ids) = order {
+            for (at, id) in ids.iter().enumerate() {
+                if let Some(from) = items.iter().position(|i| &i.id == id) {
+                    items.swap(at, from);
+                }
+            }
+        }
+        *pointer = next;
+        Ok(if words_only {
+            GridEdit::Words
+        } else {
+            GridEdit::Other
+        })
     }
 
     /// Applies a `patch` (`set[elementKey][prop]` = new whole value) in place: true when the

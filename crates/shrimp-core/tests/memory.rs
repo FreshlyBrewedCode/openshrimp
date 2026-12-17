@@ -588,3 +588,31 @@ fn an_open_shelf_of_32_beside_a_grid_of_32() {
     assert!(define_peak <= 48 * KB, "the define's peak {define_peak}");
     assert!(patch_peak <= 56 * KB, "the patch's peak {patch_peak}");
 }
+
+/// Measure decode and apply as one operation, from the received frame to a ready
+/// morph. The text is already queued. Count the lean before, but no second roster.
+#[test]
+fn grid_patches_borrow_the_frame_and_reuse_the_items() {
+    for n in [12, 32] {
+        let run = |text: &str| {
+            let mut h = Hub::default();
+            apply(&mut h, &grid_define(n, 1, "working", true));
+            drop(h.take_kept());
+            let (_, peak) = peak_of(|| apply(&mut h, text));
+            assert!(h.changed());
+            peak
+        };
+        let single = item(1, 1, true);
+        let all = items(n, 1, true);
+        let delta = |items: &str| {
+            format!(
+                r#"{{"t":"grids","changes":[{{"id":"agents","key":"widget","rev":1,"upsert":[{items}]}}]}}"#
+            )
+        };
+        let one = run(&delta(&single));
+        let every = run(&delta(&all));
+        let full = run(&grid_patch(n, 1, 1, true));
+        println!("{n} CJK items, parse through apply, bytes over idle: one {one}, every {every}, whole array {full}");
+        assert!(one * 2 < full && every * 2 < full);
+    }
+}

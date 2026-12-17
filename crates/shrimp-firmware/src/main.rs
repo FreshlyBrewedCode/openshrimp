@@ -526,12 +526,11 @@ enum Link {
     Live,
 }
 
-/// A signed `hello` of protocol version `v`: the public key and the signature, unpadded
+/// A signed `hello` for this link, with the public key and signature in unpadded
 /// base64url.
-fn hello_json(v: u32, key: &str, sig: &str, intro: Option<&HubIntro>) -> String {
+fn hello_json(key: &str, sig: &str, intro: Option<&HubIntro>) -> String {
     let firmware = firmware();
-    let mut h = Hello::new(DEVICE, &firmware);
-    h.v = v;
+    let mut h = Hello::for_link(DEVICE, &firmware, intro);
     // The running image and its order, to a hub that reads them (its `hub` message said
     // `lifeline`); an older hub's `hello` is strict and gets neither.
     if let (Some(true), Some((image, order))) = (intro.map(|i| i.lifeline.is_some()), IMAGE.get()) {
@@ -551,7 +550,7 @@ fn hello_json(v: u32, key: &str, sig: &str, intro: Option<&HubIntro>) -> String 
 /// version follows the hub's `hub` message ([`hello_version`]: its own when that is this core's
 /// N−1, else this core's N).
 fn hello_v3(key: &str, sig: &str, intro: &HubIntro) -> String {
-    hello_json(hello_version(intro.v), key, sig, Some(intro))
+    hello_json(key, sig, Some(intro))
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -2940,7 +2939,7 @@ fn main() -> anyhow::Result<()> {
                             continue;
                         }
                     };
-                    match hub.apply(msg) {
+                    match hub.apply_on(msg, moving.is_none().then_some(&on_screen)) {
                         Effect::None => {}
                         Effect::Redraw => {
                             dirty = true;
@@ -3215,7 +3214,6 @@ fn main() -> anyhow::Result<()> {
                             };
                             let sign_us = now_us() - t0;
                             let sent = n.send(&hello_json(
-                                PROTOCOL_VERSION,
                                 &public_key,
                                 &to_base64url(&sig),
                                 None,

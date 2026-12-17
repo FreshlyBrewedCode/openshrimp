@@ -31,7 +31,17 @@ use crate::frame::{frame_of, Frame};
 use crate::layout::Answer;
 use crate::protocol::{HubMessage, Scene, StopReason, Talk};
 use crate::time::Ms;
-use crate::widget::Widget;
+use crate::widget::{GridEdit, Widget};
+
+/// Conservative for a pane in a column (it can show just icons). A headline
+/// edit also moves the pointer, which is invisible in the count form.
+fn count_only(frame: &Frame, id: &str) -> bool {
+    use crate::tokens::{drop_form, Form, Step};
+    frame.panes.iter().filter(|p| p.widget == id).all(|p| {
+        let size = p.layout_size();
+        drop_form("Entities", Step::for_size(size.w, size.h)) == Some(Form::Count)
+    })
+}
 
 /// What a message asks of the main loop.
 #[derive(Debug, PartialEq)]
@@ -205,12 +215,16 @@ impl Hub {
         !self.kept.is_empty()
     }
 
-    /// Keeps `old` as widget `id`'s version before the change (the first one since the last
-    /// take: that is the one on screen).
-    fn keep(&mut self, id: &str, old: Widget, answer: Option<Answer>) {
+    fn note_change(&mut self, id: &str) {
         if !self.changed.iter().any(|c| c == id) {
             self.changed.push(id.to_string());
         }
+    }
+
+    /// Keeps `old` as widget `id`'s version before the change (the first one since the last
+    /// take: that is the one on screen).
+    fn keep(&mut self, id: &str, old: Widget, answer: Option<Answer>) {
+        self.note_change(id);
         self.kept.entry(id.to_string()).or_insert((old, answer));
     }
 
@@ -223,6 +237,12 @@ impl Hub {
     }
 
     pub fn apply(&mut self, msg: HubMessage) -> Effect {
+        self.apply_on(msg, None)
+    }
+
+    /// The firmware knows when a frame is at rest. Only then can it skip morphs
+    /// for hidden changes. Mid-move either end might need the previous words.
+    pub fn apply_on(&mut self, msg: HubMessage, still: Option<&Frame>) -> Effect {
         match msg {
             HubMessage::Challenge { v, hub_id, nonce } => Effect::Challenge { v, hub_id, nonce },
             HubMessage::Welcome {
@@ -271,6 +291,52 @@ impl Hub {
                 self.widgets.insert(id.clone(), w);
                 self.changed_with_open(&id, before, open, answer);
                 if shown {
+                    Effect::Redraw
+                } else {
+                    Effect::None
+                }
+            }
+            HubMessage::Grids(changes) => {
+                let settled = still.filter(|f| Some(*f) == self.frame.as_ref());
+                let mut redraw = false;
+                for change in changes {
+                    let id = &change.id;
+                    let visible = self.visible(id);
+                    let answer = self.answer(id);
+                    let open = self.open_view(id);
+                    let Some(w) = self.widgets.get_mut(id) else {
+                        continue;
+                    };
+                    if w.rev != change.rev {
+                        continue;
+                    }
+                    // One snapshot per widget per draw. An opened grid already has its
+                    // own snapshot of the view the user sees.
+                    let hidden = settled.is_some() && !visible;
+                    let before = (!hidden && open.is_none() && !self.kept.contains_key(id))
+                        .then(|| w.before());
+                    let edit = match w.patch_grid(&change) {
+                        Ok(GridEdit::Same) => continue,
+                        Ok(edit) => edit,
+                        Err(e) => {
+                            log::warn!("hub: grid change ignored: {e}");
+                            continue;
+                        }
+                    };
+                    // Four compact grids used to start a seven-frame animation for
+                    // each burst of headlines even when no pixel changed (#285).
+                    if hidden
+                        || (edit == GridEdit::Words
+                            && open.is_none()
+                            && settled.is_some_and(|f| count_only(f, id)))
+                    {
+                        self.note_change(id);
+                        continue;
+                    }
+                    self.changed_with_open(id, before, open, answer);
+                    redraw |= visible;
+                }
+                if redraw {
                     Effect::Redraw
                 } else {
                     Effect::None
@@ -768,6 +834,198 @@ mod tests {
             r#"{{"t":"patch","id":"g","rev":1,"set":{{"g":{{"items":[{}]}}}}}}"#,
             items.join(",")
         )
+    }
+
+    #[test]
+    fn headlines_update_silently_only_when_no_pane_can_show_them() {
+        let compact = scene(&[("g", "quarter"), ("t", "quarter")]).replace("119", "58");
+        let text = delta(&[item("s1", "working", "Revised")], &[]);
+        let mut h = hub(&[&grid(5), &compact]);
+        let frame = h.frame.clone();
+        let still = frame.as_ref();
+        assert_eq!(
+            h.apply_on(HubMessage::parse(&text).unwrap(), still),
+            Effect::None
+        );
+        assert!(h.take_kept().is_empty());
+        assert_eq!(pointer(&h), 1);
+        assert_eq!(
+            h.widget("g").unwrap().pointed().unwrap().headline,
+            "Revised"
+        );
+        let state = delta(&[item("s1", "needs-you", "Choose a name")], &[]);
+        assert_eq!(
+            h.apply_on(HubMessage::parse(&state).unwrap(), still),
+            Effect::Redraw
+        );
+        assert!(h.changed());
+
+        // A single agent can be drawn as its own widget in a compact pane (#316).
+        let mut one = hub(&[&grid(1), &compact]);
+        let text_one = delta(&[item("s0", "working", "Revised")], &[]);
+        assert_eq!(
+            one.apply_on(HubMessage::parse(&text_one).unwrap(), still),
+            Effect::Redraw
+        );
+
+        // A move may show either end. A new scene in the queue is not yet on screen.
+        let mut h = hub(&[&grid(5), &compact]);
+        assert_eq!(h.apply(HubMessage::parse(&text).unwrap()), Effect::Redraw);
+        let full = scene(&[("g", "full")]).replace("119", "240");
+        let mut h = hub(&[&grid(5), &full]);
+        let frame = h.frame.clone();
+        let still = frame.as_ref();
+        assert_eq!(
+            h.apply_on(HubMessage::parse(&text).unwrap(), still),
+            Effect::Redraw
+        );
+        h.apply(HubMessage::parse(&compact).unwrap());
+        assert_eq!(
+            h.apply_on(
+                HubMessage::parse(&text.replace("Revised", "More work")).unwrap(),
+                still
+            ),
+            Effect::Redraw
+        );
+    }
+
+    #[test]
+    fn grid_edits_keep_the_roster_and_its_caption() {
+        let def = grid(5).replace(r#""items""#, r#""title":"Shelf","roster":true,"items""#);
+        let mut h = hub(&[&def, &scene(&[("t", "full")])]);
+        let frame = h.frame.clone();
+        let text = delta(&[item("s1", "working", "Revised")], &[]);
+        assert_eq!(
+            h.apply_on(HubMessage::parse(&text).unwrap(), frame.as_ref()),
+            Effect::None
+        );
+        assert!(!h.changed(), "a hidden grid needs no snapshot");
+        let w = h.widget("g").unwrap();
+        assert!(
+            matches!(&w.elements[0].kind,Kind::Entities{title:Some(t),roster:true,..} if t=="Shelf")
+        );
+        assert_eq!(w.entities().unwrap().0[1].headline, "Revised");
+        assert_eq!(pointer(&h), 0);
+    }
+
+    fn delta(upsert: &[String], order: &[&str]) -> String {
+        let order = if order.is_empty() {
+            String::new()
+        } else {
+            format!(r#","order":{}"#, serde_json::to_string(order).unwrap())
+        };
+        format!(
+            r#"{{"t":"grids","changes":[{{"id":"g","key":"g","rev":1,"upsert":[{}]{order}}}]}}"#,
+            upsert.join(",")
+        )
+    }
+
+    #[test]
+    fn grid_edits_match_whole_arrays_and_keep_unmodified_text() {
+        for roster in [false, true] {
+            let define = grid(5).replace(r#""items""#, &format!(r#""roster":{roster},"items""#));
+            let start = [&*define, &scene(&[("g", "full")])];
+            let mut full = hub(&start);
+            let mut edits = hub(&start);
+            assert!(full.point(2) && edits.point(2));
+            let addr = |h: &Hub| {
+                h.widget("g")
+                    .unwrap()
+                    .entities()
+                    .unwrap()
+                    .0
+                    .iter()
+                    .find(|i| i.id == "s0")
+                    .unwrap()
+                    .name
+                    .as_ptr()
+            };
+            let original = addr(&edits);
+            let rows = |ids: &[&str]| {
+                ids.iter()
+                    .map(|id| {
+                        item(
+                            id,
+                            "working",
+                            match *id {
+                                "s4" => "New headline",
+                                "s1" => "Build",
+                                "s5" => "Test",
+                                _ => "On it",
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for (changed, order, expected) in [
+                (
+                    rows(&["s4", "s1"]),
+                    &[][..],
+                    rows(&["s0", "s1", "s2", "s3", "s4"]),
+                ),
+                (
+                    rows(&["s5"]),
+                    &["s5", "s0", "s1", "s4", "s2"],
+                    rows(&["s5", "s0", "s1", "s4", "s2"]),
+                ),
+                (
+                    Vec::new(),
+                    &["s0", "s2", "s5", "s4", "s1"],
+                    rows(&["s0", "s2", "s5", "s4", "s1"]),
+                ),
+                (
+                    Vec::new(),
+                    &["s1", "s5", "s4", "s0"],
+                    rows(&["s1", "s5", "s4", "s0"]),
+                ),
+            ] {
+                full.apply(HubMessage::parse(&patch(&expected)).unwrap());
+                let text = delta(&changed, order);
+                assert_eq!(
+                    edits.apply(HubMessage::parse(&text).unwrap()),
+                    Effect::Redraw
+                );
+                assert_eq!(edits.widget("g"), full.widget("g"));
+                assert_eq!(addr(&edits), original);
+                assert_eq!(edits.apply(HubMessage::parse(&text).unwrap()), Effect::None);
+                assert_eq!(edits.widget("g"), full.widget("g"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_bad_change_never_applies_half_a_grid() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        let before = h.widget("g").unwrap().clone();
+        let change = item("s1", "calm", "Updated");
+        for text in [
+            delta(&[change.clone(), "{}".into()], &[]),
+            delta(&[change.clone(), change.clone()], &[]),
+            delta(&[item("new", "calm", "Added")], &[]),
+            delta(core::slice::from_ref(&change), &["s1", "s1"]),
+            delta(core::slice::from_ref(&change), &["s2"]),
+            delta(core::slice::from_ref(&change), &["s1", "new"]),
+            delta(&[], &["s1"]).replace(r#"["s1"]"#, "[]"),
+        ] {
+            assert_eq!(h.apply(HubMessage::parse(&text).unwrap()), Effect::None);
+            assert_eq!(h.widget("g"), Some(&before));
+            assert!(!h.changed());
+        }
+    }
+
+    #[test]
+    fn a_batch_skips_stale_targets_and_follows_the_open_item() {
+        let mut h = hub(&[&grid(5), &scene(&[("g", "full")])]);
+        assert!(h.press(Button::Middle));
+        let _ = h.take_kept();
+        let text=delta(&[item("s0","working","Revised")], &["s2","s1","s0","s3","s4"])
+            .replace(r#""changes":["#,r#""changes":[{"id":"gone","key":"g","rev":1,"upsert":[]},{"id":"g","key":"g","rev":0,"upsert":[],"order":["s1"]},"#);
+        assert_eq!(h.apply(HubMessage::parse(&text).unwrap()), Effect::Redraw);
+        assert_eq!(opened(&h), Some(("g".into(), "Revised".into())));
+        assert_eq!(pointer(&h), 2);
+        h.apply(HubMessage::parse(&delta(&[], &["s2", "s1", "s3", "s4"])).unwrap());
+        assert_eq!(h.opened(), None);
+        assert_eq!(pointer(&h), 0);
     }
 
     /// #222: middle opens the pointed item as an ordinary widget, middle again goes back; the

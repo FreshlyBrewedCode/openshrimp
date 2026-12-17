@@ -104,7 +104,7 @@ clip 0,0 480x480 r92
     glyph kindAgent 60,388 44x44 #F4EFE8/#1A1816
     glyph badgeCross 369+12/16,392+8/16 35x35 #1A1816/#FF6A3D/#000000
     text 406+12/16,394 lh32 w13+4/16 30@700 #F4EFE8 "1"
-    text 122,391 lh38 w93+2/16 30@600 #F4EFE8 "infra 2"
+    text 122,391 lh38 w94+4/16 30@600 #F4EFE8 "infra 4"
   unclip
 unclip
 == scene 4 at 6000 ms
@@ -139,7 +139,7 @@ clip 0,0 480x480 r92
     glyph kindAgent 60,228 44x44 #F4EFE8/#1A1816
     glyph badgeCross 369+12/16,232+8/16 35x35 #1A1816/#FF6A3D/#000000
     text 406+12/16,234 lh32 w13+4/16 30@700 #F4EFE8 "1"
-    text 122,231 lh38 w93+2/16 30@600 #F4EFE8 "infra 2"
+    text 122,231 lh38 w94+4/16 30@600 #F4EFE8 "infra 4"
   unclip
   clip 0,288 480x192 r0/0/92/92
     fill 0,288 480x192 r0/0/92/92 #000000

@@ -669,15 +669,40 @@ function gridStatus(agents: readonly AgentView[]): Status {
   return "calm";
 }
 
-/** The longest grid title (`Entities.title`, the catalog's 24). */
-export const GRID_TITLE_MAX = 24;
+/** The longest grid name (`Entities.name`, the catalog's 24). */
+export const GRID_NAME_MAX = 24;
+
+/** What a grid stands for (`Entities.count`, #316's review): all its agents, not those it sends. */
+export interface GridCount {
+  n: number;
+  question?: number;
+  cross?: number;
+  check?: number;
+}
+
+/** The count of a grid's agents (its items' badges: an ask's question, a mark). */
+export function gridCount(items: readonly EntityItem[]): GridCount {
+  const c: GridCount = { n: items.length };
+  for (const i of items) {
+    const b = i.mark ?? (i.status === "needs-you" ? "question" : undefined);
+    if (b === "question" || b === "cross" || b === "check") c[b] = (c[b] ?? 0) + 1;
+  }
+  return c;
+}
 
 /**
- * The grid widget: one Entities element with the items in the order given. `title` (#316):
- * which grid it is, for the one-line form in a third ("openshrimp 2"); cut to the catalog's 24.
+ * The grid widget: one Entities element with the items in the order given. `name` (#316): which
+ * grid it is, for the one-line form below a half ("openshrimp 2"), cut to the catalog's 24;
+ * `count`: what it stands for there (the shared cap may send fewer items). Both are new props a
+ * device from before #316 ignores, so it draws the grid as it did.
  */
-export function gridWidget(items: EntityItem[], status: Status, title?: string): WidgetSpec {
-  const t = title?.trim();
+export function gridWidget(
+  items: EntityItem[],
+  status: Status,
+  name?: string,
+  count?: GridCount,
+): WidgetSpec {
+  const t = name?.trim();
   return {
     schemaVersion: SCHEMA_VERSION,
     root: "widget",
@@ -685,7 +710,11 @@ export function gridWidget(items: EntityItem[], status: Status, title?: string):
       widget: { type: "Widget", props: { status, kind: "agent" }, children: ["agents"] },
       agents: {
         type: "Entities",
-        props: { items, ...(t ? { title: cut(t, GRID_TITLE_MAX) } : {}) },
+        props: {
+          items,
+          ...(t ? { name: cut(t, GRID_NAME_MAX) } : {}),
+          ...(count ? { count } : {}),
+        },
       },
     },
   } as WidgetSpec;
@@ -1264,8 +1293,7 @@ export class Agents {
       wanted.push({ g, all, shelved: g.by === "asked" && this.onShelf(g) });
     }
     const allotted = allot(wanted, this.order);
-    for (const { g, all } of wanted)
-      fail(this.renderGrid(g, allotted.get(g.id) ?? [], now, all.length));
+    for (const { g, all } of wanted) fail(this.renderGrid(g, allotted.get(g.id) ?? [], now, all));
     // A project's grid without agents leaves; so does any grid of the agents' this hub does not
     // keep (the single grid before #307, after a change of the view).
     for (const [id, g] of this.grids)
@@ -1289,7 +1317,7 @@ export class Agents {
    * Waking: a change is news only when an agent newly finished. An asked view put away stays on
    * the shelf (#307): while there it is never news and never a notice, which would bring it back.
    */
-  private renderGrid(g: Grid, ordered: Entry[], now: number, matching: number): Result<object> {
+  private renderGrid(g: Grid, ordered: Entry[], now: number, all: Entry[]): Result<object> {
     g.shows = new Set(ordered.map((e) => e.id));
     if (!ordered.length) {
       this.drop(g.id);
@@ -1297,7 +1325,7 @@ export class Agents {
       // An asked view whose agents are all gone leaves like any widget: it is over. One of a
       // session's subagents lives as long as the session (it may be put away for now).
       const parent = g.where.parent;
-      if (g.by === "asked" && !matching && (parent === undefined || !this.known.has(parent)))
+      if (g.by === "asked" && !all.length && (parent === undefined || !this.known.has(parent)))
         this.endView(g);
       return { ok: true };
     }
@@ -1310,7 +1338,8 @@ export class Agents {
     const spec = gridWidget(
       ordered.map((e) => e.item),
       status,
-      this.titleOf(g),
+      this.gridName(g),
+      gridCount(all.map((e) => e.item)),
     );
     const current = this.hub.get(g.id);
     if (current && JSON.stringify(current.spec) === JSON.stringify(spec)) {
@@ -1337,10 +1366,10 @@ export class Agents {
   }
 
   /**
-   * A grid's title (#316): its project; an asked view's project, else its session's project
+   * A grid's name (#316, `Entities.name`): its project; an asked view's project, else its session's project
    * (a session's subagents), else its source. A view of every agent has none ("3 agents").
    */
-  private titleOf(g: Grid): string | undefined {
+  private gridName(g: Grid): string | undefined {
     const w = g.where;
     const parent = w.parent !== undefined ? this.known.get(w.parent) : undefined;
     return w.project ?? parent?.project ?? w.source;

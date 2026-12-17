@@ -42,7 +42,11 @@
                 "since": "3m"
               }
             ],
-            "title": "Onlineshop"
+            "name": "Onlineshop",
+            "count": {
+              "n": 2,
+              "check": 1
+            }
           }
         }
       }
@@ -85,7 +89,11 @@
                 "since": "9m"
               }
             ],
-            "title": "Steuererklärung-Entwürfe"
+            "name": "Steuererklärung-Entwürfe",
+            "count": {
+              "n": 3,
+              "question": 1
+            }
           }
         }
       }
@@ -114,7 +122,10 @@
                 "since": "2m"
               }
             ],
-            "title": "Gartennotizen"
+            "name": "Gartennotizen",
+            "count": {
+              "n": 1
+            }
           }
         }
       }
@@ -142,16 +153,13 @@
                 "status": "notice",
                 "mark": "cross",
                 "since": "5m"
-              },
-              {
-                "id": "s8",
-                "name": "Übersetzungen",
-                "headline": "Zertifikate erneuern",
-                "status": "working",
-                "since": "1m"
               }
             ],
-            "title": "Übersetzungen"
+            "name": "Übersetzungen",
+            "count": {
+              "n": 4,
+              "cross": 1
+            }
           }
         }
       }
@@ -188,7 +196,11 @@
                 "since": "4m"
               }
             ],
-            "title": "claude-code"
+            "name": "claude-code",
+            "count": {
+              "n": 2,
+              "check": 1
+            }
           }
         }
       }

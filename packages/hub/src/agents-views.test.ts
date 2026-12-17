@@ -657,9 +657,9 @@ describe("asked views, bounded (#307's review)", () => {
   });
 });
 
-describe("a grid's title (#316: which grid it is, in a third)", () => {
-  const title = (hub: Hub, id: string) =>
-    (hub.get(id)?.spec as Spec | undefined)?.elements.agents?.props.title;
+describe("a grid's name and count (#316: which grid it is, in a third)", () => {
+  const props = (hub: Hub, id: string) =>
+    (hub.get(id)?.spec as Spec | undefined)?.elements.agents?.props ?? {};
 
   test("a project's grid: its project, cut to 24; a view: its project, its session's, its source", () => {
     const { hub, agents } = setup();
@@ -667,16 +667,45 @@ describe("a grid's title (#316: which grid it is, in a third)", () => {
     ok(agents.report("s1", { ...work("openshrimp"), source: "claude-code" }));
     ok(agents.report("s2", work(long)));
     ok(agents.report("a1", { parent: "s1", state: "working", headline: "Explore" }));
-    expect(title(hub, A)).toBe("openshrimp");
-    expect(title(hub, projectGridId(long))).toBe(`${long.slice(0, 23)}…`);
-    expect(title(hub, ok(agents.showView({ parent: "s1" })).id)).toBe("openshrimp");
-    expect(title(hub, ok(agents.showView({ source: "claude-code" })).id)).toBe("claude-code");
+    expect(props(hub, A).name).toBe("openshrimp");
+    expect(props(hub, projectGridId(long)).name).toBe(`${long.slice(0, 23)}…`);
+    expect(props(hub, ok(agents.showView({ parent: "s1" })).id).name).toBe("openshrimp");
+    expect(props(hub, ok(agents.showView({ source: "claude-code" })).id).name).toBe("claude-code");
+    // `title` stays the shelf's caption: a grid never has one.
+    expect(props(hub, A)).not.toHaveProperty("title");
   });
 
-  test("a view of every agent (one widget per agent) has none: the count says it", () => {
+  test("a view of every agent (one widget per agent) has no name: the count says it", () => {
     const { hub, agents } = setup({ view: "each" });
     ok(agents.report("s1", work("openshrimp")));
     ok(agents.report("s2", work("api")));
-    expect(title(hub, ok(agents.showView({})).id)).toBeUndefined();
+    expect(props(hub, ok(agents.showView({})).id).name).toBeUndefined();
+  });
+
+  test("the count is the project's, though the shared cap sends fewer items; its states too", () => {
+    const { hub, agents, clock } = setup();
+    for (let p = 0; p < 8; p++)
+      for (let i = 0; i < 4; i++) {
+        ok(agents.report(`p${p}-${i}`, work(`p${p}`)));
+        clock.advance(1000);
+      }
+    ok(agents.report("p7-0", { project: "p7", state: "needs-you", question: "Merge?" }));
+    ok(agents.report("p7-1", done("p7")));
+    const sent = [...Array(8).keys()].map((p) => ids(hub, projectGridId(`p${p}`)).length);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(GRID_SHOWN_MAX);
+    expect(sent.some((n) => n < 4)).toBe(true);
+    for (let p = 0; p < 8; p++)
+      expect(props(hub, projectGridId(`p${p}`)).count).toEqual(
+        p === 7 ? { n: 4, question: 1, check: 1 } : { n: 4 },
+      );
+  });
+
+  test("the count changes alone when an agent past the cap finishes", () => {
+    const { hub, agents, d } = setup();
+    for (let i = 0; i < 13; i++) ok(agents.report(`s${i}`, work("openshrimp")));
+    const hidden = [...Array(13).keys()].map((i) => `s${i}`).find((s) => !ids(hub, A).includes(s))!;
+    d.take();
+    ok(agents.report(hidden, { project: "openshrimp", state: "failed", headline: "Broke" }));
+    expect(props(hub, A).count).toMatchObject({ n: 13, cross: 1 });
   });
 });

@@ -2248,7 +2248,8 @@ like any widget, and every rule below holds **per grid**.
 - **One agent** is a grid of one item; a project's grid comes with its first agent and goes with
   its last. In a full or half pane a grid of one reads as the agent's own widget (the hero: its
   headline, the project, the time); in a third or smaller the device draws it as the agent's own
-  widget there too (#316: the project, the time, the headline), not "1 agent". A finished agent leaves on time even while its grid is
+  widget there too (#316: the project, the time, the headline), not "1 agent" (only when the
+  grid stands for one agent: its `count`, below). A finished agent leaves on time even while its grid is
   full screen (only its item goes), unless it is its project's last: that one waits until the user
   moves on, as a widget does, whatever other projects show.
 - **Putting a project's grid away** (ADR 0017: an assistant's `put_away`, "clear the screen", the
@@ -2346,17 +2347,30 @@ with the grids on the shelf and the shelf open; then one grid of 12 for comparis
 - **Not yet:** a device that does not draw `Entities` (its `hello` lists elements without it)
   gets each grid as an empty pane: the hub does not fall back to one widget per agent for such a
   device. The phone app's shrimp list says it in words ("5 agents: 1 needs you, 2 done").
-- **Which grid it is, in a third or smaller (#316).** Each grid carries a `title` (the
-  `Entities` prop the shelf already used for its caption, so the catalog does not change): a
-  project's grid its project, an asked view its project, else its session's project, else its
-  source; a view of every agent none. The one-line form reads **"webapp 2"** with the states'
-  badges as before: the title first and cut with "…" when long, the number and the badges never
-  cut; without a title it is "2 agents" as before. The caption over the hero stays the shelf's
-  (`roster`). Old and new together: a device from before #316 with this hub shows "2 agents" in
-  a third as before and the title as a dim caption over the hero in a full or half pane (its
-  rule then: any title is a caption), until it updates; this device with a hub from before
-  shows "2 agents" (no title) and a grid of one as its agent. Renders:
-  `docs/design/builds/grids-titled-*.png` (English and German; thirds, four and five grids).
+- **Which grid it is, in a third or smaller (#316).** Two optional `Entities` props, the hub's
+  own, which a device from before #316 ignores (its core reads `items`, `roster` and `title`
+  only), so it draws every grid exactly as with the hub before:
+  - **`name`** (text, ≤ 24): which grid it is. A project's grid: its project (cut to 24); an
+    asked view: its project, else its session's project (a view of subagents), else its
+    source. **Absent** for a view of every agent (the line then says "3 agents") and from a
+    hub before #316.
+  - **`count`** `{ n, question?, cross?, check? }`: what the grid stands for, **all its agents
+    the hub knows, not the items it sends** (the shared cap of 12 may send a grid one item of
+    four): `n` of them, `question` asking, `cross` failed, `check` done (left out: 0). Always
+    sent with a grid of the agents; **absent** from a hub before #316 (and in other grids): the
+    items are counted then.
+
+  Both can change without the items (a patch carries only the props that changed). The one-line
+  form below a half reads **"webapp 4"** with a badge and a number per state: the name cut with
+  "…" when long, the number and the badges never; without a name "4 agents" as before. A grid
+  that stands for **one** agent (`count.n` 1, or one item without a count) is drawn there as
+  that agent's own widget; one sent with a single item of several is the line ("infra 4").
+  `title` stays the shelf's caption over the hero. Old and new together (the hub first, the
+  boards minutes later, or one rolled back): an older board with this hub draws the grids as
+  with the hub before ("4 agents" by its items: "1 agent" when the cap sends one); this board
+  with an older hub (no `name`, no `count`) draws "2 agents" by the items, and a grid of one item
+  as its agent. Renders: `docs/design/builds/grids-titled-*.png` (English and German; thirds,
+  four and five grids; the fourth grid is one item standing for four).
 
 ## A device on catalog version 1 (firmware from before #68)
 

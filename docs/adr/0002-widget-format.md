@@ -202,11 +202,17 @@ view's widget current from the agents it knows, and no integration knows views e
   agent's widget (the hero is the item), so swapping forms as a second agent comes and goes
   would only move things around. In a third or smaller it is drawn as that agent's own widget
   too (#316), not "1 agent".
-- **A grid says which it is (#316).** `Entities.title` (24, already the shelf's caption) is now
-  also the grid's name in the one-line form below a half: "webapp 2" with the states' badges,
-  the title cut first, the count and the badges never. The caption over the hero is only the
-  shelf's (`roster: true`). No catalog change: an older device draws a hub's title as a caption
-  over the hero (full or half) and "2 agents" in a third; an older hub sends no title.
+- **A grid says which it is (#316).** Two new optional props of `Entities`, additive (the
+  catalog stays version 2): **`name`** (≤ 24), the grid's name in the one-line form below a
+  half, and **`count`** `{ n, question?, cross?, check? }`, what the grid stands for there (all
+  the agents the hub knows of it: its shared cap may send fewer items). The line reads "webapp 4"
+  with a badge and a number per state, the name cut first, the count and the badges never; a
+  grid that stands for one agent is drawn there as that agent. `title` stays the shelf's
+  caption. Considered: reusing `title` (no new prop); #320's review rendered the fixtures with
+  v0.4.0-pre.13's core, which draws any title as a caption over the hero and, in a half pane,
+  pushed the icons and the pointer out of the pane. A device ignores props it does not know, so
+  new props leave an older board's drawing as it was, and the board updates minutes after the
+  hub (or is rolled back).
 - **Views an assistant asks for: `show_agents`.** A filter the setting does not already show
   (a session's subagents, a source, a project in the setting `each`) becomes its own grid, id
   `agents-v-` and a digest of the filter, stored beside the agents so it survives a restart.

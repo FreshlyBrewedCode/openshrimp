@@ -28,7 +28,7 @@ use super::text::{Run, Str};
 use super::{key, Arranged, Arrangement, Ctx, Draw, El, Keyed, Part, Shown, BYLINE};
 use crate::num::{floor, round};
 use crate::tokens::{metrics, type_scale, Color, ColorRole, Form, GlyphId, Status, Step};
-use crate::widget::{Badge, EntityItem, WidgetKind};
+use crate::widget::{Badge, EntityItem, GridCount, Kind, WidgetKind};
 
 const M: metrics::Entities = metrics::ENTITIES;
 
@@ -173,17 +173,29 @@ fn count_words(kind: WidgetKind, n: usize) -> String {
 }
 
 /// Lays out the grid: the text rows, the hero and the roster, or the count. A `roster` grid
-/// (the shelf) takes the hero and the roster from the first item; its `title` is a caption over
-/// the hero (the shelf's "Shelf"), in that form only. Any other grid's `title` names it in the
-/// count line ("webapp 2", #316).
-pub(crate) fn entities(
-    ctx: &Ctx,
-    el: &El,
-    items: &[EntityItem],
-    pointer: usize,
-    roster: bool,
-    title: Option<&str>,
-) -> Arranged {
+/// (the shelf) takes the hero and the roster from the first item; a `title` is a caption over
+/// the hero (the shelf's "Shelf"), in that form only. A grid's `name` names it in the count line
+/// ("webapp 2", #316), its `count` the number and the states there.
+pub(crate) fn entities(ctx: &Ctx, el: &El) -> Arranged {
+    let Kind::Entities {
+        items,
+        pointer,
+        roster,
+        title,
+        name,
+        count: total,
+    } = el.kind
+    else {
+        unreachable!("entities() lays out an Entities element")
+    };
+    let (items, pointer, roster, title, name, total) = (
+        items.as_slice(),
+        *pointer,
+        *roster,
+        title.as_deref(),
+        name.as_deref(),
+        *total,
+    );
     let n = items.len();
     let pointer = pointer.min(n.saturating_sub(1));
     let draws = if let Some(cols) = column_cols(ctx) {
@@ -199,12 +211,10 @@ pub(crate) fn entities(
                 if n <= up_to {
                     text_rows(ctx, el.index, items)
                 } else {
-                    // The caption over the hero is the shelf's (#316: a grid's title is for
-                    // the count line).
-                    roster_form(ctx, el.index, items, pointer, title.filter(|_| roster))
+                    roster_form(ctx, el.index, items, pointer, title)
                 }
             }
-            _ => count(ctx, el.index, items, title.filter(|_| !roster)),
+            _ => count(ctx, el.index, items, name.filter(|_| !roster), total),
         }
     };
     Arranged {
@@ -739,7 +749,7 @@ pub(crate) fn column_cols(ctx: &Ctx) -> Option<usize> {
     column_cols_in(ctx.size.w, ctx.size.h)
 }
 
-fn column_cols_in(w: f32, h: f32) -> Option<usize> {
+pub(crate) fn column_cols_in(w: f32, h: f32) -> Option<usize> {
     let inner = w - 2.0 * crate::tokens::profile::PADDING_X;
     let cols = (floor((inner + M.column - M.icon) / M.column) as usize).max(1);
     (w < h && cols < M.per_row as usize).then_some(cols)
@@ -775,7 +785,16 @@ fn column_roster(ctx: &Ctx, el: u8, items: &[EntityItem], cols: usize) -> Vec<Ke
 
 // --- below a half: the count ---------------------------------------------------------------
 
-fn count(ctx: &Ctx, el: u8, items: &[EntityItem], title: Option<&str>) -> Vec<Keyed> {
+fn count(
+    ctx: &Ctx,
+    el: u8,
+    items: &[EntityItem],
+    title: Option<&str>,
+    total: Option<GridCount>,
+) -> Vec<Keyed> {
+    // What the grid stands for: the hub's count (#316's review: its shared cap may send fewer
+    // items than the project has), else the items.
+    let n = total.map_or(items.len(), |c| c.n as usize);
     let x = ctx.pad_x;
     let w = ctx.size.w - 2.0 * ctx.pad_x;
     let isz = metrics::ICON.size;
@@ -804,7 +823,12 @@ fn count(ctx: &Ctx, el: u8, items: &[EntityItem], title: Option<&str>) -> Vec<Ke
     ];
     let mut pairs = Vec::new();
     for (b, fill, ink) in states {
-        let k = items.iter().filter(|i| badge_of(i) == Some(b)).count();
+        let k = match (total, b) {
+            (Some(c), Badge::Question) => c.question as usize,
+            (Some(c), Badge::Cross) => c.cross as usize,
+            (Some(c), Badge::Check) => c.check as usize,
+            _ => items.iter().filter(|i| badge_of(i) == Some(b)).count(),
+        };
         if k > 0 {
             let r = Run::new(
                 type_scale::HEADLINE_SMALL,
@@ -847,14 +871,14 @@ fn count(ctx: &Ctx, el: u8, items: &[EntityItem], title: Option<&str>) -> Vec<Ke
         type_scale::LABEL,
         type_scale::LABEL.first(ctx.step, 15.0),
         text,
-        Str::plain(&count_words(ctx.kind, items.len())),
+        Str::plain(&count_words(ctx.kind, n)),
     );
     let name = match title {
         // "openshrimp 2" (#316): which grid first, cut to make room, the number never cut.
-        Some(t) => titled_count(ctx, &words, t, items.len(), room),
+        Some(t) => titled_count(ctx, &words, t, n, room),
         // "6 agents"; where that does not fit beside the badges, the number alone, then cut.
         None if ctx.width(&words) <= room => words,
-        None => ctx.fit(&words.with(Str::plain(&format!("{}", items.len()))), room),
+        None => ctx.fit(&words.with(Str::plain(&format!("{n}"))), room),
     };
     let lh = name.line_box();
     out.push(Keyed {

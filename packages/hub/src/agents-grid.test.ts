@@ -105,12 +105,17 @@ describe("the grid", () => {
     expect(gridStatus(hub)).toBe("working");
     expectValid(hub);
     // What the device got: one define, the root without a mark, a since or a surface, and the
-    // Entities element with the items and the project as its title (#316, the line in a third).
+    // Entities element with the items, the project as its name and the count (#316, the line in
+    // a third; new props an older device ignores).
     const define = d.of("define").at(-1)!;
     expect(define).toMatchObject({ id: GRID_ID, status: "working", kind: "agent" });
     expect(define).not.toHaveProperty("since");
     expect(define.elements).toEqual([
-      { key: "agents", type: "Entities", props: { items: items(hub), title: "openshrimp" } },
+      {
+        key: "agents",
+        type: "Entities",
+        props: { items: items(hub), name: "openshrimp", count: { n: 1 } },
+      },
     ]);
     expect(agents.status("s1")).toMatchObject({ widget: GRID_ID, state: "working", shown: true });
     expect(agents.remove("s1")).toBe(true);

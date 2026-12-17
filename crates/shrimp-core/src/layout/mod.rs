@@ -321,6 +321,57 @@ pub(crate) struct Arranged {
 /// in their widest form, so sizes, cuts and boxes hold every second until the time's shape
 /// grows; only the time's own text (and, aligned right or centred, its x) ticks.
 pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> PaneLayout {
+    // A grid that stands for one agent where it would be the count line (#316): drawn as that
+    // agent's own widget there, on the grid's surface, not "1 agent". Not the shelf (`roster`),
+    // not a column. Laid out by `layout_pane` directly (no recursion: the stacks' check sees it).
+    let size = pane.size;
+    let step = pane.step.unwrap_or(Step::for_size(size.w, size.h));
+    let one = widget
+        .elements
+        .iter()
+        .enumerate()
+        .find_map(|(i, e)| match &e.kind {
+            Kind::Entities {
+                items,
+                roster: false,
+                count,
+                ..
+            } if items.len() == 1 && count.map_or(1, |c| c.n) == 1 => Some((i as u8, &items[0])),
+            _ => None,
+        });
+    if let Some((index, item)) = one {
+        let form = crate::tokens::drop_form("Entities", step);
+        if form.is_some_and(|f| f != Form::Roster)
+            && entities::column_cols_in(size.w, size.h).is_none()
+        {
+            if let Some(w) = widget.item_widget(item) {
+                let p = Pane {
+                    surface: Some(pane.surface.unwrap_or(widget.own_surface())),
+                    ..*pane
+                };
+                // Keyed and shown as the grid's element (the item widget's indexes are its own:
+                // its headline 0, its name 1, which the grid does not have).
+                let mut l = layout_pane(&w, &p, now, measure);
+                for d in &mut l.draws {
+                    match d.key.element {
+                        0 => d.key.element = index,
+                        1 => d.key = key(index, Part::Name),
+                        _ => {}
+                    }
+                }
+                l.shown = alloc::vec![Shown {
+                    element: index,
+                    form: form.unwrap_or(Form::Roster),
+                }];
+                return l;
+            }
+        }
+    }
+    layout_pane(widget, pane, now, measure)
+}
+
+/// [`layout`] without the grid of one's own form.
+fn layout_pane(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> PaneLayout {
     let size = pane.size;
     let real_step = Step::for_size(size.w, size.h);
     let step = pane.step.unwrap_or(real_step);
@@ -382,44 +433,9 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
     let has = |t: &str| els.iter().any(|e| e.kind.type_name() == t);
     let hero = has("Headline") || has("Value");
     let choice = els.iter().find(|e| matches!(e.kind, Kind::Choice { .. }));
-    let grid = els.iter().find_map(|e| match e.kind {
-        Kind::Entities {
-            items,
-            pointer,
-            roster,
-            title,
-        } => Some((e, items, *pointer, *roster, title.as_deref())),
-        _ => None,
-    });
-    // A grid of one agent where it would be the count line (#316): drawn as that agent's own
-    // widget there, on the grid's surface, not "1 agent". Not the shelf (`roster`), not a column.
-    if let Some((e, items, _, false, _)) = grid {
-        if items.len() == 1 && e.form != Form::Roster && entities::column_cols(&ctx).is_none() {
-            if let Some(one) = widget.item_widget(&items[0]) {
-                let pane = Pane {
-                    surface: Some(surface),
-                    ..*pane
-                };
-                // Keyed and shown as the grid's element (the item widget's indexes are its own:
-                // its headline 0, its name 1, which the grid does not have).
-                let mut l = layout(&one, &pane, now, measure);
-                for d in &mut l.draws {
-                    match d.key.element {
-                        0 => d.key.element = e.index,
-                        1 => d.key = key(e.index, Part::Name),
-                        _ => {}
-                    }
-                }
-                l.shown = alloc::vec![Shown {
-                    element: e.index,
-                    form: e.form,
-                }];
-                return l;
-            }
-        }
-    }
-    let a = if let Some((e, items, pointer, roster, title)) = grid {
-        entities::entities(&ctx, e, items, pointer, roster, title)
+    let grid = els.iter().find(|e| matches!(e.kind, Kind::Entities { .. }));
+    let a = if let Some(e) = grid {
+        entities::entities(&ctx, e)
     } else if narrow {
         row::narrow(&ctx, &els)
     } else if let (Some(c), true) = (choice, hero || step == Step::Third) {

@@ -1143,7 +1143,13 @@ export function serve(opts: ServeOptions): Serving {
             ),
           );
         }
-        if (action === "/dismiss") return answer(talk.dismiss(by));
+        if (action === "/dismiss") {
+          const r = talk.dismiss(by);
+          // As a device's dismiss: a voice still being turned into text counts for nothing, so
+          // neither its error nor its turn comes after the overlay was closed.
+          voice.dropAll(`the exchange was closed by ${by}`);
+          return answer(r);
+        }
         return json({ error: "not found" }, 404);
       }
 

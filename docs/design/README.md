@@ -405,16 +405,17 @@ from the same numbers (`metrics.Overlay`, the glyphs `assistant`, `talkTail` and
   is elsewhere a dim line under the words says where (15, `dimOnWhite`, 4 below): voice not set
   up names `openshrimp voice setup`. The texts (the hub's, and the device's own for the link):
 
-  | What happened                           | The bubble says                          | Then                                   |
-  | --------------------------------------- | ---------------------------------------- | -------------------------------------- |
-  | the link dropped, listening or thinking | I lost the connection. One moment.       | waits up to 10 s, no bar               |
-  | the link is back in time (own press)    | I'm back. Say it again?                  | a reply that awaits; listens by itself |
-  | the link stays down                     | Still no connection. Try again later.    | its time with the bar, then closes     |
-  | voice is not set up                     | Voice isn't set up yet. (and where)      | closes                                 |
-  | voice failed this once                  | I couldn't hear you just now. Try again? | closes; middle listens                 |
-  | sent, but no words in it                | I didn't catch that.                     | a reply that awaits: listens again     |
-  | the brain failed or timed out           | My brain didn't answer. Try again?       | closes; middle listens                 |
-  | the cap cut the sentence                | (the dots) Stopped at 30 s               | thinks on                              |
+  | What happened                           | The bubble says                           | Then                                   |
+  | --------------------------------------- | ----------------------------------------- | -------------------------------------- |
+  | the link dropped, listening or thinking | I lost the connection. One moment.        | waits up to 10 s, no bar               |
+  | the link is back in time (own press)    | I'm back. Say it again?                   | a reply that awaits; listens by itself |
+  | the link stays down                     | Still no connection. Try again later.     | its time with the bar, then closes     |
+  | voice is not set up                     | Voice isn't set up yet. (and where)       | closes                                 |
+  | voice failed this once                  | I couldn't hear you just now. Try again?  | closes; middle listens                 |
+  | sent, but no words in it                | I didn't catch that.                      | a reply that awaits: listens again     |
+  | what was said is too long (over 3,000)  | That was too long for me. Try it shorter? | closes; middle listens                 |
+  | the brain failed or timed out           | My brain didn't answer. Try again?        | closes; middle listens                 |
+  | the cap cut the sentence                | (the dots) Stopped at 30 s                | thinks on                              |
 
   **The link drop in two steps:** the device shows "I lost the connection. One moment." and
   waits (its buttons close it, nothing more). When the hub comes back within 10 s and has

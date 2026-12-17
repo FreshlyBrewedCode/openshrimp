@@ -54,6 +54,7 @@ export const COMPOSE_TOOLS = [
   "ask",
   "put_away",
   "bring_back",
+  "show_agents",
   "list",
   "guide",
 ] as const;
@@ -140,6 +141,12 @@ const PutAwayArgs = z
     "only and kind narrow all: true",
   );
 const BringBackArgs = z.strictObject({ id: z.string() });
+/** `show_agents` (#307): a live view of the agents by filter, kept current by the hub. */
+const ShowAgentsArgs = z.strictObject({
+  project: z.string().max(200).optional(),
+  parent: z.string().max(57).optional(),
+  source: z.string().max(40).optional(),
+});
 const GuideArgs = z.strictObject({ topic: z.enum(["widget", "app"]) });
 const ListArgs = z.strictObject({
   id: z.string().min(1).max(64).optional().describe("One widget's whole spec and state instead."),
@@ -292,6 +299,20 @@ function composeTools(apps: boolean, opts: ToolListOptions) {
       inputSchema: { ...argsSchema(BringBackArgs), type: "object" as const },
     },
     {
+      name: "show_agents",
+      description:
+        "A live grid of agents (coding sessions) the hub keeps current: a project's, a session's subagents (parent: its id) or a source's. Put away like any widget.",
+      // Plain strings: the hub checks them (ShowAgentsArgs); every byte is in every session.
+      inputSchema: {
+        type: "object" as const,
+        properties: {
+          project: { type: "string" },
+          parent: { type: "string" },
+          source: { type: "string" },
+        },
+      },
+    },
+    {
       name: "list",
       description:
         "Read the screen: every live widget (id, owner, status, where: screen, shelf or waiting (no room), its elements as shown) and the scene (layout, panes with size and surface). Owners: token:<name> (an MCP client; yours is your own), agents, app:<id>, hub.",
@@ -412,6 +433,14 @@ export interface McpContext extends Actor {
   } | null;
   /** The connections' tools: the hub's own brain only (with `talk`). */
   connections?: BrainConnections | null;
+  /** The reported agents, for `show_agents` (agents.ts `showView`, #307). */
+  agents?: {
+    showView(where: {
+      project?: string;
+      parent?: string;
+      source?: string;
+    }): { ok: true; id: string; agents: number; replaced?: string } | { ok: false; error: string };
+  } | null;
 }
 
 /** A widget's errors, with the pointer to the guide for a caller that has not read it. */
@@ -517,6 +546,19 @@ export async function callTool(
       // A sweep (all) goes by the hub's own rules (`sweep`), the same as the tile "Clear".
       const chosen = ids ?? hub.sweep({ only, kind });
       return putAwayAnswer(hub.putAway(chosen, by, { named: ids !== undefined }));
+    }
+    case "show_agents": {
+      const a = ShowAgentsArgs.safeParse(args);
+      if (!a.success) return badArgs(a.error);
+      if (!ctx.agents) return text("This hub reports no agents.", true);
+      const r = ctx.agents.showView(a.data);
+      if (!r.ok) return text(r.error, true);
+      const replaced = r.replaced ? ` It replaced the oldest view (${r.replaced}).` : "";
+      // A session's subagents while none works: the view shows the session until one starts.
+      const what = r.agents
+        ? `${r.agents} ${r.agents === 1 ? "agent" : "agents"}`
+        : "the session (no subagent at work now)";
+      return text(`Showing ${what} as "${r.id}"; the hub keeps it current.${replaced}`);
     }
     case "bring_back": {
       const a = BringBackArgs.safeParse(args);

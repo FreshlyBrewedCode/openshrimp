@@ -1,3 +1,4 @@
+import { gridChange, GridBatch } from "./grid-patches.ts";
 import { errorMs, QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { randomBytes } from "node:crypto";
 import {
@@ -424,6 +425,7 @@ interface Session {
   id: number;
   link: DeviceLink;
   hello: Hello | null;
+  grids: GridBatch | null;
   /**
    * The lifeline (ADR 0015, section 5; packages/protocol `lifeline.ts`): the device said `hello`
    * in a protocol version this hub does not serve fully. Signed in, but only the update messages
@@ -1133,9 +1135,11 @@ export class Hub {
     const set = sent && sent.rev === w.rev ? diff(sent.compiled, compiled) : null;
     d.sent.set(w.id, { rev: w.rev, compiled });
     if (set === null) this.send(d, { t: "define", id: w.id, rev: w.rev, ...compiled });
-    else if (Object.keys(set).length)
-      this.send(d, { t: "patch", id: w.id, rev: w.rev, set: set as never });
-    else return false;
+    else if (Object.keys(set).length) {
+      const change = d.grids && sent && gridChange(w.id, w.rev, sent.compiled, set);
+      if (change && d.grids) d.grids.add(change);
+      else this.send(d, { t: "patch", id: w.id, rev: w.rev, set: set as never });
+    } else return false;
     return true;
   }
 
@@ -1143,6 +1147,7 @@ export class Hub {
     const text = encode({ t: "scene", scene: sceneOf(this.os) });
     for (const d of only ? [only] : this.devices)
       if (d.hello && d.lastScene !== text) {
+        d.grids?.flush();
         d.lastScene = text;
         d.link.send(text);
       }
@@ -1156,6 +1161,7 @@ export class Hub {
       if (!key) d.askedAt = null;
       d.talkSent = key;
     }
+    d.grids?.flush();
     d.link.send(encode(message));
   }
 
@@ -1519,6 +1525,7 @@ export class Hub {
       id: this.nextConnection++,
       link,
       hello: null,
+      grids: null,
       lifeline: null,
       lifelineSent: null,
       support: FULL_SUPPORT,
@@ -1550,6 +1557,7 @@ export class Hub {
       closed: (how) => {
         d.cancelHello?.();
         d.cancelNote?.();
+        d.grids?.clear();
         if (d.who)
           this.voiceListener?.({ kind: "gone", connection: d.id, device: describeDevice(d.who) });
         this.updateHooks?.disconnected(d.id);
@@ -1837,6 +1845,13 @@ export class Hub {
     d.cancelHello?.();
     d.cancelHello = null;
     const again = d.hello !== null;
+    d.grids?.clear();
+    d.grids =
+      m.gridPatches && m.catalog !== COMPAT_CATALOG
+        ? new GridBatch(this.clock, (text) => {
+            if (this.devices.has(d)) d.link.send(text);
+          })
+        : null;
     d.hello = m;
     d.who = verdict.who;
     this.replaceOlder(d);
@@ -2412,6 +2427,7 @@ export class Hub {
       for (const finish of [...set]) finish({ kind: "aborted" });
     for (const d of this.devices) {
       d.cancelHello?.();
+      d.grids?.clear();
       d.link.close(1001, "hub stopping");
     }
     this.devices.clear();

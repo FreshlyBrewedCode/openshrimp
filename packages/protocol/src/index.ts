@@ -45,6 +45,8 @@ export {
   parseHubIntro,
   parseHubMessage,
   Patch,
+  GridChange,
+  Grids,
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   SHELF_LEVEL,

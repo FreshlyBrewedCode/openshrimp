@@ -217,6 +217,9 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
       if (held && held.define.rev === m.rev) return s;
       return { ...s, widgets: { ...s.widgets, [m.id]: hold(m) } };
     }
+    // The simulator omits hello.gridPatches and receives whole arrays in patch.
+    case "grids":
+      return s;
     case "patch":
       return patched(s, m);
     case "scene":

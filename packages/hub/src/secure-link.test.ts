@@ -153,6 +153,7 @@ describe("version 3: the encrypted link", () => {
       hubId: toBase64url(serving.hub.hubId),
       name: "OpenShrimp hub",
       lifeline: 1,
+      gridPatches: true,
     });
     expect(verdict).toMatchObject({ t: "welcome", v: 3 });
     await device.until((m) => m.t === "scene");

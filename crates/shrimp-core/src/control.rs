@@ -1369,7 +1369,7 @@ pub fn compose(
     };
     if let Some((f, w)) = peek {
         for p in &f.panes {
-            if open_pane(&mut l, p) {
+            if open_pane(&mut l, p, 0.0) {
                 rest_content(&mut l, p, w, None, now, m, cache);
                 l.cmds.push(Cmd::Unclip);
             }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { nextDeadline } from "@openshrimp/os";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 import { scenarios, tokens, validateScenario, type Scenario } from "@openshrimp/schema";
 import type { Draw } from "../render/draw.ts";
 import type { ContentMotion, Item } from "../render/interpolate.ts";
@@ -158,6 +159,9 @@ function picture(
   const frame = frameAt(m.transition, time);
   const layers = layersAt(m, time, false, mode !== "snap");
   const out: Seen[] = [];
+  // The shelf covers the panes under it up to here (it slides in and out at the left, #328).
+  const over = frame.panes.find((p) => p.widget === SHELF_WIDGET && p.rect.h === SIDE);
+  const covered = over ? over.rect.x + over.rect.w : 0;
   for (const p of frame.panes) {
     const layer = layers.get(p.widget);
     const { x, y, w, h } = p.rect;
@@ -166,6 +170,8 @@ function picture(
     const seenW = Math.min(SIDE, x + w) - Math.max(0, x);
     const seenH = Math.min(SIDE, y + h) - Math.max(0, y);
     if (seenW < 0.5 || seenH < 0.5) continue;
+    // All of it under the shelf, but for what one frame uncovers: not seen.
+    if (p !== over && !p.peek && x + w - covered < FRAME.geo) continue;
     out.push({
       id: `${p.widget}#pane`,
       item: `${p.widget}#pane`,

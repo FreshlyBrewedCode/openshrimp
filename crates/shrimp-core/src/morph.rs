@@ -1073,11 +1073,12 @@ impl Morph {
         }
         list.cmds.clear();
         begin_screen(list, frame);
+        let covered = frame.covered();
         for p in &frame.panes {
             let Some(wd) = after.widget(&p.widget).or(before.widget(&p.widget)) else {
                 continue;
             };
-            if !open_pane(list, p) {
+            if !open_pane(list, p, covered) {
                 continue;
             }
             match self.pane_at(p, t) {

@@ -347,3 +347,89 @@ describe("layout size in motion", () => {
     ]);
   });
 });
+
+describe("the shelf slides in from the left and leaves to the left (#328)", () => {
+  const shelf = focus("os:shelf");
+  const under = { x: 0, y: 121, w: 240, h: 119 };
+  const at = (f: Frame, id: string) => f.panes.find((p) => p.widget === id)!;
+  const still = (f: Frame, rest: Frame) => {
+    for (const p of rest.panes) {
+      expect(at(f, p.widget).rect).toEqual(p.rect);
+      expect(at(f, p.widget).content ?? 1).toBe(1);
+    }
+    expect(separatorsOf(f)).toEqual(separatorsOf(rest));
+  };
+
+  test("opening: the panes under it stand still, whole, with their line; the shelf is on top", () => {
+    const a = frameOf({ ...split, shelf: 2 });
+    for (const t of [0, 0.3, 0.7]) {
+      const f = interpolate(a, frameOf(shelf), t);
+      const k = ease(t);
+      expect(f.panes.map((p) => p.widget)).toEqual(["pasta", "ask", "os:shelf"]);
+      expect(f.panes.at(-1)!.rect).toEqual({ x: -240 + 240 * k, y: 0, w: 240, h: 240 });
+      expect(f.panes.at(-1)!.content ?? 1).toBe(1);
+      still(f, a);
+      expect(f.shelf + f.overflow).toBe(0);
+    }
+    expect(interpolate(a, frameOf(shelf), 1)).toEqual(frameOf(shelf));
+  });
+
+  test("closing, and bringing a widget back: what comes is there whole, the shelf goes left", () => {
+    for (const to of [split, focus("pasta"), quarters]) {
+      const f = interpolate(frameOf(shelf), frameOf({ ...to, shelf: 1 }), 0.4);
+      expect(at(f, "os:shelf").rect.x).toBeCloseTo(-240 * ease(0.4), 6);
+      expect(f.panes.at(-1)!.widget).toBe("os:shelf");
+      still(f, frameOf(to));
+    }
+  });
+
+  test("the empty screen: the shelf over black, and off it", () => {
+    const empty = frameOf({ ...focus("x"), panes: [] });
+    expect(interpolate(empty, frameOf(shelf), 0.5).panes[0]!.rect.w).toBe(240);
+    expect(interpolate(frameOf(shelf), empty, 0.5).panes[0]!.rect.h).toBe(240);
+  });
+
+  test("interrupted, it goes on from where it is: closed while opening, opened while closing", () => {
+    const rest = frameOf(split);
+    for (const [a, b] of [
+      [rest, frameOf(shelf)],
+      [frameOf(shelf), rest],
+    ] as const) {
+      const mid = interpolate(a, b, 0.4);
+      const x = at(mid, "os:shelf").rect.x;
+      for (const to of [rest, frameOf(shelf)]) {
+        const back = interpolate(mid, to, 0);
+        expect(at(back, "os:shelf").rect.x).toBeCloseTo(x, 6);
+        still(back, rest);
+        const later = interpolate(mid, to, 0.5);
+        still(later, rest);
+        expect(later.panes.at(-1)!.widget).toBe("os:shelf");
+        expect(at(later, "os:shelf").rect.x > x).toBe(to !== rest);
+      }
+    }
+  });
+
+  test("interrupted while closing by a widget that was not there: it arrives, nothing pops", () => {
+    const mid = interpolate(frameOf(shelf), frameOf(focus("pasta")), 0.4);
+    const f = interpolate(mid, frameOf(split), 0);
+    expect(at(f, "ask").rect.h).toBe(0);
+    expect(at(f, "pasta").rect).toEqual(at(mid, "pasta").rect);
+  });
+
+  test("a question on screen that then peeks over the shelf: no slide, no hole", () => {
+    const peeked: Scene = { ...shelf, peek: peeking.peek };
+    for (const [a, b] of [
+      [split, peeked],
+      [peeked, split],
+    ] as const) {
+      const f = interpolate(frameOf(a), frameOf(b), 0.5);
+      expect(at(f, "os:shelf").rect.x).toBe(0);
+      expect(at(f, "os:shelf").rect.h).toBeLessThan(240);
+    }
+    // One that peeks on both sides, or comes while the shelf slides, changes nothing.
+    const f = interpolate(frameOf(peeking), frameOf(peeked), 0.5);
+    expect(f.panes.map((p) => p.widget)).toEqual(["pasta", "os:shelf", "ask"]);
+    const g = interpolate(interpolate(frameOf(split), frameOf(shelf), 0.4), frameOf(shelf), 0.4);
+    expect(at(g, "ask").rect).toEqual(under);
+  });
+});

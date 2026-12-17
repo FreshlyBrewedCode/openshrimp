@@ -192,6 +192,12 @@ a restart, what "finished" means before widgets have a leave time, and what goes
   hub patches it when a hidden widget changes, and only when an item changed (a change the shelf
   does not show sends nothing). Ids starting `os:` are the OS's; `show` refuses them.
 
+- **How it comes and goes** (#328): it slides in from the left edge over what is there and out to
+  the left (`slides` in `frame.rs` and the lab's `frame.ts`), in motion a peek of full width. The
+  device draws the panes under it only where they still show (`Frame::covered`), so a frame costs
+  less than one of the old move: by the C6 estimate 42 ms against 50 at most over an agent, 48
+  against 56 with a full roster. A question that is a pane on one side and peeks over the shelf on
+  the other keeps the old move: it has to travel itself, and would leave a hole.
 - **Choosing.** Left and right step the pointer on the device, as on every grid. Middle, or a tap
   on the hero or on the pointed icon, chooses: the device sends `choose` on `os:shelf` with the
   item's id, and the hub brings that widget back full screen (`bring-back`). A tap on another

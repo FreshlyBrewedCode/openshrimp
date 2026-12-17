@@ -1,4 +1,5 @@
 import type { Direction, Edge, Layout, Scene } from "@openshrimp/os";
+import { SHELF_WIDGET } from "@openshrimp/protocol";
 import { profile, tokens, type ProfileId, type SurfaceName } from "@openshrimp/schema";
 import type { Corners } from "../render/layout.ts";
 import { mixColor } from "../render/interpolate.ts";
@@ -21,6 +22,8 @@ import { stepFor, surfaceColors } from "../render/tokens.ts";
  *   first pane grows from the bottom edge, and the last one leaving shrinks into it.
  * - A peek slides in from its edge at its own length (it rises) and back out the same way; a
  *   peek that settles moves from its strip to its pane in the split.
+ * - The shelf (`os:shelf`, ADR 0017) slides in from the left edge over what is there, as a peek
+ *   at full width, and back out to the left; the panes under it stand still (`slides`).
  * - A pane that changes surface cross-fades the colours over `motion.durations.surface`.
  * - Changing the stack axis (a horizontal stack folding into the vertical accordion) cannot be
  *   tiled in between: the two frames cross-fade.
@@ -227,6 +230,7 @@ const shown = (p: FramePane): SurfaceName =>
   p.from !== undefined && p.mix < 0.5 ? p.from : p.surface;
 
 const isPane = (p: FramePane) => p.peek === undefined;
+const isShelf = (p: FramePane) => p.widget === SHELF_WIDGET;
 
 /**
  * Where a pane that is in `self` but not in `other` sits in `other`: the zero-length start of
@@ -255,6 +259,24 @@ function entryRect(p: FramePane, self: Frame, other: Frame): Rect {
 }
 
 /**
+ * Whether the shelf slides between `a` and `b`: it is in one of them, or still sliding in `a`.
+ * Not when a question is a pane on one side and peeks over the shelf on the other: it moves
+ * between the two, and would leave a hole where nothing stands still; then every pane grows and
+ * shrinks, as without the shelf.
+ */
+function slides(a: Frame, b: Frame): boolean {
+  const from = a.panes.find(isShelf);
+  const to = b.panes.some(isShelf);
+  return (
+    (from ? !to || !isPane(from) : to) &&
+    !a.panes.some((p) => {
+      const there = b.panes.find((q) => q.widget === p.widget);
+      return !isShelf(p) && there !== undefined && isPane(there) !== isPane(p);
+    })
+  );
+}
+
+/**
  * The frame between `a` and `b` at progress `t` (0…1 of the transition, linear in time; the
  * easing is applied here). `ms` is the transition's length, which times the surface
  * cross-fade within it.
@@ -266,8 +288,15 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
   const sk = ease(surfaceT);
   // In motion, a frame keeps the axis panes are still moving along (focus has none).
   const base = { profile: b.profile, layout: b.layout, direction: b.direction ?? a.direction };
-  const overflow = t < 0.5 ? a.overflow : b.overflow;
-  const shelf = t < 0.5 ? a.shelf : b.shelf;
+  const slide = slides(a, b);
+  // The shelf slides over its hint first and off it last: none shows while it does.
+  const { overflow, shelf } = slide ? { overflow: 0, shelf: 0 } : t < 0.5 ? a : b;
+  // Under the sliding shelf: what it comes over stays, and what it leaves from is there whole
+  // (if it covered the screen; else a pane that arrives does so as ever).
+  const { W, H } = canvasOf(b.profile);
+  const stays = slide && b.panes.some(isShelf);
+  const there =
+    slide && a.panes.some((p) => isShelf(p) && p.rect.x >= -EPS && p.rect.w >= W && p.rect.h >= H);
 
   if (a.direction && b.direction && a.direction !== b.direction) {
     const fade = (f: Frame, o: number) => f.panes.map((p) => ({ ...p, opacity: p.opacity * o }));
@@ -307,19 +336,27 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
   for (const pb of b.panes) {
     const pa = a.panes.find((p) => p.widget === pb.widget);
     if (pa) panes.push(both(pa, pb));
-    else
+    else if (there && isPane(pb)) panes.push(pb);
+    else {
+      const p: FramePane = slide && isShelf(pb) ? { ...pb, peek: "left" } : pb;
       panes.push({
-        ...pb,
-        rect: lerpRect(entryRect(pb, b, a), pb.rect, k),
+        ...p,
+        rect: lerpRect(entryRect(p, b, a), pb.rect, k),
         layout: sizeOf(pb),
         corners: cornersIn(pb, b),
-        ...(pb.peek ? {} : { content: k * (pb.content ?? 1) }),
+        ...(p.peek ? {} : { content: k * (pb.content ?? 1) }),
       });
+    }
   }
   for (const pa of a.panes) {
     if (b.panes.some((p) => p.widget === pa.widget)) continue;
-    const leaving: FramePane = { ...pa, rect: lerpRect(pa.rect, entryRect(pa, a, b), k) };
-    if (!pa.peek) leaving.content = (1 - k) * (pa.content ?? 1);
+    const still = stays && isPane(pa);
+    const to = still
+      ? pa.rect
+      : entryRect(slide && isShelf(pa) ? { ...pa, peek: "left" } : pa, a, b);
+    const leaving: FramePane = { ...pa, rect: lerpRect(pa.rect, to, k) };
+    if (slide && isShelf(pa)) leaving.peek = "left";
+    if (!leaving.peek && !still) leaving.content = (1 - k) * (pa.content ?? 1);
     leaving.layout = sizeOf(pa);
     leaving.corners = cornersIn(pa, a);
     delete leaving.open;
@@ -330,7 +367,7 @@ export function interpolate(a: Frame, b: Frame, t: number, ms = transitionMs(a, 
       const end = { size: sizeOf(pa), corners: cornersIn(pa, a) };
       leaving.ends = {
         from: { rect: pa.rect, ...end },
-        to: { rect: entryRect(pa, a, b), ...end },
+        to: { rect: to, ...end },
         k,
       };
     }
@@ -400,7 +437,7 @@ export function separatorsOf(f: Frame): Rect[] {
   const horizontal = f.direction === "horizontal";
   const { W, H } = canvasOf(f.profile);
   const panes = f.panes
-    .filter((p) => p.opacity >= 1 && p.rect.w > 0 && p.rect.h > 0)
+    .filter((p) => p.opacity >= 1 && p.rect.w > 0 && p.rect.h > 0 && !(isShelf(p) && p.peek))
     .map((p) => p.rect)
     .sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
   const out: Rect[] = [];

@@ -13,6 +13,8 @@
 //!   leaves shrinks to zero where it would sit. On an empty screen the first pane grows from
 //!   the bottom edge, and the last one leaving shrinks into it. Their content fades.
 //! - A peek slides in from its edge at its own length and back out the same way.
+//! - The shelf (`os:shelf`, ADR 0017) slides in from the left edge over what is there, as a peek
+//!   at full width, and back out to the left; the panes under it stand still ([`slides`]).
 //! - A pane that changes surface cross-fades the colours over `motion.durations.surface`.
 //! - Changing the stack axis cannot be tiled in between: the two frames cross-fade.
 
@@ -20,8 +22,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::layout::{Corners, Size};
-use crate::num::lerp;
+use crate::num::{floor, lerp};
 use crate::protocol::{Direction, Edge, Layout, Scene};
+use crate::shelf::SHELF_WIDGET;
 use crate::tokens::{motion, profile, Color, Step, Surface};
 
 /// A rectangle in design units.
@@ -146,6 +149,10 @@ impl FramePane {
     fn is_pane(&self) -> bool {
         self.peek.is_none()
     }
+
+    fn is_shelf(&self) -> bool {
+        self.widget == SHELF_WIDGET
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +181,13 @@ impl Frame {
     /// shows ([`crate::display::push_shelf_hint`]).
     pub fn below(&self) -> bool {
         self.overflow > 0 || self.shelf > 0
+    }
+
+    /// How far from the left the sliding shelf covers the panes under it, a unit less than whole
+    /// (its edge may lie between two pixels); 0 without one. Nothing under it needs drawing.
+    pub(crate) fn covered(&self) -> f32 {
+        let sliding = self.panes.iter().find(|p| p.is_shelf() && !p.is_pane());
+        sliding.map_or(0.0, |p| (floor(p.rect.x + p.rect.w) - 1.0).max(0.0))
     }
 }
 
@@ -384,6 +398,20 @@ fn entry_rect(p: &FramePane, this: &Frame, other: &Frame) -> Rect {
     }
 }
 
+/// Whether the shelf slides between `a` and `b`: it is in one of them, or still sliding in `a`.
+/// Not when a question is a pane on one side and peeks over the shelf on the other: it moves
+/// between the two, and would leave a hole where nothing stands still; then every pane grows and
+/// shrinks, as without the shelf.
+fn slides(a: &Frame, b: &Frame) -> bool {
+    let from = a.panes.iter().find(|p| p.is_shelf());
+    let to = b.panes.iter().any(|p| p.is_shelf());
+    from.map_or(to, |p| !to || !p.is_pane())
+        && !a.panes.iter().any(|p| {
+            let there = b.panes.iter().find(|q| q.widget == p.widget);
+            !p.is_shelf() && there.is_some_and(|q| q.is_pane() != p.is_pane())
+        })
+}
+
 /// The frame between `a` and `b` at progress `t` (0…1 of the transition, linear in time; the
 /// easing is applied here). `ms` is the transition's length, which times the surface
 /// cross-fade within it.
@@ -399,8 +427,20 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
     };
     let sk = ease(surface_t);
     let direction = b.direction.or(a.direction);
-    let overflow = if t < 0.5 { a.overflow } else { b.overflow };
-    let shelf = if t < 0.5 { a.shelf } else { b.shelf };
+    let slide = slides(a, b);
+    // The shelf slides over its hint first and off it last: none shows while it does.
+    let (overflow, shelf) = match (slide, t < 0.5) {
+        (true, _) => (0, 0),
+        (_, true) => (a.overflow, a.shelf),
+        _ => (b.overflow, b.shelf),
+    };
+    // Under the sliding shelf: what it comes over stays, and what it leaves from is there whole
+    // (if it covered the screen; else a pane that arrives does so as ever).
+    let stays = slide && b.panes.iter().any(|p| p.is_shelf());
+    let there = slide
+        && a.panes
+            .iter()
+            .any(|p| p.is_shelf() && p.rect.x >= -EPS && p.rect.w >= W && p.rect.h >= H);
 
     if let (Some(da), Some(db)) = (a.direction, b.direction) {
         if da != db {
@@ -470,10 +510,17 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
             Some(pa) => panes.push(both(pa, pb)),
             None => {
                 let mut p = pb.clone();
-                p.rect = Rect::lerp(entry_rect(pb, b, a), pb.rect, k);
+                if there && pb.is_pane() {
+                    panes.push(p);
+                    continue;
+                }
+                if slide && pb.is_shelf() {
+                    p.peek = Some(Edge::Left);
+                }
+                p.rect = Rect::lerp(entry_rect(&p, b, a), pb.rect, k);
                 p.layout = Some(pb.layout_size());
                 p.corners = Some(pb.content_corners());
-                if pb.peek.is_none() {
+                if p.is_pane() {
                     p.content = k * pb.content;
                 }
                 panes.push(p);
@@ -485,8 +532,17 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
             continue;
         }
         let mut leaving = pa.clone();
-        leaving.rect = Rect::lerp(pa.rect, entry_rect(pa, a, b), k);
-        if pa.peek.is_none() {
+        if slide && pa.is_shelf() {
+            leaving.peek = Some(Edge::Left);
+        }
+        let still = stays && pa.is_pane();
+        let to = if still {
+            pa.rect
+        } else {
+            entry_rect(&leaving, a, b)
+        };
+        leaving.rect = Rect::lerp(pa.rect, to, k);
+        if leaving.is_pane() && !still {
             leaving.content = (1.0 - k) * pa.content;
         }
         leaving.layout = Some(pa.layout_size());
@@ -503,7 +559,7 @@ pub fn interpolate(a: &Frame, b: &Frame, t: f32, ms: u32) -> Frame {
             };
             Ends {
                 from: end(pa.rect),
-                to: end(entry_rect(pa, a, b)),
+                to: end(to),
                 k,
             }
         });
@@ -583,7 +639,12 @@ pub fn separators_of(f: &Frame) -> Vec<Rect> {
     let mut rects: Vec<(usize, Rect)> = f
         .panes
         .iter()
-        .filter(|p| p.opacity >= 1.0 && p.rect.w > 0.0 && p.rect.h > 0.0)
+        .filter(|p| {
+            p.opacity >= 1.0
+                && p.rect.w > 0.0
+                && p.rect.h > 0.0
+                && !(p.is_shelf() && p.peek.is_some())
+        })
         .map(|p| p.rect)
         .enumerate()
         .collect();

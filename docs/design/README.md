@@ -243,7 +243,11 @@ itself](builds/shelf-hint.png)
   byline's) and the headline is the name, any other value is its text with its unit; else its
   detail, else the name. A time value never falls back to its detail (a timer read "of 20
   minutes"). Left and right step the pointer; **middle**, or a tap on the hero or the pointed icon,
-  **brings it back** full screen and the shelf closes. The pointer stays on its item when the
+  **brings it back** full screen and the shelf closes. **It slides in from the left edge**, where
+  its hint and the swipe are, over what is on screen, and leaves to the left (#328): closed, or
+  off the widget it brings back. What is under it stands still and whole, and a move turned round
+  goes on from where it is. Only where a question on screen becomes the peek over the shelf (or
+  the peek a pane again) do the panes grow and shrink as in any other change. The pointer stays on its item when the
   shelf changes (a hidden widget reports): it goes by the item's id, to the first item if its own
   is gone, and a middle press already under way then brings nothing back. **Ways out without
   choosing:** a press past the roster's ends, holding middle (the tiles open and the shelf
@@ -260,6 +264,9 @@ with the shelf's glyph, the shelf at 1.6 s); the shelf with one widget and with 
 at the top; the pointer stepped to the timer ("until 10:20"); the timer chosen, back full screen;
 an even split held at 0.55 and 0.79 s (the mark with "Shelf"; the shelf at 0.8 s); a question
 peeking over the open shelf](builds/shelf-screen.png)
+
+![The shelf opening and closing over a split, before (the first two rows: it grew from the top) and
+since #328 (the last two: it slides)](builds/shelf-slide.png)
 
 ### The shrimp overlay (talking)
 
@@ -505,6 +512,8 @@ How a scene becomes the next (panes matched by widget id):
 - A peek rises from its edge at its own length and settles by moving into its pane of the
   split over the shrinking focus pane; a peek that leaves sinks back. A pane that grows to focus
   keeps its surface; the others shrink into the edges they are nearest.
+- The shelf slides in from the left edge over what is there and leaves to the left, at its full
+  size; the panes under it stand still ([the shelf](#the-shelf-and-its-hint-round-9), #328).
 - A pane that arrives grows from zero length where it will sit (after the pane before it); one
   that leaves shrinks to zero where it would sit. The first one on an empty screen grows from
   the bottom edge, the last one shrinks into it. Their content fades with their length, so text

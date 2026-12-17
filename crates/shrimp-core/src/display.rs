@@ -513,11 +513,12 @@ pub fn compose_cached<'w>(
 ) -> DisplayList {
     let mut list = DisplayList::default();
     begin_screen(&mut list, frame);
+    let covered = frame.covered();
     for p in &frame.panes {
         let Some(wd) = widget(&p.widget) else {
             continue;
         };
-        if open_pane(&mut list, p) {
+        if open_pane(&mut list, p, covered) {
             rest_content(&mut list, p, wd, answer(&p.widget), now, measure, cache);
             list.cmds.push(Cmd::Unclip);
         }
@@ -603,14 +604,22 @@ pub(crate) fn begin_screen(list: &mut DisplayList, frame: &Frame) {
 }
 
 /// Opens a pane: its clip (rectangle and corners) and its surface (two while it cross-fades).
+/// A pane under the sliding shelf only where it still shows, past `covered` ([`Frame::covered`]).
 /// False, with nothing pushed, for a pane too small to draw; else the caller closes the clip.
-pub(crate) fn open_pane(list: &mut DisplayList, p: &FramePane) -> bool {
-    let Rect { x, y, w, h } = p.rect;
+pub(crate) fn open_pane(list: &mut DisplayList, p: &FramePane, covered: f32) -> bool {
+    let mut shown = p.rect;
+    let mut corners = corners_of(p.rect);
+    if p.peek.is_none() && covered > shown.x {
+        shown.w -= covered - shown.x;
+        shown.x = covered;
+        (corners.tl, corners.bl) = (0.0, 0.0);
+    }
+    let Rect { x, y, w, h } = shown;
     if w < 0.5 || h < 0.5 {
         return false;
     }
     let rect = PxRect::from_units(x, y, w, h);
-    let r = radii(corners_of(p.rect));
+    let r = radii(corners);
     list.cmds.push(Cmd::Clip { rect, radii: r });
     let fill = |color: Color, o: f32| Cmd::Fill {
         rect,

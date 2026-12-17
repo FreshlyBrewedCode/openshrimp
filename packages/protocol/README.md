@@ -67,8 +67,12 @@ Each change targets one widget revision and element key. Apply the changes in wi
 Ignore a missing target or a stale revision independently. Replace each named item in full.
 Without `order` the items keep their positions and all ids must already exist. With `order`
 the list is the complete new order. Remove absent ids and include new ones in `upsert`.
-Each list has unique ids. Replaying a change immediately is harmless. After a lost frame,
-reconnect for full definitions. A mixed patch (items and other props) stays a single `patch`.
+Each list has unique ids. Replaying a change immediately is harmless. A change may replace
+`name` or the whole `count` alongside items, or on its own with `upsert: []`. Omit a field to
+keep it, or send `null` to clear it. Adding or removing a prop changes the widget shape.
+Apply the change at `rev`, then adopt `nextRev` if present. Other props such as the shelf
+caption use ordinary patches.
+A device that loses a frame or cannot apply a change reconnects for full definitions.
 
 ## Built for a small device on a slow link
 

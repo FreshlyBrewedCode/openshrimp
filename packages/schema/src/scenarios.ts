@@ -4,6 +4,8 @@ import entitiesAsk from "../scenarios/entities-ask.json" with { type: "json" };
 import entitiesCounts from "../scenarios/entities-counts.json" with { type: "json" };
 import entitiesColumns from "../scenarios/entities-columns.json" with { type: "json" };
 import entitiesForms from "../scenarios/entities-forms.json" with { type: "json" };
+import gridsTitled from "../scenarios/grids-titled.json" with { type: "json" };
+import gridsTitledDe from "../scenarios/grids-titled-de.json" with { type: "json" };
 import handoff from "../scenarios/handoff.json" with { type: "json" };
 import ladderAgent from "../scenarios/ladder-agent.json" with { type: "json" };
 import ladderChecklist from "../scenarios/ladder-checklist.json" with { type: "json" };
@@ -38,4 +40,6 @@ export const scenarios: Record<string, unknown> = {
   "entities-ask": entitiesAsk,
   "entities-forms": entitiesForms,
   "entities-columns": entitiesColumns,
+  "grids-titled": gridsTitled,
+  "grids-titled-de": gridsTitledDe,
 };

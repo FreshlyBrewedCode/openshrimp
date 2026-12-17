@@ -95,9 +95,10 @@ the meaning of `patch` intact. A hub offers `gridPatches` in the extensible vers
 handshake. A device that can apply [grid patches](../../packages/protocol/README.md#grid-patches)
 echoes it in `hello` only after that offer, because earlier hubs read `hello` strictly.
 
-A change to just the items of one Entities element replaces whole items by stable id.
+A change to one Entities element replaces whole items by stable id. Its name and count
+can travel in the same change or on their own, even when added or cleared.
 Send the final id order only for adds, removals and reordering. Changes due together
 can share a frame within the device's single-read budget. Each keeps its own widget id,
-revision and element key. The same rules cover the shelf. Other peers and mixed prop
-updates keep the full-array path. Each connection starts from full definitions, so
+revision and element key. The same rules cover the shelf. Other peers and changes to other props
+keep the ordinary patch path. Each connection starts from full definitions, so
 replacing or rolling back either end needs no saved patch history.

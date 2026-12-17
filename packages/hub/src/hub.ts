@@ -1132,14 +1132,27 @@ export class Hub {
     const v2 = compile(w.spec, w.state, d.support);
     const compiled = d.catalog1 ? toCatalog1(v2, d.catalog1.elements) : v2;
     const sent = d.sent.get(w.id);
-    const set = sent && sent.rev === w.rev ? diff(sent.compiled, compiled) : null;
     d.sent.set(w.id, { rev: w.rev, compiled });
+    const previous = sent?.rev === w.rev ? sent.compiled : null;
+    if (sent && d.grids) {
+      const change = gridChange(w.id, sent.rev, sent.compiled, compiled, w.rev);
+      if (change) {
+        if (
+          !change.upsert.length &&
+          !change.order &&
+          change.name === undefined &&
+          change.count === undefined
+        )
+          return false;
+        d.grids.add(change);
+        return true;
+      }
+    }
+    const set = previous && diff(previous, compiled);
     if (set === null) this.send(d, { t: "define", id: w.id, rev: w.rev, ...compiled });
-    else if (Object.keys(set).length) {
-      const change = d.grids && sent && gridChange(w.id, w.rev, sent.compiled, set);
-      if (change && d.grids) d.grids.add(change);
-      else this.send(d, { t: "patch", id: w.id, rev: w.rev, set: set as never });
-    } else return false;
+    else if (Object.keys(set).length)
+      this.send(d, { t: "patch", id: w.id, rev: w.rev, set: set as never });
+    else return false;
     return true;
   }
 

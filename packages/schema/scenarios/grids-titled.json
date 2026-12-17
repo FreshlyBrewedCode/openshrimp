@@ -1,0 +1,239 @@
+{
+  "schemaVersion": 2,
+  "id": "grids-titled",
+  "title": "One grid per project, in thirds and smaller",
+  "description": "Grids of agents with a title (#316; the names and counts are the hub's `name` and `count` props): below a half each grid's line names its project, then the count and the states; a long name is cut, the count never; a grid of one reads as its agent; a view over several projects shows its title.",
+  "profile": "square-240",
+  "start": "2026-12-16T09:00:00Z",
+  "sceneHint": {
+    "layout": "stack",
+    "direction": "vertical"
+  },
+  "widgets": {
+    "g1": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s1",
+                "name": "webapp",
+                "headline": "Tests pass on main",
+                "status": "notice",
+                "mark": "check",
+                "since": "40s"
+              },
+              {
+                "id": "s2",
+                "name": "webapp +2",
+                "headline": "Fix the login redirect",
+                "status": "working",
+                "since": "3m"
+              }
+            ],
+            "name": "webapp",
+            "count": {
+              "n": 2,
+              "check": 1
+            }
+          }
+        }
+      }
+    },
+    "g2": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s3",
+                "name": "payments-service-backend",
+                "headline": "Delete the dist folder?",
+                "status": "needs-you",
+                "since": "1m"
+              },
+              {
+                "id": "s4",
+                "name": "payments-service-backend",
+                "headline": "Refactor the ledger",
+                "status": "working",
+                "since": "6m"
+              },
+              {
+                "id": "s5",
+                "name": "payments-service-backend",
+                "headline": "Bump the SDK",
+                "status": "working",
+                "since": "9m"
+              }
+            ],
+            "name": "payments-service-backend",
+            "count": {
+              "n": 3,
+              "question": 1
+            }
+          }
+        }
+      }
+    },
+    "g3": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "working",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s6",
+                "name": "garden-notes",
+                "headline": "Draft the spring plan",
+                "status": "working",
+                "since": "2m"
+              }
+            ],
+            "name": "garden-notes",
+            "count": {
+              "n": 1
+            }
+          }
+        }
+      }
+    },
+    "g4": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s7",
+                "name": "infra",
+                "headline": "Deploy stopped at migrate",
+                "status": "notice",
+                "mark": "cross",
+                "since": "5m"
+              }
+            ],
+            "name": "infra",
+            "count": {
+              "n": 4,
+              "cross": 1
+            }
+          }
+        }
+      }
+    },
+    "g5": {
+      "schemaVersion": 2,
+      "root": "widget",
+      "elements": {
+        "widget": {
+          "type": "Widget",
+          "props": {
+            "status": "notice",
+            "kind": "agent"
+          },
+          "children": ["agents"]
+        },
+        "agents": {
+          "type": "Entities",
+          "props": {
+            "items": [
+              {
+                "id": "s9",
+                "name": "docs",
+                "headline": "Links checked",
+                "status": "notice",
+                "mark": "check",
+                "since": "20s"
+              },
+              {
+                "id": "s10",
+                "name": "api",
+                "headline": "Add the rate limit",
+                "status": "working",
+                "since": "4m"
+              }
+            ],
+            "name": "claude-code",
+            "count": {
+              "n": 2,
+              "check": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "timeline": [
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "g1"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "g2"
+    },
+    {
+      "at": 0,
+      "type": "add",
+      "widget": "g3",
+      "note": "three projects: one line each, a grid of one as its agent"
+    },
+    {
+      "at": 3000,
+      "type": "add",
+      "widget": "g4",
+      "note": "a fourth grid"
+    },
+    {
+      "at": 6000,
+      "type": "add",
+      "widget": "g5",
+      "note": "a fifth: a view over two projects, with its title"
+    }
+  ]
+}

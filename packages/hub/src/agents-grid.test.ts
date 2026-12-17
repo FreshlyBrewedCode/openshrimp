@@ -11,8 +11,8 @@ import {
   type AgentsView,
   DONE_AFTER_MS,
   entityId,
-  GRID_ID,
   GRID_SHOWN_MAX,
+  projectGridId,
   gridWidget,
 } from "./agents.ts";
 import { agentsView } from "./config.ts";
@@ -24,6 +24,8 @@ import { DocStore } from "./store.ts";
 import { cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
 const cpu = cpuSpec();
+/** The grid these tests look at: one project's (each grid on its own, #307). */
+const GRID_ID = projectGridId("openshrimp");
 
 // One grid for all agents (`--agents-view grid`, #215): the widget spec the hub sends (the
 // device's drawing is layer 2's), the order, the asks beside it, the agents' rules, restarts in
@@ -64,9 +66,8 @@ const ok = <T>(r: ({ ok: true } & T) | { ok: false; error: string }): T => {
 };
 
 type Spec = { elements: Record<string, { type: string; props: Record<string, unknown> }> };
-const items = (hub: Hub): EntityItem[] =>
-  ((hub.get(GRID_ID)?.spec as Spec | undefined)?.elements.agents?.props.items as EntityItem[]) ??
-  [];
+const items = (hub: Hub, grid = GRID_ID): EntityItem[] =>
+  ((hub.get(grid)?.spec as Spec | undefined)?.elements.agents?.props.items as EntityItem[]) ?? [];
 const gridStatus = (hub: Hub) => (hub.get(GRID_ID)!.spec as Spec).elements.widget!.props.status;
 const order = (hub: Hub) => items(hub).map((i) => i.id);
 const asks = (hub: Hub) => hub.ids().filter((id) => id.startsWith("agent-"));
@@ -104,12 +105,17 @@ describe("the grid", () => {
     expect(gridStatus(hub)).toBe("working");
     expectValid(hub);
     // What the device got: one define, the root without a mark, a since or a surface, and the
-    // Entities element with the items.
+    // Entities element with the items, the project as its name and the count (#316, the line in
+    // a third; new props an older device ignores).
     const define = d.of("define").at(-1)!;
     expect(define).toMatchObject({ id: GRID_ID, status: "working", kind: "agent" });
     expect(define).not.toHaveProperty("since");
     expect(define.elements).toEqual([
-      { key: "agents", type: "Entities", props: { items: items(hub) } },
+      {
+        key: "agents",
+        type: "Entities",
+        props: { items: items(hub), name: "openshrimp", count: { n: 1 } },
+      },
     ]);
     expect(agents.status("s1")).toMatchObject({ widget: GRID_ID, state: "working", shown: true });
     expect(agents.remove("s1")).toBe(true);
@@ -120,13 +126,13 @@ describe("the grid", () => {
     const { hub, agents, clock } = setup();
     ok(agents.report("w", work("Write the docs")));
     clock.advance(1000);
-    ok(agents.report("d", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     clock.advance(1000);
-    ok(agents.report("f", { project: "infra", state: "failed", headline: "Deploy stopped" }));
+    ok(agents.report("f", { project: "openshrimp", state: "failed", headline: "Deploy stopped" }));
     clock.advance(1000);
     ok(
       agents.report("a", {
-        project: "docs",
+        project: "openshrimp",
         state: "needs-you",
         question: "Delete the dist folder?",
         choices: ["Delete", "Keep"],
@@ -160,7 +166,7 @@ describe("the grid", () => {
     const { hub, agents, clock } = setup();
     for (let i = 0; i < 18; i++) {
       const state = ["working", "done", "failed", "needs-you"][i % 4]!;
-      ok(agents.report(`s${i}`, { project: `p${i}`, state, headline: `Task number ${i}` }));
+      ok(agents.report(`s${i}`, { project: "openshrimp", state, headline: `Task number ${i}` }));
       clock.advance(1000);
     }
     const by = (s: number) =>
@@ -179,7 +185,7 @@ describe("the grid", () => {
   test("thirteen agents: 12 shown, the 13th waits and moves in as a place frees up", () => {
     const { hub, agents, clock } = setup({ doneAfterMs: MIN });
     for (let i = 0; i < 13; i++) {
-      ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
+      ok(agents.report(`s${i}`, work(`Task number ${i}`)));
       clock.advance(1000);
     }
     // All at work: the older first, so the newest waits.
@@ -187,7 +193,7 @@ describe("the grid", () => {
     expect(agents.status("s11")).toMatchObject({ widget: GRID_ID, shown: true });
     expect(agents.status("s12")).toMatchObject({ widget: GRID_ID, shown: false });
     // The 13th finishes: done ranks above at work, so it moves in and the 12th oldest waits.
-    ok(agents.report("s12", { project: "p12", state: "done" }));
+    ok(agents.report("s12", { project: "openshrimp", state: "done" }));
     expect(order(hub)[0]).toBe("s12");
     expect(order(hub)).not.toContain("s11");
     expect(agents.status("s11")).toMatchObject({ shown: false });
@@ -202,12 +208,12 @@ describe("the grid", () => {
   test("forty agents: 12 shown; the others move in as places free up", () => {
     const { hub, agents, clock } = setup();
     for (let i = 0; i < 40; i++) {
-      ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
+      ok(agents.report(`s${i}`, work(`Task number ${i}`)));
       clock.advance(1000);
     }
     expect(items(hub)).toHaveLength(GRID_SHOWN_MAX);
     // One of the waiting ones asks: it moves in at the top, its ask beside the grid.
-    ok(agents.report("s39", { project: "p39", state: "needs-you", question: "Go on?" }));
+    ok(agents.report("s39", { project: "openshrimp", state: "needs-you", question: "Go on?" }));
     expect(order(hub)[0]).toBe("s39");
     expect(asks(hub)).toEqual(["agent-s39"]);
     // Thirty go: everybody left has a place.
@@ -219,7 +225,7 @@ describe("the grid", () => {
   test("the grid dismissed with more than 12: only the shown ones are put away", () => {
     const { hub, agents, clock } = setup();
     for (let i = 0; i < 14; i++) {
-      ok(agents.report(`s${i}`, work(`Task number ${i}`, `p${i}`)));
+      ok(agents.report(`s${i}`, work(`Task number ${i}`)));
       clock.advance(1000);
     }
     // An assistant dismisses it (a working grid is not flicked away on the device).
@@ -232,6 +238,7 @@ describe("the grid", () => {
 
   test("a full grid's define, in the longest texts, fits the link's message", () => {
     const { hub, agents, clock } = setup();
+    const grid = projectGridId("漢".repeat(30));
     for (let i = 0; i < GRID_SHOWN_MAX; i++) {
       const id = `${String(i).padStart(2, "0")}${"a".repeat(34)}`; // 36: the longest item id
       // Three bytes a character (the longest the texts take: CJK), every field at its limit.
@@ -244,17 +251,17 @@ describe("the grid", () => {
       );
       clock.advance(1000);
     }
-    expect(items(hub)).toHaveLength(GRID_SHOWN_MAX);
+    expect(items(hub, grid)).toHaveLength(GRID_SHOWN_MAX);
     // What a device that connects now gets: the whole grid in one define.
     const late = new FakeDevice(hub);
     late.send(hello());
-    const define = late.of("define").find((m) => m.id === GRID_ID)!;
+    const define = late.of("define").find((m) => m.id === grid)!;
     const size = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).length;
     expect(size(define)).toBeGreaterThan(3_500);
     expect(size(define)).toBeLessThan(6 * 1024);
     // At the element's 32 (once the firmware patches in place): about 10.5 KB, still well
     // inside the link's message.
-    const all = items(hub);
+    const all = items(hub, grid);
     const full = Array.from({ length: ENTITIES_MAX }, (_, i) => ({
       ...all[i % all.length]!,
       id: `${String(i).padStart(2, "0")}${"b".repeat(34)}`,
@@ -318,7 +325,7 @@ describe("asks beside the grid", () => {
     ok(agents.report("w", work("Write the docs")));
     ok(
       agents.report("q", {
-        project: "docs",
+        project: "openshrimp",
         state: "needs-you",
         question: "Push to main?",
         choices: ["Push", "Wait"],
@@ -340,7 +347,7 @@ describe("asks beside the grid", () => {
     // The same ask reported again keeps its answer and opens nothing.
     ok(
       agents.report("q", {
-        project: "docs",
+        project: "openshrimp",
         state: "needs-you",
         question: "Push to main?",
         choices: ["Push", "Wait"],
@@ -354,7 +361,7 @@ describe("asks beside the grid", () => {
 
   test("an ask without a question (a permission prompt) gets its widget too", () => {
     const { hub, agents } = setup();
-    ok(agents.report("p", { project: "api", state: "needs-you", detail: "Bash" }));
+    ok(agents.report("p", { project: "openshrimp", state: "needs-you", detail: "Bash" }));
     expect(asks(hub)).toEqual(["agent-p"]);
     expect(items(hub)[0]).toMatchObject({
       status: "needs-you",
@@ -365,15 +372,15 @@ describe("asks beside the grid", () => {
 
   test("the grid dismissed: its agents leave until they report again; an open ask stays", () => {
     const { hub, agents } = setup();
-    ok(agents.report("done", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("done", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     ok(agents.report("work", work("Write the docs")));
-    ok(agents.report("ask", { project: "docs", state: "needs-you", question: "Go on?" }));
+    ok(agents.report("ask", { project: "openshrimp", state: "needs-you", question: "Go on?" }));
     // Dismissed outright (the hub's own dismiss; putting it away hides it, below).
     ok(hub.dismiss(GRID_ID, { owner: "assistant", compose: true }));
     expect(order(hub)).toEqual(["ask"]);
     expect(asks(hub)).toEqual(["agent-ask"]);
     // A finished agent stays away for another "done"; a working one comes back with its report.
-    ok(agents.report("done", { project: "api", state: "done" }));
+    ok(agents.report("done", { project: "openshrimp", state: "done" }));
     ok(agents.report("work", work("Write the docs")));
     expect(order(hub)).toEqual(["ask", "work"]);
   });
@@ -386,10 +393,10 @@ describe("the grid put away (ADR 0017)", () => {
   test("one done, three working: cleared, the grid goes to the shelf and the done one leaves", () => {
     const { hub, agents, clock } = setup();
     for (const id of ["w1", "w2", "w3"]) {
-      ok(agents.report(id, work(`Task ${id}`, id)));
+      ok(agents.report(id, work(`Task ${id}`)));
       clock.advance(1000);
     }
-    ok(agents.report("d", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     expect(gridStatus(hub)).toBe("notice");
     // "Clear the screen": every widget, a sweep.
     const r = hub.putAway(hub.ids(), assistant);
@@ -403,7 +410,7 @@ describe("the grid put away (ADR 0017)", () => {
     expect(agents.status("d")).toMatchObject({ shown: false });
     expect(agents.status("w1")).toMatchObject({ shown: true });
     // The done agent starts a turn: it joins the grid, which stays on the shelf.
-    ok(agents.report("d", work("Next task", "api")));
+    ok(agents.report("d", work("Next task")));
     expect(order(hub)).toContain("d");
     expect(hub.where(GRID_ID)).toBe("shelf");
     // bring_back returns it.
@@ -413,22 +420,22 @@ describe("the grid put away (ADR 0017)", () => {
 
   test("on the shelf: an agent asking brings its ask; one finishing brings the grid", () => {
     const { hub, agents } = setup();
-    ok(agents.report("w1", work("One", "a")));
-    ok(agents.report("w2", work("Two", "b")));
+    ok(agents.report("w1", work("One")));
+    ok(agents.report("w2", work("Two")));
     hub.putAway([GRID_ID], assistant, { named: true });
     expect(hub.where(GRID_ID)).toBe("shelf");
     // An ask: its own widget comes as always; the grid (working) stays on the shelf.
-    ok(agents.report("w2", { project: "b", state: "needs-you", question: "Go on?" }));
+    ok(agents.report("w2", { project: "openshrimp", state: "needs-you", question: "Go on?" }));
     expect(hub.where("agent-w2")).toBe("screen");
     expect(hub.where(GRID_ID)).toBe("shelf");
     // A finish is news: the grid comes back.
-    ok(agents.report("w1", { project: "a", state: "done", headline: "Done" }));
+    ok(agents.report("w1", { project: "openshrimp", state: "done", headline: "Done" }));
     expect(hub.where(GRID_ID)).toBe("screen");
   });
 
   test("flicked away on the device with a finished agent in it: hidden too", () => {
     const { hub, agents, d } = setup();
-    ok(agents.report("done", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("done", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     ok(agents.report("work", work("Write the docs")));
     d.send({ t: "event", kind: "dismiss", widget: GRID_ID });
     expect(hub.where(GRID_ID)).toBe("shelf");
@@ -437,8 +444,8 @@ describe("the grid put away (ADR 0017)", () => {
 
   test("a grid of only finished agents is dismissed, as any finished widget", () => {
     const { hub, agents } = setup();
-    ok(agents.report("d1", { project: "api", state: "done", headline: "Tests pass" }));
-    ok(agents.report("d2", { project: "web", state: "failed", headline: "Build broke" }));
+    ok(agents.report("d1", { project: "openshrimp", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d2", { project: "openshrimp", state: "failed", headline: "Build broke" }));
     expect(hub.putAway([GRID_ID], assistant)).toMatchObject({ dismissed: [GRID_ID] });
     expect(hub.has(GRID_ID)).toBe(false);
     expect(hub.snapshot().scene.shelf).toBeUndefined();
@@ -447,7 +454,7 @@ describe("the grid put away (ADR 0017)", () => {
 
 describe("an ask again inside the got-it second", () => {
   const ask = (question: string) => ({
-    project: "docs",
+    project: "openshrimp",
     state: "needs-you",
     question,
     choices: ["Push", "Wait"],
@@ -460,7 +467,7 @@ describe("an ask again inside the got-it second", () => {
         const rev = hub.get("agent-q")!.rev;
         d.send({ t: "event", kind: "choose", widget: "agent-q", element: "choice", value: "0" });
         clock.advance(300);
-        ok(agents.report("q", { project: "docs", state: "working", headline: "Pushing" }));
+        ok(agents.report("q", { project: "openshrimp", state: "working", headline: "Pushing" }));
         clock.advance(300);
         d.take();
         ok(agents.report("q", ask(again)));
@@ -487,13 +494,13 @@ describe("an ask again inside the got-it second", () => {
 describe("the agents' rules in the grid", () => {
   test("done and failed leave after the configured time, silent ones after the TTL; the grid with the last", () => {
     const { hub, agents, clock } = setup();
-    ok(agents.report("d", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     ok(agents.report("w", work("Write the docs")));
     clock.advance(DONE_AFTER_MS);
     expect(order(hub)).toEqual(["w"]);
     expect(agents.status("d")).toMatchObject({ shown: false });
     // Another "done" from the same turn keeps it away.
-    ok(agents.report("d", { project: "api", state: "done" }));
+    ok(agents.report("d", { project: "openshrimp", state: "done" }));
     expect(order(hub)).toEqual(["w"]);
     clock.advance(AGENT_TTL_MS);
     expect(hub.ids()).toEqual([]);
@@ -502,7 +509,7 @@ describe("the agents' rules in the grid", () => {
 
   test("full screen: a finished agent leaves the grid on time, unless it is the last", () => {
     const { hub, agents, clock } = setup({ doneAfterMs: MIN });
-    ok(agents.report("d", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     ok(agents.report("w", work("Write the docs")));
     expect(hub.fullScreen()).toBe(GRID_ID);
     clock.advance(MIN);
@@ -518,7 +525,7 @@ describe("the agents' rules in the grid", () => {
 
   test("waking: only a newly finished agent is news; a headline or a newcomer is not", () => {
     const { hub, agents, clock } = setup();
-    ok(agents.report("d", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(agents.report("d", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     ok(agents.report("w", work("Write the docs")));
     expect(quiet(hub, GRID_ID)).toBe(false);
     clock.advance(NOTICE_CALM_MS);
@@ -551,11 +558,11 @@ describe("restarts and switching the view", () => {
     const a = setup({ store, view }, clock);
     ok(a.agents.report("work", work("Build the thing")));
     clock.advance(MIN);
-    ok(a.agents.report("done", { project: "api", state: "done", headline: "Tests pass" }));
+    ok(a.agents.report("done", { project: "openshrimp", state: "done", headline: "Tests pass" }));
     clock.advance(MIN);
     ok(
       a.agents.report("ask", {
-        project: "docs",
+        project: "openshrimp",
         state: "needs-you",
         question: "Push to main?",
         choices: ["Push", "Wait"],
@@ -611,7 +618,7 @@ describe("restarts and switching the view", () => {
     const a = setup({ store }, clock);
     ok(
       a.agents.report("q", {
-        project: "docs",
+        project: "openshrimp",
         state: "needs-you",
         question: "Push to main?",
         choices: ["Push", "Wait"],
@@ -633,12 +640,12 @@ describe("the setting", () => {
     expect(agentsView(undefined, { OPENSHRIMP_AGENTS_VIEW: " grid " })).toBe("grid");
     expect(agentsView("each", { OPENSHRIMP_AGENTS_VIEW: "grid" })).toBe("each");
     expect(() => agentsView("tiles", {})).toThrow(
-      '--agents-view: "tiles" is not each (one widget per agent, the default) or grid (one grid for all)',
+      '--agents-view: "tiles" is not each (one widget per agent, the default) or grid (one grid per project)',
     );
     expect(() => agentsView(undefined, { OPENSHRIMP_AGENTS_VIEW: "gird" })).toThrow(
       'OPENSHRIMP_AGENTS_VIEW: "gird" is not each',
     );
-    expect(() => agentsView("grid-per-project", {})).toThrow("is not built yet");
+    expect(() => agentsView("grid-per-project", {})).toThrow('"grid-per-project" is "grid" now');
     expect(() => agentsView("", {})).toThrow('--agents-view: "" is not each');
   });
 });

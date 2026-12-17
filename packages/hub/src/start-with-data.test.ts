@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateWidget, type EntityItem } from "@openshrimp/schema";
-import { GRID_ID, type AgentsView } from "./agents.ts";
+import { projectGridId, type AgentsView } from "./agents.ts";
 import { FakeBrain } from "./brain/fake.ts";
 import { DeviceStore } from "./devices.ts";
 import { serve, type Serving } from "./server.ts";
@@ -142,6 +142,8 @@ describe("a hub with data from before starts", () => {
   });
 });
 
+/** The project's grid (grid mode: one per project, #307). */
+const GRID_ID = projectGridId("openshrimp");
 /** The grid's item of an agent (grid mode). */
 const item = (s: Serving, id: string) =>
   (

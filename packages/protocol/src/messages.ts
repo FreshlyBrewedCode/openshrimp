@@ -5,6 +5,7 @@ import {
   ELEMENT_TYPES,
   ENTITIES_MAX,
   EntityItem,
+  EntityCount,
   Elapsed,
   Kind,
   Mark,
@@ -584,6 +585,11 @@ export const GridChange = z.strictObject({
   id: WidgetId,
   rev: z.number().int().nonnegative(),
   key: ElementKey,
+  /** A change of optional prop presence advances the definition revision. */
+  nextRev: z.number().int().nonnegative().optional(),
+  /** Omit to keep the value, null to clear it. Counts replace all previous badges. */
+  name: EntityItem.shape.name.nullable().optional(),
+  count: EntityCount.nullable().optional(),
   upsert: z.array(EntityItem).max(ENTITIES_MAX),
   order: z.array(EntityItem.shape.id).min(1).max(ENTITIES_MAX).optional(),
 });

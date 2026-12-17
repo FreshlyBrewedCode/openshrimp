@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { SHELF_WIDGET, type GridChange, type Grids } from "@openshrimp/protocol";
 import type { EntityItem } from "@openshrimp/schema";
-import { gridWidget } from "./agents.ts";
+import { gridCount, gridWidget } from "./agents.ts";
 import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
 import { agentSpec, cpuSpec, FakeDevice, hello, ManualClock } from "./test-kit.ts";
 
@@ -140,4 +140,73 @@ test("a larger change travels alone and a new revision still starts with a defin
   expect(hub.show(gridWidget(items, "notice"), { id: "grid-0" }).ok).toBe(true);
   expect(d.of("define")[0]?.rev).toBe(1);
   expect(d.of("grids")).toEqual([]);
+});
+
+test("name and count travel with changed items or alone, including additions and removals", () => {
+  const { clock, hub, d, old } = setup();
+  const id = "grid-0";
+  const send = (items: EntityItem[], name?: string, count?: GridChange["count"]) => {
+    const spec = gridWidget(items, "working", name, count ?? undefined);
+    expect(hub.show(spec, { id }).ok).toBe(true);
+    clock.advance(PATCH_INTERVAL_MS);
+    return d.take();
+  };
+  const change = (patch: Partial<GridChange>): Grids[] => [
+    { t: "grids", changes: [{ id, rev: 1, key: "agents", upsert: [], ...patch }] },
+  ];
+  expect(send([a, b], "Lib", { n: 5 })).toEqual(
+    change({ rev: 0, nextRev: 1, name: "Lib", count: { n: 5 } }),
+  );
+  expect(old.take()).toMatchObject([
+    { t: "define", rev: 1, elements: [{ props: { name: "Lib", count: { n: 5 } } }] },
+  ]);
+  const ask = { ...b, status: "needs-you" as const };
+  const count = { n: 5, question: 1 };
+  expect(send([ask, a], "App", count)).toEqual(
+    change({ name: "App", count, upsert: [ask], order: ["b", "a"] }),
+  );
+  expect(old.take()).toMatchObject([
+    { t: "patch", set: { agents: { items: [ask, a], name: "App", count } } },
+  ]);
+  expect(send([ask, a], "App", { n: 6, question: 1 })).toEqual(
+    change({ count: { n: 6, question: 1 } }),
+  );
+  expect(send([ask, a], "App", { n: 6, question: 1 })).toEqual([]);
+  expect(send([ask, a], "Lib", { n: 6, question: 1 })).toEqual(change({ name: "Lib" }));
+  old.take();
+  expect(send([ask, a])).toEqual(change({ nextRev: 2, name: null, count: null }));
+  expect(old.take()).toMatchObject([
+    { t: "define", rev: 2, elements: [{ props: { items: [ask, a] } }] },
+  ]);
+});
+
+test("four projects change agent states and counts without resending the other agents", () => {
+  const { clock, hub, d } = setup(0);
+  const projects = ["App", "Lib", "Web", "Api"];
+  const update = (ask: boolean) => {
+    for (const id of projects) {
+      const first = ask ? { ...a, status: "needs-you" as const } : a;
+      const items = [first, b, c];
+      expect(hub.show(gridWidget(items, "working", id, gridCount(items)), { id }).ok).toBe(true);
+    }
+    clock.advance(PATCH_INTERVAL_MS);
+  };
+  update(false);
+  d.take();
+  for (const ask of [true, false]) {
+    update(ask);
+    const frames = d.take();
+    expect(frames).toEqual([
+      {
+        t: "grids",
+        changes: projects.map((id) => ({
+          id,
+          rev: 0,
+          key: "agents",
+          upsert: [ask ? { ...a, status: "needs-you" } : a],
+          count: ask ? { n: 3, question: 1 } : { n: 3 },
+        })),
+      },
+    ]);
+  }
 });

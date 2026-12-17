@@ -144,6 +144,13 @@ export const EntityItem = z.strictObject({
 });
 export type EntityItem = z.infer<typeof EntityItem>;
 
+export const EntityCount = z.strictObject({
+  n: z.number().int().min(1).max(65535),
+  question: z.number().int().min(0).max(65535).optional(),
+  cross: z.number().int().min(0).max(65535).optional(),
+  check: z.number().int().min(0).max(65535).optional(),
+});
+
 export const ELEMENTS: Record<ElementType, ElementDef> = {
   Label: {
     props: z.strictObject({ text: text(24) }),
@@ -327,6 +334,18 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
       roster: z.literal(true).optional(),
       /** A caption over the hero (the shelf's "Shelf"); the hub's own, as `roster`. */
       title: text(24).optional(),
+      /**
+       * Which grid it is, in its one-line form below a half ("webapp 2", #316: the name cut
+       * first, the count never). The hub's own (a project's grid: its project). A device from
+       * before #316 ignores it.
+       */
+      name: text(24).optional(),
+      /**
+       * What the grid stands for, for that line (#316's review): `n` entities, of which
+       * `question` ask, `cross` failed and `check` are done (absent: 0). The hub's own: its
+       * shared cap may send fewer items than the project has. Absent: the items are counted.
+       */
+      count: EntityCount.optional(),
     }),
     description:
       "Several entities of a kind in one widget (agents, devices): up to 32 items { id, name, headline, status, mark?, since?, kind? }, each a widget folded to its fields (id: stable and unique; name: as a Label; headline: as a Headline; status, mark, since, kind: as on the Widget root, kind defaulting to the root's). Asks: needs-you; failed: notice with cross; done: notice with check; at work: working; quiet: calm. The sender orders the items (most urgent first); the OS shows one as the hero and all as a roster of icons. It is the widget's only element.",

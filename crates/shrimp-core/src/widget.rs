@@ -310,6 +310,57 @@ struct WireEntities {
     roster: Option<bool>,
     #[serde(default, deserialize_with = "lenient_string")]
     title: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_count")]
+    count: Option<GridCount>,
+}
+
+/// How many entities a grid stands for and how many of them ask, failed and are done (#316's
+/// review: the hub's shared cap may send fewer items than its project has). The count line
+/// draws these, not the items'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct GridCount {
+    pub n: u16,
+    pub question: u16,
+    pub cross: u16,
+    pub check: u16,
+}
+
+#[derive(serde::Deserialize)]
+struct WireCount {
+    n: u32,
+    #[serde(default)]
+    question: u32,
+    #[serde(default)]
+    cross: u32,
+    #[serde(default)]
+    check: u32,
+}
+
+impl GridCount {
+    fn of(w: WireCount) -> Option<GridCount> {
+        let c = |v: u32| v.min(u16::MAX as u32) as u16;
+        (w.n >= 1).then(|| GridCount {
+            n: c(w.n),
+            question: c(w.question),
+            cross: c(w.cross),
+            check: c(w.check),
+        })
+    }
+
+    fn parse(v: &Value) -> Option<GridCount> {
+        GridCount::of(serde_json::from_value(v.clone()).ok()?)
+    }
+}
+
+/// A count that does not read (not an object, `n` under 1) reads as absent.
+fn lenient_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<GridCount>, D::Error> {
+    let v: Option<&RawValue> = serde::Deserialize::deserialize(d)?;
+    Ok(
+        v.and_then(|v| serde_json::from_str::<WireCount>(v.get()).ok())
+            .and_then(GridCount::of),
+    )
 }
 
 /// A prop that is not a boolean reads as absent (as an unknown item field does).
@@ -330,6 +381,8 @@ struct GridProps {
     items: Option<Vec<EntityItem>>,
     roster: Option<bool>,
     title: Option<String>,
+    name: Option<String>,
+    count: Option<GridCount>,
 }
 
 impl WireEntities {
@@ -339,6 +392,8 @@ impl WireEntities {
             items: w.items.map(|v| v.into_iter().filter_map(|i| i.0).collect()),
             roster: w.roster,
             title: w.title,
+            name: w.name,
+            count: w.count,
         })
     }
 }
@@ -438,13 +493,19 @@ pub enum Kind {
     /// ([`Widget::carry_pointer`]) and steps with left and right ([`Widget::step_pointer`]).
     ///
     /// `roster` (the shelf, round 9 point 5): the hero and the roster from the first item, never
-    /// text rows, so the bar is always there to step. `title`: a caption over the grid (the
-    /// shelf's "Shelf"). Both are the hub's own (the `os:shelf` widget, ADR 0017).
+    /// text rows, so the bar is always there to step. `title`: with `roster`, a caption over the
+    /// grid (the shelf's "Shelf", ADR 0017); else the grid's name in the count line below a half
+    /// (a project's grid, #316). Both are the hub's own.
     Entities {
         items: Vec<EntityItem>,
         pointer: usize,
         roster: bool,
         title: Option<String>,
+        /// The grid's name in the count line below a half (#316: its project); a device from
+        /// before ignores it.
+        name: Option<String>,
+        /// What the grid stands for (#316's review), for the count line; None: its items.
+        count: Option<GridCount>,
     },
     /// An element the core does not draw (yet), by its type name.
     Other(String),
@@ -562,6 +623,12 @@ impl Kind {
                         .and_then(Value::as_str)
                         .filter(|t| !t.is_empty())
                         .map(String::from),
+                    name: props
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty())
+                        .map(String::from),
+                    count: props.get("count").and_then(GridCount::parse),
                 }
             }
             other => Kind::Other(other.to_string()),
@@ -584,6 +651,8 @@ impl Kind {
                 pointer: 0,
                 roster: g.roster.unwrap_or(false),
                 title: g.title,
+                name: g.name,
+                count: g.count,
             });
         }
         let props: Map<String, Value> = serde_json::from_str(props.get()).map_err(json_error)?;
@@ -604,10 +673,17 @@ impl Kind {
             pointer,
             roster,
             title,
+            name,
+            count,
         } = self
         {
             let g = WireEntities::read(props)?;
-            if g.items.is_none() && g.roster.is_none() && g.title.is_none() {
+            if g.items.is_none()
+                && g.roster.is_none()
+                && g.title.is_none()
+                && g.name.is_none()
+                && g.count.is_none()
+            {
                 return Ok(None);
             }
             let new = g.items.unwrap_or_else(|| items.clone());
@@ -621,6 +697,8 @@ impl Kind {
                 pointer,
                 roster,
                 title: g.title.or_else(|| title.clone()),
+                name: g.name.or_else(|| name.clone()),
+                count: g.count.or(*count),
             }));
         }
         let names: &[&str] = match self {
@@ -941,11 +1019,15 @@ impl Widget {
                 pointer,
                 roster,
                 title,
+                name,
+                count,
             } if *roster || items.len() > text_rows_up_to() => Element {
                 key: e.key.clone(),
                 kind: Kind::Entities {
                     roster: *roster,
                     title: title.clone(),
+                    name: name.clone(),
+                    count: *count,
                     items: items
                         .iter()
                         .enumerate()
@@ -1032,7 +1114,12 @@ impl Widget {
     /// and its name (a Label, [`OPENED_NAME`]). An item that asks wears the question badge, as
     /// in the roster and the hero. None without a pointed item ([`Widget::pointed`]).
     pub fn opened(&self) -> Option<Widget> {
-        let item = self.pointed()?;
+        self.item_widget(self.pointed()?)
+    }
+
+    /// One item of the grid as the ordinary widget (what [`Widget::opened`] opens; a grid of
+    /// one in a third is drawn as it, #316). None without an `Entities` element.
+    pub fn item_widget(&self, item: &EntityItem) -> Option<Widget> {
         let key = self
             .elements
             .iter()
@@ -1215,6 +1302,60 @@ mod tests {
     fn pointed(w: &Widget) -> &str {
         let (items, p) = w.entities().unwrap();
         &items[p].id
+    }
+
+    /// The grid's own element (its only one).
+    fn grid_props(w: &Widget) -> (Option<String>, Option<GridCount>, usize) {
+        match &w.elements[0].kind {
+            Kind::Entities {
+                name, count, items, ..
+            } => (name.clone(), *count, items.len()),
+            other => panic!("not a grid: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_grids_name_and_count_read_change_without_the_items_and_bad_ones_are_absent() {
+        // #316: `name` and `count`, which a device from before ignores (it reads items, roster
+        // and title only). A patch may set either alone (#321: item patches), the rest stays.
+        let json = r#"{"t":"define","id":"g","rev":1,"status":"working","kind":"agent","elements":[{"key":"g","type":"Entities","props":{"items":[{"id":"a","name":"webapp","headline":"On it","status":"working"}],"name":"webapp","count":{"n":4,"cross":1}}}]}"#;
+        let HubMessage::Define(w) = HubMessage::parse(json).unwrap() else {
+            panic!("not a define")
+        };
+        let four = GridCount {
+            n: 4,
+            question: 0,
+            cross: 1,
+            check: 0,
+        };
+        assert_eq!(grid_props(&w), (Some("webapp".into()), Some(four), 1));
+        let patch = |k: &Kind, p: &str| {
+            k.patched(&RawValue::from_string(p.into()).unwrap())
+                .unwrap()
+        };
+        let k = &w.elements[0].kind;
+        let Some(Kind::Entities {
+            name, count, items, ..
+        }) = patch(k, r#"{"count":{"n":5}}"#)
+        else {
+            panic!("a count alone is a change")
+        };
+        assert_eq!(
+            (name.as_deref(), count.map(|c| c.n), items.len()),
+            (Some("webapp"), Some(5), 1)
+        );
+        let Some(Kind::Entities { name, count, .. }) = patch(k, r#"{"name":"api"}"#) else {
+            panic!("a name alone is a change")
+        };
+        assert_eq!((name.as_deref(), count), (Some("api"), Some(four)));
+        // A count that does not read (n under 1, not an object, a negative state) is absent.
+        for bad in [r#"{"n":0}"#, r#""4""#, r#"{"n":2,"cross":-1}"#] {
+            let j = json.replace(r#"{"n":4,"cross":1}"#, bad);
+            let HubMessage::Define(w) = HubMessage::parse(&j).unwrap() else {
+                panic!("not a define")
+            };
+            assert_eq!(grid_props(&w).1, None, "{bad}");
+        }
     }
 
     const FIVE: [(&str, &str, Option<&str>); 5] = [

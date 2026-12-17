@@ -1,0 +1,151 @@
+== scene 0 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  clip 0,0 480x480 r92
+    fill 0,0 480x480 r92 #000000
+    glyph shrimp 60,92 128x128 #F4EFE8
+    glyph shrimpEyeHappy 60,92 128x128 #000000
+    glyph badgeCheck 131+12/16,163+12/16 62+8/16x62+8/16 #000000/#F4EFE8/#000000
+    text 208,96 lh44 w149+4/16 40@700 #F4EFE8 "webapp"
+    text 208,140 lh38 w197+4/16 30@500 #8A8580 "Tests pass on"
+    text 208,178 lh38 w69+2/16 30@500 #8A8580 "main"
+    glyph shrimp 60,260 128x128 #F4EFE8
+    glyph shrimpEyeOpen 60,260 128x128 #000000
+    text 208,264 lh44 w205+9/16 40@700 #F4EFE8 "webapp +2"
+    text 208,308 lh38 w178+1/16 30@500 #8A8580 "Fix the login"
+    text 208,346 lh38 w115+1/16 30@500 #8A8580 "redirect"
+  unclip
+unclip
+== scene 1 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,238 480x4 #000000
+  clip 0,0 480x238 r92/92/0/0
+    fill 0,0 480x238 r92/92/0/0 #000000
+    glyph shrimp 60,47 76x76 #F4EFE8
+    glyph shrimpEyeHappy 60,47 76x76 #000000
+    glyph badgeCheck 97+12/16,84+12/16 42+8/16x42+8/16 #000000/#F4EFE8/#000000
+    text 156,50 lh34 w111+15/16 30@700 #F4EFE8 "webapp"
+    text 156,84 lh36 w255+13/16 28@500 #8A8580 "Tests pass on main"
+    glyph shrimp 60,139 76x76 #F4EFE8
+    glyph shrimpEyeOpen 60,139 76x76 #000000
+    text 156,142 lh34 w154+3/16 30@700 #F4EFE8 "webapp +2"
+    text 156,176 lh36 w254+10/16 28@500 #8A8580 "Fix the login redir…"
+  unclip
+  clip 0,242 480x238 r0/0/92/92
+    fill 0,242 480x238 r0/0/92/92 #1A1816
+    glyph kindAgent 60,251 44x44 #FF6A3D/#1A1816
+    glyph badgeQuestion 85,274 30x30 #1A1816/#FF6A3D/#000000
+    text 122,254 lh38 w285+5/16 30@600 #F4EFE8 "payments-service…"
+    text 60,301 lh46 w351+13/16 44@700 #F4EFE8 "Delete the dist f…"
+    glyph kindAgent 68,385 44x44 #FF6A3D/#1A1816
+    glyph badgeQuestion 93,408 30x30 #1A1816/#FF6A3D/#000000
+    glyph kindAgent 128,385 44x44 #F4EFE8/#1A1816
+    glyph kindAgent 188,385 44x44 #F4EFE8/#1A1816
+    fill 74,441 32x6 r3 #F4EFE8
+  unclip
+unclip
+== scene 2 at 0 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,158 480x4 #000000
+  fill 0,320 480x4 #000000
+  clip 0,0 480x158 r92/92/0/0
+    fill 0,0 480x158 r92/92/0/0 #000000
+    glyph kindAgent 60,69 44x44 #F4EFE8/#000000
+    glyph badgeCheck 369+12/16,73+8/16 35x35 #000000/#F4EFE8/#000000
+    text 406+12/16,75 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,72 lh38 w141+5/16 30@600 #F4EFE8 "webapp 2"
+  unclip
+  clip 0,162 480x158
+    fill 0,162 480x158 #1A1816
+    glyph kindAgent 60,219 44x44 #F4EFE8/#1A1816
+    glyph badgeQuestion 369+12/16,223+8/16 35x35 #1A1816/#FF6A3D/#000000
+    text 406+12/16,225 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,222 lh38 w239+4/16 30@600 #F4EFE8 "payments-se… 3"
+  unclip
+  clip 0,324 480x156 r0/0/92/92
+    fill 0,324 480x156 r0/0/92/92 #000000
+    glyph kindAgent 60,342 44x44 #F4EFE8/#000000
+    text 122,345 lh38 w198+9/16 30@600 #F4EFE8 "garden-notes"
+    text 379+4/16,346 lh36 w40+12/16 28@500 #8A8580 "2m"
+    text 60,392 lh46 w351+14/16 44@700 #F4EFE8 "Draft the spring…"
+  unclip
+unclip
+== scene 3 at 3000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,118 480x4 #000000
+  fill 0,240 480x4 #000000
+  fill 0,360 480x4 #000000
+  clip 0,0 480x118 r92/92/0/0
+    fill 0,0 480x118 r92/92/0/0 #000000
+    glyph kindAgent 60,49 44x44 #F4EFE8/#000000
+    glyph badgeCheck 369+12/16,53+8/16 35x35 #000000/#F4EFE8/#000000
+    text 406+12/16,55 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,52 lh38 w141+5/16 30@600 #F4EFE8 "webapp 2"
+  unclip
+  clip 0,122 480x118
+    fill 0,122 480x118 #1A1816
+    glyph kindAgent 60,159 44x44 #F4EFE8/#1A1816
+    glyph badgeQuestion 369+12/16,163+8/16 35x35 #1A1816/#FF6A3D/#000000
+    text 406+12/16,165 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,162 lh38 w239+4/16 30@600 #F4EFE8 "payments-se… 3"
+  unclip
+  clip 0,244 480x116
+    fill 0,244 480x116 #000000
+    glyph kindAgent 60,261 44x44 #F4EFE8/#000000
+    text 122,264 lh38 w198+9/16 30@600 #F4EFE8 "garden-notes"
+    text 379+4/16,265 lh36 w40+12/16 28@500 #8A8580 "2m"
+    text 60,307 lh36 w334+15/16 34@700 #F4EFE8 "Draft the spring plan"
+  unclip
+  clip 0,364 480x116 r0/0/92/92
+    fill 0,364 480x116 r0/0/92/92 #1A1816
+    glyph kindAgent 60,388 44x44 #F4EFE8/#1A1816
+    glyph badgeCross 369+12/16,392+8/16 35x35 #1A1816/#FF6A3D/#000000
+    text 406+12/16,394 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,391 lh38 w94+4/16 30@600 #F4EFE8 "infra 4"
+  unclip
+unclip
+== scene 4 at 6000 ms
+clip 0,0 480x480 r92
+  fill 0,0 480x480 #000000
+  fill 0,68 480x4 #000000
+  fill 0,140 480x4 #000000
+  fill 0,212 480x4 #000000
+  fill 0,284 480x4 #000000
+  clip 0,0 480x68 r92/92/0/0
+    fill 0,0 480x68 r92/92/0/0 #000000
+    glyph kindAgent 60,15 44x44 #F4EFE8/#000000
+    glyph badgeCheck 369+12/16,19+8/16 35x35 #000000/#F4EFE8/#000000
+    text 406+12/16,21 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,18 lh38 w141+5/16 30@600 #F4EFE8 "webapp 2"
+  unclip
+  clip 0,72 480x68
+    fill 0,72 480x68 #1A1816
+    glyph kindAgent 60,84 44x44 #F4EFE8/#1A1816
+    glyph badgeQuestion 369+12/16,88+8/16 35x35 #1A1816/#FF6A3D/#000000
+    text 406+12/16,90 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,87 lh38 w239+4/16 30@600 #F4EFE8 "payments-se… 3"
+  unclip
+  clip 0,144 480x68
+    fill 0,144 480x68 #000000
+    glyph kindAgent 60,156 44x44 #F4EFE8/#000000
+    text 122,159 lh38 w198+9/16 30@600 #F4EFE8 "garden-notes"
+    text 379+4/16,160 lh36 w40+12/16 28@500 #8A8580 "2m"
+  unclip
+  clip 0,216 480x68
+    fill 0,216 480x68 #1A1816
+    glyph kindAgent 60,228 44x44 #F4EFE8/#1A1816
+    glyph badgeCross 369+12/16,232+8/16 35x35 #1A1816/#FF6A3D/#000000
+    text 406+12/16,234 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,231 lh38 w94+4/16 30@600 #F4EFE8 "infra 4"
+  unclip
+  clip 0,288 480x192 r0/0/92/92
+    fill 0,288 480x192 r0/0/92/92 #000000
+    glyph kindAgent 60,350 44x44 #F4EFE8/#000000
+    glyph badgeCheck 369+12/16,354+8/16 35x35 #000000/#F4EFE8/#000000
+    text 406+12/16,356 lh32 w13+4/16 30@700 #F4EFE8 "1"
+    text 122,353 lh38 w208+12/16 30@600 #F4EFE8 "claude-code 2"
+  unclip
+unclip

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { projectGridId } from "./agents.ts";
 import { FakeBrain } from "./brain/fake.ts";
 import { serve } from "./server.ts";
 import { FakeDevice, hello, waitFor } from "./test-kit.ts";
@@ -131,7 +132,7 @@ test("openshrimp serve starts again on the data it wrote, and stops cleanly", as
       data,
     );
     expect(hub.out).toContain(`data    ${data}`);
-    if (grid) expect(hub.out).toContain("  view    agents in one grid");
+    if (grid) expect(hub.out).toContain("  view    agents in one grid per project");
     else expect(hub.out).not.toContain("  view ");
     const health = (await (await fetch(`${hub.url}/health`)).json()) as {
       ok: boolean;
@@ -147,7 +148,7 @@ test("openshrimp serve starts again on the data it wrote, and stops cleanly", as
         headers: { Authorization: `Bearer ${token}` },
       });
       expect([id, s.status]).toEqual([id, 200]);
-      expect((await s.json()).widget).toBe(grid ? "agents" : `agent-${id}`);
+      expect((await s.json()).widget).toBe(grid ? projectGridId("openshrimp") : `agent-${id}`);
     }
     const r = await put(hub.url, `round-${round}`, {
       headline: "Please find out why the OTA update…",

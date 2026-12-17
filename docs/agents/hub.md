@@ -1865,15 +1865,16 @@ screen tools: `app_list`, `app_call`, `app_define`, `app_test`, `app_keep`,
 (`reminders_add`, …) up to a budget. Those are in [apps.md](apps.md#the-mcp-tools), with their
 sizes. The screen tools:
 
-| Tool         | Arguments                                                                                                                                       | Returns                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `show`       | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
-| `update`     | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
-| `ask`        | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
-| `put_away`   | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, withdrew, hid and spared, a line each                           |
-| `bring_back` | `id`                                                                                                                                            | the widget back from the shelf (or from waiting for room), full screen             |
-| `list`       | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
-| `guide`      | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
+| Tool          | Arguments                                                                                                                                       | Returns                                                                            |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `show`        | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
+| `update`      | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
+| `ask`         | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
+| `put_away`    | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, withdrew, hid and spared, a line each                           |
+| `bring_back`  | `id`                                                                                                                                            | the widget back from the shelf (or from waiting for room), full screen             |
+| `show_agents` | `project?`, `parent?`, `source?` (#307)                                                                                                         | a live grid of the agents the filter names, kept current; or the known projects    |
+| `list`        | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
+| `guide`       | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
 
 **Putting away** ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md), design round
 9): one tool, whatever the user called it ("clear the screen", "hide this", "get rid of it").
@@ -1930,7 +1931,9 @@ shelf (`shelfPeek`). The scene is shared: the shelf opens and closes on every de
 Check the handshake first. The hub offers `gridPatches` in frame 2. Only connections whose
 `hello` echoes it get `grids` messages. All others get ordinary `patch` messages with whole
 arrays, including the lab simulator. After the usual 500 ms per-widget limit, `GridBatch`
-collects changes due on the same turn. It sends a batch before the next scene, define, forget
+collects changes due on the same turn. A grid's name and count can change alongside its
+items or on their own, with an empty `upsert`. A root status change still starts a new revision
+with a full definition. It sends a batch before the next scene, define, forget
 or other message, and splits batches above 990 UTF-8 bytes to stay within one receive buffer
 after encryption. A larger change goes alone. This applies to the shelf too. A new `hello`
 discards pending changes and starts with full definitions.
@@ -1979,6 +1982,8 @@ tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows pa
 (9,500 until #250: `put_away` with its selection and `bring_back` took `dismiss`'s place, about
 690 bytes more; `update` to `guide` measure 3,435 bytes now, tokens not measured again). After
 #257's review (a withdrawn question, `bring_back` named in `show`) the list is 9,770 bytes.
+`show_agents` (#307, the live views) added 323 bytes (80 tokens): the list is 10,094 bytes, and
+the test's bound is 10,150.
 
 For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
 `OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by
@@ -2156,6 +2161,12 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
     minutes** is dropped on its own (a stop that never came: the Claude Code plugin reports
     each of its tool calls, and none runs that long). A finished one (`done`, `failed`) is
     forgotten after the done time (ten minutes);
+  - a subagent its integration stopped (`DELETE`) is remembered for **a minute**: a report for it
+    in that minute is `400` and changes nothing (the plugin sends in the background, so the stop
+    can overtake the subagent's last tool-call report, which would bring it back as a ghost in
+    the count). A stop for an id the hub does not know yet (it came before the subagent's first
+    report) is remembered too; it refuses only reports with a `parent`, so a top-level agent of
+    that id is taken. At most 256 are remembered, the oldest go first;
   - in the data dir a subagent's document is **format 2** (`"v": 2`, with its `parent`): the
     release before reads format 1 only, so it skips such a document (and logs that a newer hub
     wrote it) instead of showing a subagent as an agent of its own; the top-level agents stay
@@ -2180,8 +2191,9 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
   holds across a restart. `--agents-order` with another value refuses to start; a bad
   `OPENSHRIMP_AGENTS_ORDER` logs a warning and falls back to `attention` (unlike the hub's other
   variables, which refuse: the order of the agents must not put a service into a restart loop).
-- **One grid for all agents** (#215, `serve --agents-view grid`, env `OPENSHRIMP_AGENTS_VIEW`;
-  the default `each` is one widget per agent, as above). See [The agents grid](#the-agents-grid).
+- **One grid per project** (#215, #307, `serve --agents-view grid`, env
+  `OPENSHRIMP_AGENTS_VIEW`; the default `each` is one widget per agent, as above), and views by
+  filter an assistant asks for (`show_agents`). See [The agents grid](#the-agents-grid).
 - An agent the hub hasn't heard from (any report, even an unchanged one) for six hours is
   removed: a session that died without saying goodbye does not stay on the screen for ever.
   With a data dir the agents survive a restart, and the six hours count the downtime too
@@ -2194,74 +2206,182 @@ curl -s -X DELETE http://127.0.0.1:7970/api/agents/$SESSION_ID -H "Authorization
 ### The agents grid
 
 `serve --agents-view each|grid` (env `OPENSHRIMP_AGENTS_VIEW`; the flag wins): `each` (the
-default) shows one widget per agent; `grid` shows all of them in **one widget**, id `agents`,
-with one `Entities` element (round 5, G2 · Hero and roster; the element in the
+default) shows one widget per agent; `grid` shows **one grid per project** (#307), each one
+widget with one `Entities` element (round 5, G2 · Hero and roster; the element in the
 [design README](../design/README.md#entities-the-multi-entity-grid-round-5-g2--hero-and-roster)),
-and the banner says `view    agents in one grid`. Any other value refuses to start, from the flag
-and from the environment alike (`grid-per-project`, one grid per project, is the next value and
-is refused as not built yet). The agents API, the documents in the data dir and every rule above
-stay the same; only what goes on the screen changes (`render` in `agents.ts`):
+and the banner says `view    agents in one grid per project`. Any other value refuses to start,
+from the flag and from the environment alike (`grid-per-project`, the name it was reserved
+under, is refused with a word that it is `grid` now). The agents API, the documents in the data
+dir and every rule above stay the same; only what goes on the screen changes (`render` in
+`agents.ts`).
 
+**A grid is a filter, not a list** (epic #305): a view `{ kind: "agent", where: { project?,
+parent?, source? } }` that the hub keeps current without a model call. A project's grid is the
+view `where: { project }`; an assistant can ask for others (`show_agents`, below). Without
+`parent` a view holds **top-level agents only** (a subagent is its parent's count, "openshrimp
++2"); with one, that agent's subagents. Each grid is an ordinary widget: it ranks by its status
+like any widget, and every rule below holds **per grid**.
+
+- **Widget ids:** a project's grid is `agents-p-` and 16 hex digits of a SHA-256 of the project's
+  name: stable, safe for any name (odd characters, any length, two that share their first 24
+  characters, which the byline cuts), and it never holds the name. An asked view is `agents-v-`
+  and a digest of its filter. No agent's widget can have either (theirs are `agent-<id>`).
 - **An item per agent** that would have a widget: `id` (the agent's id, or `x-` and a digest of
-  it when it is longer than 36 or has a dot), `name` (the project), `headline` (the short one
-  from the cheap role when there is one, the question while it asks, the choice once answered),
-  `status`, `mark` and `since` as its widget's root has them: asks `needs-you`, failed `notice` +
-  cross, done `notice` + check, at work `working`; an answered ask is `notice` + check (the
-  choice) but ranks with the quiet ones, as its widget does.
-- **The order:** asks, failed, done, at work, quiet; among equals the older first (by when its
-  state began, then by arrival), so working agents never swap. `--agents-order fixed` keeps them
-  by arrival.
-- **More than 12 agents:** the grid shows at most **12 for now, because of the device's memory;
-  32 (the element's limit) once the firmware patches in place** (`GRID_SHOWN_MAX`, #215: the
-  firmware keeps the grid's JSON beside the parsed items and copies the widget on every patch
-  and define; the extra heap at a patch's peak measured 51 KB for 12 items, 75 KB for 18, 99 KB
-  for 24 and 132 KB for 32, against 105 to 128 KB free on the ESP32-C6, and a failed allocation
-  restarts the device). The 12 that need the user most are shown; the others are still kept,
-  timed and saved, and move in as places free up (an agent leaves, or one of them finishes or
-  asks and so outranks the last shown). Their asks show either way. `GET /api/agents/:id` says
-  `shown: false` for one waiting (and for one whose item id collides with another's), and
-  dismissing the grid puts away only the agents it showed. A grid of 12 is under 6 KB on the wire
-  (every text at its limit in CJK); one of 32 would be about 10.5 KB, both well inside the
-  link's 64 KB message: the bound is the device's memory, not the link.
-- **Asks:** an agent that needs the user also has its own ask widget, `agent-<id>`, beside the
-  grid: the same widget as with `each` (its question, its buttons), answered the same way
-  (`GET /api/agents/:id` gives the answer). After the device's got-it second the ask widget
+  it when it is longer than 36 or has a dot), `name` (the project, with its subagents' count),
+  `headline` (the short one from the cheap role when there is one, the question while it asks, the
+  choice once answered), `status`, `mark` and `since` as its widget's root has them: asks
+  `needs-you`, failed `notice` + cross, done `notice` + check, at work `working`; an answered ask
+  is `notice` + check (the choice) but ranks with the quiet ones, as its widget does.
+- **The order in a grid:** asks, failed, done, at work, quiet; among equals the older first (by
+  when its state began, then by arrival), so working agents never swap. `--agents-order fixed`
+  keeps them by arrival. **Among the grids:** the stack's attention order (asks, failed, done,
+  working, calm), as for any of the agents' widgets: a grid holding news ranks above one with only
+  agents at work, and when the screen is full the OS lets the lowest-ranked go to wait first (a
+  grid of working agents before a question or a fresh notice; tested with eight projects).
+- **At most 12 agents over all grids together** (`GRID_SHOWN_MAX`, `allot`; see
+  [Memory](#memory-several-grids)): each asked view on the screen first gets its most urgent
+  agent, then each project's grid its first (by their most urgent), then the places left go by
+  attention over all grids. An asked view on the shelf takes none of them (it keeps one agent). The others are still kept, timed and saved, and move in as places free up; with
+  more than 12 projects the least urgent wait whole. Their asks show either way.
+  `GET /api/agents/:id` says `shown: false` for one waiting, and dismissing a grid puts away only
+  the agents it showed. A grid of 12 is under 6 KB on the wire (every text at its limit in CJK).
+- **Asks:** an agent that needs the user also has its own ask widget, `agent-<id>`, beside its
+  project's grid: the same widget as with `each` (its question, its buttons), answered the same
+  way (`GET /api/agents/:id` gives the answer). After the device's got-it second the ask widget
   closes and the agent's item shows the choice with the check. Every `needs-you` gets one, a
   permission prompt without a question too ("Waiting for your answer").
-- **The grid's status:** `notice` while it holds a finished agent (done or failed, not an
-  answered ask), else `working` while an agent works or asks, else `calm`. Never `needs-you`.
-- **Waking:** a change to the grid is news (the OS restarts its notice and wakes it if it went
-  quiet; the device wakes on a rising status) **only when an agent newly finished**. A new
-  headline, an agent arriving, leaving or moving is not news. So the grid wakes the screen at
-  most once per finish, as each agent's own widget did, and asks wake it through their own
-  widgets as before. (`Hub.show`'s `news` option says it.)
-- **One agent** is a grid of one item. The grid comes with the first agent and goes with the
-  last. A finished agent leaves on time even while the grid is full screen (only its item goes),
-  unless it is the last: that one waits until the user moves on, as a widget does.
-- **Putting the grid away** (ADR 0017: an assistant's `put_away`, "clear the screen", the
-  device's flick): while an agent in it is not finished the grid is alive (`show`'s `alive`), so
-  it is **hidden**, never dismissed. The hub tells the agents first (`hidden`): the finished
-  agents (and answered asks) leave for good, and the grid goes to the shelf with the rest, as
-  `working`, where `bring_back` reaches it. It comes back by itself when one of them finishes,
-  fails or asks (an ask also brings its own widget, as always); an agent starting a turn keeps
-  it on the shelf. A grid of only finished agents is **dismissed**: its agents leave the screen
-  until they report again, the finished ones until another `done` (as the hub's own `dismiss`
-  does); an agent with an open ask keeps its ask widget and its item, so the grid comes back
-  with it.
+- **A grid's status:** `notice` while it holds a finished agent (done or failed, not an answered
+  ask), else `working` while an agent works or asks, else `calm`. Never `needs-you`.
+- **Waking:** a change to a grid is news (the OS restarts its notice and wakes it if it went
+  quiet; the device wakes on a rising status) **only when an agent in it newly finished**. A new
+  headline, an agent arriving, leaving or moving, a subagent's count is not news. So the grids
+  wake the screen at most once per finish, and asks wake it through their own widgets.
+- **One agent** is a grid of one item; a project's grid comes with its first agent and goes with
+  its last. In a full or half pane a grid of one reads as the agent's own widget (the hero: its
+  headline, the project, the time); in a third or smaller the device draws it as the agent's own
+  widget there too (#316: the project, the time, the headline), not "1 agent" (only when the
+  grid stands for one agent: its `count`, below). A finished agent leaves on time even while its grid is
+  full screen (only its item goes), unless it is its project's last: that one waits until the user
+  moves on, as a widget does, whatever other projects show.
+- **Putting a project's grid away** (ADR 0017: an assistant's `put_away`, "clear the screen", the
+  tile Clear, the device's flick): while an agent in it is not finished the grid is alive, so it
+  is **hidden**, never dismissed. The hub tells the agents first (`hidden`): its finished agents
+  (and answered asks) leave for good, and the grid goes to the shelf with the rest, as `working`,
+  where `bring_back` reaches it. It comes back by itself when one of them finishes, fails or asks
+  (an ask also brings its own widget, as always); an agent starting a turn keeps it on the shelf.
+  A grid of only finished agents is **dismissed**: its agents leave the screen until they report
+  again, the finished ones until another `done`; an agent with an open ask keeps its ask widget
+  and its item, so the grid comes back with it. Each grid on its own: putting one away or
+  dismissing it leaves the others as they are.
 - **On the device:** the pointer, its steps and opening the pointed agent full screen with the
-  middle button (#222) are the device's own; the hub sees none of these presses and sends nothing
-  new (ADR 0002, amendment 3: an item is the root's vocabulary, so the device opens it without a
-  round trip). Its order hold (`orderHold`) is not refreshed by them (#219's note).
+  middle button (#222) are the device's own, per widget, so per grid; the hub sees none of these
+  presses and sends nothing new. Its order hold (`orderHold`) is not refreshed by them (#219's
+  note).
 - **Restart and switching:** the agents' documents do not depend on the view, and the screen is
-  not saved: at start the stored agents come back as one grid (and their open asks) or as one
-  widget each, whichever the hub was started with. Switching needs nothing but a restart with
-  the other value, in either direction; nothing is left over.
+  not saved: at start the stored agents come back as their projects' grids (and their open asks)
+  or as one widget each, whichever the hub was started with, with their subagents' counts. A grid
+  of the agents the hub does not keep (the single grid `agents` from before #307, still on a
+  screen) is taken away. Switching needs nothing but a restart with the other value, in either
+  direction; nothing is left over. A hub started with `grid` on the data of a hub before #307
+  shows one grid per project at once; put-away state was never kept across a restart, so there
+  is nothing to carry over.
+
+#### Views an assistant asks for (`show_agents`, #307)
+
+The MCP tool `show_agents { project?, parent?, source? }` (compose grant; about 320 bytes, 80
+tokens in every assistant session) shows a live view by filter, in either view setting:
+"show me all agents in this project", "what are this session's subagents doing" (`parent`: the
+session's agent id), "every Claude Code session" (`source`). It answers `Showing 2 agents as
+"agents-v-…"; the hub keeps it current.`
+
+- It **stays current** with every report, without a model call, under the same rules as a
+  project's grid (order, the shared cap, waking, patches). In the shared cap the views on the
+  screen get their first agent first, then **every project's grid its first** (by their most
+  urgent), and only then the rest by attention: a view never takes a project's grid off.
+- **At most 3 views.** A fourth takes the place of the oldest on the shelf, else of the oldest
+  not on the screen (waiting for room), and the answer says so (`It replaced the oldest view
+(project "api").`); never of one on the screen, which the user may be looking at: with all
+  three there, a fourth is refused ("put one away first"). A view **ends 24 hours after it was
+  asked for** (asked again: from then), restart or not, by the wall clock: looked at on every
+  change and at least hourly (no timer is longer, so a clock stepped either way is noticed); a
+  start in the future (a clock stepped back) counts from now. A view of a session with no
+  subagent at work answers `Showing the session (no subagent at work now) …`.
+- The same filter again gives the same widget (brought back if it was put away). With the view
+  `grid`, a filter of a project alone is that project's own grid, not a second one.
+- It **leaves like any widget**: dismissed, or when no agent is left in it; it is then over and
+  does not come back. Its agents are not touched (a lens, not their place). A view of a
+  session's subagents (`parent`) lives as long as the session: between two subagents it shows
+  the session itself.
+- **Put away, it stays on the shelf** until it is brought back on purpose (`bring_back`, the
+  shelf screen): while it is there it is never news and never a notice, so an agent finishing
+  does not bring it back. On the shelf it **takes none of the 12 places**: it keeps its most
+  urgent agent only, so it can be brought back (at most 3 items more). Brought back, it is a view
+  on the screen again.
+- **An empty filter** with the view `grid` is refused: the project grids already show every
+  agent (with `each`, it is one view of all top-level agents). A field of only blanks is
+  always refused.
+- **A misspelled filter** gets an honest refusal that names the projects with agents
+  on the screen: `No agent matches project "gardn-notes". Projects with agents on the screen:
+garden-notes, openshrimp.` A project is matched without regard to case when no name matches
+  exactly.
+- Kept across a restart: `agents/agents-v-<digest>.json` (`{v: 1, kind: "agent", where, at}`)
+  beside the agents' documents; a release before #307 reads only `agent-…` documents and passes
+  it by. It is removed when the view is over.
+
+#### Memory: several grids
+
+**Calculated, not measured on a board** (#307). The hub sends every live widget's content to the
+device: a grid on the shelf or waiting for room is defined there too (`flush`, `sendWidget`), and
+a grid's patch re-sends all its items. What one grid costs, from #219's host count
+(`crates/shrimp-core/tests/memory.rs`, 64-bit, so above what the C6 pays) and #285's board
+reading:
+
+|                            | one grid of 12                                                     | per extra grid of 12        | 2 / 3 / 4 grids of 12, no cap                         |
+| -------------------------- | ------------------------------------------------------------------ | --------------------------- | ----------------------------------------------------- |
+| kept after the define      | 3.8 KB (≈ 4.4 KB in CJK at the limits)                             | the same again              | 7.6–8.8 / 11.4–13.2 / 15.2–17.6 KB                    |
+| a patch's or define's peak | 6.7 KB / 5.2 KB, morph 10.1 KB                                     | none: one message at a time | as one grid                                           |
+| a frame waiting to be read | ≤ 8 KB (a frame over 1 KB takes a buffer of 4,122 bytes, doubling) | up to one more in a burst   | up to 16 / 24 / 32 KB                                 |
+| free heap (C6, #285)       | 118–127 KB at rest, ≈ 72 KB at a burst's low                       |                             | ≈ 105–115 KB at rest, **≈ 35–60 KB** at a burst's low |
+
+The 90 KB bar is already missed at a burst with one grid (#285 is the fix: patch items in place),
+and four uncapped grids would add up to about 13 KB kept and 24 KB in flight. So the **12 agents
+are a cap over all grids together**: the device keeps what one grid kept (the same 12 items, plus
+about 1–1.5 KB per extra grid's own widget), and a burst sends the same items' text split over
+several smaller messages (each frame over 1 KB still takes at least 4 KB while it waits):
+estimated at rest ≈ 115–125 KB, at a burst's low ≈ 60–72 KB, about today's. **What a board run
+should check** (C6, firmware of today): four projects with three agents each, then 18 agents over
+four projects (the cap holds 12); `NUM|steady` free heap at rest (≥ 110 KB expected); the lowest
+free (`min_free`, `NUM|heap`) while all four projects report at once, a few times a second for a
+minute (≈ 60 KB or more expected, as one grid's 72; no restart, no `NUM|ws|no_memory`); the same
+with the grids on the shelf and the shelf open; then one grid of 12 for comparison.
+
 - **Not yet:** a device that does not draw `Entities` (its `hello` lists elements without it)
-  gets the grid as an empty pane: the hub does not fall back to one widget per agent for such a
-  device. Use `each` until the firmware draws the grid (#215, layer 2). The same holds for the
-  **phone app** and the lab: their screen view draws the grid only once the drawing layer is in
-  (layer 2); until then the grid shows there as an empty pane too. The phone's shrimp list says
-  it in words already ("5 agents: 1 needs you, 2 done"; one agent: its project and headline).
+  gets each grid as an empty pane: the hub does not fall back to one widget per agent for such a
+  device. The phone app's shrimp list says it in words ("5 agents: 1 needs you, 2 done").
+- **Which grid it is, in a third or smaller (#316).** Two optional `Entities` props, the hub's
+  own, which a device from before #316 ignores (its core reads `items`, `roster` and `title`
+  only), so it draws every grid exactly as with the hub before:
+  - **`name`** (text, ≤ 24): which grid it is. A project's grid: its project (cut to 24); an
+    asked view: its project, else its session's project (a view of subagents), else its
+    source. **Absent** for a view of every agent (the line then says "3 agents") and from a
+    hub before #316.
+  - **`count`** `{ n, question?, cross?, check? }`: what the grid stands for, **all its agents
+    the hub knows, not the items it sends** (the shared cap of 12 may send a grid one item of
+    four): `n` of them, `question` asking, `cross` failed, `check` done (left out: 0). Always
+    sent with a grid of the agents; **absent** from a hub before #316 (and in other grids): the
+    items are counted then.
+
+  Both can change without the items (a patch carries only the props that changed). The one-line
+  form below a half reads **"webapp 4"** with a badge and a number per state: the name cut with
+  "…" when long, the number and the badges never; without a name "4 agents" as before. A grid
+  that stands for **one** agent (`count.n` 1, or one item without a count) is drawn there as
+  that agent's own widget; one sent with a single item of several is the line ("infra 4").
+  `title` stays the shelf's caption over the hero. Old and new together (the hub first, the
+  boards minutes later, or one rolled back): an older board with this hub draws the grids as
+  with the hub before ("4 agents" by its items: "1 agent" when the cap sends one); this board
+  with an older hub (no `name`, no `count`) draws "2 agents" by the items, and a grid of one item
+  as its agent. Renders: `docs/design/builds/grids-titled-*.png` (English and German; thirds,
+  four and five grids; the fourth grid is one item standing for four).
 
 ## A device on catalog version 1 (firmware from before #68)
 

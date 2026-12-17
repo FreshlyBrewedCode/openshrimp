@@ -46,6 +46,7 @@ export {
   ENTITIES_MAX,
   ENTITY_ID,
   EntityItem,
+  EntityCount,
   HEADLINE_MAX,
   Kind,
   KINDS,

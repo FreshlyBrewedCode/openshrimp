@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Talk } from "@openshrimp/protocol";
+import type { Page } from "@openshrimp/schema";
 import { APPROVAL_TIMEOUT_MS } from "./brain/brain.ts";
 import { FakeBrain, type FakeBrainOptions, type FakeTurn } from "./brain/fake.ts";
 import {
@@ -1486,6 +1487,7 @@ describe("the tool table", () => {
     expect(RUNS_WITHOUT_ASKING).toEqual([
       "reply",
       "say",
+      "send_page",
       "list",
       "guide",
       "app_list",
@@ -1560,6 +1562,149 @@ function tokenOf(env: Env): string {
 
 const say = (text: string, done = true) => ({ tool: "say", input: { text, done } });
 type ToolResult = { isError?: boolean; content: { text: string }[] };
+
+describe("send_page over MCP", () => {
+  const page: Page = {
+    schemaVersion: 1,
+    title: "Private swim report",
+    parts: [
+      {
+        id: "count",
+        type: "Comparison",
+        title: "Pool attendance",
+        unit: "swimmers",
+        samples: [
+          { label: "Early", value: 4 },
+          { label: "Late", value: 12 },
+        ],
+        caption: "Private sample",
+      },
+      { id: "hours", type: "Link", label: "Hours", url: "https://pool.example/private-link" },
+    ],
+  };
+  const input = { requestId: "private-id", series: "private-series", page };
+  const send = (client: Client, args: Record<string, unknown> = input) =>
+    client.callTool({ name: "send_page", arguments: args });
+
+  test("a requested comparison, a bad draft and a retry leave only outcomes in both logs", async () => {
+    const env = await start([
+      [
+        { tool: "guide", input: { topic: "page", ...input } },
+        { tool: "guide", input: { topic: "page" } },
+        { tool: "send_page", input: { ...input, sender: "private-spoof" } },
+        { approval: "send_page", input },
+        { tool: "send_page", input },
+        reply("It's in Sent to you."),
+      ],
+    ]);
+    await env.api("", { text: "Compare the two swim times in a page on my phone." });
+    await until(() => !env.serving.talk.busy);
+    const box = env.serving.data!.pages;
+    expect(box.list()).toMatchObject([{ sender: "Your assistant", readAt: null }]);
+    const id = box.list()[0]!.id;
+    expect(box.open(id)?.page).toEqual(page);
+    const calls = log(env).filter((e) => e.kind === "tool" && e.tool === "send_page");
+    expect(calls).toMatchObject([
+      { args: "[private]", result: "failed", error: true },
+      { args: "[private]", result: "delivered" },
+      { args: "[private]", result: "duplicate" },
+    ]);
+    const logs = env.lines.join("\n") + readFileSync(join(env.data, "brain", "log.jsonl"), "utf8");
+    for (const secret of ["Private swim", "Private sample", "pool.example", "private-", id])
+      expect(logs).not.toContain(secret);
+  });
+
+  test("only assistants send, scoped to the verified caller, without inbox access", async () => {
+    const env = await start([]);
+    const tokens = new TokenStore(env.config);
+    const watched = await mcp(env.url, tokens.create("observer").token);
+    expect((await watched.listTools()).tools).toEqual([]);
+    expect((await send(watched)).isError).toBe(true);
+    const token = tokens.create("brain", { grants: ["compose"] }).token;
+    const client = await mcp(env.url, token);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names.filter((n) => n.includes("page"))).toEqual(["send_page"]);
+    const guide = (await client.callTool({
+      name: "guide",
+      arguments: { topic: "page" },
+    })) as ToolResult;
+    expect(guide.content[0]!.text).toContain("Seven days after removal");
+    expect(guide.content[0]!.text).toContain("Comparison");
+    expect((await send(client, { ...input, sender: "Your assistant" })).isError).toBe(true);
+    const box = env.serving.data!.pages;
+    expect(box.list()).toEqual([]);
+    const receipt = await send(client);
+    expect(receipt.structuredContent).toEqual({ id: box.list()[0]!.id, duplicate: false });
+    expect(JSON.stringify(receipt)).not.toContain("Private");
+    const brain = await mcp(env.url, tokenOf(env));
+    expect((await send(brain)).structuredContent).toMatchObject({ duplicate: false });
+    expect(box.list().map((x) => x.sender)).toEqual(["Your assistant", "Client brain"]);
+    expect(JSON.stringify(await client.callTool({ name: "list" }))).not.toContain("Private");
+    tokens.revoke("brain");
+    expect(
+      (
+        await fetch(env.url + "/mcp", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  test("fixable validation errors never quote authored fields, unknown keys or private links", async () => {
+    const env = await start([]);
+    const client = await mcp(env.url, tokenOf(env));
+    for (const [part, hint] of [
+      [{ ...page.parts[0], type: "private-kind" }, "Comparison"],
+      [{ ...page.parts[0], samples: [] }, "samples: Minimum 2"],
+      [{ ...page.parts[1], url: "http://pool.example/private" }, "HTTPS"],
+      [{ type: "Text", id: "t", markdown: "<b>private</b>" }, "markdown"],
+      [{ ...page.parts[1], "private-key": true }, "Remove extra fields"],
+    ] as const) {
+      const result = await send(client, { ...input, page: { ...page, parts: [part] } });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain("page.parts.0");
+      expect(JSON.stringify(result)).toContain(hint);
+      expect(JSON.stringify(result)).not.toMatch(/private|pool\.example/i);
+    }
+    expect(env.serving.data!.pages.list()).toEqual([]);
+    expect(JSON.stringify(log(env))).not.toMatch(/private-|pool\.example/i);
+  });
+
+  test("a write failure never confirms, a full inbox still accepts the same retry", async () => {
+    const env = await start([]);
+    const client = await mcp(env.url, tokenOf(env));
+    const box = env.serving.data!.pages;
+    const path = join(env.data, "pages");
+    writeFileSync(path, "blocks the directory");
+    const failed = await send(client);
+    expect(failed.isError).toBe(true);
+    expect(failed.structuredContent).toBeUndefined();
+    expect(box.list()).toEqual([]);
+    rmSync(path);
+    for (let i = 0; i < 20; i++)
+      expect((await send(client, { requestId: String(i), page })).structuredContent).toMatchObject({
+        duplicate: false,
+      });
+    const full = await send(client);
+    expect(full.isError).toBe(true);
+    expect(JSON.stringify(full)).toContain("20 unread");
+    const id = box.list()[0]!.id;
+    expect((await send(client, { requestId: "19", page })).structuredContent).toEqual({
+      id,
+      duplicate: true,
+    });
+    expect((await send(client, { ...input, requestId: "19" })).isError).toBe(true);
+    box.markRead(id);
+    expect((await send(client)).structuredContent).toMatchObject({ duplicate: false });
+    expect((await send(client, { ...input, requestId: "next" })).structuredContent).toMatchObject({
+      duplicate: false,
+    });
+    const retired = await send(client);
+    expect(retired.isError).toBe(true);
+    expect(JSON.stringify(retired)).toContain("replaced");
+  });
+});
 
 describe("the timing of a message", () => {
   test("4 s, plus 1.5 s for every further line of about 17 characters", () => {

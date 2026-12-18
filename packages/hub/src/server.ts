@@ -807,10 +807,15 @@ export function serve(opts: ServeOptions): Serving {
   /** MCP callers: a user's token, or the hub's own brain (its token lives in memory only). */
   const mcpCaller = (req: Request) => {
     const token = bearerToken(req.headers);
-    if (token && brains.isBrainToken(token)) return { owner: BRAIN_OWNER, compose: true };
+    if (token && brains.isBrainToken(token))
+      return { owner: BRAIN_OWNER, compose: true, sender: BRAIN_OWNER } as const;
     const record = authenticate(req, "mcp");
     return record
-      ? { owner: tokenOwner(record.name), compose: record.grants.includes("compose") }
+      ? {
+          owner: tokenOwner(record.name),
+          compose: record.grants.includes("compose"),
+          sender: record,
+        }
       : null;
   };
   const unauthorized = () =>
@@ -967,8 +972,12 @@ export function serve(opts: ServeOptions): Serving {
         const caller = mcpCaller(req);
         if (!caller) return unauthorized();
         srv.timeout(req, 0); // an `ask` waits for the user
+        const pages = data?.pages;
         return handleMcp(hub, req, {
-          ...caller,
+          owner: caller.owner,
+          compose: caller.compose,
+          sendPage:
+            caller.compose && pages ? (args) => pages.deliver(caller.sender, args) : undefined,
           log,
           apps: appTools,
           fullSchema: opts.mcpFullSchema,

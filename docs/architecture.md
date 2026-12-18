@@ -105,6 +105,9 @@ A phone page has its own versioned catalog in `packages/schema` ([ADR 0018](adr/
 The author supplies a title and parts in reading order (text, links, comparisons and short trends).
 The reader owns the layout and the hub supplies trusted sender information separately. Live parts
 will share typed hub data with widgets. Each view has its own lifetime.
+The assistant can [send a requested page](agents/hub.md#asking-for-a-page) with the write-only
+MCP tool `send_page`. The hub binds the brain or verified compose token to the delivery.
+Watched agents and scheduled apps have no page tools. The brain log records the outcome alone.
 The hub keeps [one inbox](agents/hub.md#page-inbox) across the owner’s phones. Acknowledging a
 read starts a seven-day clock unless kept. Unread pages wait, up to twenty. Each series replaces
 its preceding unkept edition within that sender’s inbox history.
@@ -426,7 +429,7 @@ configured in `brain.json` in the config dir (no keys in it); no file means no b
   otherwise.
 - **Tools and approvals belong to the hub:** the brain reaches the hub's MCP server with a token
   the hub mints for itself in memory. One table in `brain/policy.ts` says which tools run without
-  asking (reading, `reply`, `say`, the screen tools for its own widgets, `app_call` and the
+  asking (reading, `reply`, `say`, `send_page`, the screen tools for its own widgets, `app_call` and the
   running apps' own actions; of the harness's: web search, fetching a page, and reading and
   writing files inside its own folder) and which ask (creating, testing, keeping, editing,
   pausing or removing an app, a shell command, reading or writing a file elsewhere, and anything

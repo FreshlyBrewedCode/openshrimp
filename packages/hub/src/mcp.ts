@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
@@ -14,6 +15,7 @@ import {
   widgetGuide,
 } from "@openshrimp/schema";
 import { z } from "zod";
+import { InboxError, type PageInbox } from "./pages.ts";
 import { compile } from "./compile.ts";
 import type { Actor, Hub, PutAwayResult, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
@@ -71,6 +73,15 @@ const RESERVED = [...COMPOSE_TOOLS, "dismiss", ...CONNECTION_TOOLS] as const;
 export const GUIDE_TOPICS = {
   widget: widgetGuide,
   app: () => APP_GUIDE,
+  page: () => {
+    const guide = readFileSync(new URL("../../schema/pages.md", import.meta.url), "utf8");
+    return `Use send_page only when the user asks for a phone page. Pass {requestId, page, series?}. The examples below show the page field alone.
+Give each delivery a fresh requestId (e.g. a UUID). Omit series unless replacing your preceding unkept edition. Both keys take 1–64 ASCII letters, digits, dots, underscores or dashes, starting with a letter or digit.
+Retry only the same delivery with the same requestId, page and series. Never replay a stale call automatically. Seven days after removal its ID is forgotten and a replay can replace a newer edition.
+Confirm delivery only on success. A duplicate means it was already sent. Keep report contents and links out of your reply.
+
+${guide.split("## Checking a page")[0]!.trim()}`;
+  },
 } as const;
 
 /** Appended to a widget's errors until the caller has read the widget guide (for an hour). */
@@ -147,7 +158,7 @@ const ShowAgentsArgs = z.strictObject({
   parent: z.string().max(57).optional(),
   source: z.string().max(40).optional(),
 });
-const GuideArgs = z.strictObject({ topic: z.enum(["widget", "app"]) });
+const GuideArgs = z.strictObject({ topic: z.enum(["widget", "app", "page"]) });
 const ListArgs = z.strictObject({
   id: z.string().min(1).max(64).optional().describe("One widget's whole spec and state instead."),
 });
@@ -173,6 +184,8 @@ export interface ToolListOptions {
   fullSchema?: boolean;
   /** The caller is the hub's own brain: `reply` and `say` (the speech bubble) come first. */
   talk?: boolean;
+  /** A verified sender and an inbox are available. */
+  pages?: boolean;
   /** The brain's tools for the connections (connections/proxy.ts), after the hub's. */
   connections?: BrainConnections | null;
 }
@@ -209,12 +222,30 @@ export const SAY_TOOL = {
   inputSchema: BUBBLE_SCHEMA,
 };
 
+/** As with show, keep the full format in guide until someone asks for a page. */
+const SEND_PAGE_TOOL = {
+  name: "send_page",
+  description:
+    'Send a report to the user’s phone inbox only on request. Read guide {"topic":"page"} first. Fresh requestId per delivery, reuse only for an identical retry. Optional series replaces its last edition unless kept. Confirm only on success.',
+  inputSchema: {
+    type: "object" as const,
+    properties: {
+      requestId: { type: "string" },
+      series: { type: "string" },
+      page: { type: "object" },
+    },
+    required: ["requestId", "page"],
+    additionalProperties: false,
+  },
+};
+
 /** The tools as `tools/list` returns them for a caller with or without the compose grant. */
 export function toolList(compose = true, apps?: AppTools | null, opts: ToolListOptions = {}) {
   if (!compose) return [];
   return [
     ...(opts.talk ? [REPLY_TOOL, SAY_TOOL] : []),
     ...composeTools(Boolean(apps), opts),
+    ...(opts.pages ? [SEND_PAGE_TOOL] : []),
     ...(apps?.tools(RESERVED) ?? []),
     ...(opts.talk ? (opts.connections?.brainTools() ?? []) : []),
   ];
@@ -255,6 +286,7 @@ function showTool(opts: ToolListOptions) {
 /** The compose tools. Few, with tight descriptions. */
 function composeTools(apps: boolean, opts: ToolListOptions) {
   const topics = apps ? ["widget", "app"] : ["widget"];
+  if (opts.pages) topics.push("page");
   return [
     showTool(opts),
     {
@@ -320,7 +352,7 @@ function composeTools(apps: boolean, opts: ToolListOptions) {
     },
     {
       name: "guide",
-      description: `A manual: widget (the format, every element with its limits, time values, examples)${apps ? " or app (how to build an app; before app_define)" : ""}.`,
+      description: `A manual: widget (the format, every element with its limits, time values, examples)${apps ? " or app (how to build an app; before app_define)" : ""}${opts.pages ? " or page (send_page)" : ""}.`,
       inputSchema: {
         type: "object" as const,
         properties: { topic: { type: "string", enum: topics } },
@@ -420,6 +452,8 @@ export interface McpContext extends Actor {
   log?: (line: string) => void;
   /** The app tools, when the hub runs apps (a data dir). */
   apps?: AppTools | null;
+  /** Write only. The server binds the verified identity before dispatch. */
+  sendPage?: (args: unknown) => ReturnType<PageInbox["deliver"]>;
   /** `show` with the whole widget schema up front (ToolListOptions). */
   fullSchema?: boolean;
   /**
@@ -470,6 +504,25 @@ export async function callTool(
     return name === "reply" ? ctx.talk.reply(a.text, a.done) : ctx.talk.say(a.text, a.done);
   }
   switch (name) {
+    case "send_page": {
+      if (!ctx.sendPage) return text("This hub has no page inbox.", true);
+      try {
+        const receipt = ctx.sendPage(args);
+        return {
+          ...text(
+            receipt.duplicate
+              ? "Already delivered. No new page sent."
+              : "Delivered to Sent to you.",
+          ),
+          structuredContent: receipt,
+        };
+      } catch (e) {
+        return text(
+          e instanceof InboxError ? e.message : "Could not confirm delivery. Check the hub.",
+          true,
+        );
+      }
+    }
     case "show": {
       const a = ShowArgs.safeParse(args);
       if (!a.success) return badArgs(a.error);
@@ -579,9 +632,11 @@ export async function callTool(
     case "app_guide": {
       // app_guide: the old name of the app topic, for clients holding an older tool list.
       const a = GuideArgs.safeParse(name === "app_guide" ? { topic: "app" } : args);
-      if (!a.success) return badArgs(a.error);
+      if (!a.success) return text("Pass only topic, one of the choices listed for guide.", true);
       if (a.data.topic === "app" && !ctx.apps)
         return text("This hub runs no apps (it has no data dir), so there is no app guide.", true);
+      if (a.data.topic === "page" && !ctx.sendPage)
+        return text("This hub has no page inbox.", true);
       if (a.data.topic === "widget") noteGuideRead(hub, ctx.owner);
       return text(GUIDE_TOPICS[a.data.topic]());
     }
@@ -610,7 +665,9 @@ export async function callTool(
     if (r) return r;
   }
   return text(
-    `Unknown tool "${name}". The tools are ${toolList(true, ctx.apps)
+    `Unknown tool "${name}". The tools are ${toolList(true, ctx.apps, {
+      pages: Boolean(ctx.sendPage),
+    })
       .map((t) => t.name)
       .join(", ")}.`,
     true,
@@ -650,6 +707,7 @@ export async function handleMcp(
   const tools = toolList(ctx.compose, ctx.apps, {
     fullSchema: ctx.fullSchema,
     talk: Boolean(ctx.talk),
+    pages: Boolean(ctx.sendPage),
     connections: ctx.connections,
   });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));

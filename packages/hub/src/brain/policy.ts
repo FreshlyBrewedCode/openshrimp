@@ -51,6 +51,7 @@ export type CallPolicy = ToolPolicy | "never";
 export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   reply: "runs",
   say: "runs",
+  send_page: "runs",
   list: "runs",
   guide: "runs",
   app_list: "runs",

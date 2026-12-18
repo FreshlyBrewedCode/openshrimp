@@ -265,7 +265,7 @@ export function replyAwaitsMs(text: string): number {
 
 /** What the old session is asked at the daily rotation. */
 export const SUMMARY_PROMPT =
-  '[hub] A new day has begun: this conversation ends now and a fresh one starts. Write what you will want to know in it: open promises, the user\'s preferences, things still running or scheduled. At most 600 characters, plain text. Do not call reply, say or any other tool. If there is nothing, write "nothing".';
+  '[hub] A new day has begun: this conversation ends now and a fresh one starts. Write what you will want to know in it: open promises, the user\'s preferences, things still running or scheduled. At most 600 characters, plain text. Omit sent page contents and links. Do not call reply, say or any other tool. If there is nothing, write "nothing".';
 
 /** The first sentence of a new session, with the summary handed over. */
 export function handoverPrompt(summary: string, sentence: string): string {
@@ -1460,6 +1460,17 @@ export class TalkFlow {
   /** A tool call the brain made over MCP, with its result: into the brain log. */
   observe(tool: string, args: unknown, r: CallToolResult) {
     if (tool === "reply" || tool === "say") return;
+    // A report may contain private links. Even failed calls can carry the entire draft.
+    if (tool === "send_page" || (tool === "guide" && r.isError)) {
+      this.opts.brainLog?.append({
+        kind: "tool",
+        tool,
+        args: "[private]",
+        result: r.isError ? "failed" : r.structuredContent?.duplicate ? "duplicate" : "delivered",
+        ...(r.isError ? { error: true as const } : {}),
+      });
+      return;
+    }
     const out = r.content.map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
     this.opts.brainLog?.append({
       kind: "tool",

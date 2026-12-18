@@ -17,6 +17,7 @@ import { DocStore, VersionedStore } from "./store.ts";
  *     agents/agent-<id>.json  each reported agent: its last report, filled in, and its timers
  *     pages/inbox.json        sent pages, read times, Keep and delivery receipts
  *     pages/bindings.json     internal assistant page references to shared resources
+ *     resources/displays.json  assistant display bindings and stop markers (after bind)
  *     resources/state.json    shared lists, countdowns and creation receipts (after start)
  *     brain/<role>.json       the brain's session id per role (brain/acp.ts); brain/<role>/ its cwd
  *

@@ -22,6 +22,7 @@ import {
   type Clock,
   type Log,
 } from "./hub.ts";
+import { ResourceDisplays } from "./resource-displays.ts";
 import { livePage } from "./mcp-live-page.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
@@ -324,6 +325,11 @@ export function serve(opts: ServeOptions): Serving {
   const data = opts.dataDir
     ? openData(opts.dataDir, { clock, log, timeZone: opts.timeZone })
     : null;
+  const live = data && {
+    resources: data.resources,
+    pages: data.pages,
+    displays: new ResourceDisplays(data.dir, data.resources, hub, log),
+  };
   // What was sent to the brain (both roles) and what came back (brain/log.ts).
   const brainLog = opts.dataDir ? new BrainLog(join(opts.dataDir, "brain"), clock.now, log) : null;
   // The brains start on first use; they reach the hub's MCP server on the port we listen on
@@ -986,8 +992,8 @@ export function serve(opts: ServeOptions): Serving {
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
           livePage:
-            assistant && data
-              ? (args) => livePage(data, args, () => talk.markUntrusted("a saved list"))
+            assistant && live
+              ? (args) => livePage(live, args, () => talk.markUntrusted("a saved list"))
               : undefined,
           talk: assistant ? talkMcp : null,
           connections: assistant ? connections : null,
@@ -1265,7 +1271,7 @@ export function serve(opts: ServeOptions): Serving {
   // Bound (the loopback port and, with --lan, the LAN one): only now does this hub say that it
   // keeps the update state (a hub whose port was taken never claims it).
   releaseChecks?.claimPid();
-  data?.resources.start();
+  live?.displays.start();
   log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
   const stopWatching =
     opts.devices?.watch?.(() => {

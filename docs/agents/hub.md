@@ -104,6 +104,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   pages/inbox.json        sent pages, read times, Keep and delivery receipts (mode 0600, [Page inbox](#page-inbox))
   pages/bindings.json     assistant resource references by delivery and part (mode 0600, [Page bindings](#page-bindings))
   resources/state.json    shared lists, countdowns and creation receipts (mode 0600, [Shared resources](#shared-resources))
+  resources/displays.json  assistant display references and stop markers (mode 0600, [Private widgets](#private-widgets))
   push.json               the phones' Web Push subscriptions, one each (mode 0600; [Web Push](#web-push-questions-on-the-phone-292))
   firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
   firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
@@ -173,7 +174,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   skipped with one line in the log (`format.ts`: "… is in format 2 (written by openshrimp …);
   this hub reads format 1: left as it is"), never set aside as corrupt; a new write of that
   same item in the older format replaces it, which the newer hub reads. **What code guards
-  today:** the agents' documents (`format.ts`), the page inbox, bindings, shared resources and
+  today:** the agents' documents (`format.ts`), the page inbox, bindings, shared resources, displays and
   `launch.json` (the hub reads a newer one as none and says so). The update files keep
   a newer hub's fields when they write
   ([Updates](#updates-openshrimp-update)). **For everything else it is a process rule today**,
@@ -319,14 +320,16 @@ returns the same JSON as text and in `structuredContent`.
 | `set`    | `{resourceId, generation, revision, rowId, done}`                               | `{resource}` with the updated list                                        |
 | `cancel` | `{resourceId, generation, revision}`                                            | `{resource}` with the ended countdown                                     |
 | `retire` | `{resourceId, generation, revision}`                                            | `{resource}` with only the retired version                                |
+| `show`   | `{resourceId, generation, revision, displayRevision?}`                          | `{display}` with widget ID, location and display revision                 |
+| `stop`   | `{resourceId, generation, revision, displayRevision}`                           | `{display}` with location `off` and display revision                      |
 
 Give each bound Text part a leading `## ` heading and a useful description for static
 readers. The live reader uses that heading and replaces the description with the current
 reading. On retirement it explains the missing source. The rest of the letter stays readable,
 including any text the author wrote about the source. Keep essential context in another part.
 
-Create each source separately. Send only on request. The hub adds no widget, alarm or
-scheduled follow-up. Delivery uses the existing [private notification](#sent-page-notifications-337).
+Create each source separately. Send only on request. Sending adds no widget, alarm or
+scheduled follow-up. Sharing on [paired screens](#private-widgets) takes its own request. Delivery uses the existing [private notification](#sent-page-notifications-337).
 A failed send can leave both sources running. Report what succeeded and what remains
 uncertain. After a lost reply repeat only the identical creation or delivery within its
 receipt window, including the original keys, deadline and bindings. A changed input under
@@ -2252,8 +2255,8 @@ tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows pa
 #257's review (a withdrawn question, `bring_back` named in `show`) the list is 9,770 bytes.
 `show_agents` (#307, the live views) added 323 bytes (80 tokens): the list is 10,094 bytes, and
 the test's bound was 10,150. The `send_page` envelope and guide topic (#336) add about
-500 bytes, bringing the bound to 10,650. The built-in assistant alone gets another 389 bytes
-for `live_page` (#355). Only a call to `guide` brings in the page kit.
+500 bytes, bringing the bound to 10,650. The built-in assistant alone also gets
+`live_page` (#355, #359). Only a call to `guide` brings in the page kit.
 
 For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
 `OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by
@@ -2277,10 +2280,27 @@ This rule covers ordinary widgets. The agents API cannot touch a widget it did n
 
 ### Private widgets
 
-For [#357](https://github.com/FreshlyBrewedCode/openshrimp/issues/357) only tests call
-`Hub.showPrivate(spec)`. It returns an opaque widget ID. Pass that ID as the second argument
-with a complete new spec and seed to refresh the same widget, even on the shelf. A stale ID
-fails. No page operation, app or tool creates these widgets. Nothing is stored across restarts.
+Try “Show my swim checklist on the shrimp too.” Only the built-in assistant can bind
+one of its own lists or running countdowns through [`live_page`](#live-pages-from-the-assistant).
+**Show shares the whole source on all paired shrimp**, including rows omitted from a page.
+Ask before sharing if the request is ambiguous. The shrimp shows a read-only
+[List](../design/builds/pages-shared-0.png) or a [local countdown](../design/builds/pages-shared-1.png)
+on the same deadline. Use the phone to check and uncheck rows. No alarm is added.
+
+- Use `find` to check the source. Copy its ID, generation and revision. For `show` and
+  `stop` also copy `display.displayRevision` into `input.displayRevision`. Omit that field
+  on first show (zero). The display revision advances on each change of sharing, so a late
+  retry cannot undo a stop or take down a newer display. A repeat returns the current
+  placement without moving anything. The source revision still has to match.
+- `display.where` gives the hub's placement (`screen`, `waiting`, `shelf`, `off`), independent
+  of connected devices or delivery. `display.widget` is the current opaque widget ID when
+  present. Use it with `put_away` and `bring_back` as usual. Even a fully checked list can
+  be unchecked and stays alive. A hidden timer returns once as a dismissible notice when
+  it ends. `stop` removes the display everywhere, including the shelf. The page and source
+  survive. Replacing or expiring a letter leaves its widgets alone. Retirement removes them.
+- [ResourceDisplays](../../packages/hub/src/resource-displays.ts) passes a complete drawing
+  to `Hub.showPrivate` on each committed change. Only the original widget ID can refresh it.
+  The device receives no row or source IDs. The privacy rules apply on the shelf too.
 
 - The hub owns the drawing. It refuses questions, controls and grids. Only the built-in
   assistant can use `put_away` and `bring_back` on these widgets through MCP, including
@@ -2297,6 +2317,28 @@ fails. No page operation, app or tool creates these widgets. Nothing is stored a
   focus, waiting, hiding and return. A notice can reveal when a job finished. Navigation
   and opening the shelf still affect everyone. Only paired encrypted screens can put away
   a private widget, clear it or bring it back from the shelf.
+
+#### Display storage and recovery
+
+- Up to eight active displays, including hidden and waiting ones. The separate format 1
+  snapshot holds up to 128 references and stop markers together, at most 32 KiB.
+  It stores IDs, generations, kinds and display choices with a SHA-256 checksum, never
+  widget contents. The same [atomic write](#shared-resources) commits before publication.
+  A write failure before rename keeps the old choice. An uncertain directory flush closes
+  the affected store and clears the drawings. After restart check `find` before acting.
+- On startup only an exact match to the assistant's surviving source can restore a widget.
+  A fresh widget ID replaces the previous one. Hiding lasts until restart under ADR 0017.
+  A newly committed overdue completion can show once. Timers already ended at startup
+  never replay a notice. Retirement invalidates its reference immediately. The next display
+  write drops unused references.
+- Missing files restore no drawings. A damaged or newer display file disables display
+  changes (`find` reports `unavailable`) and stays untouched. Pages still work. Stop the hub,
+  save private copies and check permissions, disk space and reader compatibility. Older
+  hubs ignore the new file and leave it for the next upgrade. Restoring old choices can
+  share sources again. To discard all choices and retry history, move the display file
+  aside with the hub stopped and share again only on fresh requests.
+- Rebuild both synthetic renders with `nix develop -c bun packages/hub/eval/resource-widgets.ts`
+  from the repository root. This uses the hub compiler, OS scene and Rust renderer.
 
 ### `list`
 

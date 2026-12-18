@@ -16,6 +16,7 @@ import {
   type OwnerResults,
   type OwnerWelcome,
   type PagesState,
+  type PageView,
   type ScreenState,
   type SettingsState,
   type ShrimpItem,
@@ -40,10 +41,12 @@ import {
   type Live,
   type LinkState,
   type Notifications,
+  type PageSession,
   type PairingSession,
   type PairOutcome,
   type PairProof,
   type Role,
+  type RowEdit,
   type Settings,
   type Shrimp,
   type ShrimpScreen,
@@ -75,6 +78,8 @@ export interface OwnerPort {
   readonly state: OwnerLive<OwnerLinkState>;
   readonly welcome: OwnerWelcome | null;
   readonly supportsPages: boolean;
+  readonly supportsLivePages: boolean;
+  readonly livePage: OwnerLive<PageView | null>;
   start(): void;
   stop(): void;
   topic<T>(name: Topic): OwnerLive<T | null>;
@@ -327,6 +332,8 @@ export class RealHubClient implements HubClient {
   readonly notifications: Live<Notifications>;
   readonly updates: Live<Updates | null>;
   readonly pages: Live<Inbox>;
+  readonly livePage: Live<PageView | null>;
+  pageSession: PageSession | null = null;
 
   private readonly link: OwnerPort;
   private readonly push: PushPort;
@@ -360,6 +367,7 @@ export class RealHubClient implements HubClient {
 
   constructor(o: RealOptions) {
     this.link = o.link;
+    this.livePage = o.link.livePage;
     this.hubName = o.hubName;
     this.visibility = o.visibility ?? documentVisibility();
     const hubTopic = this.link.topic<HubState>("hub");
@@ -447,6 +455,12 @@ export class RealHubClient implements HubClient {
     this.offs.push(
       this.link.state.subscribe(() => {
         const st = this.link.state.get();
+        this.pageSession =
+          st.kind === "connected" &&
+          this.link.supportsLivePages &&
+          Number.isSafeInteger(st.welcome.now)
+            ? { offsetMs: st.welcome.now - Date.now() }
+            : null;
         if (st.kind !== "connected") this.synced = false;
         if (st.kind !== "connected" && this.everConnected) this.droppedAt ??= Date.now();
         if (st.kind === "connected") {
@@ -600,6 +614,20 @@ export class RealHubClient implements HubClient {
 
   openPage(pageId: string) {
     return this.req("page-open", { pageId });
+  }
+
+  watchPage(pageId: string) {
+    return this.req("page-watch", { pageId });
+  }
+
+  unwatchPage(pageId: string, watchId: string) {
+    // Cleanup can outlive the route, even across a second opening of the same letter.
+    if (this.livePage.get()?.watchId === watchId)
+      void this.req("page-unwatch", { pageId, watchId }).catch(noop);
+  }
+
+  async setPageRow(edit: RowEdit) {
+    await this.req("page-set-row", edit);
   }
 
   readPage(pageId: string) {

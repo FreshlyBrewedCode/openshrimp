@@ -56,7 +56,7 @@ The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 
 | Flag                   | What it does                                                                                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `sent` (three pages), `first-run` (no shrimp: the app opens on the first run)      |
+| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `sent` (three pages), `live` (swim plan), `first-run` (no shrimp, onboarding)      |
 | `latency=<ms>`         | every request waits this long (default 350); the link connects after it                                                                                            |
 | `arrive=<s>`           | an ask ("Send mail to Robin?") arrives after this long                                                                                                             |
 | `shrimp=<s>`           | the shrimp answers every open ask this long after it came (the race)                                                                                               |
@@ -259,6 +259,34 @@ wait for a fresh list. A refusal clears the letter. Hubs without pages omit the 
 To exercise the real client, the inbox test in `src/hub/real.test.ts` delivers synthetic
 editions with `PageInbox.deliver` on a temporary hub and checks the owner link through
 replacement, reconnect, release and removal. The reader uses no other content endpoint.
+
+### Live parts in the letter (#353)
+
+Open `/app/?fixture=live#/sent` and choose **Friday’s swim**. Press Tab to reach a row and
+Space to check or uncheck it. Try `__mock.dropLink(5000)` and watch the clock. The
+[offline letter](../design/builds/pages-live-offline.png) keeps its last readings in memory
+and disables the list. Leaving the letter releases its watch, including a late reply.
+The mock simulates source changes through `__mock.setReadings(parts)`.
+
+On a hub offering [live parts](../../packages/protocol/README.md#live-parts-on-one-open-page),
+the reader watches the delivery after opening it. Each reading replaces one Text part.
+Its first Markdown heading, if present at the start, labels the list or countdown. Otherwise
+the reader supplies a label. Older hubs show the original description. A
+[retired source](../design/builds/pages-live-removed.png) leaves the rest of the report
+and Keep in place.
+
+Only the hub’s next view changes the check marks. A conflicting press never repeats.
+On reconnect the reader waits for the same delivery in the fresh inbox and requests a new
+watch before enabling rows. The phone corrects its clock from the welcome and counts down
+to zero locally. Completion and cancellation come from the hub.
+
+For the browser check, use two Chromium profiles with a temporary hub, scripted brain and
+fake push. Deliver the fixture’s body with `PageInbox.deliverBound`, offering three rows
+of a four-row list and a countdown. Open one copy in a hidden tab and check that the week
+starts only in front. Delay the updated view to race two presses, then disconnect one
+reader, edit on the other and delay the returning reader’s watch. Check the last list
+stays disabled. Keep a copy across replacement, let the other expire and remove a reader.
+To exercise an older hub, omit a live operation from the welcome as in the owner tests.
 
 ## Headlines (#213)
 

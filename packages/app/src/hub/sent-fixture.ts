@@ -1,5 +1,5 @@
-import type { PageSummary } from "@openshrimp/protocol";
-import type { Page } from "@openshrimp/schema";
+import type { PageReading, PageSummary } from "@openshrimp/protocol";
+import { ResourceRowId, type Page } from "@openshrimp/schema";
 
 const day = 86_400_000;
 
@@ -107,4 +107,61 @@ export function sentFixture(now: number): { summary: PageSummary; page: Page }[]
       },
     };
   });
+}
+
+/** Round 13's live study. A static reader gets a useful description at each binding. */
+export function liveFixture(now: number) {
+  const page: Page = {
+    schemaVersion: 1,
+    title: "Friday’s swim",
+    parts: [
+      {
+        id: "plan",
+        type: "Text",
+        markdown:
+          "**Leave at 7:35.** It’s a 15-minute walk to the pool. That gives you ten minutes to change.",
+      },
+      { id: "clock", type: "Text", markdown: "## Time to leave\nThe countdown runs until 7:35." },
+      {
+        id: "bag",
+        type: "Text",
+        markdown: "## Pool bag\nCheck your packing list before you leave.",
+      },
+      {
+        id: "swim",
+        type: "Text",
+        markdown:
+          "## In the water\n- **8:00** Swim four easy lengths to warm up.\n- **8:05** Do four sets of eight lengths. Rest a minute between sets.\n- **8:30** Finish with four easy lengths.",
+      },
+    ],
+  };
+  const summary: PageSummary = {
+    id: "00000000-0000-4000-8000-000000000004",
+    title: page.title,
+    sender: "Your assistant",
+    sentAt: now - 13 * 60_000,
+    readAt: null,
+    expiresAt: null,
+    kept: false,
+  };
+  const parts: PageReading[] = [
+    {
+      partId: "clock",
+      kind: "countdown",
+      revision: 1,
+      deadline: new Date(now + 12 * 60_000).toISOString(),
+      status: "running",
+    },
+    {
+      partId: "bag",
+      kind: "list",
+      revision: 1,
+      rows: ["Goggles", "Towel", "€1 locker coin"].map((text, i) => ({
+        rowId: ResourceRowId.parse(crypto.randomUUID()),
+        text,
+        done: i === 0,
+      })),
+    },
+  ];
+  return { page, summary, parts };
 }

@@ -1362,6 +1362,10 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
   columns become [rows](builds/pages-narrow.png) as a group when a name or number needs
   more space. Missing readings have words and a real zero has a number. The app supplies
   the sender, time and [Keep control](builds/pages-kept.png).
+  A [live plan](builds/pages-live-light.png) sets the countdown in the second calm tone
+  and the list in the letter itself. In [dark mode](builds/pages-live-dark.png) the same
+  checks and count show progress. Each row is a labelled checkbox at least 50 px high.
+  At [larger type](builds/pages-live-narrow.png) the clock can move below its label.
 - **Approvals:** two panes in a fixed order (only reads, changes things), the server's order
   inside; a change applies where the row stands.
 - **The shrimp** is on the phone only in the first run (its three bubbles, the hint on the first

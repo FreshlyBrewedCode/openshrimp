@@ -240,7 +240,10 @@ No tool, link or app exposes these calls.
 - Bind 1–4 distinct Text parts by `partId`. Each names the assistant’s own [resource](#shared-resources)
   by `kind`, `resourceId` and `generation`. A list also names 1–8 distinct offered `rowIds`.
   The page and source determine part and row order. Retries must match the original bindings,
-  even after an edit or retirement. A retry can never attach bindings to an existing page.
+  even after an edit or retirement. The inbox hashes bound request IDs with a reserved
+  `bound:` prefix and checks both forms on every send. Losing the bindings file cannot
+  turn a bound receipt into a static one. Never replay a bound request as a static send
+  on a downgraded hub, which only checks the original static digest.
 - `project(pageId, partId)` checks the current inbox, a digest of the immutable delivery
   including sender, request and body, and the current source. It gives the revision and
   offered rows or the countdown deadline and status. Missing and retired sources give

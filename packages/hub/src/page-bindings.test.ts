@@ -241,6 +241,7 @@ test("Keep preserves the exact edition. Release, replacement and expiry cut off 
   expect(pages.project(replaced, "list")).toBeNull();
   expect(() => pages.setRow(tap(replaced))).toThrow(/replaced/);
   expect(() => send("old")).toThrow(/replaced/);
+  expect(() => pages.deliver(brain, draft("old", "daily"))).toThrow(/replaced/);
   close();
   const again = open();
   expect(again.pages.project(kept, "list")).toMatchObject({ revision: 1 });
@@ -387,6 +388,11 @@ test("missing, damaged or newer snapshots cannot attach or expose a source. Stat
   const missing = open();
   expect(missing.pages.project(id, "list")).toBeNull();
   expect(() => missing.pages.deliverBound(brain, draft(), [rows])).toThrow(/new ID/);
+  expect(() => missing.pages.deliver(brain, draft())).toThrow(/new ID/);
+  const plain = draft("still-static");
+  const originalStatic = missing.pages.deliver(brain, plain);
+  expect(() => missing.pages.deliverBound(brain, plain, [rows])).toThrow(/new ID/);
+  expect(missing.pages.deliver(brain, plain)).toEqual({ ...originalStatic, duplicate: true });
   expect(() => missing.pages.setRow(tap(id))).toThrow();
   expect(missing.pages.open(id)?.page).toEqual(draft().page);
   missing.pages.close();

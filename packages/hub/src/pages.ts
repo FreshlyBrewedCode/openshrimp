@@ -265,12 +265,21 @@ export class PageInbox {
     if (!parsed.success) throw new InboxError("invalid", deliveryProblem(parsed.error));
     const { requestId, page } = parsed.data;
     const series = parsed.data.series ? hash(scope, parsed.data.series) : null;
-    const request = hash(scope, requestId);
+    // Keep the delivery kind in the inbox receipt even if the binding file is lost.
+    // A public request ID cannot contain a colon. Static receipts retain their v1 digest.
+    const plain = hash(scope, requestId);
+    const bound = hash(scope, "bound:" + requestId);
+    const request = bindings ? bound : plain;
+    const other = bindings ? plain : bound;
     const now = this.clock.now();
     const { items, retired } = this.current(now);
-    const prior = items.find((x) => x.request === request);
+    if (retired.some((x) => x.request === request || x.request === other))
+      throw new InboxError("gone", "Already delivered. The page has expired or been replaced.");
+    const prior =
+      items.find((x) => x.request === other) ?? items.find((x) => x.request === request);
     if (prior) {
       if (
+        prior.request !== request ||
         prior.series !== series ||
         JSON.stringify(prior.page) !== JSON.stringify(page) ||
         (by === BRAIN_OWNER && !this.bindings.matches(prior, bindings))
@@ -281,8 +290,6 @@ export class PageInbox {
         );
       return { id: prior.id, duplicate: true };
     }
-    if (retired.some((x) => x.request === request))
-      throw new InboxError("gone", "Already delivered. The page has expired or been replaced.");
 
     const previous = series ? items.find((x) => !x.superseded && x.series === series) : undefined;
     const rest = items.filter((x) => x !== previous || x.kept);

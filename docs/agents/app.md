@@ -310,11 +310,15 @@ requests. Without `push-subscribe` or the `push` state, Settings hides Notificat
   `userVisibleOnly`; a subscription for another key is replaced), `renew(key)` (the same
   without a press, only when the permission is given; it throws where the browser wants a press),
   `current()` (the subscription and the key it was made with), `unsubscribe()`, `closeExcept(open)`. The client takes it as `RealOptions.push` (tests give a fake).
-- **The client** (`real.ts`): `notifications` (`{can, on, pages?, preview}` from the `hub` topic's `push`
+- **The client** (`real.ts`): `notifications` (`{can, on, pages?, preview, rev?}` from the `hub` topic's `push`
   and the browser), `setNotifications(on, preview, pages)` (checks the link before the permission is
-  asked, then `push-subscribe` / `push-unsubscribe`), `testNotification()` (`push-test`),
-  `prepareNotifications()` (fetches the hub's key when the screen opens, so the press waits for
-  less). Once per run, when the hub says this phone is on, it sends the browser's subscription
+  asked, then `push-subscribe` / `push-unsubscribe`). Where offered, `push-reduce` removes
+  one channel or hides previews directly at the hub even with permission blocked. Turning
+  off the last channel removes the browser subscription only after the hub confirms the
+  save. The client echoes the original `hub.push.rev` on all changes, including renewal,
+  so another tab's edits win over stale browser work. Older hubs lack this guard.
+  `testNotification()` sends `push-test`. When the screen opens, `prepareNotifications()`
+  fetches the hub's key so the press waits for less. Once per run, when the hub says this phone is on, it sends the browser's subscription
   again (a browser may rotate it), or `push-unsubscribe` when the browser lost it. A subscription
   made with another key than the hub's present one (`push-key`) is renewed; where that needs a
   press, the client sends `push-unsubscribe` and `notifications.lapsed` makes the screen say the
@@ -325,7 +329,10 @@ requests. Without `push-subscribe` or the `push` state, Settings hides Notificat
   every push, and it shows even when the list of notifications can't be had), closes those of
   questions no longer open (`open` in a question push), and tags each page by delivery ID.
   A tap opens `#/asks/<id>` or `#/sent/<id>`. The worker posts the route to an open app
-  (skipping fixture tabs) or opens a new window there. Only the ID goes in notification data.
+  (skipping fixture tabs and sign-in callbacks) or opens a new window there. For pages the
+  app acknowledges the exact route over a message port. If no reply arrives within 500 ms
+  (for example an older app), the worker opens the delivery URL in a new window.
+  Only the ID goes in notification data.
   The reader checks the inbox for that exact delivery, never the latest edition.
   A question opened cold says "Opening the question…" until the asks
   have had a moment to arrive (`ASKS_ARRIVE_MS`), then "Already answered" if it is gone.

@@ -778,7 +778,12 @@ describe("the owner role: Web Push for questions", () => {
     const p = await phone(h);
     const me = Buffer.from(p.identity.key).toString("base64url");
     const info = await topic<HubState>(p.link, "hub");
-    expect(info.get()!.push).toEqual({ on: false, pages: false, preview: false });
+    expect(info.get()!.push).toEqual({
+      on: false,
+      pages: false,
+      preview: false,
+      rev: expect.any(String),
+    });
     // Asking for the key turns nothing on, and nothing went out.
     const { key } = await p.link.request("push-key", {});
     expect(key.length).toBe(87);

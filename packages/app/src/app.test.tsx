@@ -710,6 +710,20 @@ describe("notifications (#292)", () => {
     expect(m.notifications.get()).toMatchObject({ on: true, preview: true, pages: false });
   });
 
+  test("blocked permission still lets the owner hide previews and disable either channel", async () => {
+    const m = await open("one", "/settings/notifications", {
+      notifications: { on: true, pages: true, preview: true, can: "blocked" },
+    });
+    await act(async () => seg("Show the text in notifications", "off")!.click());
+    await until(() => !m.notifications.get().preview, "hidden");
+    await act(async () => seg("Notifications for sent pages", "off")!.click());
+    await until(() => !m.notifications.get().pages, "pages off");
+    expect(m.notifications.get().on).toBe(true);
+    expect(seg("Notifications for sent pages", "on")).toBeNull();
+    await act(async () => seg("Notifications for questions", "off")!.click());
+    await until(() => !m.notifications.get().on, "off");
+  });
+
   test("an iPhone's tab, a blocked permission, an older hub: why not, and no switch", async () => {
     await open("one", "/settings/notifications", {
       notifications: { can: "install" },

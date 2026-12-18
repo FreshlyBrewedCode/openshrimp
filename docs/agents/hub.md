@@ -954,7 +954,7 @@ appeared if nobody answered it at the desk, **at most one every 30 s** per phone
 meanwhile is folded into the next: "2 more questions are waiting"). Decisions and reasons:
 [ADR 0014's amendment of 2026-12-16](../adr/0014-the-phone-app-and-the-hub.md). Code:
 `push/webpush.ts` (RFC 8291 and 8292 on WebCrypto), `push/sender.ts` (where a push may go),
-`push/service.ts` (the subscriptions, the key, when and what), `owner/service.ts` (the four
+`push/service.ts` (the subscriptions, the key, when and what), `owner/service.ts` (the owner
 requests).
 
 - **Nothing goes out while no phone is subscribed:** no timer runs, no call is made. The log says
@@ -979,8 +979,12 @@ answered 410): dropped`. Never the question, never the endpoint's path.
   drops a phone's (the file watch; every send checks again), as does a 404 or 410 from the push
   service, but only while `devices.json` can be read: a broken or unreadable one pairs nobody,
   and that is not taken as "every phone removed" (nothing is dropped, nothing sent, until it reads
-  again). A write that fails (a full disk) is logged and the change holds until the hub restarts;
-  nothing is written after the hub stops. A broken file is set aside as `push.json.corrupt-<time>`
+  again). Automatic removals take effect in memory even if the write fails. The hub logs
+  the failure. Owner changes take effect only after the atomic write succeeds. On failure,
+  the phone sees an error and can retry. Each phone has an opaque revision even when off.
+  The hub checks it after validating the browser keys, so a delayed renewal cannot undo
+  another tab's changes. See the [owner requests](../../packages/protocol/README.md#the-owner-role)
+  for compatibility. Nothing is written after the hub stops. A broken file is set aside as `push.json.corrupt-<time>`
   (the log never quotes it: it holds the push addresses); a newer format is left alone and push
   is off for that run. A `push.json` without a secret store runs nothing.
 - **Where a push may go:** only `https://` on port 443 to a known push service by name

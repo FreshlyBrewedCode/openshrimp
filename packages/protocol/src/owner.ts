@@ -255,6 +255,9 @@ export type HeadlineSource = (typeof HEADLINE_SOURCES)[number];
 /** The most characters of the owner's headline style (`agentHeadlineStyle`). */
 export const HEADLINE_STYLE_MAX = 300;
 
+const PushChannels = z.enum(["questions", "pages", "both"]);
+const PushRevision = z.uuid();
+
 export const OwnerRequest = z.discriminatedUnion("op", [
   /** Start (or keep) getting these topics: a `snapshot` each, then `change`s. */
   req("subscribe", { topics: z.array(TopicName).min(1).max(16) }),
@@ -344,10 +347,18 @@ export const OwnerRequest = z.discriminatedUnion("op", [
     auth: Base64url(16),
     preview: z.boolean(),
     /** Only when hub.push.pages is present. Older phones subscribe to questions. */
-    channels: z.enum(["questions", "pages", "both"]).optional(),
+    channels: PushChannels.optional(),
+    /** Echo hub.push.rev when present, including on automatic renewal. */
+    rev: PushRevision.optional(),
+  }),
+  /** Reduce an existing subscription without browser permission or new keys. */
+  req("push-reduce", {
+    channels: PushChannels,
+    preview: z.boolean(),
+    rev: PushRevision,
   }),
   /** Notifications off for this phone: the hub forgets its subscription. */
-  req("push-unsubscribe", {}),
+  req("push-unsubscribe", { rev: PushRevision.optional() }),
   /** One notification now, to this phone (at most one every 10 s). */
   req("push-test", {}),
   /**
@@ -388,7 +399,7 @@ export interface HubState {
    * This phone's questions (`on`), sent pages (`pages`, absent on older hubs) and shared
    * preview preference. No push object when the hub can't send notifications.
    */
-  push?: { on: boolean; preview: boolean; pages?: boolean };
+  push?: { on: boolean; preview: boolean; pages?: boolean; rev?: string };
 }
 
 export interface ShrimpItem {
@@ -828,6 +839,7 @@ export interface OwnerResults {
   /** The VAPID public key: an uncompressed P-256 point, base64url. */
   "push-key": { key: string };
   "push-subscribe": { on: true; preview: boolean };
+  "push-reduce": { preview: boolean };
   "push-unsubscribe": { on: false };
   "push-test": { ok: boolean; text: string };
   "updates-check": { ok: boolean; text: string };

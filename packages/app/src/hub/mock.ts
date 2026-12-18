@@ -381,7 +381,11 @@ export class MockHubClient implements HubClient {
     pages = this.notifications.get().pages,
   ): Promise<void> {
     const n = this.notifications.get();
-    if ((on || pages) && n.can !== "yes")
+    if (
+      (on || pages) &&
+      ((!n.on && on) || (!n.pages && pages) || (!n.preview && preview)) &&
+      n.can !== "yes"
+    )
       throw new HubError(
         "refused",
         n.can === "blocked"

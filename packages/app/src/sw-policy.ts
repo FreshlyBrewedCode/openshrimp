@@ -130,3 +130,53 @@ export function hashFor(ask: unknown, pageId?: unknown): string {
   if (isPageId(pageId)) return `#/sent/${pageId}`;
   return typeof ask === "string" && ask ? `#/asks/${encodeURIComponent(ask)}` : "#/";
 }
+
+interface WindowClient {
+  url: string;
+  focus(): Promise<unknown>;
+  postMessage(m: unknown, transfer?: MessagePort[]): void;
+}
+
+export interface NotificationClients {
+  matchAll(o: { type: "window"; includeUncontrolled: boolean }): Promise<WindowClient[]>;
+  openWindow(url: string): Promise<unknown>;
+}
+
+/** An older shell may silently ignore a sent-page route after a new worker takes over. */
+async function openPage(client: WindowClient, hash: string): Promise<boolean> {
+  const { port1, port2 } = new MessageChannel();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), 500);
+      port1.onmessage = (e) => resolve(e.data === hash);
+      client.postMessage({ kind: "open", hash }, [port2]);
+    });
+  } finally {
+    clearTimeout(timer);
+    port1.close();
+  }
+}
+
+export async function openNotification(clients: NotificationClients, scope: URL, hash: string) {
+  try {
+    const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    const app = windows.find(({ url }) => {
+      if (!url.startsWith(scope.href)) return false;
+      const { searchParams } = new URL(url);
+      // A sign-in callback hands off its address and never mounts the router.
+      return !searchParams.has("fixture") && !searchParams.has("state");
+    });
+    if (app) {
+      if (hash.startsWith("#/sent/")) {
+        if (await openPage(app, hash)) return await app.focus();
+      } else {
+        app.postMessage({ kind: "open", hash });
+        return await app.focus();
+      }
+    }
+  } catch {
+    // The tab may have closed between matchAll and focus.
+  }
+  return clients.openWindow(new URL(hash, scope).href);
+}

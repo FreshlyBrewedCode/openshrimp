@@ -780,12 +780,26 @@ export class RealHubClient implements HubClient {
         "not-connected",
         `Not connected to ${info.name}. This works again once the link is back.`,
       );
-    if (pages && this.notifications.get().pages === undefined)
+    const current = this.notifications.get();
+    const guard = current.rev ? { rev: current.rev } : {};
+    if (pages && current.pages === undefined)
       throw new HubError("unknown", "Update the hub to turn on page notifications.");
     if (!on && !pages) {
-      await this.req("push-unsubscribe", {});
+      await this.req("push-unsubscribe", guard);
       await this.push.unsubscribe().catch(() => {});
       this.pushChanged();
+      return;
+    }
+    const prefs = pushPreferences(on, preview, pages);
+    if (
+      current.rev &&
+      this.can("push-reduce") &&
+      prefs.channels &&
+      (!on || current.on) &&
+      (!pages || current.pages) &&
+      (!preview || current.preview)
+    ) {
+      await this.req("push-reduce", { rev: current.rev, channels: prefs.channels, preview });
       return;
     }
     this.pushLapsed = false;
@@ -798,7 +812,7 @@ export class RealHubClient implements HubClient {
       throw new HubError("refused", pushWords(e));
     }
     this.pushChanged();
-    await this.req("push-subscribe", { ...sub, ...pushPreferences(on, preview, pages) });
+    await this.req("push-subscribe", { ...sub, ...prefs, ...guard });
   }
 
   async testNotification(): Promise<{ ok: boolean; text: string }> {
@@ -815,14 +829,30 @@ export class RealHubClient implements HubClient {
    * showing On while nothing arrives. And notifications of questions no longer open are closed
    * whenever the asks change.
    */
-  private async resyncPush({ on, preview, pages }: NonNullable<HubState["push"]>): Promise<void> {
-    // A press of the switch meanwhile wins: each step below checks first.
+  private async resyncPush({
+    on,
+    preview,
+    pages,
+    rev,
+  }: NonNullable<HubState["push"]>): Promise<void> {
+    // Echo the original revision even on a failed renewal. A change in another tab can race
+    // both browser work and the hub's asynchronous key checks. Older hubs have no such guard.
+    const guard = rev ? { rev } : {};
     const press = this.pushPress;
-    const pressed = () => this.pushPress !== press;
+    const superseded = () => {
+      const now = this.notifications.get();
+      return (
+        this.pushPress !== press ||
+        now.rev !== rev ||
+        now.on !== on ||
+        now.pages !== pages ||
+        now.preview !== preview
+      );
+    };
     const cur = await this.push.current();
-    if (pressed()) return;
+    if (superseded()) return;
     if (!cur) {
-      await this.link.request("push-unsubscribe", {});
+      await this.link.request("push-unsubscribe", guard);
       return;
     }
     let sub = cur.sub;
@@ -830,21 +860,25 @@ export class RealHubClient implements HubClient {
     if (cur.key !== null && this.can("push-key")) {
       // Straight on the link, like the requests around it: this runs as the link comes up.
       const key = await this.vapidKey(true);
-      if (pressed()) return;
+      if (superseded()) return;
       if (cur.key !== key) {
         try {
           sub = await this.push.renew(key);
         } catch {
-          if (pressed()) return;
-          await this.link.request("push-unsubscribe", {});
+          if (superseded()) return;
+          await this.link.request("push-unsubscribe", guard);
           this.pushLapsed = true;
           this.pushChanged();
           return;
         }
-        if (pressed()) return;
+        if (superseded()) return;
       }
     }
-    await this.link.request("push-subscribe", { ...sub, ...pushPreferences(on, preview, pages) });
+    await this.link.request("push-subscribe", {
+      ...sub,
+      ...pushPreferences(on, preview, pages),
+      ...guard,
+    });
   }
 
   private watchPush(hubTopic: OwnerLive<HubState | null>) {

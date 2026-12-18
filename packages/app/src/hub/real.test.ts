@@ -15,7 +15,7 @@ import { sentFixture } from "./sent-fixture.ts";
 import { FakePushService } from "../../../hub/src/push/fake-push.ts";
 import { newP256Pair } from "../../../hub/src/push/webpush.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "../../../hub/src/update/fake-github.ts";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   PushRefused,
@@ -152,6 +152,7 @@ describe("notifications (Web Push, #292)", () => {
     const { client } = await phone(k, "link", browser.port);
     await until(() => client.notifications.get().can === "yes");
     expect(client.notifications.get()).toEqual({
+      rev: expect.any(String),
       can: "yes",
       pages: false,
       on: false,
@@ -247,6 +248,91 @@ describe("notifications (Web Push, #292)", () => {
     expect(browser.state.sub).toBeNull();
     send("off");
     expect(fake.calls).toHaveLength(3);
+  });
+
+  test("blocked permission and a missing browser subscription still allow reducing notifications", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ shrimp: "none", push: { fetch: fake.fetch } });
+    const browser = fakeBrowserPush(fake);
+    const { client } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().pages === false);
+    await client.setNotifications(true, true, true);
+    await until(() => client.notifications.get().pages === true);
+    browser.port.support = () => "blocked";
+    browser.state.sub = null;
+    browser.port.subscribe = async () => {
+      throw new Error("unexpected permission prompt");
+    };
+    expect(client.notifications.get().can).toBe("blocked");
+    await client.setNotifications(true, false, true);
+    await until(() => !client.notifications.get().preview);
+    await client.setNotifications(false, false, true);
+    await until(() => !client.notifications.get().on);
+    expect(client.notifications.get()).toMatchObject({ pages: true, preview: false });
+    const file = JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8"));
+    expect(file.phones).toEqual({});
+    expect(Object.values(file.pagesOnly)).toMatchObject([{ channels: "pages", preview: false }]);
+    expect(browser.state.asked).toBe(1);
+  });
+
+  test("a failed save refuses owner changes and leaves the previous choices and browser intact", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ shrimp: "none", push: { fetch: fake.fetch } });
+    const browser = fakeBrowserPush(fake);
+    const { client } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().pages === false);
+    const path = join(k.dirs.data, "push.json");
+    const tmp = `${path}.${process.pid}.tmp`;
+    const refused = { code: "unreachable", fix: expect.stringContaining("couldn't save") };
+    mkdirSync(tmp);
+    await expect(client.setNotifications(true, true, true)).rejects.toMatchObject(refused);
+    expect(client.notifications.get()).toMatchObject({ on: false, pages: false, preview: false });
+    rmSync(tmp, { recursive: true });
+    await client.setNotifications(true, true, true);
+    await until(() => client.notifications.get().pages === true);
+    const before = client.notifications.get();
+    const file = readFileSync(path, "utf8");
+    mkdirSync(tmp);
+    await expect(client.setNotifications(true, false, false)).rejects.toMatchObject(refused);
+    await expect(client.setNotifications(false, false, false)).rejects.toMatchObject(refused);
+    expect(client.notifications.get()).toEqual(before);
+    expect(readFileSync(path, "utf8")).toBe(file);
+    expect(browser.state.sub).not.toBeNull();
+    rmSync(tmp, { recursive: true });
+    await client.setNotifications(false, false, false);
+    await until(() => !client.notifications.get().on);
+    expect(browser.state.sub).toBeNull();
+  });
+
+  test("another tab turns off pages and previews while this tab is renewing", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ shrimp: "none", push: { fetch: fake.fetch } });
+    const browser = fakeBrowserPush(fake);
+    const { client, stored, store } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().pages === false);
+    await client.setNotifications(true, true, true);
+    await until(() => client.notifications.get().pages === true);
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const current = async () => {
+      const result = await browser.port.current();
+      started.resolve();
+      await gate.promise;
+      return result;
+    };
+    const tab = await clientFor(stored, { ...deps(k, store), push: { ...browser.port, current } });
+    tab.start();
+    cleanups.push(() => tab.stop());
+    await started.promise;
+    await client.setNotifications(true, false, false);
+    await until(() => client.notifications.get().pages === false);
+    gate.resolve();
+    await until(() => tab.notifications.get().pages === false);
+    // A round trip after the slow browser work. Both tabs and disk agree.
+    await tab.testNotification();
+    expect(tab.notifications.get()).toMatchObject({ on: true, pages: false, preview: false });
+    const file = JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8"));
+    expect(Object.values(file.phones)).toMatchObject([{ channels: "questions", preview: false }]);
   });
 
   test("a subscription made with a key the hub no longer has is made again, or turned off and said", async () => {

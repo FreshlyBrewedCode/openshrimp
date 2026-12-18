@@ -293,6 +293,12 @@ describe("the push service", () => {
     expect(again.push.state(phone.key)).toEqual({ on: false, pages: true, preview: false });
     expect(again.clock.nextTimer()).toBeUndefined();
     again.push.close();
+    // An older phone only offered question previews. Its Yes cannot reveal a page title.
+    expect(await t.push.subscribe(phone, { ...sub, preview: true })).toMatchObject({
+      ok: false,
+      code: "conflict",
+    });
+    expect(t.push.state(phone.key)).toEqual({ on: false, pages: true, preview: false });
     const other = await t.on("key-ipad", true); // old question subscriber with previews
     t.push.page(page);
     t.setAsks([ask("widget:a")]);
@@ -325,6 +331,45 @@ describe("the push service", () => {
     await t.step(PUSH_DELAY_MS + PUSH_LOOK_MS);
     expect(t.fake.messages(sub.endpoint)).toHaveLength(2);
     expect(t.push.state(phone.key)).toEqual({ on: true, pages: false, preview: true });
+  });
+
+  test("renewal checks the revision after key validation, including a full unsubscribe", async () => {
+    const t = setup();
+    const phone = { key: "key-pixel", name: "pixel" };
+    const key = await t.push.publicKey();
+    const sub = t.fake.subscribe(key);
+    await t.push.subscribe(phone, { ...sub, channels: "both", preview: true });
+    const rev = t.push.revision(phone.key);
+    const stale = t.push.subscribe(phone, {
+      ...t.fake.subscribe(key),
+      channels: "both",
+      preview: true,
+      rev,
+    });
+    expect(t.push.reduce(phone, { channels: "questions", preview: false, rev })).toEqual({
+      ok: true,
+    });
+    expect(await stale).toMatchObject({ ok: false, code: "conflict" });
+    expect(t.push.unsubscribe(phone, rev)).toMatchObject({ ok: false, code: "conflict" });
+    expect(t.push.state(phone.key)).toEqual({ on: true, pages: false, preview: false });
+    const current = t.push.revision(phone.key);
+    expect(t.push.reduce(phone, { channels: "both", preview: false, rev: current }).ok).toBe(false);
+    expect(t.push.reduce(phone, { channels: "questions", preview: true, rev: current }).ok).toBe(
+      false,
+    );
+    const pending = t.push.subscribe(phone, {
+      ...sub,
+      channels: "questions",
+      preview: false,
+      rev: current,
+    });
+    expect(t.push.unsubscribe(phone, current)).toEqual({ ok: true });
+    expect(await pending).toMatchObject({ ok: false, code: "conflict" });
+    expect(t.push.state(phone.key)).toEqual({ on: false, pages: false, preview: false });
+    expect(t.clock.nextTimer()).toBeUndefined();
+    const again = setup({ dir: t.dir, secrets: t.secrets });
+    expect(again.push.state(phone.key)).toEqual(t.push.state(phone.key));
+    expect(again.push.revision(phone.key)).not.toBe(t.push.revision(phone.key));
   });
 
   test("a removed phone gets no page, even when removed during encryption", async () => {
@@ -525,7 +570,7 @@ describe("the push service, when things go wrong (review of #298)", () => {
     expect(r).toBe("the keyring is locked");
   });
 
-  test("a push.json that can't be written: logged, the change holds in memory, nothing thrown", async () => {
+  test("automatic drops still take effect in memory when push.json cannot be written", async () => {
     const t = setup();
     const a = await t.on("key-pixel");
     await t.on("key-ipad");

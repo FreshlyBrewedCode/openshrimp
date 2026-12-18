@@ -56,6 +56,8 @@ export interface HubInfo {
  * `hub` (the hub doesn't offer them: an older hub, or one without a data folder or secret store).
  */
 export interface Notifications {
+  /** The hub's revision for this subscription, when supported. */
+  rev?: string;
   can: "yes" | "install" | "unsupported" | "blocked" | "hub";
   /** Whether questions notify. */
   on: boolean;

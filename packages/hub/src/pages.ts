@@ -1,0 +1,352 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { PageSchema, type Page } from "@openshrimp/schema";
+import { z } from "zod";
+import { BRAIN_OWNER } from "./brain/index.ts";
+import { newerFormat } from "./format.ts";
+import type { Clock, Log } from "./hub.ts";
+import { syncDir } from "./store.ts";
+import type { TokenRecord } from "./tokens.ts";
+
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+const MAX_UNREAD = 20;
+const MAX_PAGES = 80;
+const MAX_RECEIPTS = 512; // Includes live pages, so retiring one can never overflow.
+const MAX_BYTES = 2 * 1024 * 1024;
+
+const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+export const PageDelivery = z.strictObject({
+  requestId: key.describe("Reuse for retries of this delivery only."),
+  series: key.optional().describe("Reuse to replace the last edition unless kept."),
+  page: PageSchema,
+});
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const time = z
+  .int()
+  .min(0)
+  .max(8_640_000_000_000_000 - WEEK);
+const Item = z.strictObject({
+  id: z.uuidv4(),
+  sender: z.string().regex(/^(?:Your assistant|Client [A-Za-z0-9._-]{1,40})$/),
+  request: digest,
+  // A kept edition can outlive every later edition. Releasing it must not revive the series.
+  series: digest.nullable(),
+  superseded: z.boolean(),
+  sentAt: time,
+  readAt: time.nullable(),
+  kept: z.boolean(),
+  page: PageSchema,
+});
+type Item = z.infer<typeof Item>;
+const Snapshot = z
+  .strictObject({
+    v: z.literal(1),
+    items: z.array(Item).max(MAX_PAGES),
+    retired: z.array(z.strictObject({ request: digest, until: time })).max(MAX_RECEIPTS),
+  })
+  .refine(({ items, retired }) => {
+    const keys = [...items, ...retired].map((x) => x.request);
+    const series = items.flatMap((x) => (x.series && !x.superseded ? [x.series] : []));
+    return (
+      keys.length <= MAX_RECEIPTS &&
+      new Set(keys).size === keys.length &&
+      new Set(series).size === series.length &&
+      new Set(items.map((x) => x.id)).size === items.length &&
+      items.filter((x) => x.readAt === null).length <= MAX_UNREAD &&
+      items.every((x) => !x.superseded || (x.kept && x.series !== null))
+    );
+  });
+type Snapshot = z.infer<typeof Snapshot>;
+
+export class InboxError extends Error {
+  constructor(
+    readonly code: "invalid" | "refused" | "conflict" | "gone" | "full" | "unavailable",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const unavailable = () =>
+  new InboxError("unavailable", "The page inbox is unavailable. Try again later.");
+const hash = (scope: string, key: string) =>
+  createHash("sha256")
+    .update(JSON.stringify([scope, key]))
+    .digest("hex");
+
+const deadline = (x: Item) => (x.kept || x.readAt === null ? Infinity : x.readAt + WEEK);
+
+function summary(x: Item) {
+  const { id, sender, sentAt, readAt, kept, page } = x;
+  const end = deadline(x);
+  return {
+    id,
+    sender,
+    sentAt,
+    readAt,
+    kept,
+    expiresAt: Number.isFinite(end) ? end : null,
+    title: page.title,
+  };
+}
+export type PageSummary = ReturnType<typeof summary>;
+
+/** Only verified hub identities enter here. Neither a session token nor its hash goes on disk. */
+function identity(by: typeof BRAIN_OWNER | TokenRecord) {
+  if (by === BRAIN_OWNER) return { scope: BRAIN_OWNER, sender: "Your assistant" };
+  if (!by.grants.includes("compose") || !/^[A-Za-z0-9._-]{1,40}$/.test(by.name))
+    throw new InboxError("refused", "Only an authorised assistant may send a page.");
+  // Token names are reusable, and the short ID alone is only 32 bits.
+  return { scope: "token:" + by.hash, sender: "Client " + by.name };
+}
+
+/**
+ * One writer (serve), one atomic snapshot. A replacement, its predecessor's receipt and
+ * the new page commit together. Synchronous mutations serialize acknowledgements from phones.
+ * A damaged or newer snapshot disables just this inbox until restored, never starts it empty.
+ */
+export class PageInbox {
+  private readonly file: string;
+  private state: Snapshot | null = null;
+  private cancel?: () => void;
+  private writeFailed = false;
+
+  constructor(
+    dir: string,
+    private readonly clock: Clock,
+    private readonly log: Log = () => {},
+  ) {
+    this.file = join(dir, "pages", "inbox.json");
+    try {
+      rmSync(this.file + ".tmp", { force: true });
+      const info = lstatSync(this.file, { throwIfNoEntry: false });
+      if (!info) {
+        this.state = { v: 1, items: [], retired: [] };
+        return;
+      }
+      if (!info.isFile() || info.size > MAX_BYTES) throw unavailable();
+      const raw: unknown = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(this.file)),
+      );
+      if (newerFormat(raw, 1)) {
+        this.log("pages: newer inbox format, left untouched. Upgrade the hub to read it.");
+        return;
+      }
+      // Reject oversized collections before Zod can build an issue per damaged entry.
+      const fields = raw as Partial<Snapshot>;
+      if (
+        !Array.isArray(fields.items) ||
+        fields.items.length > MAX_PAGES ||
+        !Array.isArray(fields.retired) ||
+        fields.retired.length > MAX_RECEIPTS
+      )
+        throw unavailable();
+      this.state = Snapshot.parse(raw);
+    } catch {
+      this.log(
+        "pages: cannot read inbox, left untouched. Check permissions or restore a backup and restart.",
+      );
+      return;
+    }
+    this.sweep();
+  }
+
+  close() {
+    this.cancel?.();
+    this.state = null;
+  }
+
+  /** Only the owner link gets summaries. A fetch alone never acknowledges a read. */
+  list(): PageSummary[] {
+    return this.current(this.clock.now()).items.map(summary);
+  }
+
+  open(id: string): { summary: PageSummary; page: Page } | null {
+    const item = this.current(this.clock.now()).items.find((x) => x.id === id);
+    return item ? { summary: summary(item), page: structuredClone(item.page) } : null;
+  }
+
+  markRead(id: string): PageSummary | null {
+    const now = this.clock.now();
+    const state = this.current(now);
+    const item = state.items.find((x) => x.id === id);
+    if (!item) return null;
+    if (item.readAt !== null) return summary(item);
+    const read = { ...item, readAt: now };
+    this.commit({ ...state, items: state.items.map((x) => (x === item ? read : x)) });
+    return summary(read);
+  }
+
+  setKept(id: string, kept: boolean): PageSummary | null {
+    const now = this.clock.now();
+    const state = this.current(now);
+    const item = state.items.find((x) => x.id === id);
+    if (!item) return null;
+    if (item.kept === kept) return summary(item);
+    const updated = { ...item, kept };
+    if (!kept && (item.superseded || deadline(updated) <= now)) {
+      this.commit({
+        ...state,
+        items: state.items.filter((x) => x !== item),
+        retired: [...state.retired, { request: item.request, until: now + WEEK }],
+      });
+      return null;
+    }
+    this.commit({ ...state, items: state.items.map((x) => (x === item ? updated : x)) });
+    return summary(updated);
+  }
+
+  /** Only a fresh delivery should trigger a notification. Never return page content to a sender. */
+  deliver(
+    by: typeof BRAIN_OWNER | TokenRecord,
+    input: unknown,
+  ): { id: string; duplicate: boolean } {
+    const { scope, sender } = identity(by);
+    const parsed = PageDelivery.safeParse(input);
+    if (!parsed.success)
+      throw new InboxError("invalid", "Check the page, requestId and optional series.");
+    const { requestId, page } = parsed.data;
+    const series = parsed.data.series ? hash(scope, parsed.data.series) : null;
+    const request = hash(scope, requestId);
+    const now = this.clock.now();
+    const { items, retired } = this.current(now);
+    const prior = items.find((x) => x.request === request);
+    if (prior) {
+      if (prior.series !== series || JSON.stringify(prior.page) !== JSON.stringify(page))
+        throw new InboxError(
+          "conflict",
+          "This requestId already delivered another page. Use a new ID for a new delivery.",
+        );
+      return { id: prior.id, duplicate: true };
+    }
+    if (retired.some((x) => x.request === request))
+      throw new InboxError("gone", "Already delivered. The page has expired or been replaced.");
+
+    const previous = series ? items.find((x) => !x.superseded && x.series === series) : undefined;
+    const rest = items.filter((x) => x !== previous || x.kept);
+    if (rest.filter((x) => x.readAt === null).length >= MAX_UNREAD)
+      throw new InboxError(
+        "full",
+        "There are 20 unread pages. Ask the owner to read one on the phone, then retry.",
+      );
+    if (rest.length >= MAX_PAGES)
+      throw new InboxError(
+        "full",
+        "The inbox is full. Release kept pages or wait for a page to expire, then retry.",
+      );
+    if (items.length + retired.length >= MAX_RECEIPTS)
+      throw new InboxError(
+        "full",
+        "Too many recent deliveries. Wait for old receipts to expire, then retry.",
+      );
+
+    const id = randomUUID();
+    this.commit({
+      v: 1,
+      items: [
+        {
+          id,
+          sender,
+          request,
+          series,
+          superseded: false,
+          sentAt: now,
+          readAt: null,
+          kept: false,
+          page,
+        },
+        ...rest.map((x): Item => (x === previous ? { ...x, superseded: true } : x)),
+      ],
+      retired:
+        previous && !previous.kept
+          ? [...retired, { request: previous.request, until: now + WEEK }]
+          : retired,
+    });
+    return { id, duplicate: false };
+  }
+
+  /** A delayed timer (or downtime) must never let a late Keep win. */
+  private current(now: number): Snapshot {
+    const state = this.state;
+    if (!state) throw unavailable();
+    const items = state.items.filter((x) => deadline(x) > now);
+    const retired = state.retired.filter((x) => x.until > now);
+    if (items.length === state.items.length && retired.length === state.retired.length)
+      return state;
+    for (const x of state.items) {
+      const end = deadline(x);
+      if (end <= now && end + WEEK > now) retired.push({ request: x.request, until: end + WEEK });
+    }
+    const next = { ...state, items, retired };
+    this.commit(next);
+    return next;
+  }
+
+  private sweep() {
+    if (!this.state) return;
+    try {
+      const prior = this.state;
+      if (this.current(this.clock.now()) === prior) this.arm(); // commit re-arms on change
+    } catch {
+      // A full disk at expiry blocks reads of stale pages. Retry without an immediate timer loop.
+      this.cancel?.();
+      this.cancel = this.clock.later(60_000, () => this.sweep());
+    }
+  }
+
+  private arm() {
+    this.cancel?.();
+    if (!this.state) return;
+    const next = Math.min(
+      ...this.state.items.map(deadline),
+      ...this.state.retired.map((x) => x.until),
+    );
+    if (Number.isFinite(next))
+      this.cancel = this.clock.later(Math.max(0, Math.min(WEEK, next - this.clock.now())), () =>
+        this.sweep(),
+      );
+  }
+
+  private commit(next: Snapshot) {
+    const tmp = this.file + ".tmp";
+    try {
+      const bytes = Buffer.from(JSON.stringify(next));
+      if (bytes.length > MAX_BYTES) throw unavailable();
+      if (mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }))
+        syncDir(dirname(dirname(this.file)));
+      const fd = openSync(tmp, "wx", 0o600);
+      try {
+        try {
+          writeFileSync(fd, bytes);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
+        }
+        renameSync(tmp, this.file);
+      } catch (e) {
+        rmSync(tmp, { force: true });
+        throw e;
+      }
+      syncDir(dirname(this.file));
+    } catch {
+      if (!this.writeFailed)
+        this.log("pages: cannot save inbox. Check free space and permissions.");
+      this.writeFailed = true;
+      throw unavailable();
+    }
+    this.writeFailed = false;
+    this.state = next;
+    this.arm();
+  }
+}

@@ -101,6 +101,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/log.jsonl         the brain log: what was sent to the brain and what came back (log.1.jsonl: the one before)
   brain/headline-jobs.json  when the agents' headline jobs of the last day ran ({"v":1,"sent":[ms,…]}: times only), for the caps
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
+  pages/inbox.json        sent pages, read times, Keep and delivery receipts (mode 0600, [Page inbox](#page-inbox))
   push.json               the phones' Web Push subscriptions, one each (mode 0600; [Web Push](#web-push-questions-on-the-phone-292))
   firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
   firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
@@ -127,9 +128,10 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   written first, then the old file is renamed to `schedules.json.migrated-<time>` and kept. A
   migration cut short runs again at the next start; what it wrote already wins. An app whose
   moved entries are over its new budget keeps them all and may then only shrink.
-- **A corrupt file** (not JSON, or not the expected shape) is logged and renamed to
+- **A corrupt file** (invalid JSON or unexpected shape) is logged and renamed to
   `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
-  newest manifest version falls back to the one before.
+  newest manifest version falls back to the one before. The [page inbox](#page-inbox)
+  stays in place for recovery.
 - **Reported agents come back** (#84): every agent the agents API knows is a document in
   `agents/`, written when it changes (a report that changes nothing rewrites it at most once a
   minute, for its "last heard" time). At start the hub puts them back as they were, before a
@@ -169,8 +171,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   skipped with one line in the log (`format.ts`: "… is in format 2 (written by openshrimp …);
   this hub reads format 1: left as it is"), never set aside as corrupt; a new write of that
   same item in the older format replaces it, which the newer hub reads. **What code guards
-  today:** the agents' documents (`format.ts`), and `launch.json` (`"v"`; the hub reads a newer
-  one as none and says so). The update files keep a newer hub's fields when they write
+  today:** the agents' documents (`format.ts`), the page inbox and `launch.json` (the hub reads
+  a newer one as none and says so). The update files keep a newer hub's fields when they write
   ([Updates](#updates-openshrimp-update)). **For everything else it is a process rule today**,
   not a check: tokens, pairings, the secret store, the scheduler's files, the apps' manifests,
   stores and runtime records, and the settings. A release that changes how one of them is
@@ -183,6 +185,37 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   again, so the device never offers buttons nobody is waiting for. App widgets come back: the
   apps runtime remembers which widgets each app shows (template, key, state) and puts them back
   at start, before the scheduler fires what came due meanwhile ([apps.md](apps.md#lifecycle)).
+
+### Page inbox
+
+[Sent pages](../adr/0018-pages-and-widgets.md) share one private inbox across the owner’s
+phones. The store is internal to the hub. Only `serve` writes it. Run one hub per data dir.
+
+- **Reading.** Fetching a page leaves it unread. The first acknowledgement starts seven
+  days (168 hours) by the hub clock. Further acknowledgements keep that time. Keep suspends
+  expiry. Releasing Keep restores the original deadline, removing the page at once if it
+  has passed or a newer edition superseded it. Expiry wins at the deadline, even if the
+  timer is late. The hub checks on every operation, at startup and on a timer while idle.
+- **Delivery.** The hub derives attribution from the brain or a verified assistant token.
+  A `series` replaces its previous edition unless kept. Series and `requestId` are scoped to
+  the sender (the brain across restarts, or a credential across sessions). Give each delivery
+  a fresh request ID, and reuse it only to retry the same content and series. A retry returns
+  the original ID. A changed request conflicts. For seven days after removal a receipt
+  (request digest and expiry only) prevents late retries from restoring the page. After
+  that the hub forgets the ID. No page content goes in the store’s logs.
+- **Limits.** At most 20 unread after replacement, 80 pages total including kept ones,
+  24 KiB per page and 512 live plus retired request IDs combined. The hub refuses a new
+  delivery over a limit. It never evicts an unrelated page to make room.
+- **Storage.** One compact JSON snapshot (format 1, at most 2 MiB), plaintext on disk. Keep
+  backups private. A write flushes a 0600 temporary file and renames it over the snapshot
+  before reporting success. Startup removes a leftover `inbox.json.tmp`. A failed expiry
+  write makes the inbox unavailable until cleanup succeeds. Cleanup retries after a minute.
+- **Recovery and rollback.** A damaged, unreadable or newer snapshot disables the inbox
+  alone. The hub leaves the file in place. Stop the hub, save a private copy and check
+  permissions. Restore a known good snapshot from backup if needed, then restart. Restoring
+  an older snapshot loses changes since the backup, including reads and retry records.
+  Hubs predating pages ignore this directory. Leave it intact on rollback. Re-upgrade
+  with a compatible reader to resume cleanup, including time spent offline.
 
 ### Schedules
 

@@ -1227,6 +1227,7 @@ export function serve(opts: ServeOptions): Serving {
       void connections.stop();
       system?.stop();
       void releaseChecks?.stop();
+      data?.pages.close();
       void data?.schedules.stop();
       void apps?.stop();
       agents.close();
@@ -1296,6 +1297,7 @@ export function serve(opts: ServeOptions): Serving {
       stopRequests();
       // A run waiting for a person's answer (#139) would keep the scheduler waiting: a No.
       apps?.mcp.closeAsks();
+      data?.pages.close();
       await data?.schedules.stop();
       await apps?.stop();
       agents.close();

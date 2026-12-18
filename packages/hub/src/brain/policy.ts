@@ -54,6 +54,8 @@ export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   send_page: "runs",
   list: "runs",
   guide: "runs",
+  // Keep the legacy approval policy, but recognise it as a hub tool for logging.
+  app_guide: "asks",
   app_list: "runs",
   show: "runs",
   update: "runs",

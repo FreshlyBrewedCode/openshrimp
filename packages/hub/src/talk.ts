@@ -1475,7 +1475,8 @@ export class TalkFlow {
     this.opts.brainLog?.append({
       kind: "tool",
       tool,
-      args: cut(JSON.stringify(args ?? {}), LOG_CUT),
+      // The legacy alias ignores all arguments, including any draft sent by mistake.
+      args: tool === "app_guide" ? "{}" : cut(JSON.stringify(args ?? {}), LOG_CUT),
       result: cut(out, LOG_CUT),
       ...(r.isError ? { error: true as const } : {}),
     });

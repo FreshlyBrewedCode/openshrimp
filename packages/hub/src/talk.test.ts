@@ -1590,6 +1590,7 @@ describe("send_page over MCP", () => {
     const env = await start([
       [
         { tool: "guide", input: { topic: "page", ...input } },
+        { tool: "app_guide", input },
         { tool: "guide", input: { topic: "page" } },
         { tool: "send_page", input: { ...input, sender: "private-spoof" } },
         { approval: "send_page", input },

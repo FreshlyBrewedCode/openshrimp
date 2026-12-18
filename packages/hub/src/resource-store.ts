@@ -157,6 +157,22 @@ export class ResourceStore {
     return this.entries;
   }
 
+  /** A stable cursor even if a source on an earlier page is retired between calls. */
+  find(by: Sender, after?: Resource["resourceId"]) {
+    const owner = scope(by);
+    const matches = this.current()
+      .filter(
+        (x) => x.owner === owner && x.until === null && (!after || x.resource.resourceId > after),
+      )
+      .map((x) => x.resource)
+      .sort((a, b) => (a.resourceId < b.resourceId ? -1 : 1));
+    const resources = structuredClone(matches.slice(0, 8));
+    return {
+      resources,
+      next: matches.length > resources.length ? resources.at(-1)!.resourceId : null,
+    };
+  }
+
   get(by: Sender, ref: Ref): Resource | null {
     const owner = scope(by);
     const entry = this.current().find(

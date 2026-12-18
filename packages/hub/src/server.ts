@@ -22,6 +22,7 @@ import {
   type Clock,
   type Log,
 } from "./hub.ts";
+import { livePage } from "./mcp-live-page.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
@@ -974,6 +975,8 @@ export function serve(opts: ServeOptions): Serving {
         if (!caller) return unauthorized();
         srv.timeout(req, 0); // an `ask` waits for the user
         const pages = data?.pages;
+        // Only the in-memory token resolves to this sender. A token name grants nothing.
+        const assistant = caller.sender === BRAIN_OWNER;
         return handleMcp(hub, req, {
           owner: caller.owner,
           compose: caller.compose,
@@ -982,8 +985,9 @@ export function serve(opts: ServeOptions): Serving {
           log,
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
-          talk: caller.owner === BRAIN_OWNER ? talkMcp : null,
-          connections: caller.owner === BRAIN_OWNER ? connections : null,
+          livePage: assistant && data ? (args) => livePage(data, args) : undefined,
+          talk: assistant ? talkMcp : null,
+          connections: assistant ? connections : null,
           agents,
         });
       }

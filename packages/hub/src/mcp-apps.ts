@@ -246,8 +246,14 @@ export class AppTools {
    */
   private actionNames(reserved: readonly string[]): Map<string, ActionTool & { running: boolean }> {
     // app_guide: the old name of `guide {topic: "app"}`, still answered (mcp.ts).
-    // Reserve send_page here too so app_list and app_keep never advertise a shadow tool.
-    const taken = new Set<string>([...reserved, ...APP_TOOLS, "app_guide", "send_page"]);
+    // Reserve both page tools here so app_list and app_keep never advertise a shadow tool.
+    const taken = new Set<string>([
+      ...reserved,
+      ...APP_TOOLS,
+      "app_guide",
+      "send_page",
+      "live_page",
+    ]);
     const apps = this.apps
       .list()
       .filter((a) => a.state !== "broken")

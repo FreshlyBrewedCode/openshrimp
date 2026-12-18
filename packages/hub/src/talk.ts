@@ -1460,13 +1460,14 @@ export class TalkFlow {
   /** A tool call the brain made over MCP, with its result: into the brain log. */
   observe(tool: string, args: unknown, r: CallToolResult) {
     if (tool === "reply" || tool === "say") return;
-    // A report may contain private links. Even failed calls can carry the entire draft.
-    if (tool === "send_page" || (tool === "guide" && r.isError)) {
+    // A failed call can carry a whole draft. A successful lookup can return private rows.
+    if (tool === "send_page" || tool === "live_page" || (tool === "guide" && r.isError)) {
+      const success = tool === "send_page" ? "delivered" : "ok";
       this.opts.brainLog?.append({
         kind: "tool",
         tool,
         args: "[private]",
-        result: r.isError ? "failed" : r.structuredContent?.duplicate ? "duplicate" : "delivered",
+        result: r.isError ? "failed" : r.structuredContent?.duplicate ? "duplicate" : success,
         ...(r.isError ? { error: true as const } : {}),
       });
       return;

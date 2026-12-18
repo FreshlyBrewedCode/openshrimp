@@ -163,6 +163,19 @@ describe("the tool list", () => {
     expect(
       names(toolList(true, tools, { pages: true })).filter((n) => n === "send_page"),
     ).toHaveLength(1);
+    expect(
+      await apps.keep({
+        ...appWith("live", 0),
+        actions: { page: { description: "x", code: "return 2;" } },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(tools.isActionTool("live_page")).toBe(false);
+    expect(names(toolList(true, tools, { pages: true }))).not.toContain("live_page");
+    expect(
+      names(toolList(true, tools, { pages: true, livePage: true })).filter(
+        (n) => n === "live_page",
+      ),
+    ).toHaveLength(1);
     expect(actionToolName("a".repeat(32), "b".repeat(40))).toBeNull();
     expect(actionToolName("my-app", "go")).toBe("my_app_go");
   });

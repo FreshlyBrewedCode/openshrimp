@@ -15,6 +15,7 @@ import {
   widgetGuide,
 } from "@openshrimp/schema";
 import { z } from "zod";
+import { LIVE_PAGE_GUIDE, LIVE_PAGE_TOOL } from "./mcp-live-page.ts";
 import { InboxError, type PageInbox } from "./pages.ts";
 import { compile } from "./compile.ts";
 import type { Actor, Hub, PutAwayResult, Snapshot } from "./hub.ts";
@@ -186,6 +187,8 @@ export interface ToolListOptions {
   talk?: boolean;
   /** A verified sender and an inbox are available. */
   pages?: boolean;
+  /** Only when the server supplied the built-in assistant's live page capability. */
+  livePage?: boolean;
   /** The brain's tools for the connections (connections/proxy.ts), after the hub's. */
   connections?: BrainConnections | null;
 }
@@ -246,6 +249,7 @@ export function toolList(compose = true, apps?: AppTools | null, opts: ToolListO
     ...(opts.talk ? [REPLY_TOOL, SAY_TOOL] : []),
     ...composeTools(Boolean(apps), opts),
     ...(opts.pages ? [SEND_PAGE_TOOL] : []),
+    ...(opts.livePage ? [LIVE_PAGE_TOOL] : []),
     ...(apps?.tools(RESERVED) ?? []),
     ...(opts.talk ? (opts.connections?.brainTools() ?? []) : []),
   ];
@@ -454,6 +458,8 @@ export interface McpContext extends Actor {
   apps?: AppTools | null;
   /** Write only. The server binds the verified identity before dispatch. */
   sendPage?: (args: unknown) => ReturnType<PageInbox["deliver"]>;
+  /** Bound only by the server after checking the brain's bearer token. */
+  livePage?: (args: unknown) => CallToolResult;
   /** `show` with the whole widget schema up front (ToolListOptions). */
   fullSchema?: boolean;
   /**
@@ -504,6 +510,8 @@ export async function callTool(
     return name === "reply" ? ctx.talk.reply(a.text, a.done) : ctx.talk.say(a.text, a.done);
   }
   switch (name) {
+    case "live_page":
+      return ctx.livePage ? ctx.livePage(args) : text("Tool unavailable.", true);
     case "send_page": {
       if (!ctx.sendPage) return text("This hub has no page inbox.", true);
       try {
@@ -637,6 +645,8 @@ export async function callTool(
         return text("This hub runs no apps (it has no data dir), so there is no app guide.", true);
       if (a.data.topic === "page" && !ctx.sendPage)
         return text("This hub has no page inbox.", true);
+      if (a.data.topic === "page" && ctx.livePage)
+        return text(GUIDE_TOPICS.page() + "\n\n" + LIVE_PAGE_GUIDE);
       if (a.data.topic === "widget") noteGuideRead(hub, ctx.owner);
       return text(GUIDE_TOPICS[a.data.topic]());
     }
@@ -708,6 +718,7 @@ export async function handleMcp(
     fullSchema: ctx.fullSchema,
     talk: Boolean(ctx.talk),
     pages: Boolean(ctx.sendPage),
+    livePage: Boolean(ctx.livePage),
     connections: ctx.connections,
   });
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));

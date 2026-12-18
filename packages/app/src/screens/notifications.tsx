@@ -31,10 +31,17 @@ export function cannotWords(
 const service = () =>
   typeof navigator !== "undefined" && isIos()
     ? "Apple's push service"
-    : "your browser's push service (Google's, Mozilla's or Apple's)";
+    : "Your browser's push service (Google's, Mozilla's or Apple's)";
+
+function previewWords({ on, pages, preview }: Notifications) {
+  if (!preview)
+    return pages ? "“Your assistant sent you something.”" : "Only who asks, in general words.";
+  if (!pages) return "Who asks and the question, cut short.";
+  return on ? "Who asks and the question, or just the page title." : "Only the page title.";
+}
 
 /**
- * Notifications (Web Push, #292): one switch, off by default; what a notification shows; who
+ * Notifications (Web Push, #292): two switches, off by default; what a notification shows; who
  * sees what; a test. Turning it on asks the phone's permission, so the switch calls the client
  * straight from the press.
  */
@@ -48,12 +55,14 @@ export function NotificationsPage() {
   useEffect(() => hub.prepareNotifications?.(), [hub]);
   const cannot = cannotWords(n.can, info.name);
   const device = thisDevice();
-  const set = (on: boolean, preview: boolean) => {
+  const active = n.on || n.pages === true;
+  const offersPages = n.pages !== undefined;
+  const set = (on: boolean, preview: boolean, pages = n.pages) => {
     setBusy(true);
     setTest(null);
     // Not awaited before the call: the permission is asked inside this press.
     hub
-      .setNotifications(on, preview)
+      .setNotifications(on, preview, pages)
       .catch((e: unknown) => say(e instanceof HubError ? e.fix : "That did not work. Try again."))
       .finally(() => setBusy(false));
   };
@@ -64,95 +73,95 @@ export function NotificationsPage() {
       .then((r) => setTest(r.text))
       .catch((e: unknown) => setTest(e instanceof HubError ? e.fix : "That did not work."));
   };
+  const choice = (
+    name: string,
+    label: string,
+    on: boolean,
+    change: (v: boolean) => void,
+    detail: string,
+    alt: boolean,
+  ) => (
+    <Pane alt={alt} minHeight={108}>
+      <div className="col" style={{ padding: "16px 0" }}>
+        <div className="n">{name}</div>
+        <div className="d" style={{ marginTop: 4 }}>
+          {detail}
+        </div>
+      </div>
+      {(n.can === "yes" || on) && (
+        <Seg
+          label={label}
+          value={on ? "on" : "off"}
+          options={[
+            { value: "on", label: "On" },
+            { value: "off", label: "Off" },
+          ]}
+          disabled={busy}
+          onChange={(v) => change(v === "on")}
+        />
+      )}
+    </Pane>
+  );
   return (
     <Screen
       kind="settings"
       name="Settings"
       title="Notifications"
-      sub="When something asks you while the app is closed."
+      sub={
+        cannot ??
+        (n.lapsed
+          ? `${info.name} has a new notification key. Turn notifications on again.`
+          : "Even when the app is closed.")
+      }
       strip={
         <Strip>
-          {n.on && (
-            <Key variant="line" onClick={sendTest} disabled={test === "Sending…"}>
+          {active && (
+            <Key variant="line" onClick={sendTest} disabled={busy || test === "Sending…"}>
               Send a test
             </Key>
           )}
         </Strip>
       }
     >
-      <Pane alt minHeight={128}>
-        <div className="col" style={{ padding: "16px 0" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div className="n big" style={{ flex: 1, minWidth: 0 }}>
-              Questions
-            </div>
-            {n.can !== "hub" && (n.can === "yes" || n.on) && (
-              <Seg
-                label="Notifications for questions"
-                value={n.on ? "on" : "off"}
-                options={[
-                  { value: "on", label: "On" },
-                  { value: "off", label: "Off" },
-                ]}
-                onChange={(v) => !busy && set(v === "on", n.preview)}
-              />
-            )}
-          </div>
-          <div className="d" style={{ marginTop: 4 }}>
-            {busy
-              ? "One moment…"
-              : n.on
-                ? `On for this ${device}: an agent's, an app's or your assistant's question shows here once, a few seconds after it came, if nobody answered it at the desk.`
-                : n.lapsed
-                  ? `Off: ${info.name} has a new notification key, so this ${device}'s subscription stopped working. Turn them on again.`
-                  : "Off. Your hub sends nothing for it."}
-          </div>
-          {cannot && (
-            <div className="d ink" style={{ marginTop: 6 }}>
-              {cannot}
-            </div>
-          )}
-          {test && (
-            <output className="d ink" style={{ marginTop: 6, display: "block" }}>
-              {test}
-            </output>
-          )}
-        </div>
-      </Pane>
-      {n.on && (
-        <Pane minHeight={128}>
-          <div className="col" style={{ padding: "16px 0" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <div className="n" style={{ flex: 1, minWidth: 0 }}>
-                Show the text
-              </div>
-              <Seg
-                label="Show the question in the notification"
-                value={n.preview ? "on" : "off"}
-                options={[
-                  { value: "on", label: "On" },
-                  { value: "off", label: "Off" },
-                ]}
-                onChange={(v) => !busy && set(true, v === "on")}
-              />
-            </div>
-            <div className="d" style={{ marginTop: 4 }}>
-              {n.preview
-                ? "Who asks and the question, cut short."
-                : "Only who asks, in general words: “An agent asks you something”."}{" "}
-              {device === "phone"
-                ? "A locked phone shows notifications to anyone who picks it up."
-                : "Anyone at this computer sees them."}
-            </div>
-          </div>
+      {test && (
+        <Pane>
+          <output className="d ink">{test}</output>
         </Pane>
       )}
-      <Pane alt={n.on} minHeight={110}>
+      {choice(
+        "Questions",
+        "Notifications for questions",
+        n.on,
+        (on) => set(on, n.preview),
+        "When nobody answers at the desk within a few seconds.",
+        true,
+      )}
+      {offersPages &&
+        choice(
+          "Sent to you",
+          "Notifications for sent pages",
+          n.pages === true,
+          (pages) => set(n.on, n.preview, pages),
+          n.preview
+            ? "With “Show the text” on, a new page shows its title."
+            : "When a page arrives. With this off, it still waits in the app.",
+          false,
+        )}
+      {active &&
+        choice(
+          "Show the text",
+          "Show the text in notifications",
+          n.preview,
+          (preview) => set(n.on, preview),
+          `${previewWords(n)} ${device === "phone" ? "Anyone can see it on a locked phone." : "Anyone at this computer can see it."}`,
+          offersPages,
+        )}
+      <Pane alt={active !== offersPages} minHeight={110}>
         <div className="col" style={{ padding: "14px 0" }}>
           <div className="lab">Who sees what</div>
           <div className="d ink" style={{ marginTop: 5 }}>
-            {info.name} sends each notification through {service()}
-            {`. It sees that one was sent and when, never what it says: the text is encrypted for this ${device}. Off, your hub sends nothing and calls no one.`}
+            {service()} sees when a notification goes out, never what it says. The text is encrypted
+            for this {device}.
           </div>
         </div>
       </Pane>

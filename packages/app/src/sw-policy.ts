@@ -48,10 +48,11 @@ export function cacheKey(url: URL, scope: URL): string {
 export interface Shown {
   title: string;
   body: string;
-  /** One notification per question (a newer push of the same question replaces it). */
+  /** One notification per question or page delivery. */
   tag: string;
   /** The question a tap opens. */
   ask?: string;
+  pageId?: string;
   /** The questions still open when it was sent: the worker closes the others' notifications. */
   open?: string[];
 }
@@ -66,6 +67,15 @@ const text = (v: unknown, max: number): string | null =>
  */
 export function shownFor(data: unknown): Shown {
   const m = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  if (m.kind === "page") {
+    if (!isPageId(m.pageId)) return shownFor(null);
+    return {
+      title: text(m.title, 80) ?? "OpenShrimp",
+      body: text(m.body, 200) ?? "A page was sent to you.",
+      tag: `page:${m.pageId}`,
+      pageId: m.pageId,
+    };
+  }
   const ask = typeof m.ask === "string" && m.ask.length <= 128 ? m.ask : undefined;
   const open = Array.isArray(m.open)
     ? m.open.filter((x): x is string => typeof x === "string").slice(0, 50)
@@ -105,12 +115,18 @@ export async function showPush(reg: PushRegistration, shown: Shown, icon: string
   await reg.showNotification(shown.title, {
     body: shown.body,
     tag: shown.tag,
-    data: shown.ask ? { ask: shown.ask } : {},
+    data: shown.pageId ? { pageId: shown.pageId } : shown.ask ? { ask: shown.ask } : {},
     icon,
   });
 }
 
-/** Where a tap on a notification goes: the question, or the app's home. */
-export function hashFor(ask: unknown): string {
+// Keep the worker small. The inbox uses UUIDv4 delivery IDs.
+const isPageId = (id: unknown): id is string =>
+  typeof id === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id);
+
+/** Where a tap goes: one delivery, one question or the app's home. */
+export function hashFor(ask: unknown, pageId?: unknown): string {
+  if (isPageId(pageId)) return `#/sent/${pageId}`;
   return typeof ask === "string" && ask ? `#/asks/${encodeURIComponent(ask)}` : "#/";
 }

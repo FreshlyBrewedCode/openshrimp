@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useHub, useLive, useNow } from "../hub/react.tsx";
-import { HubError, type Role } from "../hub/types.ts";
+import { HubError, type Notifications, type Role } from "../hub/types.ts";
 import type { Route } from "../nav/routes.ts";
 import { Icon } from "../ui/icons.tsx";
 import { useThisPhone } from "../phone/context.tsx";
@@ -16,6 +16,12 @@ const headlineWords = ({ source }: { source: string }) =>
 
 const roleDetail = (r: Role) =>
   r.address ? `${r.model} · ${r.address}` : `over ${r.via} · model ${r.model}`;
+
+function notificationDetail({ on, pages, preview }: Notifications) {
+  if (pages) return on ? "Questions and sent pages" : "Sent pages only";
+  if (on) return preview ? "Questions, with their text" : "Questions, without their text";
+  return pages === undefined ? "Questions while the app is closed" : "Questions and sent pages";
+}
 
 /** The brain per role, the secret store's line, what leaves the hub, the hub itself. */
 export function Settings() {
@@ -70,12 +76,8 @@ export function Settings() {
         row(
           s.roles.length % 2 === 0,
           "Notifications",
-          notes.on ? "On" : "Off",
-          notes.on
-            ? notes.preview
-              ? "Questions, with their text"
-              : "Questions, without their text"
-            : "Questions while the app is closed",
+          notes.on || notes.pages ? "On" : "Off",
+          notificationDetail(notes),
           { name: "notifications" },
         )}
       {updates &&

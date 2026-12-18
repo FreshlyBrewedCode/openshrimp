@@ -74,6 +74,40 @@ describe("what a push shows (#292)", () => {
     expect(hashFor(undefined)).toBe("#/");
   });
 
+  test("a page keeps only its delivery ID and can't close or open a question", async () => {
+    const pageId = crypto.randomUUID();
+    const shown = shownFor({
+      v: 1,
+      kind: "page",
+      pageId,
+      ask: "other",
+      open: [],
+      title: "OpenShrimp",
+      body: "A page was sent to you.",
+    });
+    expect(shown).toEqual({
+      title: "OpenShrimp",
+      body: "A page was sent to you.",
+      pageId,
+      tag: `page:${pageId}`,
+    });
+    let data: unknown;
+    await showPush(
+      {
+        getNotifications: async () => [],
+        showNotification: async (_, options) => {
+          data = options.data;
+        },
+      },
+      shown,
+      "icon",
+    );
+    expect(data).toEqual({ pageId });
+    expect(hashFor(undefined, pageId)).toBe(`#/sent/${pageId}`);
+    expect(hashFor(undefined, "../asks/x")).toBe("#/");
+    expect(shownFor({ kind: "page", pageId: "bad", ask: "other" })).toEqual(shownFor(null));
+  });
+
   test("anything else still shows a plain notification (iOS wants one per push), as text", () => {
     expect(shownFor(null)).toEqual({
       title: "OpenShrimp",

@@ -15,7 +15,7 @@ import {
  * `Service-Worker-Allowed`).
  *
  * It also shows the notifications of Web Push (#292): one per push (iOS wants one for every
- * push), and a tap opens that question. It keeps nothing of them: no cache, no storage; what a
+ * push), and a tap opens that question or page. It keeps nothing of them: no cache, no storage; what a
  * notification says lives in the phone's notification list only.
  */
 
@@ -125,14 +125,14 @@ sw.addEventListener("push", (e) => {
 });
 
 sw.addEventListener("notificationclick", (e) => {
-  const ask = (e.notification.data as { ask?: unknown } | null)?.ask;
+  const data = e.notification.data as { ask?: unknown; pageId?: unknown } | null;
   e.notification.close();
-  const hash = hashFor(ask);
+  const hash = hashFor(data?.ask, data?.pageId);
   e.waitUntil(
     (async () => {
       const s = scope();
       const open = (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).find(
-        (c) => c.url.startsWith(s.href),
+        (c) => c.url.startsWith(s.href) && !new URL(c.url).searchParams.has("fixture"),
       );
       if (open) {
         // The app moves there itself (main.tsx): a page already open keeps its link.

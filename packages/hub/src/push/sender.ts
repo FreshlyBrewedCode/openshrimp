@@ -86,6 +86,7 @@ export interface SendOptions {
   padTo?: number;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  current?: () => boolean;
 }
 
 /** Encrypts `message` for the subscription and POSTs it to its push service. Never throws. */
@@ -116,6 +117,7 @@ export async function sendPush(
   }
   const f = o.fetch ?? fetch;
   try {
+    if (o.current && !o.current()) return { kind: "failed", why: "subscription changed" };
     const res = await f(check.url.href, {
       method: "POST",
       redirect: "manual",

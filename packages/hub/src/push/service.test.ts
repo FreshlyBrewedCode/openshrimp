@@ -218,7 +218,7 @@ describe("the push service", () => {
     expect(t.fake.calls).toEqual([]);
     expect(await t.secrets.list()).toEqual([]);
     expect(existsSync(join(t.dir, PUSH_FILE))).toBe(false);
-    expect(t.push.state("key-pixel")).toEqual({ on: false, preview: false });
+    expect(t.push.state("key-pixel")).toEqual({ on: false, pages: false, preview: false });
   });
 
   test("the VAPID key is made once, in the secret store, and stays", async () => {
@@ -277,6 +277,71 @@ describe("the push service", () => {
     expect(t.fake.received).toEqual([]);
   });
 
+  test("pages have a separate opt-in, survive renewal and never start the question timer", async () => {
+    const t = setup();
+    const phone = { key: "key-pixel", name: "pixel" };
+    const sub = t.fake.subscribe(await t.push.publicKey());
+    const page = { id: crypto.randomUUID(), sender: "Client reports", title: "Private title" };
+    await t.push.subscribe(phone, { ...sub, channels: "pages", preview: false });
+    expect(t.clock.nextTimer()).toBeUndefined();
+    const file = join(t.dir, PUSH_FILE);
+    const stored = JSON.parse(readFileSync(file, "utf8"));
+    expect(stored.v).toBe(1);
+    expect(stored.phones).toEqual({}); // all an older hub can see
+    expect(stored.pagesOnly[phone.key].endpoint).toBe(sub.endpoint);
+    const again = setup({ dir: t.dir, secrets: t.secrets });
+    expect(again.push.state(phone.key)).toEqual({ on: false, pages: true, preview: false });
+    expect(again.clock.nextTimer()).toBeUndefined();
+    again.push.close();
+    const other = await t.on("key-ipad", true); // old question subscriber with previews
+    t.push.page(page);
+    t.setAsks([ask("widget:a")]);
+    await t.step(PUSH_DELAY_MS + PUSH_LOOK_MS);
+    expect(t.fake.messages(other.endpoint).map((m) => m.kind)).toEqual(["ask"]);
+    expect(t.fake.messages(sub.endpoint)).toEqual([
+      {
+        v: 1,
+        kind: "page",
+        pageId: page.id,
+        title: "OpenShrimp",
+        body: "A page was sent to you.",
+      },
+    ]);
+    // A question-only client resending an existing subscription preserves the page choice.
+    await t.push.subscribe(phone, { ...sub, channels: "both", preview: true });
+    await t.push.subscribe(phone, { ...sub, preview: true });
+    expect(t.push.state(phone.key)).toEqual({ on: true, pages: true, preview: true });
+    t.push.page({ ...page, id: crypto.randomUUID() });
+    await waitFor(() => t.fake.messages(sub.endpoint).length === 2, "second delivery");
+    const pushes = t.fake.received.filter((r) => r.endpoint === sub.endpoint);
+    expect(pushes[1]!.message.body).toBe(page.title);
+    expect(pushes[1]!.bytes).toBe(pushes[0]!.bytes);
+    expect(pushes[1]!.headers.urgency).toBe("normal");
+    expect(pushes[1]!.headers.topic).toBeUndefined();
+    expect(JSON.stringify(pushes.map((p) => p.message))).not.toContain(page.sender);
+    expect(t.lines.join(" ")).not.toContain(page.title);
+    await t.push.subscribe(phone, { ...sub, channels: "questions", preview: true });
+    expect(JSON.parse(readFileSync(file, "utf8")).pagesOnly).toEqual({});
+    await t.step(PUSH_DELAY_MS + PUSH_LOOK_MS);
+    expect(t.fake.messages(sub.endpoint)).toHaveLength(2);
+    expect(t.push.state(phone.key)).toEqual({ on: true, pages: false, preview: true });
+  });
+
+  test("a removed phone gets no page, even when removed during encryption", async () => {
+    const t = setup();
+    const phone = { key: "key-pixel", name: "pixel" };
+    const sub = t.fake.subscribe(await t.push.publicKey());
+    await t.push.subscribe(phone, { ...sub, channels: "pages", preview: true });
+    const page = { id: crypto.randomUUID(), sender: "Your assistant", title: "Report" };
+    t.push.page(page);
+    t.phones.delete(phone.key);
+    await t.step(PUSH_LOOK_MS);
+    expect(t.fake.calls).toEqual([]);
+    t.push.page(page);
+    expect(t.push.state(phone.key).pages).toBe(false);
+    expect(t.fake.calls).toEqual([]);
+  });
+
   test("a burst: one push, then one more for what came meanwhile, never more than one per gap", async () => {
     const t = setup();
     const s = await t.on();
@@ -322,7 +387,7 @@ describe("the push service", () => {
     expect(m.title).toBe("Your assistant");
     expect(m.body).toStartWith("Send the mail to Robin? xxx");
     expect((m.body as string).length).toBe(140);
-    expect(t.push.state("key-pixel")).toEqual({ on: true, preview: true });
+    expect(t.push.state("key-pixel")).toEqual({ on: true, pages: false, preview: true });
     // Without preview the question never travels, not even encrypted.
     expect(messageFor(ask("widget:z"), 0, false).body).not.toContain("Deploy");
     expect(messageFor(ask("widget:z"), 1, false).body).toBe(
@@ -377,8 +442,13 @@ describe("the push service", () => {
     const t = setup();
     await t.on("key-pixel", true);
     t.push.close();
+    // A pre-pages hub wrote only the phones map, with no channels field.
+    const file = join(t.dir, PUSH_FILE);
+    const { phones } = JSON.parse(readFileSync(file, "utf8"));
+    delete phones["key-pixel"].channels;
+    writeFileSync(file, JSON.stringify({ v: 1, phones }));
     const again = setup({ dir: t.dir });
-    expect(again.push.state("key-pixel")).toEqual({ on: true, preview: true });
+    expect(again.push.state("key-pixel")).toEqual({ on: true, pages: false, preview: true });
     again.push.close();
     writeFileSync(join(t.dir, PUSH_FILE), "{nope");
     const broken = setup({ dir: t.dir });

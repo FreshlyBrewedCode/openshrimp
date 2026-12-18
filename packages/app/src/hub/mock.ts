@@ -180,6 +180,7 @@ export class MockHubClient implements HubClient {
       can: "yes",
       on: false,
       preview: false,
+      pages: false,
       ...o.notifications,
     });
     const asks: Ask[] = [];
@@ -374,9 +375,13 @@ export class MockHubClient implements HubClient {
     return { counted: true };
   }
 
-  async setNotifications(on: boolean, preview: boolean): Promise<void> {
+  async setNotifications(
+    on: boolean,
+    preview: boolean,
+    pages = this.notifications.get().pages,
+  ): Promise<void> {
     const n = this.notifications.get();
-    if (on && n.can !== "yes")
+    if ((on || pages) && n.can !== "yes")
       throw new HubError(
         "refused",
         n.can === "blocked"
@@ -385,12 +390,18 @@ export class MockHubClient implements HubClient {
       );
     await this.wait();
     const { lapsed: _lapsed, ...rest } = n;
-    this.notifications.set({ ...rest, on, preview });
+    this.notifications.set({
+      ...rest,
+      on,
+      preview: (on || !!pages) && preview,
+      ...(pages !== undefined ? { pages } : {}),
+    });
   }
 
   async testNotification(): Promise<{ ok: boolean; text: string }> {
     await this.wait();
-    return this.notifications.get().on
+    const { on, pages } = this.notifications.get();
+    return on || pages
       ? { ok: true, text: "Sent. It should show in a moment." }
       : { ok: false, text: "Notifications are off for this phone." };
   }

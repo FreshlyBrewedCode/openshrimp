@@ -145,6 +145,9 @@ export class PageInbox {
   private retryCleanupAt = 0;
   private parentSynced = false;
 
+  /** Best effort, after commit only. No replay on load or retry. */
+  onDelivery?: (page: Pick<PageSummary, "id" | "sender" | "title">) => void;
+
   constructor(
     dir: string,
     private readonly clock: Clock,
@@ -296,6 +299,11 @@ export class PageInbox {
           ? [...retired, { request: previous.request, until: now + WEEK }]
           : retired,
     });
+    try {
+      this.onDelivery?.({ id, sender, title: page.title });
+    } catch {
+      this.log("pages: delivered, but could not notify");
+    }
     return { id, duplicate: false };
   }
 

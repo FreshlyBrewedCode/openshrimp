@@ -233,7 +233,9 @@ With the [brain](#the-brain-the-assistant-over-acp) configured and a
 [phone enrolled](#phones-enrolment-and-the-owner-role-adr-0014), try saying
 “Compare a 35-minute train ride with a 50-minute drive. Send a page to my phone.”
 Open **Sent to you** on Home, then the comparison. Choose **Keep** to hold on to it.
-Delivery means the hub stored it. The phone can be offline. There is no push alert yet.
+Delivery means the hub stored it. The phone can be offline. To get an alert, turn on
+**Settings › Notifications › Sent to you** before asking. Tap the alert to read that delivery.
+[Page notifications](#sent-page-notifications-337) are optional and can fail independently.
 
 The hub offers `send_page` over [MCP](#mcp-tools) with a data dir. The brain sends as
 “Your assistant” and a token with the existing `compose` grant sends as `Client <name>`.
@@ -923,9 +925,30 @@ nix develop -c bun run hub device remove pixel                    # its link clo
   `packages/lab/src/device/owner-pair.test.ts` (a shrimp paired from the phone by its QR code and
   by its code, the simulator's client as the shrimp), `proxy.test.ts` (HTTPS only, the policy).
 
+## Sent page notifications (#337)
+
+Each phone chooses **Sent to you** independently of **Questions**. Both start off, including
+page notifications for phones already getting questions. The two share **Show the text**.
+With it off, the assistant's notification reads “Your assistant sent you something.” A compose
+client's reads “A page was sent to you.” With it on, only the page title can appear as a preview.
+The sender's token name, request ID, series, links and page body stay out of the push.
+
+The inbox calls `PushService.page` once after committing a fresh delivery. Each opted-in phone
+gets one immediate attempt through the [existing Web Push service](#web-push-questions-on-the-phone-292),
+with normal urgency, an hour to deliver and no shared topic that might replace another page.
+Question timing and grouping are separate. A pages-only phone needs no polling timer.
+Retrying the same request within the [receipt window](#page-inbox), loading an inbox,
+reconnecting, reading or keeping a page never sends another alert.
+
+This is best effort. A crash after storage, a failed push or a change of subscription during
+encryption can leave the page in the inbox without an alert. The hub checks pairing again
+before posting. Removing a phone stops future sends but cannot recall a notification already
+with the push service. A tap opens the original delivery by ID over the owner link. Expired
+and replaced pages say [“This one is gone”](../design/builds/pages-notify-gone.png).
+
 ## Web Push: questions on the phone (#292)
 
-A phone that turned notifications on (the app's Settings › Notifications; off by default) gets a
+A phone that turned Questions on (the app's Settings › Notifications; off by default) gets a
 Web Push when an agent, an app or the assistant asks something: once per question, **5 s** after it
 appeared if nobody answered it at the desk, **at most one every 30 s** per phone (what came
 meanwhile is folded into the next: "2 more questions are waiting"). Decisions and reasons:
@@ -947,8 +970,12 @@ answered 410): dropped`. Never the question, never the endpoint's path.
   (Chrome does that without a press); where the browser wants a press for it, the app turns
   notifications off at the hub and says why ("Turn them on again"), never showing On while
   nothing arrives.
-- **Subscriptions** are in `<data dir>/push.json` (`{"v": 1, "phones": {<phone key>: {endpoint,
-p256dh, auth, preview, since}}}`, mode 0600, written atomically): one per phone. `device remove`
+- **Subscriptions** are in `<data dir>/push.json` (format 1, mode 0600, written atomically),
+  one per phone key. Each record has `endpoint`, `p256dh`, `auth`, `preview`, `since` and
+  `channels`. The `phones` map holds `questions` (also the default for an old record) and
+  `both`. The optional `pagesOnly` map holds `pages`. A hub from before #337 sees only
+  question subscribers on rollback. If it rewrites this file it drops page preferences,
+  so turn them on again after upgrading. `device remove`
   drops a phone's (the file watch; every send checks again), as does a 404 or 410 from the push
   service, but only while `devices.json` can be read: a broken or unreadable one pairs nobody,
   and that is not taken as "every phone removed" (nothing is dropped, nothing sent, until it reads
@@ -968,7 +995,7 @@ p256dh, auth, preview, since}}}`, mode 0600, written atomically): one per phone.
   asking you" instead, so every question push has the same length. The 5 s and the 30 s run on a
   monotonic clock (a change of the system's time moves neither); the wall clock is for VAPID's
   `exp` and a subscription's `since` only. Nothing is
-  pushed when a question is answered or withdrawn (iOS punishes silent pushes); the next push
+  pushed when a question is answered or withdrawn (iOS punishes silent pushes); the next question push
   carries the ids still open and the phone closes the rest.
 - **Tests** never reach a real push service: `push/fake-push.ts` is one (it subscribes like a
   browser, checks the VAPID token against the key the subscription was made with, and opens the

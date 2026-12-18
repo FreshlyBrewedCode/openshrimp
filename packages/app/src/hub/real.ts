@@ -399,9 +399,8 @@ export class RealHubClient implements HubClient {
           ? { can: "hub", on: false, preview: false }
           : {
               can: support,
-              on: h!.push!.on,
-              preview: h!.push!.preview,
-              ...(this.pushLapsed && !h!.push!.on ? { lapsed: true } : {}),
+              ...h!.push!,
+              ...(this.pushLapsed && !h!.push!.on && !h!.push!.pages ? { lapsed: true } : {}),
             };
         pushMemo = { key, value };
         return value;
@@ -768,7 +767,11 @@ export class RealHubClient implements HubClient {
     for (const f of [...this.pushListeners]) f();
   }
 
-  async setNotifications(on: boolean, preview: boolean): Promise<void> {
+  async setNotifications(
+    on: boolean,
+    preview: boolean,
+    pages = this.notifications.get().pages,
+  ): Promise<void> {
     this.pushPress++;
     const info = this.hub.get();
     // Checked before the permission is asked: never a prompt for a request that can't go out.
@@ -777,7 +780,9 @@ export class RealHubClient implements HubClient {
         "not-connected",
         `Not connected to ${info.name}. This works again once the link is back.`,
       );
-    if (!on) {
+    if (pages && this.notifications.get().pages === undefined)
+      throw new HubError("unknown", "Update the hub to turn on page notifications.");
+    if (!on && !pages) {
       await this.req("push-unsubscribe", {});
       await this.push.unsubscribe().catch(() => {});
       this.pushChanged();
@@ -793,7 +798,7 @@ export class RealHubClient implements HubClient {
       throw new HubError("refused", pushWords(e));
     }
     this.pushChanged();
-    await this.req("push-subscribe", { ...sub, preview });
+    await this.req("push-subscribe", { ...sub, ...pushPreferences(on, preview, pages) });
   }
 
   async testNotification(): Promise<{ ok: boolean; text: string }> {
@@ -810,7 +815,7 @@ export class RealHubClient implements HubClient {
    * showing On while nothing arrives. And notifications of questions no longer open are closed
    * whenever the asks change.
    */
-  private async resyncPush(preview: boolean): Promise<void> {
+  private async resyncPush({ on, preview, pages }: NonNullable<HubState["push"]>): Promise<void> {
     // A press of the switch meanwhile wins: each step below checks first.
     const press = this.pushPress;
     const pressed = () => this.pushPress !== press;
@@ -839,7 +844,7 @@ export class RealHubClient implements HubClient {
         if (pressed()) return;
       }
     }
-    await this.link.request("push-subscribe", { ...sub, preview });
+    await this.link.request("push-subscribe", { ...sub, ...pushPreferences(on, preview, pages) });
   }
 
   private watchPush(hubTopic: OwnerLive<HubState | null>) {
@@ -847,9 +852,15 @@ export class RealHubClient implements HubClient {
     this.offs.push(
       hubTopic.subscribe(() => {
         const h = hubTopic.get();
-        if (synced || !h?.push?.on || this.link.state.get().kind !== "connected") return;
+        if (
+          synced ||
+          !h?.push ||
+          (!h.push.on && !h.push.pages) ||
+          this.link.state.get().kind !== "connected"
+        )
+          return;
         synced = true;
-        void this.resyncPush(h.push.preview).catch(() => {});
+        void this.resyncPush(h.push).catch(() => {});
       }),
     );
     let last = "";
@@ -914,6 +925,13 @@ export class RealHubClient implements HubClient {
 }
 
 const noop = () => {};
+
+/** Older hubs accept only the original, strict question subscription. */
+function pushPreferences(on: boolean, preview: boolean, pages?: boolean) {
+  if (pages === undefined) return { preview };
+  const channels = pages ? (on ? "both" : "pages") : "questions";
+  return { preview, channels } as const;
+}
 
 /** Why notifications could not be turned on, in words. */
 function pushWords(e: unknown): string {

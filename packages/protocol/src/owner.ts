@@ -334,9 +334,8 @@ export const OwnerRequest = z.discriminatedUnion("op", [
    */
   req("push-key", {}),
   /**
-   * This phone's push subscription (`PushSubscription.toJSON()`): notifications for questions,
-   * to this phone only. It replaces the one this phone had; sent again to change `preview` (the
-   * question's text in the notification). The hub sends only to a known push service's
+   * This phone's push subscription (`PushSubscription.toJSON()`). Replaces the previous one.
+   * Send again to change channels or previews. The hub sends only to a known push service's
    * `https://` address (Apple's, Google's, Mozilla's, Microsoft's).
    */
   req("push-subscribe", {
@@ -344,6 +343,8 @@ export const OwnerRequest = z.discriminatedUnion("op", [
     p256dh: Base64url(65),
     auth: Base64url(16),
     preview: z.boolean(),
+    /** Only when hub.push.pages is present. Older phones subscribe to questions. */
+    channels: z.enum(["questions", "pages", "both"]).optional(),
   }),
   /** Notifications off for this phone: the hub forgets its subscription. */
   req("push-unsubscribe", {}),
@@ -384,12 +385,10 @@ export interface HubState {
   /** This phone's name on the hub. */
   phone: string;
   /**
-   * Notifications for questions on this phone (#292): `on` while the hub holds its push
-   * subscription (it drops it when the push service says it is gone), `preview` when they show
-   * the question's text. Absent: a hub that can't push (before #292, or without a data dir or
-   * secret store).
+   * This phone's questions (`on`), sent pages (`pages`, absent on older hubs) and shared
+   * preview preference. No push object when the hub can't send notifications.
    */
-  push?: { on: boolean; preview: boolean };
+  push?: { on: boolean; preview: boolean; pages?: boolean };
 }
 
 export interface ShrimpItem {
@@ -880,6 +879,7 @@ export type PushMessage =
       body: string;
       open?: string[];
     }
+  | { v: 1; kind: "page"; pageId: string; title: string; body: string }
   | { v: 1; kind: "test"; title: string; body: string };
 
 // ---------- parsing ----------

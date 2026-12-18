@@ -862,6 +862,14 @@
             },
             "preview": {
               "type": "boolean"
+            },
+            "channels": {
+              "type": "string",
+              "enum": [
+                "questions",
+                "pages",
+                "both"
+              ]
             }
           },
           "required": [

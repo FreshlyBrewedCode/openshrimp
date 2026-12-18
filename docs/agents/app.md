@@ -64,7 +64,7 @@ The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 | `theme=light\|dark`    | pins the theme (otherwise the phone's setting)                                                                                                                     |
 | `inset=<top>,<bottom>` | the safe areas a phone would give (screenshots: `54,34`)                                                                                                           |
 | `freeze`               | time values stand still                                                                                                                                            |
-| `notify=`              | Notifications (#292), comma-separated: `on`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub`                            |
+| `notify=`              | Notifications (#292), comma-separated: `on` (questions), `pages`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub`       |
 | `updates=`             | an update moment (#270; adds Bedside, on a battery): `current`, `ask`, `later`, `hub`, `restarting`, `not-back`, `updating`, `done`, `waiting`, `went-back`, `off` |
 
 The mock's shrimp shows **482 916** first; a wrong code makes it show **250 731**, then
@@ -297,13 +297,12 @@ under the cheap model's models shows only when the hub sends `headlines` in the 
 
 ## Notifications (Web Push, #292)
 
-Settings › Notifications (`screens/notifications.tsx`, `#/settings/notifications`): one switch
-for questions, off by default; once on, **Show the text** (the asker and the question's headline
-in the notification; off: "An agent asks you something") and **Send a test**; "Who sees what"
-says the push service sees that a notification was sent and when, never what it says. The row in
-Settings is hidden when the hub can't push (an older hub: `can("push-subscribe")` false, or one
-without a data folder or secret store: no `push` in the `hub` topic). Decisions: ADR 0014's
-amendment of 2026-12-16.
+[Settings › Notifications](../design/builds/pages-notify-settings.png) has two switches,
+**Questions** and **Sent to you**. Each is off until turned on for this phone. Once either
+is on, **Show the text** controls both previews (the asker and question headline, or the
+page title alone). **Send a test** works with either. Switching off the last one removes
+the subscription. A hub without `hub.push.pages` gets the original question controls and
+requests. Without `push-subscribe` or the `push` state, Settings hides Notifications.
 
 - **The browser's side** is `phone/push.ts` (`PushPort`): `support()` (`yes`, `install` for an
   iPhone's Safari tab, `unsupported`, `blocked`), `subscribe(key)` (asks the permission **first,
@@ -311,8 +310,8 @@ amendment of 2026-12-16.
   `userVisibleOnly`; a subscription for another key is replaced), `renew(key)` (the same
   without a press, only when the permission is given; it throws where the browser wants a press),
   `current()` (the subscription and the key it was made with), `unsubscribe()`, `closeExcept(open)`. The client takes it as `RealOptions.push` (tests give a fake).
-- **The client** (`real.ts`): `notifications` (`{can, on, preview}` from the `hub` topic's `push`
-  and the browser), `setNotifications(on, preview)` (checks the link before the permission is
+- **The client** (`real.ts`): `notifications` (`{can, on, pages?, preview}` from the `hub` topic's `push`
+  and the browser), `setNotifications(on, preview, pages)` (checks the link before the permission is
   asked, then `push-subscribe` / `push-unsubscribe`), `testNotification()` (`push-test`),
   `prepareNotifications()` (fetches the hub's key when the screen opens, so the press waits for
   less). Once per run, when the hub says this phone is on, it sends the browser's subscription
@@ -324,14 +323,37 @@ amendment of 2026-12-16.
 - **The service worker** shows one notification per push (`shownFor` and `showPush` in
   `sw-policy.ts`: text only, a plain one when the push can't be read, since iOS wants one for
   every push, and it shows even when the list of notifications can't be had), closes those of
-  questions no longer open (`open` in the push), and a tap opens `#/asks/<id>`: an
-  open app is told by a message (`main.tsx` moves there), else the worker opens the app there. It
-  keeps nothing of a push. A question opened cold says "Opening the question…" until the asks
+  questions no longer open (`open` in a question push), and tags each page by delivery ID.
+  A tap opens `#/asks/<id>` or `#/sent/<id>`. The worker posts the route to an open app
+  (skipping fixture tabs) or opens a new window there. Only the ID goes in notification data.
+  The reader checks the inbox for that exact delivery, never the latest edition.
+  A question opened cold says "Opening the question…" until the asks
   have had a moment to arrive (`ASKS_ARRIVE_MS`), then "Already answered" if it is gone.
 - **Try it by hand:** `try-hub.ts` serves the app; on this computer (loopback is a secure context)
   Chrome can subscribe, and the hub then really sends to Google's push service. Tests and
   screenshots never do: `startKit({push: {fetch}})` takes the hub's fake push service
   (`packages/hub/src/push/fake-push.ts`).
+
+### Installed browser check (#337)
+
+The isolated run used Chromium with a fresh profile, the built PWA installed and launched
+in standalone mode, phone dimensions and an emulated iPhone user agent. The hub kit ran
+with a scripted brain and `FakePushService.fetch`. The browser's PushManager used the fake
+subscription. The fake service verified VAPID and decrypted the actual POST in memory.
+
+1. Enrol, enable both switches and leave previews off. Deliver the synthetic swim report
+   and repeat the request. Dispatch the single decrypted payload as a push in the installed
+   worker and check the notification text and tag with `getNotifications`.
+2. Dispatch its notification click with the app open. Check the [report](../design/builds/pages-notify-open.png),
+   the read acknowledgement and **Keep**. Enable previews and switch off Questions.
+3. Replace an unkept edition. Check the title-only preview and that the older notification
+   opens the [gone explanation](../design/builds/pages-notify-gone.png). Close the app and
+   tap the latest one. Check its exact URL, reader title and read acknowledgement.
+
+Chromium denies focus and window creation to synthetic clicks. The warm check used the worker's
+actual message. The cold check launched the installed app with the URL passed to `openWindow`.
+Real tap activation, background delivery and iPhone behaviour still need a physical playtest.
+No push provider or personal account was used.
 
 ## Updates (#270)
 

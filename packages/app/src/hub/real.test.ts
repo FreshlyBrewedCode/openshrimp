@@ -153,6 +153,7 @@ describe("notifications (Web Push, #292)", () => {
     await until(() => client.notifications.get().can === "yes");
     expect(client.notifications.get()).toEqual({
       can: "yes",
+      pages: false,
       on: false,
       preview: false,
     });
@@ -182,6 +183,70 @@ describe("notifications (Web Push, #292)", () => {
     await until(() => !client.notifications.get().on);
     expect(browser.state.sub).toBeNull();
     expect(JSON.parse(readFileSync(join(k.dirs.data, "push.json"), "utf8")).phones).toEqual({});
+  });
+
+  test("only a fresh delivery pushes, even across a reconnect, a retry and app restart", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ shrimp: "none", push: { fetch: fake.fetch } });
+    const browser = fakeBrowserPush(fake);
+    const { client, stored, store } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().pages === false);
+    const inbox = k.serving.data!.pages;
+    const page = sentFixture(Date.now())[0]!.page;
+    const send = (requestId: string) =>
+      inbox.deliver(BRAIN_OWNER, { requestId, series: "swim", page });
+    await client.setNotifications(true, true);
+    await until(() => client.notifications.get().on);
+    send("before");
+    await client.setNotifications(true, false, true);
+    await until(() => client.notifications.get().pages === true);
+    expect(fake.calls).toEqual([]);
+    const first = send("one");
+    expect(send("one")).toEqual({ ...first, duplicate: true });
+    await until(() => fake.received.length === 1);
+    expect(fake.messages()[0]).toEqual({
+      v: 1,
+      kind: "page",
+      pageId: first.id,
+      title: "OpenShrimp",
+      body: "Your assistant sent you something.",
+    });
+    k.serving.owner.disconnectAll();
+    await until(() => client.hub.get().link.kind === "lost");
+    await until(() => client.hub.get().link.kind === "connected");
+    expect(send("one").duplicate).toBe(true);
+    await client.setNotifications(false, true, true);
+    await until(() => !client.notifications.get().on);
+    expect(browser.state.sub).not.toBeNull();
+    client.stop();
+    const renewed = fake.subscribe(browser.state.key!);
+    browser.state.sub = renewed;
+    const again = await clientFor(stored, { ...deps(k, store), push: browser.port });
+    again.start();
+    cleanups.push(() => again.stop());
+    await until(() =>
+      readFileSync(join(k.dirs.data, "push.json"), "utf8").includes(renewed.endpoint),
+    );
+    expect(again.notifications.get()).toMatchObject({ on: false, pages: true, preview: true });
+    const second = send("two");
+    await until(() => fake.messages(renewed.endpoint).length === 1);
+    expect(fake.messages(renewed.endpoint)[0]).toEqual({
+      v: 1,
+      kind: "page",
+      pageId: second.id,
+      title: "Your assistant",
+      body: page.title,
+    });
+    expect(await again.openPage(first.id)).toEqual({ gone: true });
+    expect(() => send("one")).toThrow(/replaced/);
+    fake.answer(renewed.endpoint, 503);
+    send("three");
+    await until(() => fake.calls.length === 3);
+    expect(send("three").duplicate).toBe(true);
+    await again.setNotifications(false, false, false);
+    expect(browser.state.sub).toBeNull();
+    send("off");
+    expect(fake.calls).toHaveLength(3);
   });
 
   test("a subscription made with a key the hub no longer has is made again, or turned off and said", async () => {
@@ -758,6 +823,43 @@ describe("the client without a hub", () => {
     port.set("shrimps", []);
     expect(c.hub.get().link).toEqual({ kind: "connected" });
     c.stop();
+  });
+
+  test("an older hub gets the original question request and offers no page switch", async () => {
+    const port = fakePort();
+    const sent: unknown[] = [];
+    const fake = new FakePushService();
+    const browser = fakeBrowserPush(fake);
+    const key = Buffer.from(newP256Pair().pub).toString("base64url");
+    port.request = (async (op: string, args: unknown) => {
+      sent.push({ op, ...(args as object) });
+      return { key };
+    }) as never;
+    const client = new RealHubClient({
+      link: port,
+      hubName: "Home hub",
+      push: browser.port,
+      signInChannel: null,
+    });
+    port.setState({
+      kind: "connected",
+      welcome: {
+        owner: 1,
+        hub: { name: "Home hub", version: "1" },
+        phone: { name: "pixel" },
+        ops: ["push-key", "push-subscribe"],
+      },
+    });
+    port.set("shrimps", []);
+    port.set("hub", { push: { on: false, preview: false } });
+    expect(client.notifications.get().pages).toBeUndefined();
+    await expect(client.setNotifications(false, false, true)).rejects.toMatchObject({
+      code: "unknown",
+    });
+    expect(browser.state.asked).toBe(0);
+    await client.setNotifications(true, false);
+    expect(sent.at(-1)).toEqual({ op: "push-subscribe", ...browser.state.sub, preview: false });
+    client.stop();
   });
 
   test("an answer names the ask's revision, and only when the hub sent one (an older hub refuses the field)", async () => {

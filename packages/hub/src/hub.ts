@@ -446,7 +446,7 @@ interface Session {
    */
   catalog1: { elements: readonly string[] | undefined } | null;
   /** What this device holds: per widget the rev and compiled form last sent. */
-  sent: Map<string, { rev: number; compiled: CompiledWidget }>;
+  sent: Map<string, { rev: number; compiled: CompiledWidget; privateView: boolean }>;
   lastScene: string;
   cancelHello: (() => void) | null;
   /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
@@ -1219,8 +1219,15 @@ export class Hub {
     const view = w.privateView && this.privateScreen(d) ? w.privateView : w;
     const v2 = compile(view.spec, view.state, d.support);
     const compiled = d.catalog1 ? toCatalog1(v2, d.catalog1.elements) : v2;
-    const sent = d.sent.get(w.id);
-    d.sent.set(w.id, { rev: w.rev, compiled });
+    const privateView = view !== w;
+    let sent = d.sent.get(w.id);
+    // Pairing can change independently of the drawing revision. Receivers ignore a
+    // repeated define until they forget the old one. Never patch across that boundary.
+    if (sent && sent.privateView !== privateView) {
+      this.send(d, { t: "forget", id: w.id });
+      sent = undefined;
+    }
+    d.sent.set(w.id, { rev: w.rev, compiled, privateView });
     const previous = sent?.rev === w.rev ? sent.compiled : null;
     if (sent && d.grids) {
       const change = gridChange(w.id, sent.rev, sent.compiled, compiled, w.rev);
@@ -1234,7 +1241,7 @@ export class Hub {
           return false;
         d.grids.add(change);
         // Never leave private shelf lines queued across a pairing change.
-        if (view !== w) d.grids.flush();
+        if (privateView) d.grids.flush();
         return true;
       }
     }

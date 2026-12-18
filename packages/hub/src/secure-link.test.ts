@@ -451,6 +451,42 @@ describe("private widgets on the shared scene", () => {
     ]).toEqual([]);
   });
 
+  test("a receiver ignoring repeated revisions changes views across a pairing gap", async () => {
+    const clock = new ManualClock();
+    const { serving, devices, hubKey, loopUrl } = start({ clock });
+    devices.add("paired", desk.key);
+    const { device } = await secure(loopUrl, hubKey, desk);
+    const shown = serving.hub.showPrivate(list("initial"));
+    if (!shown.ok) throw Error(shown.error);
+    const { id } = shown;
+    // Both ShrimpOS and the lab ignore a define for a revision they still hold.
+    const drawing = () => {
+      let held: { rev: number; elements: unknown } | undefined;
+      for (const m of device.messages) {
+        if (m.t === "forget" && m.id === id) held = undefined;
+        if (m.t === "define" && m.id === id && held?.rev !== m.rev) held = m;
+      }
+      return JSON.stringify(held?.elements);
+    };
+    await device.until((m) => m.t === "define" && m.id === id);
+    expect(drawing()).toContain("canary initial");
+    for (const [word, expected] of [
+      ["removed", "Private widget"],
+      ["again", "canary again"],
+    ] as const) {
+      if (word === "removed") devices.remove("paired");
+      else devices.add("paired", desk.key);
+      const before = device.messages.length;
+      expect(serving.hub.showPrivate(list(word), id)).toEqual(shown);
+      clock.advance(PATCH_INTERVAL_MS);
+      await device.until(
+        (m) => m.t === "define" && m.id === id && device.messages.indexOf(m) >= before,
+      );
+      expect(drawing()).toContain(expected);
+      expect(drawing()).not.toContain("canary removed");
+    }
+  });
+
   test("removal and a change to the phone role take effect before the watch fires", async () => {
     const clock = new ManualClock();
     const { serving, devices, hubKey, loopUrl } = start({ clock });

@@ -189,8 +189,13 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
 ### Page inbox
 
 [Sent pages](../adr/0018-pages-and-widgets.md) share one private inbox across the owner’s
-phones. The store is internal to the hub. Only `serve` writes it. Run one hub per data dir.
+phones. Only `serve` writes it. Run one hub per data dir.
 
+- **Owner link.** Subscribe to [`pages`](../../packages/protocol/README.md#sent-pages) for
+  summaries. The hub checks the phone record on requests and again before sending changes.
+  The owner tick reports deliveries, changes from other phones and idle expiry. On a storage
+  failure it sends `{unavailable: true}`, keeps other topics working and sends a fresh list
+  on recovery. Logs identify the operation without the page ID, title or body.
 - **Reading.** Fetching a page leaves it unread. The first acknowledgement starts seven
   days (168 hours) by the hub clock. Further acknowledgements keep that time. Keep suspends
   expiry. Releasing Keep restores the original deadline, removing the page at once if it
@@ -844,7 +849,7 @@ nix develop -c bun run hub device remove pixel                    # its link clo
   must be a `phone` record (a shrimp's or simulator's key: `owner-error not-a-phone`; unknown:
   `not-paired`; a bad signature: `sign-in`); a phone's key in the device role is refused like an
   unknown key. State is pushed per topic while subscribed (`hub`, `shrimps`, `apps`,
-  `connections`, `asks`, `settings`, `screen:<shrimp>`), looked at every 250 ms
+  `connections`, `asks`, [`pages`](#page-inbox), `settings`, `updates`, `screen:<shrimp>`), looked at every 250 ms
   (`OWNER_TICK_MS`) and sent only when changed; never a secret, token, credential or the brain
   log. Requests: answer an ask (the first answer wins; a late one hears who won), set a tool's
   approval (both ways at once; the reply has `before` for the undo; an audit line with the

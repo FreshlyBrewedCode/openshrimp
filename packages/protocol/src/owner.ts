@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  PageSummary,
+  type PagesState,
+  type PageOpenResult,
+  type PageUpdateResult,
+} from "./pages.ts";
 import type { Parsed } from "./messages.ts";
 import { RELEASE_CHANNELS, type ReleaseChannel } from "./release.ts";
 import type { Scene } from "./scene.ts";
@@ -21,7 +27,7 @@ import { Base64url, fromBase64url, HUB_ID_BYTES, KEY_BYTES, SIGNATURE_BYTES } fr
  *   hub → phone   event         {event}                      a sign-in or a pairing session moved on
  *
  * **State is pushed per topic, as a snapshot and then changes**, so a phone on a slow link gets
- * what changed and nothing else: list topics (`shrimps`, `apps`, `connections`, `asks`) send the
+ * what changed and nothing else: list topics (`shrimps`, `apps`, `connections`, `asks`, `pages`) send the
  * items that changed (`set`), the ids that went (`del`) and the order when it moved (`order`);
  * object topics (`hub`, `settings`) and a shrimp's screen send their whole (small) value. A
  * shrimp's live screen (`screen:<shrimp>`) is sent only while the app subscribes to it. Nothing
@@ -208,10 +214,11 @@ export const OWNER_TOPICS = [
   "apps",
   "connections",
   "asks",
+  "pages",
   "settings",
   "updates",
 ] as const;
-export type ListTopic = "shrimps" | "apps" | "connections" | "asks";
+export type ListTopic = "shrimps" | "apps" | "connections" | "asks" | "pages";
 export type ObjectTopic = "hub" | "settings" | "updates";
 export type Topic = (typeof OWNER_TOPICS)[number] | `screen:${string}`;
 const TopicName = z.union([
@@ -263,6 +270,10 @@ export const OwnerRequest = z.discriminatedUnion("op", [
     value: z.string().min(1).max(32),
     rev: z.number().int().min(0).max(0xffff_ffff).optional(),
   }),
+  /** Fetch a single body. Only an explicit acknowledgement starts the read clock. */
+  req("page-open", { pageId: PageSummary.shape.id }),
+  req("page-read", { pageId: PageSummary.shape.id }),
+  req("page-keep", { pageId: PageSummary.shape.id, kept: z.boolean() }),
   /** A tool runs or asks; both apply at once (a paired phone is trusted, #104). */
   req("set-approval", { connection: Name, tool: z.string().min(1).max(128), mode: ToolMode }),
   /** An app on (resumed) or off (paused). */
@@ -709,6 +720,7 @@ export interface TopicData {
   apps: AppItem[];
   connections: ConnectionItem[];
   asks: AskItem[];
+  pages: PagesState;
   settings: SettingsState;
   updates: UpdatesState;
 }
@@ -784,6 +796,9 @@ export interface OwnerResults {
   subscribe: Record<string, never>;
   unsubscribe: Record<string, never>;
   answer: { counted: true } | { counted: false; by: string; value: string; label: string };
+  "page-open": PageOpenResult;
+  "page-read": PageUpdateResult;
+  "page-keep": PageUpdateResult;
   "set-approval": { before: "runs" | "asks"; after: "runs" | "asks" };
   "set-app": { on: boolean };
   "forget-shrimp": Record<string, never>;

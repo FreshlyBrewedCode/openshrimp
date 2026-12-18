@@ -1,6 +1,7 @@
 import {
   fromBase64url,
   KEY_BYTES,
+  isPageOp,
   OWNER_OPS,
   OWNER_TOPICS,
   OWNER_VERSION,
@@ -15,6 +16,8 @@ import {
   type OwnerHello,
   type OwnerHubMessage,
   type OwnerRequest,
+  type PageOpenResult,
+  type PageUpdateResult,
   type Topic,
   type UpdatesState,
 } from "@openshrimp/protocol";
@@ -26,6 +29,7 @@ import { LoginError } from "../connections/oauth/flow.ts";
 import { fingerprint, verifyEd25519, type DeviceDirectory } from "../device-auth.ts";
 import { isPhone, type DeviceStore } from "../devices.ts";
 import type { Clock, Hub, Log } from "../hub.ts";
+import type { PageInbox } from "../pages.ts";
 import type { Pairing } from "../pairing.ts";
 import type { PushService } from "../push/service.ts";
 import type { SecretStore } from "../secrets/index.ts";
@@ -83,6 +87,7 @@ export interface OwnerServiceOptions {
   /** The device store (the hub writes it for pairing from the phone, and forgetting a shrimp). */
   devices: DeviceStore | null;
   apps: AppRuntime | null;
+  pages: PageInbox | null;
   connections: Connections;
   brains: Brains;
   secrets: SecretStore | null;
@@ -254,6 +259,9 @@ class OwnerSession {
   }
 
   private send(m: OwnerHubMessage) {
+    // A delivery or expiry can race the devices.json watch without a phone request.
+    if (!this.ended && (m.t === "snapshot" || m.t === "change") && m.topic === "pages")
+      this.recheck();
     if (!this.ended) this.io.send(JSON.stringify(m));
   }
 
@@ -313,15 +321,15 @@ class OwnerSession {
       if (!this.phone) return this.refuse("invalid", r.error, `not an owner-hello: ${r.error}`);
       // A request we could not read: answered when it has an id, else dropped.
       const id = peekId(text);
+      const op = peekOp(text);
       if (id !== null)
         this.send({
           t: "res",
           id,
           ok: false,
           error: {
-            code:
-              peekOp(text) && !OWNER_OPS.includes(peekOp(text) as never) ? "unknown" : "invalid",
-            message: r.error,
+            code: op && !OWNER_OPS.includes(op as never) ? "unknown" : "invalid",
+            message: op && isPageOp(op) ? "invalid page request" : r.error,
             fix: "The app and the hub don't match. Reload the app.",
           },
         });
@@ -393,7 +401,7 @@ class OwnerSession {
       hub: { id: toBase64url(this.o.hub.hubId), name: this.o.hubName, version: this.o.hub.version },
       phone: { name: rec.name, fingerprint: rec.fingerprint },
       now: this.o.clock.now(),
-      ops: [...OWNER_OPS],
+      ops: OWNER_OPS.filter((op) => this.o.pages !== null || !isPageOp(op)),
     });
   }
 
@@ -417,6 +425,13 @@ class OwnerSession {
         return st.connections();
       case "asks":
         return this.svc.asks.list();
+      case "pages":
+        try {
+          return this.o.pages?.list() ?? { unavailable: true };
+        } catch {
+          // A storage failure must neither leak details nor interrupt asks or the owner tick.
+          return { unavailable: true };
+        }
       case "settings":
         return st.settings();
       case "updates":
@@ -429,8 +444,7 @@ class OwnerSession {
     }
   }
 
-  private snapshot(topic: string) {
-    const data = this.data(topic);
+  private snapshot(topic: string, data = this.data(topic)) {
     if (Array.isArray(data)) {
       const items = data as { id: string }[];
       this.sent.set(topic, {
@@ -446,6 +460,11 @@ class OwnerSession {
     if (this.ended || !this.phone) return false;
     for (const [topic, last] of this.sent) {
       const data = this.data(topic);
+      // Switch between summaries and an unavailable inbox with a fresh baseline.
+      if (topic === "pages" && Array.isArray(data) !== "items" in last) {
+        this.snapshot(topic, data);
+        continue;
+      }
       if ("json" in last) {
         const json = JSON.stringify(data);
         if (json === last.json) continue;
@@ -495,6 +514,7 @@ class OwnerSession {
     } finally {
       this.inflight--;
     }
+    if (!this.ended && isPageOp(m.op)) this.recheck();
     if (this.ended) return;
     if (!r.ok)
       this.o.log(`owner: phone ${this.phone!.name}: ${m.op} refused (${r.code}: ${r.message})`);
@@ -532,6 +552,8 @@ class OwnerSession {
     const ok = (result: Record<string, unknown> = {}): Res => ({ ok: true, result });
     switch (m.op) {
       case "subscribe": {
+        if (m.topics.includes("pages") && !o.pages)
+          return fail("unknown", "no page inbox", "Pages aren't available on this hub.");
         const fresh = new Set(m.topics.filter((t) => !this.sent.has(t)));
         if (this.sent.size + fresh.size > MAX_OWNER_TOPICS)
           return fail(
@@ -550,6 +572,30 @@ class OwnerSession {
       case "unsubscribe":
         for (const t of m.topics) this.sent.delete(t);
         return ok();
+      case "page-open":
+      case "page-read":
+      case "page-keep": {
+        if (!o.pages)
+          return fail("unknown", "no page inbox", "Pages aren't available on this hub.");
+        this.say(m.op);
+        try {
+          if (m.op === "page-open") {
+            const opened = o.pages.open(m.pageId);
+            const result: PageOpenResult = opened ? { gone: false, ...opened } : { gone: true };
+            return ok(result);
+          }
+          const summary =
+            m.op === "page-read" ? o.pages.markRead(m.pageId) : o.pages.setKept(m.pageId, m.kept);
+          const result: PageUpdateResult = summary ? { gone: false, summary } : { gone: true };
+          return ok(result);
+        } catch {
+          return fail(
+            "unavailable",
+            "page inbox unavailable",
+            "The page inbox is unavailable. Try again later.",
+          );
+        }
+      }
       case "answer": {
         const r = this.svc.asks.answer(
           m.ask,

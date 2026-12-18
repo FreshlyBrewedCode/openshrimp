@@ -99,6 +99,7 @@ describe("owner messages", () => {
   const key = toBase64url(new Uint8Array(32).fill(9));
 
   test("owner-hello and each request parse; extra fields are refused", () => {
+    const pageId = crypto.randomUUID();
     const P256 = toBase64url(new Uint8Array(65).fill(4));
     const AUTH = toBase64url(new Uint8Array(16).fill(7));
     expect(
@@ -107,7 +108,10 @@ describe("owner messages", () => {
       ).ok,
     ).toBe(true);
     const ok = [
-      { op: "subscribe", topics: ["hub", "asks", "screen:desk"] },
+      { op: "subscribe", topics: ["hub", "asks", "screen:desk", "pages"] },
+      { op: "page-open", pageId },
+      { op: "page-read", pageId },
+      { op: "page-keep", pageId, kept: false },
       { op: "unsubscribe", topics: ["screen:desk"] },
       { op: "answer", ask: "widget:w-1", value: "yes" },
       { op: "answer", ask: "talk:a1", value: "yes", rev: 41 },
@@ -153,6 +157,10 @@ describe("owner messages", () => {
       { op: "answer", ask: "a", value: "yes", rev: -1 },
       { op: "answer", ask: "a", value: "yes", rev: 1.5 },
       { op: "subscribe", topics: ["secrets"] },
+      { op: "page-open", pageId: "../test" },
+      { op: "page-read", pageId, readAt: 0 },
+      { op: "page-keep", pageId, kept: "false" },
+      { op: "page-keep", pageId },
       { op: "pair-submit", session: "p", proof: { kind: "code", code: "12345" } },
       { op: "connection-add", url: "https://x" },
       { op: "set-approval", connection: "mail", tool: "send", mode: "always" },

@@ -109,6 +109,12 @@ The hub keeps [one inbox](agents/hub.md#page-inbox) across the owner’s phones.
 read starts a seven-day clock unless kept. Unread pages wait, up to twenty. Each series replaces
 its preceding unkept edition within that sender’s inbox history.
 
+The [encrypted owner role](../packages/protocol/README.md#sent-pages) offers a live list of
+summaries to enrolled phones. Only the phone opening a specific delivery gets its body.
+The client checks the catalog and delivery ID before handing it to the reader. A separate
+read acknowledgement lets the reader wait until the page is visible. Page operations cannot
+answer asks. Device messages, HTTP endpoints and MCP expose no inbox reads.
+
 ## Live data
 
 The device evaluates no expressions. Live data comes in four typed forms:

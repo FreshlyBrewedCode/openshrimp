@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { MAX_INBOX_PAGES, PageSummary } from "@openshrimp/protocol";
 import { PageSchema, type Page } from "@openshrimp/schema";
 import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
@@ -20,7 +21,6 @@ import type { TokenRecord } from "./tokens.ts";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const MAX_UNREAD = 20;
-const MAX_PAGES = 80;
 const MAX_RECEIPTS = 512; // Includes live pages, so retiring one can never overflow.
 const MAX_BYTES = 2 * 1024 * 1024;
 
@@ -37,8 +37,8 @@ const time = z
   .min(0)
   .max(8_640_000_000_000_000 - WEEK);
 const Item = z.strictObject({
-  id: z.uuidv4(),
-  sender: z.string().regex(/^(?:Your assistant|Client [A-Za-z0-9._-]{1,40})$/),
+  id: PageSummary.shape.id,
+  sender: PageSummary.shape.sender,
   request: digest,
   // A kept edition can outlive every later edition. Releasing it must not revive the series.
   series: digest.nullable(),
@@ -52,7 +52,7 @@ type Item = z.infer<typeof Item>;
 const Snapshot = z
   .strictObject({
     v: z.literal(1),
-    items: z.array(Item).max(MAX_PAGES),
+    items: z.array(Item).max(MAX_INBOX_PAGES),
     retired: z.array(z.strictObject({ request: digest, until: time })).max(MAX_RECEIPTS),
   })
   .refine(({ items, retired }) => {
@@ -86,7 +86,7 @@ const hash = (scope: string, key: string) =>
 
 const deadline = (x: Item) => (x.kept || x.readAt === null ? Infinity : x.readAt + WEEK);
 
-function summary(x: Item) {
+function summary(x: Item): PageSummary {
   const { id, sender, sentAt, readAt, kept, page } = x;
   const end = deadline(x);
   return {
@@ -99,7 +99,7 @@ function summary(x: Item) {
     title: page.title,
   };
 }
-export type PageSummary = ReturnType<typeof summary>;
+export type { PageSummary };
 
 /** Only verified hub identities enter here. Neither a session token nor its hash goes on disk. */
 function identity(by: typeof BRAIN_OWNER | TokenRecord) {
@@ -148,7 +148,7 @@ export class PageInbox {
       const fields = raw as Partial<Snapshot>;
       if (
         !Array.isArray(fields.items) ||
-        fields.items.length > MAX_PAGES ||
+        fields.items.length > MAX_INBOX_PAGES ||
         !Array.isArray(fields.retired) ||
         fields.retired.length > MAX_RECEIPTS
       )
@@ -241,7 +241,7 @@ export class PageInbox {
         "full",
         "There are 20 unread pages. Ask the owner to read one on the phone, then retry.",
       );
-    if (rest.length >= MAX_PAGES)
+    if (rest.length >= MAX_INBOX_PAGES)
       throw new InboxError(
         "full",
         "The inbox is full. Release kept pages or wait for a page to expire, then retry.",

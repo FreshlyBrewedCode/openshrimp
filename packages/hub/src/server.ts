@@ -587,6 +587,7 @@ export function serve(opts: ServeOptions): Serving {
     updates: releaseChecks,
     system: () => system,
     push: () => push,
+    pages: data?.pages ?? null,
     progress: (shrimp) => updates.progress(shrimp),
     clock,
     log,

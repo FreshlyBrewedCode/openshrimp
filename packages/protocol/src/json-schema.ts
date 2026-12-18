@@ -1,13 +1,19 @@
 import { z } from "zod";
+import { OwnerPhoneMessage } from "./owner.ts";
 import { DeviceMessage, HubMessage } from "./messages.ts";
 
 /**
- * JSON Schemas of both directions, for implementations outside TypeScript (the Rust firmware).
+ * JSON Schemas for the device link and for requests from an enrolled phone.
  * Committed under `generated/` by `bun run generate`; a test fails when they are stale.
  */
 export function jsonSchemas(): Record<string, object> {
   const opts = { target: "draft-2020-12", unrepresentable: "any" } as const;
   return {
+    "owner-phone-message.schema.json": {
+      $id: "https://openshrimp.dev/protocol/owner-phone-message.schema.json",
+      title: "OpenShrimp owner phone → hub message",
+      ...z.toJSONSchema(OwnerPhoneMessage, opts),
+    },
     "device-message.schema.json": {
       $id: "https://openshrimp.dev/protocol/device-message.schema.json",
       title: "OpenShrimp device → hub message",

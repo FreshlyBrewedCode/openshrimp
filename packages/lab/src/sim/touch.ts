@@ -12,7 +12,7 @@ import { HUB_OPENS, putAwayOf, shelfOpens } from "./hold.ts";
  * recogniser (`shrimp_core::touch`), what a point hits and the rule set for the scene, on the
  * same numbers (`metrics.Touch`) and the same gesture traces
  * (`packages/schema/touch-gestures.json`, played by both sides' tests). The mouse and touch
- * events of the screen feed it (`TouchSurface` in `parts.tsx`).
+ * events of the screen feed it (`useTouchSurface` in `parts.tsx`).
  *
  * Coordinates are design units (the 240 square), times ms.
  */

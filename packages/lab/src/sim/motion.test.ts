@@ -39,6 +39,12 @@ describe("motion", () => {
     expect(frameAt(m.transition, 1000 + m.transition.ms)).toEqual(frameOf(two));
   });
 
+  test("a shelf count alone keeps the focused page at rest", () => {
+    const m = follow(startMotion(one, { api }, 0), { ...one, shelf: 1 }, { api }, 1000);
+    expect(m.transition.ms).toBe(0);
+    expect(m.transition.to).toEqual(frameOf({ ...one, shelf: 1 }));
+  });
+
   test("reduced motion cuts", () => {
     const m = follow(startMotion(one, { api }, 0), two, { api, web }, 1000, true);
     expect(frameAt(m.transition, 1000)).toEqual(frameOf(two));

@@ -101,7 +101,12 @@ export function follow(
     dots = followDots(dots, scene, time);
     const from = frameAt(transition, time);
     const to = frameOf(scene);
-    const ms = reducedMotion ? 0 : transitionMs(from, to);
+    // Shelf counts and dots can change without disturbing a settled checklist page.
+    const stillFocused =
+      from.layout === "focus" &&
+      to.layout === "focus" &&
+      JSON.stringify(from.panes) === JSON.stringify(to.panes);
+    const ms = reducedMotion || stillFocused ? 0 : transitionMs(from, to);
     const moving = transition.ms > 0 && time < transition.start + transition.ms;
     transition = { key, from, to, start: time, ms };
     if (moving && ms > 0) {

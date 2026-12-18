@@ -32,6 +32,26 @@ export function useButtonKeys(
   );
   useEffect(() => {
     const keys = held.current;
+    return () => {
+      for (const h of keys.values()) clearTimeout(h.timer);
+      keys.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const keys = held.current;
+    // A key released outside the window may never send keyup. Cancel without acting.
+    const cancel = () => {
+      if (!keys.size) return;
+      for (const [key, h] of keys) {
+        clearTimeout(h.timer);
+        onUp?.(KEYS[key]!);
+      }
+      keys.clear();
+      setPressed(new Set());
+    };
+    const visibility = () => {
+      if (document.hidden) cancel();
+    };
     const down = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest("input, select, textarea")) return;
       const b = KEYS[e.key];
@@ -68,9 +88,13 @@ export function useButtonKeys(
         return n;
       });
     };
+    addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", visibility);
     addEventListener("keydown", down);
     addEventListener("keyup", up);
     return () => {
+      removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", visibility);
       removeEventListener("keydown", down);
       removeEventListener("keyup", up);
     };

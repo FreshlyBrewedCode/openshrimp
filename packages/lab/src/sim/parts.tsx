@@ -1,5 +1,6 @@
 import type { Scene } from "@openshrimp/os";
 import {
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -181,6 +182,8 @@ export function Screens({
   const coarse = useMedia(COARSE);
   const showCaption = captions && !coarse;
   const unit = useFit(ref, real ? DEVICE.w * REAL_UNIT + GAP : 0, showCaption ? CAPTION_H : 0);
+  // Both sizes show the same device. Contacts on either glass belong to one recogniser.
+  const surface = useTouchSurface({ onTouch: onGesture, onContact, onMove, real, bare });
   const screen = (u: number) => (
     <Device
       unit={u}
@@ -202,7 +205,7 @@ export function Screens({
       />
       {overlay}
       {hold}
-      {onGesture && <TouchSurface onTouch={onGesture} onContact={onContact} onMove={onMove} />}
+      {onGesture && surface}
     </Device>
   );
   if (bare) return screen(PANEL_UNIT);
@@ -240,12 +243,16 @@ export function Screens({
  * gesture is decided on release or on crossing a flick's distance, then the page acts on it.
  * In design units, inside the device's scaled screen, over everything drawn there.
  */
-export function TouchSurface({
+function useTouchSurface({
+  real,
+  bare,
   onTouch,
   onContact,
   onMove,
 }: {
-  onTouch: (touch: Touch) => void;
+  real: boolean;
+  bare: boolean;
+  onTouch?: (touch: Touch) => void;
   /** The first finger came down (`true`), the last one left (after the gesture it made). */
   onContact?: (down: boolean) => void;
   onMove?: (x: number, y: number) => void;
@@ -254,8 +261,29 @@ export function TouchSurface({
   const contacts = useRef(new Map<number, { x: number; y: number }>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emit = (t: Touch | null) => {
-    if (t) onTouch(t);
+    if (t) onTouch?.(t);
   };
+  const reset = useEffectEvent(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    emit(rec.current.cancel());
+    rec.current = new Recogniser();
+    if (contacts.current.size) {
+      contacts.current.clear();
+      onContact?.(false);
+    }
+  });
+  const enabled = !!onTouch;
+  useLayoutEffect(() => {
+    const blur = () => reset();
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", blur);
+    return () => {
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", blur);
+      reset();
+    };
+  }, [real, bare, enabled]);
   // A resting finger becomes a grip by the clock alone (the device polls the same way).
   const schedule = () => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -274,10 +302,10 @@ export function TouchSurface({
     const first = contacts.current.values().next().value;
     return { contacts: contacts.current.size, x: first?.x ?? 0, y: first?.y ?? 0 };
   };
-  const at = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const at = (e: ReactPointerEvent<HTMLDivElement>, point = e.nativeEvent) => {
     const r = e.currentTarget.getBoundingClientRect();
     const k = P.canvas.width / r.width;
-    return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
+    return { x: (point.clientX - r.left) * k, y: (point.clientY - r.top) * k };
   };
   const feed = () => {
     emit(rec.current.feed(sample(), performance.now()));
@@ -285,6 +313,12 @@ export function TouchSurface({
   };
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!contacts.current.has(e.pointerId)) return;
+    // A brief trip outside a row still cancels it, even within a single browser frame.
+    if (onMove)
+      for (const sample of e.nativeEvent.getCoalescedEvents?.() ?? []) {
+        const p = at(e, sample);
+        onMove(p.x, p.y);
+      }
     const point = at(e);
     contacts.current.set(e.pointerId, point);
     onMove?.(point.x, point.y);

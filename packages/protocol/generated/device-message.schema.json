@@ -33,6 +33,10 @@
           "type": "boolean",
           "const": true
         },
+        "rowEdits": {
+          "type": "boolean",
+          "const": true
+        },
         "elements": {
           "maxItems": 20,
           "type": "array",
@@ -235,6 +239,45 @@
             "widget",
             "element",
             "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "event"
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "kind": {
+              "type": "string",
+              "const": "set-row"
+            },
+            "offer": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "row": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7
+            },
+            "done": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "t",
+            "n",
+            "kind",
+            "offer",
+            "row",
+            "done"
           ],
           "additionalProperties": false
         },

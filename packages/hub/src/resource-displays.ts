@@ -9,7 +9,7 @@ import {
 import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
 import { newerFormat } from "./format.ts";
-import type { Hub, Log, Where } from "./hub.ts";
+import type { Hub, Log, SetRow, Where } from "./hub.ts";
 import { ResourceError, type ResourceStore } from "./resource-store.ts";
 import { SnapshotFile, UncertainWrite } from "./snapshot-file.ts";
 
@@ -159,11 +159,47 @@ export class ResourceDisplays {
     this.widgets.clear();
   }
 
+  // Capture the stable identities in drawing order. Never look up a row by
+  // label, or apply an index to a newer reading at the time of the press.
+  private rowWriter(source: Source): SetRow | undefined {
+    if (source.kind !== "list") return;
+    const { resourceId, generation, revision, rows } = source;
+    return (widget, index, done) => {
+      const row = rows[index];
+      const binding = this.entries?.find((e) => e.resourceId === resourceId);
+      if (
+        !row ||
+        row.done === done ||
+        !binding?.active ||
+        binding.kind !== "list" ||
+        binding.generation !== generation ||
+        this.widgets.get(resourceId) !== widget
+      )
+        return "stale";
+      try {
+        this.resources.edit(BRAIN_OWNER, {
+          op: "set",
+          resourceId,
+          generation,
+          revision,
+          rowId: row.rowId,
+          done,
+        });
+        return "saved";
+      } catch (error) {
+        return error instanceof ResourceError && error.code === "stale" ? "stale" : "unavailable";
+      }
+    };
+  }
+
   private draw(source: Source, commit?: () => void) {
     const result = this.hub.showPrivate(
       resourceWidget(source),
       this.widgets.get(source.resourceId),
-      commit,
+      {
+        beforePublish: commit,
+        setRow: this.rowWriter(source),
+      },
     );
     if (!result.ok) throw new ResourceError("unavailable");
     this.widgets.set(source.resourceId, result.id);

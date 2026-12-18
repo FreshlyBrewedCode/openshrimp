@@ -340,6 +340,7 @@ export class DeviceStore implements DeviceDirectory {
             name: d.name,
             key: d.key,
             fingerprint: d.fingerprint,
+            pairedAt: d.pairedAt ?? d.added,
             trusted: trustOf(d),
             ...(isPhone(d) ? { phone: true } : {}),
             // Paired by code: no clear-text sign-in for this key (device-auth.ts).

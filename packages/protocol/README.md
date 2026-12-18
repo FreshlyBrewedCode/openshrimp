@@ -33,8 +33,8 @@ Every message is a flat JSON object tagged with `t`. Version 2 added the sign-in
 | `stop`      | hub → device | stop streaming audio: `reason` `cap`, `refused`, `unavailable` or `busy` (see [Voice](#voice))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `pairing`   | hub → device | `open`: a pairing window opened (`true`) or closed; to signed version 2 devices only (see [Pairing](#pairing-version-3), "Migrating a device paired the old way")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
-Version 3 adds the firmware update messages (`update`, `update-state`, `update-cancel`, the
-image chunk): see [Firmware updates](#firmware-updates-version-3-the-lifeline).
+Version 3 adds [firmware updates](#firmware-updates-version-3-the-lifeline) and can negotiate
+[checklist edits](#checklist-edits).
 
 A connection: the hub sends `challenge` as soon as the link is open; the device's first message is
 `hello` (signed with the challenge, if the device has a key); the hub answers `welcome`, then a
@@ -77,6 +77,87 @@ change reconnects once for full definitions and omits `gridPatches` from every s
 `hello` until reboot. The hub then sends whole arrays, so an unreadable item cannot
 cause a reconnect loop.
 
+## Checklist edits
+
+The encrypted `hub` intro in frame 2 advertises `rowEdits: true`. Echo that field in the
+strict `hello` only after seeing it on **this** connection and only when implementing the
+whole contract below. Otherwise omit it. No change to protocol version, catalog, sign-in,
+lifeline or widget spec. A List has no editable prop.
+
+| Combination                                                           | What the shrimp receives                                                                          |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Earlier hub, new shrimp                                               | Omit the echo. Use that hub's existing display behaviour.                                         |
+| New hub, paired encrypted shrimp without the echo                     | Ordinary read-only drawing.                                                                       |
+| Plain link, unsigned guest or unpaired dev key                        | Private placeholder if admitted. No offer even with the echo.                                     |
+| Phone key                                                             | Refused in the device role. The independent owner page watch still works.                         |
+| Encrypted older message version, catalog 1, no touch or List fallback | Read-only drawing.                                                                                |
+| Paired encrypted v3, catalog 2, touch, List and both flags            | Only a shared checklist can receive an offer. All other Lists and every countdown stay read-only. |
+
+### Receiver contract
+
+1. Apply frames in order. A negotiated checklist `define` carries a top-level
+   `rowDrawing` and a single List keyed `list`. A `patch` for it carries a new
+   `rowDrawing` alongside the complete `set.list.rows`, even when coalescing changes
+   back to identical values. Apply the token **with** the rows, only to the matching
+   widget and `rev`. A repeated definition at the same revision remains a no-op.
+   Never transfer the token from an ignored or failed frame. On loss or mismatch
+   disable edits and resync with full definitions.
+2. Read `rowOffer` beside `scene` in the message envelope. Both tokens are opaque
+   32-character lowercase hex strings. The offer applies only to the sole focused pane
+   without a peek, and only if `drawing` matches its applied `rowDrawing`. It covers
+   the complete List in wire order. A scene can change just this field. Absence clears
+   the offer. A drawing by itself never enables input.
+
+   ```json
+   {
+     "t": "scene",
+     "scene": {
+       "profile": "square-240",
+       "layout": "focus",
+       "panes": [{ "widget": "w", "size": "full", "length": 240, "surface": "black" }]
+     },
+     "rowOffer": {
+       "drawing": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "offer": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     }
+   }
+   ```
+
+3. On touch-down over a visible, settled row, capture the widget, revision, drawing,
+   offer, original zero-based array index (0–7) and requested boolean (`false` for a
+   done row, `true` for current or todo). Keep the original index through layout,
+   collapse or paging. Never match text or count from the top of a visible slice.
+   Cancel on movement off the target, gesture cancellation, navigation, a changed
+   drawing or offer, loss of focus, any overlay or local cover, forget, welcome or
+   disconnect. On release require the same live target. Never substitute newer values.
+4. Send once, with a fresh unsigned 32-bit event number. Consume that offer locally.
+   Never put the event in a retry or reconnect queue. Send no source, row ID or label.
+
+   ```json
+   {
+     "t": "event",
+     "kind": "set-row",
+     "n": 42,
+     "offer": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "row": 1,
+     "done": true
+   }
+   ```
+
+5. Match the result by `n` on this connection. Only `{"t":"ack","n":42,"rowResult":"saved"}`
+   confirms a durable edit. Always render committed rows from the hub. A new drawing
+   and offer may arrive before the result or after it. For `stale`, show “List changed.
+   Check again.” For `unavailable`, show “Couldn't confirm save. Check the list.”
+   A bare ack, timeout or lost connection leaves the outcome unknown. Discard pending
+   input and resync if needed. Even a failed save requires a fresh offer and a new press.
+
+The hub issues a separate single-use offer per connection and continuous focus.
+Changing a source immediately invalidates all its offers, including while a patch
+waits. Returning from the shelf needs a new offer even with an unchanged drawing.
+The hub resolves the index against the captured stable row IDs and compares the
+binding, generation and revision synchronously with the write. Event numbers only
+correlate results. They grant no authority and cannot identify a drawing.
+
 ## Built for a small device on a slow link
 
 - **Compiled widgets.** A `define` holds no expressions: `$state` is resolved on the hub,
@@ -89,7 +170,7 @@ cause a reconnect loop.
   values; a `scene` is always complete. A reconnect restores full state.
 - **Small.** A define is a few hundred bytes (at most 8 elements); patches carry only changed
   values, at most two per second per widget. A device message is at most 1 KB.
-- **Events can be re-sent.** A device may number events (`n`, e.g. a counter starting at a random
+- **Events except `set-row` can be re-sent.** A device may number events (`n`, e.g. a counter starting at a random
   value per boot) and re-send the ones without an `ack` after a reconnect; the hub ignores
   numbers it has seen.
 - **Flat and tagged.** Unions are tagged (`t`, `kind`, an element's `type`), nesting is at most

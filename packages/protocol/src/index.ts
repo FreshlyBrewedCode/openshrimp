@@ -47,6 +47,8 @@ export {
   Patch,
   GridChange,
   Grids,
+  RowOffer,
+  SetRowEvent,
   PLAIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   SHELF_LEVEL,

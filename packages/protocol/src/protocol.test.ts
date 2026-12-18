@@ -35,6 +35,8 @@ const hello: DeviceMessage = {
 
 const deviceMessages: DeviceMessage[] = [
   hello,
+  { ...hello, rowEdits: true },
+  { t: "event", kind: "set-row", n: 0, offer: "a".repeat(32), row: 7, done: false },
   { ...hello, elements: ["Label", "Value", "Bar"] } as DeviceMessage,
   {
     ...hello,
@@ -107,6 +109,7 @@ const hubMessages: HubMessage[] = [
   },
   { t: "forget", id: "agent-1" },
   { t: "ack", n: 7 },
+  { t: "ack", n: 0, rowResult: "unavailable" },
   { t: "talk", state: "idle" },
   { t: "talk", state: "thinking" },
   { t: "talk", state: "reply", text: "For how long?", awaits: true },
@@ -179,6 +182,25 @@ describe("rejects", () => {
   });
   test("an event with the wrong value type", () => {
     bad(`{"t":"event","kind":"toggle","widget":"w","element":"t","value":"on"}`);
+  });
+  test("a row press names just an offer, index and explicit value, with no private diagnostics", () => {
+    const press = { t: "event", kind: "set-row", n: 4, offer: "e".repeat(32), row: 0, done: true };
+    for (const change of [
+      { offer: undefined },
+      { offer: "x".repeat(32) },
+      { n: undefined },
+      { row: -1 },
+      { row: 8 },
+      { row: 1.5 },
+      { done: undefined },
+      { done: 1 },
+      { widget: "private" },
+      { rowId: "private" },
+      { "private label": true },
+    ])
+      expect(bad(JSON.stringify({ ...press, ...change }))).toBe("invalid checklist edit");
+    bad(JSON.stringify({ ...hello, rowEdits: false }));
+    expect(parseHubMessage('{"t":"ack","n":1,"rowResult":"ok"}').ok).toBe(false);
   });
   test("a define with a $state binding left in it", () => {
     const r = parseHubMessage(

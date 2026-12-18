@@ -34,10 +34,13 @@ import {
   PROTOCOL_VERSION,
   SHELF_LEVEL,
   SHELF_WIDGET,
+  type Ack,
   type ERROR_CODES,
   type Event,
   type Hello,
   type HubMessage,
+  type RowOffer,
+  type SetRowEvent,
   type StopMessage,
   type Talk,
   type FirmwareTrust,
@@ -217,7 +220,7 @@ export interface DeviceLink {
    * `hash` is its handshake hash, which the `hello` signs instead of a challenge's nonce. Absent:
    * the clear-text version 2 link (today's released firmware), which starts with a challenge.
    */
-  secure?: { hash: Uint8Array };
+  secure?: { hash: Uint8Array; rowEdits?: true };
   /**
    * A tool on this machine that showed the hub's local key on the loopback listener (the say
    * key, `openshrimp voice say`): an unsigned device that gets in without `--dev`.
@@ -407,7 +410,11 @@ interface Live {
   spec: WidgetSpec;
   state: Record<string, unknown>;
   /** For paired encrypted screens only. The ordinary spec and state are safe to publish. */
-  privateView?: { spec: WidgetSpec; state: Record<string, unknown> };
+  privateView?: {
+    spec: WidgetSpec;
+    state: Record<string, unknown>;
+    rows?: { drawing: string; set: SetRow };
+  };
   /** Bumped when the shape changes (a new `define`); value changes go out as patches. */
   rev: number;
   shape: string;
@@ -423,6 +430,9 @@ interface Live {
    */
   life?: "finished" | "alive";
 }
+
+/** Only the private producer can attach a writer, closed over the exact rows it drew. */
+export type SetRow = (widget: string, row: number, done: boolean) => NonNullable<Ack["rowResult"]>;
 
 interface Session {
   /** A short number for the log, so "connected" and "disconnected" lines can be paired. */
@@ -446,7 +456,11 @@ interface Session {
    */
   catalog1: { elements: readonly string[] | undefined } | null;
   /** What this device holds: per widget the rev and compiled form last sent. */
-  sent: Map<string, { rev: number; compiled: CompiledWidget; privateView: boolean }>;
+  sent: Map<
+    string,
+    { rev: number; compiled: CompiledWidget; privateView: boolean; rowDrawing?: string }
+  >;
+  rowEdits?: { pairedAt?: string; covered: boolean; offer?: RowOffer };
   lastScene: string;
   cancelHello: (() => void) | null;
   /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
@@ -802,7 +816,11 @@ export class Hub {
    * Internal producer only. Supply a complete drawing each time. An id refreshes an existing
    * private widget, never creates one or resurrects a dismissal. No values in errors or warnings.
    */
-  showPrivate(input: unknown, id?: string, beforePublish?: () => void): Result<{ id: string }> {
+  showPrivate(
+    input: unknown,
+    id?: string,
+    { beforePublish, setRow }: { beforePublish?: () => void; setRow?: SetRow } = {},
+  ): Result<{ id: string }> {
     const w = id === undefined ? undefined : this.widgets.get(id);
     if (id !== undefined && !w?.privateView) return { ok: false, error: "No such private widget." };
     const checked = this.check(input, undefined);
@@ -832,14 +850,21 @@ export class Hub {
         label: { type: "Label", props: { text: "Private widget" } },
       },
     };
-    const view = { spec, state: structuredClone(state) };
+    const view = {
+      spec,
+      state: structuredClone(state),
+      rows: setRow && { drawing: randomBytes(16).toString("hex"), set: setRow },
+    };
     // Commit the binding after validation and before any receiver can see the drawing.
     beforePublish?.();
     if (w?.privateView) {
-      const renew = shapeOf(spec) !== shapeOf(w.privateView.spec);
+      const renew =
+        shapeOf(spec) !== shapeOf(w.privateView.spec) || !!w.privateView.rows !== !!setRow;
       const news = JSON.stringify(spec) !== JSON.stringify(w.privateView.spec);
       w.privateView = view;
       this.replace(w, placeholder, {}, false, news, renew);
+      // Revoke the old offer even if the replacement patch is still rate-limited.
+      if (setRow && w.timer) this.sendScene();
       return { ok: true, id: w.id };
     }
     const fresh = this.newId(16);
@@ -1210,6 +1235,7 @@ export class Hub {
     let sent = false;
     for (const d of this.devices) if (d.hello && this.sendWidget(d, w)) sent = true;
     if (sent) w.lastFlush = this.clock.now();
+    if (w.privateView?.rows) this.sendScene();
     // A hidden widget's new values: the open shelf shows them (a patch only if its item changed).
     if (this.os.widgets.some((x) => x.id === w.id && x.hidden !== undefined)) this.updateShelf();
   }
@@ -1229,7 +1255,12 @@ export class Hub {
       this.send(d, { t: "forget", id: w.id });
       sent = undefined;
     }
-    d.sent.set(w.id, { rev: w.rev, compiled, privateView });
+    const list =
+      privateView && d.rowEdits && w.privateView?.rows
+        ? compiled.elements.find((e) => e.type === "List" && e.key === "list")
+        : undefined;
+    const rowDrawing = list ? w.privateView?.rows?.drawing : undefined;
+    d.sent.set(w.id, { rev: w.rev, compiled, privateView, rowDrawing });
     const previous = sent?.rev === w.rev ? sent.compiled : null;
     if (sent && d.grids) {
       const change = gridChange(w.id, sent.rev, sent.compiled, compiled, w.rev);
@@ -1248,21 +1279,59 @@ export class Hub {
       }
     }
     const set = previous && diff(previous, compiled);
-    if (set === null) this.send(d, { t: "define", id: w.id, rev: w.rev, ...compiled });
-    else if (Object.keys(set).length)
-      this.send(d, { t: "patch", id: w.id, rev: w.rev, set: set as never });
-    else return false;
+    if (set === null) this.send(d, { t: "define", id: w.id, rev: w.rev, rowDrawing, ...compiled });
+    else {
+      // Two changes can coalesce back to identical values. Still send the new drawing
+      // with its complete rows so the receiver can bind the next offer atomically.
+      if (list && rowDrawing !== sent?.rowDrawing) set[list.key] = list.props;
+      if (!Object.keys(set).length) return false;
+      this.send(d, { t: "patch", id: w.id, rev: w.rev, rowDrawing, set: set as never });
+    }
     return true;
   }
 
+  /** The current private drawing must also be the one sent on this connection. */
+  private rowTarget(d: Session, scene: Scene) {
+    const id = scene.panes[0]?.widget;
+    if (
+      !d.rowEdits ||
+      d.refusing ||
+      d.rowEdits.covered ||
+      !id ||
+      scene.layout !== "focus" ||
+      scene.peek
+    )
+      return;
+    const widget = this.widgets.get(id);
+    const sent = d.sent.get(id);
+    const rows = widget?.privateView?.rows;
+    if (!rows || rows.drawing !== sent?.rowDrawing || widget.rev !== sent.rev) return;
+    const paired = d.who?.key && this.signIn.directory.lookup(d.who.key);
+    if (!paired || paired.phone || paired.pairedAt !== d.rowEdits.pairedAt) return;
+    return { id, ...rows };
+  }
+
   private sendScene(only?: Session) {
-    const text = encode({ t: "scene", scene: sceneOf(this.os) });
-    for (const d of only ? [only] : this.devices)
-      if (d.hello && d.lastScene !== text) {
+    const scene = sceneOf(this.os);
+    const plain = encode({ t: "scene", scene });
+    for (const d of only ? [only] : this.devices) {
+      if (!d.hello) continue;
+      let text = plain;
+      if (d.rowEdits) {
+        const target = this.rowTarget(d, scene);
+        if (!target) d.rowEdits.offer = undefined;
+        else {
+          if (d.rowEdits.offer?.drawing !== target.drawing)
+            d.rowEdits.offer = { drawing: target.drawing, offer: randomBytes(16).toString("hex") };
+          text = encode({ t: "scene", scene, rowOffer: d.rowEdits.offer });
+        }
+      }
+      if (d.lastScene !== text) {
         d.grids?.flush();
         d.lastScene = text;
         d.link.send(text);
       }
+    }
   }
 
   private send(d: Session, message: HubMessage) {
@@ -1275,6 +1344,10 @@ export class Hub {
     }
     d.grids?.flush();
     d.link.send(encode(message));
+    if (message.t === "talk" && d.rowEdits) {
+      d.rowEdits.covered = message.state !== "idle";
+      this.sendScene(d);
+    }
   }
 
   // ---------- the talk overlay ----------
@@ -2045,6 +2118,20 @@ export class Hub {
         : FULL_SUPPORT;
     d.sent.clear();
     d.lastScene = "";
+    d.rowEdits = undefined;
+    if (
+      m.rowEdits &&
+      m.v === 3 &&
+      m.touch &&
+      !d.catalog1 &&
+      d.support.has("List") &&
+      d.link.secure?.rowEdits &&
+      d.who.key
+    ) {
+      const paired = this.signIn.directory.lookup(d.who.key);
+      if (paired && !paired.phone)
+        d.rowEdits = { pairedAt: paired.pairedAt, covered: this.talkFor(d).state !== "idle" };
+    }
     if (!again) {
       this.log(
         `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${printable(m.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
@@ -2226,6 +2313,9 @@ export class Hub {
   }
 
   private event(d: Session, e: Event) {
+    // Offers are single-use and local to this signed connection. The ordinary replay
+    // cache is keyed by a self-reported device name, which two peers may share.
+    if (e.kind === "set-row") return this.setRow(d, e);
     if (e.n !== undefined) {
       const seen = this.seen.get(d.hello!.device) ?? [];
       const repeat = seen.includes(e.n);
@@ -2236,7 +2326,22 @@ export class Hub {
     if (e.n !== undefined) this.send(d, { t: "ack", n: e.n });
   }
 
-  private handleEvent(d: Session, e: Event) {
+  private setRow(d: Session, e: SetRowEvent) {
+    const edits = d.rowEdits;
+    if (!edits) return this.error(d, "invalid", "checklist edits unavailable");
+    const target = this.rowTarget(d, sceneOf(this.os));
+    const current = edits.offer;
+    let rowResult: Ack["rowResult"] = "stale";
+    if (current?.offer === e.offer) {
+      edits.offer = undefined;
+      if (target?.drawing === current.drawing) rowResult = target.set(target.id, e.row, e.done);
+    }
+    this.send(d, { t: "ack", n: e.n, rowResult });
+    // A failed save needs a new press, even if the drawing did not change.
+    this.sendScene(d);
+  }
+
+  private handleEvent(d: Session, e: Exclude<Event, SetRowEvent>) {
     if (e.kind === "button")
       return this.input({ type: "button", button: e.button, press: e.press }, d);
     if (e.kind === "shelf" || ("widget" in e && e.widget === SHELF_WIDGET))

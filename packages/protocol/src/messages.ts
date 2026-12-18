@@ -103,6 +103,8 @@ export const Hello = z.strictObject({
   catalog: z.number().int().positive(),
   /** Echo only if the encrypted hub intro advertised grid patches. Older hellos are strict. */
   gridPatches: z.literal(true).optional(),
+  /** Echo only after the encrypted hub intro advertised checklist edits. */
+  rowEdits: z.literal(true).optional(),
   /**
    * The elements the device draws, when it lacks some; omitted = the whole catalog. The hub
    * replaces the missing ones by their fallbacks (Steps → Bar, …) before sending.
@@ -190,6 +192,18 @@ export const ToggleEvent = z.strictObject({
   element: ElementKey,
   value: z.boolean(),
 });
+const RowToken = z.string().regex(/^[0-9a-f]{32}$/);
+/** One press on an offered drawing. Never queue for replay. */
+export const SetRowEvent = z.strictObject({
+  ...eventBase,
+  kind: z.literal("set-row"),
+  n: eventBase.n.unwrap(),
+  offer: RowToken,
+  /** Zero-based index in this drawing's complete List, before layout or paging. */
+  row: z.int().min(0).max(7),
+  done: z.boolean(),
+});
+export type SetRowEvent = z.infer<typeof SetRowEvent>;
 /**
  * The user put a widget away on the device (a flick to the side, or the hold of left let go after
  * 0.8 s; ADR 0017): the hub dismisses what is finished (the hold said "Dismiss") and hides what
@@ -304,6 +318,7 @@ export const Event = z.discriminatedUnion("kind", [
   ButtonEvent,
   ChooseEvent,
   ToggleEvent,
+  SetRowEvent,
   DismissEvent,
   ShelfEvent,
   ClearEvent,
@@ -503,6 +518,8 @@ export const HubIntro = z.looseObject({
   lifeline: z.number().int().positive().optional(),
   /** This hub reads hello.gridPatches and can send changes by item id. */
   gridPatches: z.literal(true).optional(),
+  /** This hub reads hello.rowEdits and can offer a focused checklist. */
+  rowEdits: z.literal(true).optional(),
 });
 export type HubIntro = z.infer<typeof HubIntro>;
 
@@ -551,6 +568,8 @@ export type DefinedElement = {
  */
 export const Define = z.strictObject({
   t: z.literal("define"),
+  /** Identifies these exact rows, including changes under the same rev. */
+  rowDrawing: RowToken.optional(),
   id: WidgetId,
   rev: z.number().int().nonnegative(),
   status: Status,
@@ -573,6 +592,7 @@ export type Define = Omit<z.infer<typeof Define>, "elements"> & { elements: Defi
  */
 export const Patch = z.strictObject({
   t: z.literal("patch"),
+  rowDrawing: RowToken.optional(),
   id: WidgetId,
   rev: z.number().int().nonnegative(),
   set: z.record(ElementKey, z.record(z.string().min(1).max(32), z.json())),
@@ -605,10 +625,16 @@ export const Grids = z.strictObject({
 });
 export type Grids = z.infer<typeof Grids>;
 
+/** A single-use offer for the sole focused List, bound to its exact rowDrawing. */
+export const RowOffer = z.strictObject({ drawing: RowToken, offer: RowToken });
+export type RowOffer = z.infer<typeof RowOffer>;
+
 /** What is on screen (`Scene`, decided by the hub's scene policy). Every pane's widget is defined. */
 export const SceneMessage = z.strictObject({
   t: z.literal("scene"),
   scene: Scene,
+  /** This connection only. Absent clears any earlier offer. */
+  rowOffer: RowOffer.optional(),
 });
 export type SceneMessage = z.infer<typeof SceneMessage>;
 
@@ -623,6 +649,8 @@ export type Forget = z.infer<typeof Forget>;
 export const Ack = z.strictObject({
   t: z.literal("ack"),
   n: z.number().int().min(0).max(0xffff_ffff),
+  /** Only a set-row with an explicit saved result confirms a commit. */
+  rowResult: z.enum(["saved", "stale", "unavailable"]).optional(),
 });
 export type Ack = z.infer<typeof Ack>;
 
@@ -752,6 +780,9 @@ function parse<T>(schema: z.ZodType<T>, text: string): Parsed<T> {
   }
   const r = schema.safeParse(json);
   if (r.success) return { ok: true, message: r.data };
+  // Strict-object diagnostics can quote arbitrary extra keys from a malformed press.
+  if (typeof json === "object" && json && "kind" in json && json.kind === "set-row")
+    return { ok: false, error: "invalid checklist edit" };
   const first = r.error.issues[0]!;
   const at = first.path.length ? first.path.join(".") : "message";
   return { ok: false, error: `${at}: ${first.message}`.slice(0, 200) };

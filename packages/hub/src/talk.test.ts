@@ -16,7 +16,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { linkSync } from "@openshrimp/link/bun";
 import { OwnerLink } from "@openshrimp/owner-client";
-import { fromBase64url, linkUrl, type Talk } from "@openshrimp/protocol";
+import { fromBase64url, linkUrl, type Hello, type Talk } from "@openshrimp/protocol";
 import { DeviceStore } from "./devices.ts";
 import type { Page, Resource } from "@openshrimp/schema";
 import { APPROVAL_TIMEOUT_MS } from "./brain/brain.ts";
@@ -1934,8 +1934,8 @@ describe("live_page over MCP", () => {
     ]);
   });
 
-  test("the phone and two encrypted screens follow one checklist and deadline", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "osh-displays-"));
+  function pairedScreens() {
+    const dir = mkdtempSync(join(tmpdir(), "osh-press-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     const devices = new DeviceStore(dir);
     const a = deviceKey(),
@@ -1944,6 +1944,125 @@ describe("live_page over MCP", () => {
     devices.add("first", a.key);
     devices.add("second", b.key);
     devices.enrol("phone", phone.key, { device: "phone", profile: "phone", firmware: "test" });
+    const screen = async (env: Env, key: typeof a, extra: Partial<Hello> = {}) => {
+      const { device, verdict } = await SecureDevice.connect(
+        `ws://127.0.0.1:${env.port}/device`,
+        env.serving.linkKey.public,
+        key,
+        { extra },
+      );
+      cleanups.push(() => device.close());
+      if (extra.rowEdits) expect(device.intro?.rowEdits).toBe(true);
+      expect(verdict?.t).toBe("welcome");
+      await device.until((m) => m.t === "scene");
+      return device;
+    };
+    const connectPhone = async (env: Env) => {
+      const { hub, linkKey } = env.serving;
+      const owner = new OwnerLink({
+        url: linkUrl(env.url),
+        link: linkSync,
+        app: "openshrimp-app/test",
+        identity: { key: fromBase64url(phone.key)!, sign: async (bytes) => phone.sign(bytes) },
+        pin: { hubId: hub.hubId, key: linkKey.public, name: "test" },
+      });
+      owner.start();
+      cleanups.push(() => owner.stop());
+      await until(() => owner.state.get().kind === "connected");
+      return owner;
+    };
+    return { devices, screen, connectPhone, a, b };
+  }
+
+  test("two encrypted shrimp and a phone race one revision of a shared checklist", async () => {
+    const { devices, screen, connectPhone, a, b } = pairedScreens();
+    const env = await start([], { devices });
+    const { hub, data } = env.serving;
+    const owner = await connectPhone(env);
+    const first = await screen(env, a, { rowEdits: true }),
+      second = await screen(env, b, { rowEdits: true });
+    const brain = await mcp(env.url, tokenOf(env));
+    const rows = ["Private towel", "Private towel"];
+    const list = (await call(brain, "create", { ...draft, rows })).structuredContent!
+      .resource as Resource;
+    if (list.kind !== "list") throw Error("expected list");
+    const rowId = list.rows[1]!.rowId;
+    const sent = await call(brain, "send", {
+      requestId: "race",
+      page,
+      bindings: [{ ...ref(list), partId: "kit", kind: "list", rowIds: [rowId] }],
+    });
+    const pageId = sent.structuredContent!.id as string;
+    const { watchId } = await owner.request("page-watch", { pageId });
+    const events: unknown[] = [];
+    hub.onWidgetEvent((e) => events.push(e));
+    await call(brain, "show", version(list));
+    const offer = async (d: SecureDevice, except?: string) => {
+      const scene = await d.until(
+        (m) => m.t === "scene" && !!m.rowOffer && m.rowOffer.offer !== except,
+      );
+      if (scene?.t !== "scene" || !scene.rowOffer) throw Error("missing offer");
+      const drawing = d.messages.findLast((m) => m.t === "define" || m.t === "patch");
+      expect(drawing).toMatchObject({ rowDrawing: scene.rowOffer.drawing });
+      return scene.rowOffer.offer;
+    };
+    const left = await offer(first),
+      right = await offer(second);
+    expect(left).not.toBe(right);
+    const press = async (d: SecureDevice, offer: string, n: number, row = 1, done = true) => {
+      d.send({ t: "event", kind: "set-row", n, offer, row, done });
+      const ack = await d.until((m) => m.t === "ack" && m.n === n);
+      if (ack?.t !== "ack") throw Error("missing ack");
+      return ack.rowResult;
+    };
+    expect(await press(second, left, 1)).toBe("stale");
+    const [board, mobile] = await Promise.all([
+      press(first, left, 1),
+      owner
+        .request("page-set-row", { pageId, watchId, partId: "kit", rowId, revision: 1, done: true })
+        .then(
+          () => "saved",
+          (e) => e.code,
+        ),
+    ]);
+    expect([board, mobile]).toEqual(board === "saved" ? ["saved", "conflict"] : ["stale", "saved"]);
+    // Both old drawings are invalid *before* the 500 ms flush, even for the other row.
+    expect(await press(second, right, 2, 0)).toBe("stale");
+    expect(await press(first, left, 2)).toBe("stale");
+    expect(first.messages.some((m) => m.t === "patch")).toBe(false);
+    expect(data!.pages.project(pageId, "kit")).toMatchObject({
+      revision: 2,
+      rows: [{ rowId, done: true }],
+    });
+    env.clock.advance(PATCH_INTERVAL_MS);
+    const fresh = await offer(second, right);
+    expect(second.messages.find((m) => m.t === "patch")).toMatchObject({
+      rev: 0,
+      set: { list: { rows: [{ state: "current" }, { state: "done" }] } },
+    });
+    const again = await screen(env, b, { rowEdits: true });
+    expect(await offer(again)).not.toBe(fresh);
+    expect(await press(again, fresh, 3, 1, false)).toBe("stale");
+    expect(await press(again, await offer(again), 4, 1, false)).toBe("saved");
+    env.clock.advance(1000);
+    await until(() => {
+      const state = owner.livePage.get()?.state;
+      const part = state?.kind === "live" && state.parts[0];
+      return !!part && part.kind === "list" && part.revision === 3 && !part.rows[0]!.done;
+    });
+    expect(events).toEqual([]);
+    for (const d of [first, second, again]) {
+      expect(d.oddities).toEqual([]);
+      for (const secret of [list.resourceId, list.generation, ...list.rows.map((r) => r.rowId)])
+        expect(JSON.stringify(d.messages)).not.toContain(secret);
+    }
+    const publicData = JSON.stringify([env.lines, env.device.received, hub.snapshot(), events]);
+    for (const secret of [left, right, fresh, rowId, list.resourceId, list.generation, rows[0]!])
+      expect(publicData).not.toContain(secret);
+  });
+
+  test("the phone and two encrypted screens follow one checklist and deadline", async () => {
+    const { devices, screen, connectPhone, a, b } = pairedScreens();
     const deadline = new Date(Date.now() + 60_000).toISOString();
     const env = await start(
       [
@@ -1958,31 +2077,10 @@ describe("live_page over MCP", () => {
       ],
       { devices },
     );
-    const { hub, linkKey } = env.serving;
-    const screen = async (e: Env, key: typeof a) => {
-      const { device, verdict } = await SecureDevice.connect(
-        `ws://127.0.0.1:${e.port}/device`,
-        e.serving.linkKey.public,
-        key,
-        key === b ? { extra: { catalog: 1 } } : {},
-      );
-      cleanups.push(() => device.close());
-      expect(verdict?.t).toBe("welcome");
-      await device.until((m) => m.t === "scene");
-      return device;
-    };
+    const { hub } = env.serving;
     const first = await screen(env, a),
-      second = await screen(env, b);
-    const owner = new OwnerLink({
-      url: linkUrl(env.url),
-      link: linkSync,
-      app: "openshrimp-app/test",
-      identity: { key: fromBase64url(phone.key)!, sign: async (bytes) => phone.sign(bytes) },
-      pin: { hubId: hub.hubId, key: linkKey.public, name: "test" },
-    });
-    owner.start();
-    cleanups.push(() => owner.stop());
-    await until(() => owner.state.get().kind === "connected");
+      second = await screen(env, b, { catalog: 1 });
+    const owner = await connectPhone(env);
     await env.api("", { text: "Prepare both." });
     await until(() => !env.serving.talk.busy);
     const brain = await mcp(env.url, tokenOf(env));
@@ -2087,7 +2185,7 @@ describe("live_page over MCP", () => {
     const next = await start([], { devices, dataDir: env.data });
     const client = await mcp(next.url, tokenOf(next));
     const restored = await screen(next, a);
-    const other = await screen(next, b);
+    const other = await screen(next, b, { catalog: 1 });
     const widgets = next.serving.hub.ids();
     expect(widgets).toHaveLength(2);
     expect(widgets).not.toContain(id);

@@ -67,6 +67,34 @@ impl Hub {
         Some((d, w))
     }
 
+    /// A focused shared List draws its page directly, without a content morph.
+    pub fn focused_rows(&self) -> bool {
+        self.offline_first.is_some()
+            || self
+                .live_scene()
+                .and_then(focus)
+                .is_some_and(|id| self.rows.as_ref().is_some_and(|r| r.drawing(id).is_some()))
+    }
+
+    /// The disconnected picture until a new scene arrives. Use the old
+    /// definitions even if a new link has already begun sending its own.
+    pub fn offline_rows(
+        &self,
+        frame: &Frame,
+        measure: &dyn Measure,
+        result: Option<RowResult>,
+    ) -> Option<RowFrame> {
+        let first = self.offline_first?;
+        let id = focus(self.scene.as_ref()?)?;
+        let w = if self.fresh_scene {
+            &self.widgets
+        } else {
+            &self.stale
+        }
+        .get(id)?;
+        self.compose_page(frame, measure, result, w, first, None)
+    }
+
     /// Compose instead of the ordinary resting scene when a negotiated
     /// checklist is alone in focus. Keep its page while waiting for an offer.
     pub fn compose_rows(
@@ -76,11 +104,29 @@ impl Hub {
         result: Option<RowResult>,
     ) -> Option<RowFrame> {
         let (index, w) = self.checklist()?;
+        self.compose_page(
+            frame,
+            measure,
+            result,
+            w,
+            self.rows.as_ref()?.drawings[index].first,
+            self.row_render(),
+        )
+    }
+
+    fn compose_page(
+        &self,
+        frame: &Frame,
+        measure: &dyn Measure,
+        result: Option<RowResult>,
+        w: &Widget,
+        first: usize,
+        render: Option<RowRender>,
+    ) -> Option<RowFrame> {
         if self.frame.as_ref() != Some(frame) {
             return None;
         }
         let p = frame.panes.first()?;
-        let render = self.row_render();
         let pane = Pane {
             surface: Some(p.surface),
             corners: p.content_corners(),
@@ -89,7 +135,7 @@ impl Hub {
         let draws = checklist::draws(
             w,
             &pane,
-            self.rows.as_ref()?.drawings[index].first,
+            first,
             result.and_then(RowResult::feedback),
             measure,
         )?;
@@ -134,7 +180,7 @@ impl Hub {
     /// During a page turn or between offers there is no safe hit map.
     /// A second tap must not escape to the pane while its rows are disabled.
     pub(crate) fn rows_waiting(&self, x: f32, y: f32) -> bool {
-        if self.rows.as_ref().is_some_and(|r| r.view.is_some()) || self.checklist().is_none() {
+        if self.rows.as_ref().is_some_and(|r| r.view.is_some()) || !self.focused_rows() {
             return false;
         }
         let Some(pane) = self.frame.as_ref().and_then(|f| f.panes.first()) else {

@@ -135,6 +135,8 @@ pub struct Hub {
     rows: Option<Box<rows::Rows>>,
     row_result: Option<RowResult>,
     row_link: u32,
+    // Page of the last scene until a fresh one arrives. No tokens survive.
+    offline_first: Option<usize>,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the
@@ -307,7 +309,13 @@ impl Hub {
                     rows.talk = talk.as_ref().is_some_and(|t| t.state != TalkState::Idle);
                 }
                 self.shelf = shelf;
-                self.stale = core::mem::take(&mut self.widgets);
+                // A reconnect that died before its scene supplied only
+                // partial definitions. Keep the last complete picture.
+                if self.fresh_scene || self.offline_first.is_none() {
+                    self.stale = core::mem::take(&mut self.widgets);
+                } else {
+                    self.widgets.clear();
+                }
                 self.welcomed = true;
                 self.fresh_scene = false;
                 Effect::Welcome(now, utc_offset, name, talk)
@@ -464,6 +472,7 @@ impl Hub {
                     let widgets = &self.widgets;
                     self.answers.retain(|id, _| widgets.contains_key(id));
                 }
+                self.offline_first = None;
                 self.frame = Some(frame_of(&s));
                 // An opened item lives only while its grid is alone full screen (#222): a peek
                 // rising, a split, a press that paged away close it (the move shows it close).

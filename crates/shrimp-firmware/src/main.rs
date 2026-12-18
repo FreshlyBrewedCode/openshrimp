@@ -57,6 +57,7 @@ mod bench;
 mod board;
 mod boot;
 mod buttons;
+mod checklist;
 mod clock;
 mod console;
 mod keys;
@@ -101,7 +102,7 @@ use shrimp_core::overlay::{self as ov, DoublePress, Overlay};
 use shrimp_core::press::{Act, Hold, Presses, View};
 use shrimp_core::preview::{Fault, Header, Reply};
 use shrimp_core::protocol::{
-    hello_version, AudioFormat, Event as HubEvent, Hello, HubIntro, HubMessage, SceneDots,
+    hello_version, AudioFormat, Event as HubEvent, Hello, HubIntro, HubMessage, RowLink, SceneDots,
     StopReason, TalkState, MESSAGES_VERSION, PROTOCOL_VERSION,
 };
 use shrimp_core::raster::Filter;
@@ -274,7 +275,7 @@ pub enum Event {
     /// Client `.0` received a frame the heap had no room for (dropped, never an abort).
     NoMemory(u32, i64),
     /// The link thread finished `NK` on client `.0`: the link and the sealed `hello`.
-    LinkUp(u32, Box<Connected>),
+    LinkUp(u32, Box<Connected>, Option<RowLink>),
     /// The link thread's connection `.0` ended this way (with the pin after `paired`).
     LinkEnd(u32, Ending, Option<(Pin, Option<[u8; 32]>)>),
     /// The pairing screen changes (the code, "Checking").
@@ -334,9 +335,8 @@ pub enum Event {
     Level(f32, f32),
     /// Capture `.0` ended (stopped, its seconds were up, or it could not start).
     CaptureEnded(u32),
-    /// The touch panel's recogniser (#145, `touch.rs`): a contact down, a gesture, a cancel, at
-    /// the report's time (µs).
-    Touch(Touch, i64),
+    /// Timestamped touch sample and the recogniser's decision, if any.
+    Touch(checklist::Input),
     /// Serial command `touch …`: a gesture as if a finger made it (a contact down first).
     TouchSim(Gesture),
 }
@@ -528,7 +528,13 @@ enum Link {
 
 /// A signed `hello` for this link, with the public key and signature in unpadded
 /// base64url.
-fn hello_json(key: &str, sig: &str, intro: Option<&HubIntro>, grid_patches: bool) -> String {
+fn hello_json(
+    key: &str,
+    sig: &str,
+    intro: Option<&HubIntro>,
+    grid_patches: bool,
+    touch: bool,
+) -> (String, Option<RowLink>) {
     let firmware = firmware();
     let mut h = Hello::for_link(DEVICE, &firmware, intro, grid_patches);
     // The running image and its order, to a hub that reads them (its `hub` message said
@@ -537,13 +543,11 @@ fn hello_json(key: &str, sig: &str, intro: Option<&HubIntro>, grid_patches: bool
         h.image = Some(image.clone());
         h.order = Some(*order);
     }
-    // Three buttons, no touch: a Choice is answered with the buttons.
-    h.touch = false;
     // The microphones (ES7210): voice capture (#123).
     h.audio = true;
     h.key = Some(key);
     h.sig = Some(sig);
-    h.to_json()
+    checklist::hello(h, touch)
 }
 
 /// The one log line with the whole public key: `flash.sh` turns it into the `device add`
@@ -1202,6 +1206,7 @@ fn main() -> anyhow::Result<()> {
     let mut challenge_warned = false;
 
     let mut hub = boxed(Hub::default);
+    let mut rows = boxed(checklist::Checklist::default);
     let mut clock = clock::Clock::new();
     // The hub's time zone (minutes east of UTC, from `welcome`; None from an older hub): the
     // tiles' clock, and the time they show now.
@@ -1355,7 +1360,7 @@ fn main() -> anyhow::Result<()> {
                 t_down.get_or_insert(t);
             }
             link = Link::Down;
-            hub.reset();
+            rows.disconnect(&mut hub, ms_now());
             ota.link_lost();
             // Nobody to talk to. Listening or thinking, the overlay says so calmly and closes by
             // itself (the playtest: a listen that just stopped); anything else closes (the hub
@@ -1820,6 +1825,24 @@ fn main() -> anyhow::Result<()> {
             }
         } };
     }
+    // Both the overlay and the checklist start with the same panel owners.
+    macro_rules! panel {
+        ($ms:expr, $view:expr) => {{
+            shrimp_core::screen::Panel {
+                card: match &moment_now {
+                    Some(Moment::Card(c)) => Some(c),
+                    _ => None,
+                },
+                pairing: matches!(moment_now, Some(Moment::Pair(_))),
+                control: cc.open,
+                hold: power_at.is_some()
+                    || off_until.is_some()
+                    || $view.is_some_and(|v| v.off || v.keep.is_some()),
+                preview: preview.is_some(),
+                lit: idle.lit($ms),
+            }
+        }};
+    }
     // Whether the overlay can be seen (`shrimp_core::screen::cover`, the one place that decides
     // it), told to the overlay before each round's input and again after it: covered (a card of
     // the splash, safe mode, an update, the control centre and its questions, the hold's
@@ -1832,20 +1855,7 @@ fn main() -> anyhow::Result<()> {
             handler! {
                 let ms: i64 = $ms;
                 let v = presses.view(ms);
-                let card = match &moment_now {
-                    Some(Moment::Card(c)) => Some(c),
-                    _ => None,
-                };
-                let panel = shrimp_core::screen::Panel {
-                    card,
-                    pairing: matches!(moment_now, Some(Moment::Pair(_))),
-                    control: cc.open,
-                    hold: power_at.is_some()
-                        || off_until.is_some()
-                        || v.is_some_and(|v| v.off || v.keep.is_some()),
-                    preview: preview.is_some(),
-                    lit: idle.lit(ms),
-                };
+                let panel = panel!(ms, v);
                 let c = shrimp_core::screen::cover(&panel);
                 if c != talk_cover {
                     if talk.open() {
@@ -1864,6 +1874,24 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         };
+    }
+    // Recompute the whole cover before input and presentation. A local
+    // strip, a hold mark and the overlay's exit animation also own pixels.
+    macro_rules! row_cover {
+        ($ms:expr, $motion:expr, $frame:expr) => {{
+            let ms = $ms;
+            let view = presses.view(ms);
+            let mut panel = panel!(ms, view);
+            panel.lit &= panel_awake && idle.power() == Power::Active;
+            panel.hold |= view.is_some_and(|v| v.mark.is_some());
+            let overlay = !matches!(showing, Showing::Hub(_))
+                || ota.updating()
+                || ota.question_shown()
+                || ota.after_shown()
+                || talk.shows(ms);
+            let transition = $motion || hub.frame.as_ref() != Some($frame);
+            dirty |= rows.cover(&mut hub, &panel, overlay, transition);
+        }};
     }
     // Safe mode keeps the overlay closed (#105): an approval there only tells the hub `unshown`.
     let mut safe_unshown: Option<Option<String>> = None;
@@ -1992,7 +2020,10 @@ fn main() -> anyhow::Result<()> {
             wake = wake.min(t * 1000);
         }
         // The overlay's next picture or timer, and the end of the double press's window.
-        for t in [talk_at, double.next_at()].into_iter().flatten() {
+        for t in [talk_at, double.next_at(), rows.next_at()]
+            .into_iter()
+            .flatten()
+        {
             wake = wake.min(t * 1000);
         }
         // A scene change under the overlay is cut in once the coalescing window has passed.
@@ -2079,7 +2110,7 @@ fn main() -> anyhow::Result<()> {
         });
         // What is on the panel now decides whether this round's input may reach the overlay.
         cover!(now_us() / 1000);
-        let mut touches: Vec<(Touch, i64)> = Vec::new();
+        let mut touches = Vec::new();
         // When the last finger left the glass in this round, if it did.
         let mut lifted: Option<i64> = None;
         // The audio task's readings (10 a second while capturing) are not news: they must not
@@ -2136,10 +2167,15 @@ fn main() -> anyhow::Result<()> {
                 false
             }
             // Safe mode: touch does nothing (#105).
-            Event::Touch(..) | Event::TouchSim(_) | Event::TouchLift(_) if leave.is_some() => false,
+            Event::TouchSim(_) | Event::TouchLift(_) if leave.is_some() => false,
             // Touch is handled below, after the hub's messages; it is not news for the layouts.
-            Event::Touch(t, at) => {
-                touches.push((*t, *at));
+            Event::Touch(input) => {
+                if input.touch.is_none() {
+                    touch::took_move();
+                }
+                if leave.is_none() {
+                    touches.push(*input);
+                }
                 false
             }
             Event::TouchLift(at) => {
@@ -2149,8 +2185,8 @@ fn main() -> anyhow::Result<()> {
             Event::TouchSim(g) => {
                 let (x, y) = g.at();
                 let at = now_us();
-                touches.push((Touch::Down { x, y }, at));
-                touches.push((Touch::Gesture(*g), at));
+                touches.push(checklist::Input::simulated(Touch::Down { x, y }, at));
+                touches.push(checklist::Input::simulated(Touch::Gesture(*g), at));
                 lifted = Some(at);
                 false
             }
@@ -2189,6 +2225,7 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 Event::PreviewBegin(_) => {
+                    dirty |= rows.interrupt(&mut hub);
                     if let Some(m) = moving.take() {
                         m.log("interrupted");
                     }
@@ -2367,6 +2404,7 @@ fn main() -> anyhow::Result<()> {
                 Event::Edge(b, down, t) => {
                     let ms = t / 1000;
                     if down {
+                        dirty |= rows.interrupt(&mut hub);
                         presses_n += 1;
                         input_ms = ms;
                         // A preview shows: any button ends it, and does nothing else.
@@ -2655,7 +2693,11 @@ fn main() -> anyhow::Result<()> {
                         match n.open_frame(&mut frame) {
                             Some(Kind::Text) => match String::from_utf8(frame) {
                                 Ok(text) => Event::Text(g, t, text),
-                                Err(_) => continue,
+                                Err(_) => {
+                                    n.abandon(now_us(), "invalid-text");
+                                    link_ended!(n, t, Ending::Lost);
+                                    continue;
+                                }
                             },
                             // The binary kind: an image chunk (ADR 0015); another is ignored.
                             Some(Kind::Binary) => {
@@ -2726,7 +2768,7 @@ fn main() -> anyhow::Result<()> {
                     }
                     continue;
                 }
-                Event::LinkUp(g, done) => {
+                Event::LinkUp(g, done, receipt) => {
                     if !n.current(g) || link != Link::Handshake {
                         continue;
                     }
@@ -2742,7 +2784,15 @@ fn main() -> anyhow::Result<()> {
                         cc.close();
                     }
                     let sent = net::send_raw(g, &done.hello, 1000);
+                    if !sent {
+                        n.abandon(now_us(), "hello-failed");
+                        link_ended!(n, now_us(), Ending::Lost);
+                        continue;
+                    }
                     n.install(done.link);
+                    if let Some(receipt) = receipt {
+                        rows.begin(&mut hub, g, receipt);
+                    }
                     handshake = None;
                     link = Link::Hello;
                     log::info!(
@@ -2863,7 +2913,7 @@ fn main() -> anyhow::Result<()> {
                         t_down.map_or(-1, |d| (t - d) / 1000)
                     );
                     log_heap("ws_open");
-                    hub.reset();
+                    rows.disconnect(&mut hub, ms_now());
                     challenge_warned = false;
                     signed_for = None;
                     // Frees the challenge if it came with the upgrade answer (see `Net::ping`);
@@ -2882,6 +2932,7 @@ fn main() -> anyhow::Result<()> {
                         device: DEVICE,
                         firmware: firmware(),
                         grid_patches: hub.grid_patches(),
+                        touch: leave.is_none() && touch_cmd.is_some(),
                     };
                     link = Link::Handshake;
                     handshake = job.and_then(|j| handshakes.as_mut()?.open(g, j, setup));
@@ -2923,23 +2974,35 @@ fn main() -> anyhow::Result<()> {
                     if g != LOCAL && !n.current(g) {
                         continue;
                     }
+                    // A late ack cannot win merely because the loop slept
+                    // through its deadline. Use the frame's arrival time.
+                    if rows.timeout(&mut hub, t / 1000) {
+                        n.abandon(now_us(), "row-timeout");
+                        link_ended!(n, t, Ending::Lost);
+                        continue;
+                    }
                     // (Clear text on `?v=3` never gets here: see above.)
                     msgs += 1;
-                    let msg = match HubMessage::parse(&text) {
+                    let still = moving.is_none().then_some(&on_screen);
+                    // Bench commands have no authority to supply row metadata.
+                    let received = if g == LOCAL {
+                        HubMessage::parse(&text).map(|m| hub.apply_on(m, still))
+                    } else {
+                        hub.receive(&text, still)
+                    };
+                    let effect = match received {
                         Ok(m) => m,
                         Err(e) => {
                             log::warn!("hub: message not understood ({} bytes): {e}", text.len());
                             continue;
                         }
                     };
-                    match hub.apply_on(msg, moving.is_none().then_some(&on_screen)) {
+                    dirty |= rows.drain(&mut hub, ms_now());
+                    match effect {
                         Effect::None => {}
                         Effect::Resync => {
-                            // The next handshake asks for whole arrays for the rest of this boot.
-                            if g != LOCAL {
-                                n.abandon(now_us(), "grid-resync");
-                                link_ended!(n, t, Ending::Lost);
-                            }
+                            n.abandon(now_us(), "display-resync");
+                            link_ended!(n, t, Ending::Lost);
                         }
                         Effect::Redraw => {
                             dirty = true;
@@ -3218,7 +3281,8 @@ fn main() -> anyhow::Result<()> {
                                 &to_base64url(&sig),
                                 None,
                                 false,
-                            ));
+                                false,
+                            ).0);
                             log::info!(
                                 "NUM|signed_hello|sign_us={sign_us}|total_us={}|sent={sent}",
                                 now_us() - t0
@@ -3477,10 +3541,30 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        if rows.timeout(&mut hub, now_ms) {
+            if let Some(n) = net.as_mut() {
+                n.abandon(now_us(), "row-timeout");
+                link_ended!(n, now, Ending::Lost);
+            }
+        }
+        dirty |= rows.expire(&hub, now_ms);
+
         // Touch (#145): the recogniser's word on each contact, then the rule set
         // (`shrimp_core::touch::rules`): the tiles, the overlay, the hub's scene.
-        handler! { for (t, at) in std::mem::take(&mut touches) {
+        handler! { for input in std::mem::take(&mut touches) {
+            let at = input.at;
             let ms = at / 1000;
+            // Events from the link were applied first. Check again between
+            // contacts in this batch (a previous flick can open the tiles).
+            row_cover!(ms_now(), moving.is_some(), &on_screen);
+            let mut input = input;
+            input.reliable &= !presses.busy() && !double.pending()
+                && (matches!(input.touch, Some(Touch::Down { .. })) || (!touch_woke && touch_t0.is_some()));
+            let row_action = rows.input(&mut hub, &mut outbox, input, ms_now(), |g, text| {
+                link == Link::Live && keys.pin.is_some() && touch::ready()
+                    && net.as_mut().is_some_and(|n| n.send_row(g, text, at))
+            });
+            let Some(t) = input.touch else { continue };
             match t {
                 Touch::Down { x, y } => {
                     touch_t0 = Some(at);
@@ -3565,6 +3649,22 @@ fn main() -> anyhow::Result<()> {
                         (at - t0) / 1000,
                         (at - t_boot) / 1000
                     );
+                    match row_action {
+                        checklist::Action::Pass => {}
+                        checklist::Action::Consumed => continue,
+                        checklist::Action::Sent => {
+                            sent_events += 1;
+                            dirty = true;
+                            continue;
+                        }
+                        checklist::Action::Resync => {
+                            if let Some(n) = net.as_mut() {
+                                n.abandon(now_us(), "row-send");
+                                link_ended!(n, now_us(), Ending::Lost);
+                            }
+                            continue;
+                        }
+                    }
                     if touch_woke {
                         continue;
                     }
@@ -3708,6 +3808,11 @@ fn main() -> anyhow::Result<()> {
                             }
                             a => a,
                         };
+                        // A navigation gesture interrupts the current page
+                        // even before the hub supplies a new scene.
+                        if !matches!(action, TouchAction::None) {
+                            dirty |= rows.interrupt(&mut hub);
+                        }
                         log::info!("input: touch {g:?} -> {action:?}");
                         what = match action {
                             TouchAction::None => continue,
@@ -3720,13 +3825,13 @@ fn main() -> anyhow::Result<()> {
                                 pending_rx.get_or_insert(now);
                                 "answer"
                             }
-                            // A flick steps the grid alone full screen first, as the buttons
-                            // do (#223); at its ends, or on anything else, it goes to the hub.
+                            // Grids and focused checklists step locally first.
+                            // At either end, the hub handles the flick.
                             TouchAction::Step(b) => {
                                 if hub.press(b) {
                                     shelf_in_use!(ms);
                                     dirty = true;
-                                    "step_grid"
+                                    "step_local"
                                 } else {
                                     to_hub!(b, false, ms);
                                     "step"
@@ -4147,7 +4252,7 @@ fn main() -> anyhow::Result<()> {
                         if b == Button::Middle {
                             log::info!("input: middle opens/closes the grid's item");
                         } else {
-                            log::info!("input: {} steps the grid's pointer", b.name());
+                            log::info!("input: {} steps locally", b.name());
                         }
                         shelf_in_use!(ms);
                         dirty = true;
@@ -4873,12 +4978,13 @@ fn main() -> anyhow::Result<()> {
                 // Nothing is drawn while dark or previewing: the panel's picture is redrawn in
                 // full afterwards, so widgets the hub forgot meanwhile need not stay drawable.
                 on_screen = next.clone();
-                hub.settled(&on_screen);
+                hub.settled_rows(&on_screen, None);
             }
             target = next;
             t_still = now_ms;
             dirty = true;
         } else if hub.changed()
+            && !hub.focused_rows()
             && can_move
             && !under_overlay
             && !os_now
@@ -5062,6 +5168,7 @@ fn main() -> anyhow::Result<()> {
             );
         } Ok::<(), anyhow::Error>(()) }?;
 
+        row_cover!(now_ms, moving.is_some(), &target);
         let ticked = tick_at.is_some_and(|t| now >= t);
         let dots_due = dots_at.is_some_and(|t| now_ms >= t);
         let talk_due = talk_at.is_some_and(|t| now_ms >= t);
@@ -5089,6 +5196,10 @@ fn main() -> anyhow::Result<()> {
             };
             let last = k.is_none();
             let in_motion = !last;
+            if last && moving.is_some() {
+                row_cover!(t0 / 1000, false, &frame);
+            }
+            let mut page = rows.compose(&hub, &frame);
             let shown = Shown {
                 hub: &hub,
                 locals: &locals,
@@ -5129,14 +5240,18 @@ fn main() -> anyhow::Result<()> {
                     list
                 }
                 _ => {
-                    let mut l = compose_cached(
-                        &frame,
-                        &|id| shown.widget(id),
-                        &|id| shown.answer(id),
-                        hub_now,
-                        &FontMeasure,
-                        &mut layouts,
-                    );
+                    let mut l = if let Some(page) = &mut page {
+                        std::mem::take(&mut page.display)
+                    } else {
+                        compose_cached(
+                            &frame,
+                            &|id| shown.widget(id),
+                            &|id| shown.answer(id),
+                            hub_now,
+                            &FontMeasure,
+                            &mut layouts,
+                        )
+                    };
                     if let Some(d) = &dots_on {
                         let s = dots::surface_under(&frame);
                         dots.push(&mut l, d, s, settings.dots, t0 / 1000);
@@ -5350,7 +5465,13 @@ fn main() -> anyhow::Result<()> {
             let rest = moving.is_none();
             if rest {
                 dirty = false;
-                hub.settled(&on_screen);
+                // Screen::show waited for the last strip. A wake's guard
+                // starts after its fade. Identical redraws retain their age.
+                if let Some(page) = page {
+                    page.present(&mut hub, &on_screen, idle.visible_from(ms_now()));
+                } else {
+                    hub.settled_rows(&on_screen, None);
+                }
                 tick_at = match &showing {
                     Showing::Hub(_) => hub.next_change(hub_now).and_then(|at| clock.local_us(at)),
                     _ => None,

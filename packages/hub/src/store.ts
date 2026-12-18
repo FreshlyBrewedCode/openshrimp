@@ -142,7 +142,7 @@ export class DocStore {
 }
 
 /** Make a rename durable (POSIX: the directory entry). Best effort where it is not supported. */
-export function syncDir(dir: string) {
+function syncDir(dir: string) {
   let fd: number | undefined;
   try {
     fd = openSync(dir, "r");

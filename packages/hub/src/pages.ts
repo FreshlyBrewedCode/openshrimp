@@ -16,7 +16,6 @@ import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
 import { newerFormat } from "./format.ts";
 import type { Clock, Log } from "./hub.ts";
-import { syncDir } from "./store.ts";
 import type { TokenRecord } from "./tokens.ts";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -121,11 +120,13 @@ export class PageInbox {
   private state: Snapshot | null = null;
   private cancel?: () => void;
   private writeFailed = false;
+  private parentSynced = false;
 
   constructor(
     dir: string,
     private readonly clock: Clock,
     private readonly log: Log = () => {},
+    private readonly flushDirectory: (fd: number) => void = fsyncSync,
   ) {
     this.file = join(dir, "pages", "inbox.json");
     try {
@@ -299,6 +300,7 @@ export class PageInbox {
       const prior = this.state;
       if (this.current(this.clock.now()) === prior) this.arm(); // commit re-arms on change
     } catch {
+      if (!this.state) return;
       // A full disk at expiry blocks reads of stale pages. Retry without an immediate timer loop.
       this.cancel?.();
       this.cancel = this.clock.later(60_000, () => this.sweep());
@@ -313,9 +315,22 @@ export class PageInbox {
       ...this.state.retired.map((x) => x.until),
     );
     if (Number.isFinite(next))
-      this.cancel = this.clock.later(Math.max(0, Math.min(WEEK, next - this.clock.now())), () =>
+      this.cancel = this.clock.later(Math.max(0, Math.min(60_000, next - this.clock.now())), () =>
         this.sweep(),
       );
+  }
+
+  private syncDirectory(dir: string) {
+    const fd = openSync(dir, "r");
+    try {
+      this.flushDirectory(fd);
+    } catch (error) {
+      // Some filesystems reject fsync on directories. Never mask a real I/O failure.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;
+    } finally {
+      closeSync(fd);
+    }
   }
 
   private commit(next: Snapshot) {
@@ -323,8 +338,11 @@ export class PageInbox {
     try {
       const bytes = Buffer.from(JSON.stringify(next));
       if (bytes.length > MAX_BYTES) throw unavailable();
-      if (mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 }))
-        syncDir(dirname(dirname(this.file)));
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      if (!this.parentSynced) {
+        this.syncDirectory(dirname(dirname(this.file)));
+        this.parentSynced = true;
+      }
       const fd = openSync(tmp, "wx", 0o600);
       try {
         try {
@@ -338,9 +356,16 @@ export class PageInbox {
         rmSync(tmp, { force: true });
         throw e;
       }
-      syncDir(dirname(this.file));
+      try {
+        this.syncDirectory(dirname(this.file));
+      } catch {
+        // The rename is visible. Never overwrite it with an older in-memory snapshot.
+        this.close();
+        this.log("pages: cannot confirm inbox durability. Check storage and restart the hub.");
+        throw unavailable();
+      }
     } catch {
-      if (!this.writeFailed)
+      if (this.state && !this.writeFailed)
         this.log("pages: cannot save inbox. Check free space and permissions.");
       this.writeFailed = true;
       throw unavailable();

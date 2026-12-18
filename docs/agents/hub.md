@@ -209,7 +209,11 @@ phones. The store is internal to the hub. Only `serve` writes it. Run one hub pe
 - **Storage.** One compact JSON snapshot (format 1, at most 2 MiB), plaintext on disk. Keep
   backups private. A write flushes a 0600 temporary file and renames it over the snapshot
   before reporting success. Startup removes a leftover `inbox.json.tmp`. A failed expiry
-  write makes the inbox unavailable until cleanup succeeds. Cleanup retries after a minute.
+  write makes the inbox unavailable until cleanup succeeds. Cleanup checks the clock at
+  least once a minute while an expiry is pending. If a directory flush fails after rename,
+  the inbox stops accepting reads and writes until restart. Check storage and restart before
+  retrying with the same request ID. Filesystems without directory sync provide atomic rename
+  with weaker crash durability.
 - **Recovery and rollback.** A damaged, unreadable or newer snapshot disables the inbox
   alone. The hub leaves the file in place. Stop the hub, save a private copy and check
   permissions. Restore a known good snapshot from backup if needed, then restart. Restoring

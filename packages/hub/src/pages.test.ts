@@ -114,7 +114,7 @@ test("first acknowledgement wins across phones and restart, even after a long un
   expect(clock.nextTimer()).toBeUndefined();
   const again = reopen();
   expect(again.markRead(id)).toEqual(reads[0]!);
-  expect(clock.nextTimer()).toBe(now + week);
+  expect(clock.nextTimer()).toBe(clock.now() + 60_000);
   clock.advance(week - 2);
   expect(text()).not.toContain("Private");
   expect(again.open(id)).toBeNull();
@@ -324,4 +324,38 @@ test("the largest inbox fits, never evicts kept pages or recent receipts, and re
   expect(again.deliver(BRAIN_OWNER, next).duplicate).toBe(false);
   expect(again.list().filter((x) => x.kept)).toHaveLength(79);
   expect(statSync(file).size).toBeLessThan(2 * 1024 * 1024);
+});
+
+test("an uncertain rename disables writes until reload and preserves the new read", () => {
+  const { dir, box, clock, reopen, lines } = setup();
+  const { id } = box.deliver(BRAIN_OWNER, input("one"));
+  box.close();
+  let calls = 0;
+  const failing = new PageInbox(
+    dir,
+    clock,
+    (line) => lines.push(line),
+    () => {
+      if (++calls === 2) throw Object.assign(new Error("disk"), { code: "EIO" });
+    },
+  );
+  expect(() => failing.markRead(id)).toThrow(/unavailable/);
+  expect(() => failing.deliver(BRAIN_OWNER, input("two"))).toThrow(/unavailable/);
+  expect(clock.nextTimer()).toBeUndefined();
+  expect(lines.join(" ")).toContain("restart");
+  const restored = reopen();
+  expect(restored.open(id)?.summary.readAt).toBe(clock.now());
+  restored.close();
+});
+
+test("idle cleanup rechecks the wall clock after sleep", () => {
+  const { dir, box, clock, text } = setup();
+  box.close();
+  let offset = 0;
+  const inbox = new PageInbox(dir, { now: () => clock.now() + offset, later: clock.later });
+  inbox.markRead(inbox.deliver(BRAIN_OWNER, input("one")).id);
+  offset = week;
+  clock.advance(60_000);
+  expect(text()).not.toContain("Private");
+  inbox.close();
 });

@@ -1191,7 +1191,7 @@ When present, echo the phone's opaque `rev` (UUID) from **before** the browser w
 on automatic renewal or unsubscribe. It changes on every subscription edit, removal and
 hub restart. A stale revision returns `conflict`. Older phones can omit it. Older hubs
 reject extra fields, so omit `rev` when absent from the topic. A hub offering `push-reduce`
-accepts `{channels, preview, rev}` → `{preview}` to remove a channel or hide previews using
+accepts `{channels, preview, rev}` → `{preview, rev}` (new revision) to remove a channel or hide previews using
 the saved subscription. It refuses to enable anything. A failed save returns `unavailable`
 and leaves the previous preferences in effect.
 

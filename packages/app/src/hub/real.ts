@@ -22,7 +22,7 @@ import {
   type Topic,
   type UpdatesState,
 } from "@openshrimp/protocol";
-import { browserPush, PushRefused, type PushPort } from "../phone/push.ts";
+import { browserPush, PushRefused, withPushLock, type PushPort } from "../phone/push.ts";
 import { matchesRedirect, SIGN_IN_CHANNEL } from "./sign-in.ts";
 import {
   HubError,
@@ -785,8 +785,10 @@ export class RealHubClient implements HubClient {
     if (pages && current.pages === undefined)
       throw new HubError("unknown", "Update the hub to turn on page notifications.");
     if (!on && !pages) {
-      await this.req("push-unsubscribe", guard);
-      await this.push.unsubscribe().catch(() => {});
+      await withPushLock(async () => {
+        await this.req("push-unsubscribe", guard);
+        await this.push.unsubscribe().catch(() => {});
+      });
       this.pushChanged();
       return;
     }
@@ -799,7 +801,15 @@ export class RealHubClient implements HubClient {
       (!pages || current.pages) &&
       (!preview || current.preview)
     ) {
-      await this.req("push-reduce", { rev: current.rev, channels: prefs.channels, preview });
+      const { rev } = await this.req("push-reduce", {
+        rev: current.rev,
+        channels: prefs.channels,
+        preview,
+      });
+      // This press superseded any startup renewal. Refresh a rotated endpoint without
+      // prompting or making the reduction depend on browser permission.
+      if (rev && this.push.support() === "yes")
+        void this.refreshReduced(rev, prefs).catch(() => {});
       return;
     }
     this.pushLapsed = false;
@@ -813,6 +823,12 @@ export class RealHubClient implements HubClient {
     }
     this.pushChanged();
     await this.req("push-subscribe", { ...sub, ...prefs, ...guard });
+  }
+
+  private async refreshReduced(rev: string, prefs: ReturnType<typeof pushPreferences>) {
+    const cur = await this.push.current();
+    if (!cur || (cur.key !== null && cur.key !== (await this.vapidKey()))) return;
+    await this.req("push-subscribe", { ...cur.sub, ...prefs, rev });
   }
 
   async testNotification(): Promise<{ ok: boolean; text: string }> {

@@ -839,7 +839,7 @@ export interface OwnerResults {
   /** The VAPID public key: an uncompressed P-256 point, base64url. */
   "push-key": { key: string };
   "push-subscribe": { on: true; preview: boolean };
-  "push-reduce": { preview: boolean };
+  "push-reduce": { preview: boolean; rev: string };
   "push-unsubscribe": { on: false };
   "push-test": { ok: boolean; text: string };
   "updates-check": { ok: boolean; text: string };

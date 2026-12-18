@@ -315,7 +315,9 @@ requests. Without `push-subscribe` or the `push` state, Settings hides Notificat
   asked, then `push-subscribe` / `push-unsubscribe`). Where offered, `push-reduce` removes
   one channel or hides previews directly at the hub even with permission blocked. Turning
   off the last channel removes the browser subscription only after the hub confirms the
-  save. The client echoes the original `hub.push.rev` on all changes, including renewal,
+  save. Where Web Locks are available, a second tab waits for that cleanup before
+  subscribing again. After a reduction the client checks for a rotated endpoint using
+  the new revision, without requesting permission. The client echoes the original `hub.push.rev` on all changes, including renewal,
   so another tab's edits win over stale browser work. Older hubs lack this guard.
   `testNotification()` sends `push-test`. When the screen opens, `prepareNotifications()`
   fetches the hub's key so the press waits for less. Once per run, when the hub says this phone is on, it sends the browser's subscription

@@ -250,6 +250,29 @@ describe("notifications (Web Push, #292)", () => {
     expect(fake.calls).toHaveLength(3);
   });
 
+  test("reducing alerts refreshes a rotated endpoint without asking again", async () => {
+    const fake = new FakePushService();
+    const k = await kit({ shrimp: "none", push: { fetch: fake.fetch } });
+    const browser = fakeBrowserPush(fake);
+    const { client } = await phone(k, "link", browser.port);
+    await until(() => client.notifications.get().pages === false);
+    await client.setNotifications(true, true, true);
+    await until(() => client.notifications.get().pages === true);
+    const rotated = fake.subscribe(browser.state.key!);
+    browser.state.sub = rotated;
+    await client.setNotifications(false, false, true);
+    await until(() =>
+      readFileSync(join(k.dirs.data, "push.json"), "utf8").includes(rotated.endpoint),
+    );
+    expect(browser.state.asked).toBe(1);
+    k.serving.data!.pages.deliver(BRAIN_OWNER, {
+      requestId: "rotated",
+      page: sentFixture(Date.now())[0]!.page,
+    });
+    await until(() => fake.messages(rotated.endpoint).length === 1);
+    expect(fake.messages(rotated.endpoint)[0]?.body).toBe("Your assistant sent you something.");
+  });
+
   test("blocked permission and a missing browser subscription still allow reducing notifications", async () => {
     const fake = new FakePushService();
     const k = await kit({ shrimp: "none", push: { fetch: fake.fetch } });

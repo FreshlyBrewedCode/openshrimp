@@ -855,7 +855,9 @@ class OwnerSession {
         }
         if (m.op === "push-reduce") {
           const r = push.reduce(who, m);
-          return r.ok ? ok({ preview: m.preview }) : fail(r.code, r.message, r.fix);
+          return r.ok
+            ? ok({ preview: m.preview, rev: push.revision(who.key) })
+            : fail(r.code, r.message, r.fix);
         }
         if (m.op === "push-test") {
           this.say("asked for a test notification");

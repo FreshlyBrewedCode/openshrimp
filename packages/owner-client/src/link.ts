@@ -485,7 +485,13 @@ export class OwnerLink {
         if (m.topic === "pages") {
           if (!s.wanted || !this.supportsPages) return;
           const change = PagesChange.safeParse(m);
-          if (!s.items || !change.success) return this.clearPages({ unavailable: true });
+          if (!change.success) return this.clearPages({ unavailable: true });
+          if (!s.items) {
+            // A bad frame discarded our baseline. Only a new valid change prompts a
+            // resubscription, so a malformed snapshot cannot cause a request loop.
+            this.subscribeOnHub(["pages"]);
+            return;
+          }
           m = change.data;
         }
         if (m.data !== undefined) s.value = m.data;

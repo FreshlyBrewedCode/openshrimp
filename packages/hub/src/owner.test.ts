@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -991,6 +992,32 @@ describe("the owner role: pages", () => {
     expect(h.lines.join("")).not.toContain("subscribe refused");
   });
 
+  test("two subscribers share the backoff after an expiry write fails", async () => {
+    let now = Date.now();
+    const h = await hub({ clock: { ...systemClock, now: () => now } });
+    const box = h.serving.data!.pages;
+    const a = (await phone(h)).link;
+    const b = (await phone(h, undefined, "second")).link;
+    const first = watch(a);
+    const second = watch(b);
+    const { id } = box.deliver(BRAIN_OWNER, { requestId: "one", page });
+    box.markRead(id);
+    await until(() => first()?.length === 1 && second()?.length === 1);
+    const tmp = join(h.data, "pages", "inbox.json.tmp");
+    mkdirSync(tmp);
+    now += week;
+    await until(() => first() === null && second() === null);
+    rmSync(tmp, { recursive: true });
+    now += 59_999;
+    for (const link of [a, b]) {
+      await expect(link.request("page-open", { pageId: id })).rejects.toMatchObject({
+        code: "unavailable",
+      });
+    }
+    now++;
+    await until(() => first()?.length === 0 && second()?.length === 0);
+  });
+
   test("a storage failure is distinct from empty, recovers live and never echoes details", async () => {
     const h = await hub();
     const p = await phone(h);
@@ -1028,9 +1055,13 @@ describe("the owner role: pages", () => {
     expect(box.list()[0]?.readAt).toBeNull();
     const list = watch(p.link);
     await until(() => list()?.length === 1);
+    const original = box.list.bind(box);
     box.list = () => [{ ...bad.summary, title: "<i>Title" }];
     await until(() => list() === null);
     expect(p.link.pages.get()).toEqual({ unavailable: true });
+    box.list = original;
+    await until(() => list()?.[0]?.title === page.title);
+    expect(p.link.state.get().kind).toBe("connected");
   });
 });
 

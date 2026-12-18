@@ -120,6 +120,7 @@ export class PageInbox {
   private state: Snapshot | null = null;
   private cancel?: () => void;
   private writeFailed = false;
+  private retryCleanupAt = 0;
   private parentSynced = false;
 
   constructor(
@@ -280,7 +281,7 @@ export class PageInbox {
   /** A delayed timer (or downtime) must never let a late Keep win. */
   private current(now: number): Snapshot {
     const state = this.state;
-    if (!state) throw unavailable();
+    if (!state || now < this.retryCleanupAt) throw unavailable();
     const items = state.items.filter((x) => deadline(x) > now);
     const retired = state.retired.filter((x) => x.until > now);
     if (items.length === state.items.length && retired.length === state.retired.length)
@@ -290,7 +291,14 @@ export class PageInbox {
       if (end <= now && end + WEEK > now) retired.push({ request: x.request, until: end + WEEK });
     }
     const next = { ...state, items, retired };
-    this.commit(next);
+    try {
+      this.commit(next);
+      this.retryCleanupAt = 0;
+    } catch (error) {
+      // The owner tick calls list() for each phone. Share the sweep backoff across readers.
+      this.retryCleanupAt = now + 60_000;
+      throw error;
+    }
     return next;
   }
 

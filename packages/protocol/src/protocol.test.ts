@@ -127,6 +127,16 @@ const hubMessages: HubMessage[] = [
   { t: "error", code: "not-paired", message: "not paired: key 21fe-31df-a154", fatal: true },
 ];
 
+test("the ShrimpOS checklist fixture follows the device protocol", () => {
+  const { intro, press, ...messages } = JSON.parse(
+    readFileSync(new URL("../checklist.json", import.meta.url), "utf8"),
+  );
+  expect(parseHubIntro(JSON.stringify(intro)).ok).toBe(true);
+  expect(parseDeviceMessage(JSON.stringify(press)).ok).toBe(true);
+  for (const message of Object.values(messages))
+    expect(parseHubMessage(JSON.stringify(message)).ok).toBe(true);
+});
+
 describe("round trips", () => {
   for (const m of deviceMessages)
     test(`device ${m.t}${m.t === "event" ? ` ${m.kind}` : ""}`, () => {

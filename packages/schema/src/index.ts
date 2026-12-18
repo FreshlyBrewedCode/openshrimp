@@ -64,6 +64,17 @@ export {
 export { BRIEF_SKIPS, guideExamples, widgetBrief, widgetGuide } from "./prompt.ts";
 export { Glyph, GlyphPart, glyphs, GlyphsSchema, type Glyphs } from "./glyphs.ts";
 export { jsonSchemas } from "./json-schema.ts";
+export {
+  MAX_PAGE_BYTES,
+  PAGE_VERSION,
+  PageSchema,
+  pageDestination,
+  parsePageMarkdown,
+  type Page,
+  type PageBlock,
+  type PagePart,
+  type PageSpan,
+} from "./page.ts";
 export { resolveWidget, type ResolvedWidget } from "./resolve.ts";
 export {
   applyStep,

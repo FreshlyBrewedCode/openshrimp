@@ -55,6 +55,9 @@ export function agentQuestions(
   const { authority, session, agent } = owner;
   const scope = Object.freeze({ authority, session, agent });
   let through = 0;
+  // A disconnect can arrive before the opening report. It proves a newer invocation
+  // exists but must still let its own question arrive for read-only display.
+  let lostThrough = 0;
   let current: WaitingAsk | undefined;
   let batch: z.infer<typeof Batch> | undefined;
   let route = false;
@@ -78,7 +81,7 @@ export function agentQuestions(
     if (event.kind !== "waiting-question" && event.kind !== "progress" && event.kind !== "resolved")
       return;
     const seq = event.kind === "resolved" ? event.invocation : event.seq;
-    if (!Number.isSafeInteger(seq) || seq <= 0 || seq < through) return;
+    if (!Number.isSafeInteger(seq) || seq <= 0 || seq < through || seq < lostThrough) return;
     if (event.kind === "waiting-question" && seq === through) return;
 
     // Retain the high-water mark even after close or a superseding ask we cannot display.
@@ -88,7 +91,7 @@ export function agentQuestions(
     const parsed = Batch.safeParse(event.questions);
     if (!parsed.success) return;
     batch = parsed.data;
-    route = event.route === true;
+    route = event.route === true && seq > lostThrough;
     current = Object.freeze({
       invocation: seq,
       since: clock.now(),
@@ -121,7 +124,16 @@ export function agentQuestions(
     forDisplay: (ask: WaitingAsk) => (ask === current ? batch : undefined),
     hasRoute: (ask: WaitingAsk) => ask === current && route,
     routeLost(from: Scope, invocation: number) {
-      if (from === scope && current?.invocation === invocation) route = false;
+      if (
+        from !== scope ||
+        !Number.isSafeInteger(invocation) ||
+        invocation <= lostThrough ||
+        invocation < through
+      )
+        return;
+      lostThrough = invocation;
+      if (invocation > through) clear();
+      else route = false;
     },
     uncertain(ask: WaitingAsk) {
       if (current === ask) current = Object.freeze({ ...ask, liveness: "unknown" });

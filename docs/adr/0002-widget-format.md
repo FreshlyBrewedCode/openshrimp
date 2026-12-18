@@ -268,7 +268,8 @@ follow separately in #318.
   bring anything back. A newer invocation invalidates its predecessor even if its own batch is
   unusable. Accept one to four questions, up to four options each, whole or none.
 - **No expiry.** The ordinary six-hour silence rule cannot resolve a question. Losing a reply
-  route leaves it readable. If the integration loses track of the wait, show uncertainty and
+  route leaves it readable, even when the disconnect arrives before the opening report.
+  That disconnect supersedes older asks. If the integration loses track of the wait, show uncertainty and
   withhold attention until it confirms the same invocation. Later quiets that invocation for
   **30 minutes**. When due, seek fresh confirmation before restoring attention. Progress wins
   over every timer and pending check. A restart loses the batch and Later. Only a fresh

@@ -239,3 +239,27 @@ describe("one waiting question tool invocation per reporting session and agent",
     }
   });
 });
+
+test("route loss can overtake an open without losing the batch or reviving an older ask", () => {
+  const { asks, report, clock } = setup();
+  report(waiting(1));
+  asks.later(asks.status()!);
+  asks.routeLost({ ...asks.scope }, 4);
+  asks.routeLost(asks.scope, Infinity);
+  expect(asks.status()?.invocation).toBe(1);
+  asks.routeLost(asks.scope, 3);
+  report(waiting(2));
+  expect(asks.status()).toBeUndefined();
+  expect(clock.nextTimer()).toBeUndefined();
+  report(waiting(3));
+  const readOnly = asks.status()!;
+  expect(asks.hasRoute(readOnly)).toBe(false);
+  expect(asks.forDisplay(readOnly)).toEqual(batch);
+  expect(asks.wantsAttention()).toBe(true);
+  report({ kind: "resolved", invocation: 3 });
+  asks.routeLost(asks.scope, 3);
+  report(waiting(3));
+  expect(asks.status()).toBeUndefined();
+  report(waiting(4));
+  expect(asks.hasRoute(asks.status()!)).toBe(true);
+});

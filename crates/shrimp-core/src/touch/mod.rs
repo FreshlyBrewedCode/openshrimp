@@ -321,6 +321,14 @@ impl Recogniser {
         }
     }
 
+    /// A missing controller report cannot prove a lift or exclude a second finger.
+    /// Ignore the rest of the contact, including the usual quiet time after a palm.
+    pub fn lost_report(&mut self) -> Option<Touch> {
+        let cancel = matches!(self.state, State::Down { .. });
+        self.state = State::Palm;
+        cancel.then_some(Touch::Cancel)
+    }
+
     /// The time alone: a contact that rested [`TAP_MS`] is a grip (a pressed option lets go).
     pub fn poll(&mut self, now: Ms) -> Option<Touch> {
         if let State::Down { t, .. } = self.state {

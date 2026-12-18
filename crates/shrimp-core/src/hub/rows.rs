@@ -318,6 +318,7 @@ impl Hub {
     /// Calling settled alone cannot enable a new drawing.
     pub fn settled_rows(&mut self, frame: &Frame, render: Option<RowRender>) {
         self.settled(frame);
+        self.visible_slots = None;
         if let Some(r) = &mut self.rows {
             r.settled = !r.covered
                 && !r.talk

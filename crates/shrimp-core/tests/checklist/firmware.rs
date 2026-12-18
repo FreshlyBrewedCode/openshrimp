@@ -339,3 +339,42 @@ fn a_split_takes_new_taps_and_the_shelf_flick_survives_row_routing() {
     assert_eq!(b.up(1150), Action::Pass);
     assert!(b.sent.is_empty());
 }
+
+#[test]
+fn queued_row_tap_stays_reserved_when_the_split_arrives_before_input_drains() {
+    let mut b = Board::new();
+    let split = json!({"t":"scene","scene":{"profile":"square-240","layout":"stack","panes":[
+        {"widget":"w","length":119,"size":"half","surface":"black"},
+        {"widget":"ask","length":119,"size":"half","surface":"white"}]}});
+    b.receive(&split, 610);
+    // The interrupt was first, but the main loop processes network messages first.
+    assert_eq!(b.down(600), Action::Consumed);
+    let frame = b.hub.frame.clone().unwrap();
+    b.hub.settled_rows(&frame, None);
+    assert_eq!(b.up(650), Action::Consumed);
+    assert_eq!(b.down(1100), Action::Pass);
+    assert_eq!(b.up(1150), Action::Pass);
+    assert!(b.sent.is_empty());
+}
+
+#[test]
+fn a_hold_keeps_the_selected_page_without_authorising_any_hits() {
+    let mut b = Board::new();
+    assert!(b.hub.press(Button::Top));
+    assert!(b.hub.press(Button::Bottom));
+    let before = b.present(200);
+    let mut panel = Panel {
+        lit: true,
+        hold: true,
+        ..Panel::default()
+    };
+    b.rows.cover(&mut b.hub, &panel, false, false);
+    assert_eq!(b.present(700), before);
+    assert!(b.hub.row_hit(80., 70., 1200).is_none());
+    panel.hold = false;
+    assert!(b.rows.cover(&mut b.hub, &panel, false, false));
+    assert!(b.hub.row_hit(80., 70., 1300).is_none());
+    b.present(1300);
+    assert_eq!(b.hub.row_hit(80., 70., 1699), Some((4, false)));
+    assert_eq!(b.hub.row_hit(80., 70., 1700), Some((4, true)));
+}

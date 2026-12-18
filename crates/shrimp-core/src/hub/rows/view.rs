@@ -42,6 +42,7 @@ impl RowFrame {
     /// drawing with identical pane geometry was already presented.
     pub fn present(self, hub: &mut Hub, frame: &Frame, at: Ms) {
         hub.settled_rows(frame, self.render);
+        hub.visible_slots = frame.panes.first().map(|p| slots(p.rect));
         if let Some(r) = hub.rows.as_mut().filter(|r| r.settled) {
             let since = r.view.as_ref().map_or(at, |v| v.since);
             r.view = Some(Presented {
@@ -52,10 +53,20 @@ impl RowFrame {
     }
 }
 
+fn slots(rect: Rect) -> Rect {
+    let pad = crate::tokens::profile::PADDING_X;
+    Rect {
+        x: rect.x + pad,
+        y: rect.y + checklist::rows_top(rect.h),
+        w: rect.w - 2.0 * pad,
+        h: PAGE as f32 * TARGET,
+    }
+}
+
 impl Hub {
-    fn checklist(&self) -> Option<(usize, &Widget)> {
+    fn checklist(&self, background: bool) -> Option<(usize, &Widget)> {
         let r = self.rows.as_ref()?;
-        if r.covered || r.talk {
+        if !background && (r.covered || r.talk) {
             return None;
         }
         let id = focus(self.live_scene()?)?;
@@ -65,6 +76,24 @@ impl Hub {
             .iter()
             .position(|d| d.id == id && d.rev == w.rev)?;
         Some((d, w))
+    }
+
+    /// A hold or dim can still show the same page underneath. No receipt or hits.
+    pub fn covered_rows(
+        &self,
+        frame: &Frame,
+        measure: &dyn Measure,
+        result: Option<RowResult>,
+    ) -> Option<RowFrame> {
+        let (index, w) = self.checklist(true)?;
+        self.compose_page(
+            frame,
+            measure,
+            result,
+            w,
+            self.rows.as_ref()?.drawings[index].first,
+            None,
+        )
     }
 
     /// A focused shared List draws its page directly, without a content morph.
@@ -103,7 +132,7 @@ impl Hub {
         measure: &dyn Measure,
         result: Option<RowResult>,
     ) -> Option<RowFrame> {
-        let (index, w) = self.checklist()?;
+        let (index, w) = self.checklist(false)?;
         self.compose_page(
             frame,
             measure,
@@ -180,25 +209,24 @@ impl Hub {
     /// During a page turn or between offers there is no safe hit map.
     /// A second tap must not escape to the pane while its rows are disabled.
     pub(crate) fn rows_waiting(&self, x: f32, y: f32) -> bool {
-        if self.rows.as_ref().is_some_and(|r| r.view.is_some()) || !self.focused_rows() {
+        if self.rows.as_ref().is_some_and(|r| r.view.is_some()) {
+            return false;
+        }
+        if self.visible_slots.is_some_and(|rect| rect.contains(x, y)) {
+            return true;
+        }
+        if !self.focused_rows() {
             return false;
         }
         let Some(pane) = self.frame.as_ref().and_then(|f| f.panes.first()) else {
             return false;
         };
         // Reserve the row slots while waiting. The byline still navigates.
-        let pad = crate::tokens::profile::PADDING_X;
-        Rect {
-            x: pane.rect.x + pad,
-            y: pane.rect.y + checklist::rows_top(pane.rect.h),
-            w: pane.rect.w - 2.0 * pad,
-            h: PAGE as f32 * TARGET,
-        }
-        .contains(x, y)
+        slots(pane.rect).contains(x, y)
     }
 
     pub(in crate::hub) fn step_rows(&mut self, forward: bool) -> bool {
-        let Some((index, widget)) = self.checklist() else {
+        let Some((index, widget)) = self.checklist(false) else {
             return false;
         };
         let Some(rows) = list(widget) else {

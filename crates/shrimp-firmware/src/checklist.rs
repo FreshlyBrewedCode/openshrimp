@@ -146,14 +146,15 @@ impl Checklist {
 
     #[inline(never)]
     pub fn compose(&self, hub: &Hub, frame: &Frame) -> Option<RowFrame> {
-        if self.covered {
-            return None;
-        }
         let result = self.feedback.as_ref().and_then(|(id, result, _)| {
             (hub.scene.as_ref()?.alone_full()? == id).then_some(*result)
         });
-        hub.compose_rows(frame, &FontMeasure, result)
-            .or_else(|| hub.offline_rows(frame, &FontMeasure, result))
+        let page = if self.covered {
+            hub.covered_rows(frame, &FontMeasure, result)
+        } else {
+            hub.compose_rows(frame, &FontMeasure, result)
+        };
+        page.or_else(|| hub.offline_rows(frame, &FontMeasure, result))
     }
 
     /// A release uses the original interrupt clock. A backlog, a missing

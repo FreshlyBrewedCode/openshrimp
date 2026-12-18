@@ -1199,3 +1199,22 @@ fn under_a_question_s_peek_the_shelf_keeps_its_bar_and_its_choice() {
     );
     assert!(!g.press(Button::Bottom));
 }
+
+#[test]
+fn missing_reports_never_turn_a_remaining_finger_into_a_second_press() {
+    let one = Sample::at(80., 90.);
+    for n in [1, 2] {
+        let mut rec = Recogniser::default();
+        rec.feed(Sample { contacts: n, ..one }, 0);
+        assert_eq!(rec.lost_report(), (n == 1).then_some(Touch::Cancel));
+        assert_eq!(rec.lost_report(), None);
+        assert_eq!(rec.feed(one, 100), None);
+        assert_eq!(rec.feed(Sample::up(), 120), None);
+        assert_eq!(rec.feed(one, 130), None);
+        assert_eq!(rec.feed(Sample::up(), 140), None);
+        assert!(matches!(
+            rec.feed(one, 120 + PALM_QUIET_MS),
+            Some(Touch::Down { .. })
+        ));
+    }
+}

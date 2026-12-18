@@ -241,7 +241,11 @@ fn run(
     let (mut ack, mut verbose, mut asleep) = (true, false, false);
     let mut buf = [0u8; REPORT_LEN];
     loop {
-        let wait = if rec.down() { STALE_MS as u64 } else { IDLE_MS };
+        let wait = if rec.down() && !reports.recovering {
+            STALE_MS as u64
+        } else {
+            IDLE_MS
+        };
         let woke = notification.wait(ticks(wait)).is_some();
         if woke {
             INTERRUPTS.fetch_add(1, Ordering::Relaxed);
@@ -311,13 +315,15 @@ fn run(
                 REPORTS.fetch_add(1, Ordering::Relaxed);
                 reports.feed(&mut rec, map, &r, t, verbose, &tx);
             } else {
-                // A failed read is never evidence of a tap. Release a stuck
-                // finger on the recovery poll, keeping edits blocked until a
-                // real lift has been seen.
+                // Let go of a held reply once, but never turn a remaining
+                // finger into a new press, even on an ordinary Choice.
                 reports.unreliable = true;
-                if !woke && rec.down() {
-                    reports.cancel(t, &tx);
-                    rec = Recogniser::default();
+                if let Some(cancel) = rec.lost_report() {
+                    reports.send(Sample::up(), Some(cancel), t, &tx);
+                }
+                if !reports.recovering {
+                    reports.recovering = true;
+                    let _ = tx.send(Event::TouchLift(t));
                 }
             }
         }
@@ -337,6 +343,7 @@ fn run(
 struct Reports {
     sequence: u32,
     unreliable: bool,
+    recovering: bool,
 }
 
 impl Reports {
@@ -411,6 +418,7 @@ impl Reports {
         }
         if s.contacts == 0 {
             self.unreliable = false;
+            self.recovering = false;
         }
         // The last finger left (after its gesture): a reply it held goes on (design round 8).
         if was_down && !rec.down() {

@@ -137,6 +137,8 @@ pub struct Hub {
     row_link: u32,
     // Page of the last scene until a fresh one arrives. No tokens survive.
     offline_first: Option<usize>,
+    // Cancellation only. The network can supersede a page before input drains.
+    visible_slots: Option<crate::frame::Rect>,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the

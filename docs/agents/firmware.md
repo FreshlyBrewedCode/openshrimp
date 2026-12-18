@@ -717,11 +717,14 @@ The [wire contract](../../packages/protocol/README.md#checklist-edits) is unchan
   last strip. Rest starts then, or at the end of a wake fade. The 400 ms must precede
   the down interrupt. Redrawing the same page preserves its age. A local cover, dim,
   sleep, hold, button or transition invalidates the hits. Redraw after the last cover
-  leaves, including a sinking overlay. The wake contact cannot edit.
+  leaves, including a sinking overlay. The wake contact cannot edit. A hold keeps the
+  selected page visible without hits. Until the replacement frame settles, a tap on
+  the old row area cannot pass through to the new pane.
 - The driver stamps samples at the interrupt. At most eight intermediate reports wait
   in the event queue. A gap, a read or acknowledge failure, a recovery poll or a report
-  delayed by 80 ms cancels the edit. The finger cannot return to revive it. The serial
-  gesture simulator can navigate but cannot edit rows.
+  delayed by 80 ms cancels the edit. An unreadable report blocks all touch gestures
+  through a confirmed lift and the palm quiet interval. The serial gesture simulator
+  can navigate but cannot edit rows.
 - A press uses one encrypted write on its original socket. No retry or outbox entry.
   Only hub drawings move the checks. A conflict or unknown result borrows the byline for
   three seconds. A failed send or ten seconds without confirmation forces a reconnect.

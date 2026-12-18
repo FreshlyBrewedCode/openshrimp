@@ -154,12 +154,20 @@ function Checklist({ list, title, readings }: { list: List; title: string; readi
   const [error, setError] = useState<string>();
   const saving = pending === revision;
   // A push between pressing and releasing must never turn a check into an uncheck.
-  const pressed = useRef<number | null>(null);
+  const pointers = useRef(new Map<string, number>());
+  const keys = useRef(new Map<string, number>());
   const conflict = "The list changed. Check it before trying again.";
 
   async function change(row: List["rows"][number]) {
-    const start = pressed.current;
-    pressed.current = null;
+    // A native checkbox change can come from Space, the label, or assistive technology.
+    // Keep an overlapping press guarded even after the first activation commits.
+    const { rowId } = row;
+    const start = Math.min(
+      keys.current.get(rowId) ?? revision,
+      pointers.current.get(rowId) ?? revision,
+    );
+    if (!keys.current.delete(rowId)) pointers.current.delete(rowId);
+    else if (pointers.current.has(rowId)) pointers.current.set(rowId, start);
     if (saving || stale) return;
     if (start !== null && start !== revision) return setError(conflict);
     setError(undefined);
@@ -198,17 +206,20 @@ function Checklist({ list, title, readings }: { list: List; title: string; readi
           : (error ?? (saving ? "Saving…" : null))}
       </output>
       {rows.map((row) => (
-        <label key={row.rowId}>
+        <label
+          key={row.rowId}
+          onPointerDown={(e) => {
+            if (e.isPrimary !== false) pointers.current.set(row.rowId, revision);
+          }}
+          onPointerCancel={() => pointers.current.delete(row.rowId)}
+        >
           <input
             type="checkbox"
             checked={row.done}
             disabled={stale}
             aria-disabled={stale || saving}
-            onPointerDown={() => {
-              pressed.current = revision;
-            }}
             onKeyDown={(e) => {
-              if (!e.repeat && (e.key === " " || e.key === "Enter")) pressed.current = revision;
+              if (!e.repeat && e.key === " ") keys.current.set(row.rowId, revision);
             }}
             onChange={() => void change(row)}
           />

@@ -210,6 +210,21 @@ describe("Sent to you", () => {
     expect(row("Towel").checked).toBe(true);
   });
 
+  test("a held pointer cannot undo an overlapping Space activation", async () => {
+    await open("live", "/sent");
+    await click(/Friday’s swim/);
+    const input = row("Towel");
+    input.parentElement!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    await tick("Towel");
+    expect(input.checked).toBe(true);
+    await tick("Towel");
+    expect(text()).toContain("The list changed");
+    expect(input.checked).toBe(true);
+    await tick("Towel");
+    expect(input.checked).toBe(false);
+  });
+
   test("the corrected clock at zero waits for the hub. Losing one source preserves the rest", async () => {
     const m = await open("live", "/sent", { now: () => Date.now() - 3600_000 });
     await click(/Friday’s swim/);

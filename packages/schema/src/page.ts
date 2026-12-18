@@ -71,7 +71,8 @@ export function parsePageMarkdown(source: string): PageBlock[] | null {
 
 /** Show host (including a non-default port) alongside the label. Open href only on a tap. */
 export function pageDestination(url: string): { host: string; href: string } | null {
-  if (url.length > MAX_URL || /[\s\\<>\p{Cc}\p{Cf}\p{Cs}]/u.test(url)) return null;
+  if (url.length > MAX_URL * 2 || [...url].length > MAX_URL) return null;
+  if (/[\s\\<>\p{Cc}\p{Cf}\p{Cs}]/u.test(url)) return null;
   // URL alone repairs missing/extra slashes and drops empty userinfo. Refuse ambiguous input.
   const authority = /^https:\/\/([^/?#]+)/i.exec(url)?.[1];
   if (!authority || /[@%]/.test(authority) || authority.endsWith(":")) return null;

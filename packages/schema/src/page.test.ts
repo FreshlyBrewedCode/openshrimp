@@ -234,6 +234,13 @@ describe("page links", () => {
     expect(PageSchema.safeParse({ ...page, parts: [{ ...link, url }] }).success).toBe(true);
   });
 
+  test("the input limit counts Unicode code points before URL normalisation", () => {
+    const url = "https://pool.example/" + "🦐".repeat(1024) + "/../hours";
+    expect(pageDestination(url)?.href).toBe("https://pool.example/hours");
+    expect(PageSchema.safeParse({ ...page, parts: [{ ...link, url }] }).success).toBe(true);
+    expect(pageDestination(url.replace("/../", "🦐".repeat(1024) + "/../"))).toBeNull();
+  });
+
   test("no alternate schemes, relative paths, credentials, URL repairs or deceptive authorities", () => {
     for (const url of [
       "/",

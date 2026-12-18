@@ -7,7 +7,7 @@ import type { Hello } from "@openshrimp/protocol";
 import type { Resource } from "@openshrimp/schema";
 import { BRAIN_OWNER as brain } from "./brain/index.ts";
 import { DeviceStore } from "./devices.ts";
-import { Hub, PATCH_INTERVAL_MS } from "./hub.ts";
+import { Hub, noteMs, PATCH_INTERVAL_MS } from "./hub.ts";
 import { DisplayFull, ResourceDisplays, resourceWidget } from "./resource-displays.ts";
 import { ResourceStore } from "./resource-store.ts";
 import { deviceKey, FakeDevice, ManualClock, signedHelloV3 } from "./test-kit.ts";
@@ -86,6 +86,19 @@ function checklist(resourceFlush?: () => void) {
     press,
   };
 }
+
+test("a temporary error on one screen restores input with a fresh offer", () => {
+  const { hub, clock, offered, press } = checklist();
+  const first = offered()!;
+  const message = "Try again.";
+  hub.talkErrorTo(1, message); // The only connection in this fixture.
+  expect(offered()).toBeUndefined();
+  clock.advance(noteMs(message));
+  const next = offered()!;
+  expect(next?.drawing).toBe(first.drawing);
+  expect(press(first.offer)).toBe("stale");
+  expect(press(next.offer)).toBe("saved");
+});
 
 test("a press needs the current uninterrupted focus, sharing and pairing", () => {
   const { hub, store, displays, device, devices, key, list, id, offered, press } = checklist();

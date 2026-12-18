@@ -1485,13 +1485,12 @@ export class Hub {
     this.updateHooks = hooks;
   }
 
-  /** Tell one device connection to stop streaming audio (`stop`). */
-  /** A calm error bubble to one device only (its overlay closes by itself after it). */
+  /** Restore the current overlay and any row offer after the error bubble closes. */
   talkErrorTo(connection: number, text: string) {
-    for (const d of this.devices)
-      if (d.id === connection && d.hello) return this.send(d, { t: "talk", state: "error", text });
+    this.talkNoteTo(connection, text);
   }
 
+  /** Tell one device connection to stop streaming audio (`stop`). */
   stopAudio(connection: number, reason: StopMessage["reason"]) {
     for (const d of this.devices)
       if (d.id === connection && d.hello) return this.send(d, { t: "stop", reason });

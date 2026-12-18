@@ -1,32 +1,64 @@
 # Round 13 · Reading a page on the phone
 
-**Proposed · awaiting the owner’s choice** · [#331](https://github.com/FreshlyBrewedCode/openshrimp/issues/331)
+**A · The letter, chosen** · [#331](https://github.com/FreshlyBrewedCode/openshrimp/issues/331)
 in [#312](https://github.com/FreshlyBrewedCode/openshrimp/issues/312). Design only. All places,
 times, counts and destinations are invented.
 
-Open one at phone size first. **[A · The letter](png/R13TrueA.png)** ·
-**[B · The panes](png/R13TrueB.png)** · **[C · The notebook](png/R13TrueC.png)**.
-Each opens on the same question. When is the pool quiet enough for a swim before work?
+[Open the proposed refinement at phone size](png/R13TrueLetter.png) ·
+[Scroll the letter](html/R13TrueLetter.html) ·
+[Compare A1 and A2 in light and dark](png/R13Letter.png)
 
-**I’d pick A.** You get the answer in the first sentence and can check both figures before
-scrolling. A plan with no figures still reads naturally. The blue belongs to the evidence,
-leaving the two calm surfaces for the app and, later, the parts that can change.
+## What the owner chose
 
-## For the owner to judge
+- **One continuous letter.** Keep A’s spacing and single column. Make changes of subject
+  easy to find, borrowing a little of B’s separation. Keep orange for attention.
+- **Compose freely within the kit.** Follow the reader’s request, including any format
+  or level of detail they ask for. Often the answer fits naturally in the first sentence,
+  as in “Go at 8:00.” The opening and the order of the parts are up to the assistant.
+- **Give the reader room.** Favour short passages and use a figure where it saves work.
+  Here the hours help pick a time and the days show how much it varies. If the reader
+  only wants to know what to pack, a few bullets may be the whole page. Edit a long
+  chat reply down to what helps with the task. The kit imposes no template.
+- **A’s inset columns** for comparisons and short trends. Keep the numbers with their
+  labels. The app owns the layout, type and colour.
 
-1. Which would you like to open for both a report and a plan? **A**, one continuous note,
-   B, sections on alternating panes, or C, short entries between rules?
-2. Should “Go at 8:00” sit **in the first sentence** as in A and C, or stand on a line of
-   its own as in B?
-3. For the numbers, do you prefer **A’s blue inset with columns**, B’s full-width comparison
-   with the counts aligned on the right, or C’s compact ink bars?
+## Layout decision for the first kit
 
-These are choices for one reader. The assistant supplies the content in reading order.
-The app sets the type, colours and layout. There is no style picker in a page.
+The app automatically switches the whole figure to rows when
+the labels or values would crowd each other, including at larger text sizes. Keep the
+inset and reading order. This gives B’s extra room without adding a separate horizontal
+chart to the kit. See [the narrow example, A](png/R13Edge.png) for the layout.
 
-## Read the whole thing
+## Still open · section breaks and colour
 
-The boards unroll the scroll to show where each page ends. The three compact images above
+[The comparison](png/R13Letter.png) keeps both plots at the same scale. In both versions
+a heading marks the change of subject. The line above it is decorative.
+
+- **A1 · Warm grey.** A thin rule runs the width of the text. The inset uses the phone’s
+  second calm surface in each theme. This stays entirely within the existing palette.
+- **A2 · Pale yellow (recommended).** A short, quiet line at the left edge gives the eye
+  a place to pick up the next heading while keeping the letter continuous. Pale yellow
+  helps the figures stand apart from the app’s controls. In dark mode only the bars pick
+  up the yellow, keeping the large surfaces dark.
+
+Both keep the phone’s black or warm white ink for labels and counts. Contrast ratios
+below compare each bar and its text separately against the inset, rounded to one decimal.
+These are board colours for review. The original blue is superseded.
+
+| Study | Inset | Bars | Bar contrast | Text contrast |
+| --- | --- | --- | --- | --- |
+| A1 light | `#E9E3DA` | `#5A5652` | 5.7:1 | 16.5:1 |
+| A1 dark | `#1A1816` | `#B4AEA6` | 8.0:1 | 15.5:1 |
+| A2 light | `#F8EAB9` | `#6B5425` | 6.0:1 | 17.5:1 |
+| A2 dark | `#292419` | `#E5CC83` | 9.8:1 | 13.5:1 |
+
+## The original three directions
+
+**[A · The letter](png/R13TrueA.png)** · **[B · The panes](png/R13TrueB.png)** ·
+**[C · The notebook](png/R13TrueC.png)**. Each opens on the same question.
+When is the pool quiet enough for a swim before work?
+
+The four boards below unroll the scroll to show where each page ends. The three compact images above
 are the first 390 × 844 CSS pixels. Their HTML versions scroll
 ([A](html/R13TrueA.html), [B](html/R13TrueB.html), [C](html/R13TrueC.html)).
 

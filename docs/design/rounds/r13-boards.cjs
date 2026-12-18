@@ -1,4 +1,4 @@
-// Round 13 · proposed page kit (#331). All examples are invented.
+// Round 13 · page kit (#331). All examples are invented.
 // Run node r13-boards.cjs, then flatten.cjs and Chromium as in round-13-page-kit.md.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -228,7 +228,7 @@ ${narrow ? '' : `<div class="system">${statusIOS(ink).replace('9:41', now)}</div
 ${narrow ? '' : homeBar(ink)}
   </article>`;
 }
-function write(file, title, width, height, body) {
+function write(file, title, width, height, body, extraCss = '') {
   const props = { accent: { editor:'color', default:'#FF6A3D', options:['#FF6A3D'] }, $preview:{ width, height } };
   fs.writeFileSync(path.join(__dirname, 'boards', file + '.dc.html'), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Round 13 · ${title}</title><script src="./support.js"></script></head>
@@ -236,7 +236,7 @@ function write(file, title, width, height, body) {
 <x-dc>
 <helmet>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>${css}</style>
+<style>${css}${extraCss}</style>
 </helmet>
 ${body}
 </x-dc>
@@ -279,3 +279,35 @@ board('R13Later', 4, 1390, 'Later, a bag to pack and a clock to beat', 'A future
   'The old items and countdown disappear. You can still read the plan and keep it.',
 ], (_, i) => phone('A', later(['here', 'away', 'gone'][i]), { dark: true, away: i === 1, now: '7:23' }), ['Packing the bag', 'Hub out of reach', 'Both sources gone']);
 for (const d of directions) write('R13True' + d, d + ' · A quieter swim', 390, 844, phone(d, report(d), { compact: true }));
+
+// Compare two refinements of the same letter. Keep the first pass intact.
+const refinement = `
+.tag,.sample>h2 b{color:#5a5652}
+.grid{grid-template-columns:repeat(2,390px)}
+.sample{grid-row:span 4}
+.sample>.night{margin-top:36px}
+.sample>p{margin-bottom:26px}
+.A section{position:relative;margin-top:30px}
+.A section::before{content:'';position:absolute;top:-15px;left:var(--pad);right:var(--pad);height:1px;background:var(--rule)}
+.A .plot{color:var(--fg);background:var(--bg2);--bar:#5a5652}
+.night .plot{--bar:#b4aea6}
+.butter section::before{width:44px;height:2px;background:var(--off)}
+.butter .plot{background:#f8eab9;--bar:#6b5425}
+.butter.night .plot{background:#292419;--bar:#e5cc83}
+`;
+const refined = (tone, dark) => phone(`A ${tone}${dark ? ' night' : ''}`, report('A'), { compact: true, dark });
+const options = [
+  ['stone', 'Warm grey', 'A fine line spans the text. The chart sits on the app’s second calm surface.'],
+  ['butter', 'Pale yellow', 'A short line marks each new section. The yellow moves to the bars after dark.'],
+];
+write('R13Letter', 'Two ways to set the letter', 892, 2050, `<main>
+  <div class="tag">Round 13 · Pages on the phone &nbsp; / &nbsp; 05</div>
+  <h1>Two ways to set the letter</h1>
+  <p>Same report, same scale. Look for the change from hours to days in light and dark.</p>
+  <div class="grid">${options.map(([tone, name, note], i) => `<div class="sample">
+    <h2><b>A${i + 1}</b>${name}</h2><p>${note}</p>
+    ${refined(tone, false)}
+    ${refined(tone, true)}
+  </div>`).join('\n')}</div>
+</main>`, refinement);
+write('R13TrueLetter', 'A2 · A quieter swim', 390, 844, refined('butter', false), refinement);

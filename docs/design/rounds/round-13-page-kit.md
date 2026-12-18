@@ -4,7 +4,7 @@
 in [#312](https://github.com/FreshlyBrewedCode/openshrimp/issues/312). Design only. All places,
 times, counts and destinations are invented.
 
-[Open the proposed refinement at phone size](png/R13TrueLetter.png) ·
+[Open the chosen letter at phone size](png/R13TrueLetter.png) ·
 [Scroll the letter](html/R13TrueLetter.html) ·
 [Compare A1 and A2 in light and dark](png/R13Letter.png)
 
@@ -29,21 +29,21 @@ the labels or values would crowd each other, including at larger text sizes. Kee
 inset and reading order. This gives B’s extra room without adding a separate horizontal
 chart to the kit. See [the narrow example, A](png/R13Edge.png) for the layout.
 
-## Still open · section breaks and colour
+## A2 chosen · short dividers and pale yellow
 
 [The comparison](png/R13Letter.png) keeps both plots at the same scale. In both versions
 a heading marks the change of subject. The line above it is decorative.
 
 - **A1 · Warm grey.** A thin rule runs the width of the text. The inset uses the phone’s
   second calm surface in each theme. This stays entirely within the existing palette.
-- **A2 · Pale yellow (recommended).** A short, quiet line at the left edge gives the eye
+- **A2 · Pale yellow (chosen).** A short, quiet line at the left edge gives the eye
   a place to pick up the next heading while keeping the letter continuous. Pale yellow
   helps the figures stand apart from the app’s controls. In dark mode only the bars pick
   up the yellow, keeping the large surfaces dark.
 
 Both keep the phone’s black or warm white ink for labels and counts. Contrast ratios
 below compare each bar and its text separately against the inset, rounded to one decimal.
-These are board colours for review. The original blue is superseded.
+Use A2 in both themes. A1 and the original blue remain here for comparison.
 
 | Study | Inset | Bars | Bar contrast | Text contrast |
 | --- | --- | --- | --- | --- |

@@ -16,6 +16,7 @@ import { DocStore, VersionedStore } from "./store.ts";
  *     runtime/<id>.json       what the runtime keeps per app: paused, the widgets it shows
  *     agents/agent-<id>.json  each reported agent: its last report, filled in, and its timers
  *     pages/inbox.json        sent pages, read times, Keep and delivery receipts
+ *     pages/bindings.json     internal assistant page references to shared resources
  *     resources/state.json    shared lists, countdowns and creation receipts (after start)
  *     brain/<role>.json       the brain's session id per role (brain/acp.ts); brain/<role>/ its cwd
  *
@@ -52,6 +53,7 @@ export interface Data {
 
 export function openData(dir: string, opts: { clock: Clock; log?: Log; timeZone?: string }): Data {
   const log = opts.log;
+  const resources = new ResourceStore(dir, opts.clock, log);
   return {
     dir,
     apps: new VersionedStore(join(dir, "apps"), {
@@ -62,8 +64,8 @@ export function openData(dir: string, opts: { clock: Clock; log?: Log; timeZone?
     stores: new DocStore(join(dir, "stores"), { maxBytes: MAX_STORE_BYTES, log }),
     runtime: new DocStore(join(dir, "runtime"), { maxBytes: MAX_RUNTIME_BYTES, log }),
     agents: new DocStore(join(dir, "agents"), { maxBytes: MAX_AGENT_BYTES, log }),
-    pages: new PageInbox(dir, opts.clock, log),
-    resources: new ResourceStore(dir, opts.clock, log),
+    pages: new PageInbox(dir, opts.clock, log, { resources }),
+    resources,
     schedules: new Scheduler({
       dir,
       clock: opts.clock,

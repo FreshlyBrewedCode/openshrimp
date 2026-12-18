@@ -79,11 +79,8 @@ function Plot({ part }: { part: FigurePart }) {
     };
   }, [part]);
 
-  // Keep the unit visible when the title doesn't already name it.
-  const unitInTitle = part.title
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .includes(part.unit.toLowerCase());
+  // Preserve case-sensitive units. A word in the middle may just be a preposition.
+  const unitInTitle = part.title === part.unit || part.title.startsWith(part.unit + " ");
   return (
     <figure>
       <h2>

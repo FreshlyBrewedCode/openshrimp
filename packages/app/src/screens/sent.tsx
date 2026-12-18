@@ -1,5 +1,5 @@
 import type { PageOpenResult, PageSummary } from "@openshrimp/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useHub, useLive, useNow } from "../hub/react.tsx";
 import { HubError, type Inbox } from "../hub/types.ts";
 import { Icon, KindIcon } from "../ui/icons.tsx";
@@ -250,7 +250,10 @@ function Retention({
   const hub = useHub();
   const { id, readAt, kept, expiresAt } = summary;
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const error = readAt === null ? readError : saveError;
+  const release = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!ready || readAt !== null || error) return;
     let active = true;
@@ -267,7 +270,7 @@ function Retention({
               if (active && r.gone) gone();
             },
             (e) => {
-              if (active) setError(fix(e));
+              if (active) setReadError(fix(e));
             },
           );
         });
@@ -285,11 +288,11 @@ function Retention({
   async function keep(value: string) {
     if (!ready || saving || readAt === null) return;
     setSaving(true);
-    setError(null);
+    setSaveError(null);
     try {
       if ((await hub.keepPage(id, value === "keep")).gone) gone();
     } catch (e) {
-      setError(fix(e));
+      setSaveError(fix(e));
     } finally {
       setSaving(false);
     }
@@ -311,7 +314,7 @@ function Retention({
         </output>
       </div>
       {error && ready && readAt === null ? (
-        <Key onClick={() => setError(null)}>Try again</Key>
+        <Key onClick={() => setReadError(null)}>Try again</Key>
       ) : (
         <Seg
           label="How long it stays"
@@ -319,10 +322,39 @@ function Retention({
             { value: "week", label: "7 days" },
             { value: "keep", label: "Keep" },
           ]}
-          disabled={!ready || readAt === null}
+          disabled={!ready || saving || readAt === null}
           value={kept ? "keep" : "week"}
-          onChange={keep}
+          onChange={(value) => {
+            if (value === "week") release.current?.showModal();
+            else void keep(value);
+          }}
         />
+      )}
+      {ready && kept && (
+        <dialog
+          ref={release}
+          className="release-page"
+          aria-labelledby="release-title"
+          aria-describedby="release-warning"
+        >
+          <h2 id="release-title">Stop keeping it?</h2>
+          <p id="release-warning">
+            This page disappears now if its seven days are up or a newer edition has arrived.
+          </p>
+          <div className="row">
+            <Key variant="line" onClick={() => release.current?.close()}>
+              Cancel
+            </Key>
+            <Key
+              onClick={() => {
+                release.current?.close();
+                void keep("week");
+              }}
+            >
+              Stop keeping
+            </Key>
+          </div>
+        </dialog>
       )}
     </Pane>
   );

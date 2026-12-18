@@ -1161,3 +1161,25 @@ button.pane:has(.sent-row) {
 .seg:disabled label {
   cursor: default;
 }
+
+.release-page {
+  margin: auto;
+  width: min(24rem, 90vw);
+  padding: min(1.5rem, 6vw);
+  border: 0;
+  border-radius: 1.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.release-page::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.release-page p {
+  margin-block: 1rem 1.5rem;
+  line-height: 1.45;
+}
+.release-page .row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}

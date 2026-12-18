@@ -20,7 +20,7 @@ export function sentFixture(now: number): { summary: PageSummary; page: Page }[]
           id: "hours",
           type: "Comparison",
           title: "Swimmers by time",
-          unit: "swimmers",
+          unit: "Swimmers",
           samples: [
             { label: "7:00", value: 24 },
             { label: "8:00", value: 12 },
@@ -32,7 +32,7 @@ export function sentFixture(now: number): { summary: PageSummary; page: Page }[]
           id: "days",
           type: "Trend",
           title: "Swimmers at 8:00",
-          unit: "swimmers",
+          unit: "Swimmers",
           samples: [
             { label: "Mon", value: 11 },
             { label: "Tue", value: 8 },
@@ -69,7 +69,7 @@ export function sentFixture(now: number): { summary: PageSummary; page: Page }[]
           id: "pools",
           type: "Comparison",
           title: "Swimmers at 18:00",
-          unit: "swimmers",
+          unit: "Swimmers",
           samples: [
             { label: "West park outdoor pool", value: 14 },
             { label: "School training pool", value: 0 },

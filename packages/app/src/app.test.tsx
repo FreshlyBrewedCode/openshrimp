@@ -63,7 +63,7 @@ async function open(fixture: Fixture, hash: string, o: MockOptions = {}) {
 }
 
 /** The top layer: a sheet when one is open, else the page. */
-const top = (): ParentNode => document.querySelector("dialog") ?? document;
+const top = (): ParentNode => document.querySelector("dialog[open]") ?? document;
 const h1 = () => top().querySelector("h1")?.textContent ?? "";
 const nameOf = (b: Element) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim();
 const button = (name: string | RegExp) => {
@@ -192,10 +192,76 @@ describe("Sent to you", () => {
     await until(() => h1() === "All calm", "home");
   });
 
+  test("releasing Keep requires confirmation even when a newer edition has replaced it", async () => {
+    const m = await open("sent", "/sent");
+    await click(/Packing for the pool/);
+    let releases = 0;
+    m.keepPage = async () => {
+      releases++;
+      return { gone: true };
+    };
+    const week = () => document.querySelector<HTMLInputElement>("input[value=week]")!;
+    await act(async () => week().click());
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    expect(releases).toBe(0);
+    await click("Cancel");
+    expect(keep().checked).toBe(true);
+    await act(async () => week().click());
+    await click("Stop keeping");
+    expect(releases).toBe(1);
+    expect(h1()).toBe("This one is gone");
+  });
+
+  test("a kept page past its deadline disappears only on explicit release", async () => {
+    const m = await open("sent", "/sent");
+    const pages = m.pages.get();
+    if (!Array.isArray(pages)) throw new Error("expected pages");
+    await act(async () => m.pages.set(pages.map((p) => ({ ...p, readAt: 1 }))));
+    await click(/Packing for the pool/);
+    await act(async () => document.querySelector<HTMLInputElement>("input[value=week]")!.click());
+    expect(text()).toContain("disappears now");
+    expect(document.querySelector("article")).not.toBeNull();
+    await click("Stop keeping");
+    expect(h1()).toBe("This one is gone");
+  });
+
+  test("a preposition or differently cased abbreviation cannot hide the unit", async () => {
+    const m = await open("sent", "/sent");
+    const openPage = m.openPage.bind(m);
+    m.openPage = async (id) => {
+      const r = await openPage(id);
+      if (!r.gone)
+        for (const part of r.page.parts) {
+          if (part.type === "Comparison")
+            Object.assign(part, { title: "Rainfall in June", unit: "in" });
+          if (part.type === "Trend") Object.assign(part, { title: "MB transferred", unit: "Mb" });
+        }
+      return r;
+    };
+    await click(/A quieter swim/);
+    expect(text()).toContain("Rainfall in June · in");
+    expect(text()).toContain("MB transferred · Mb");
+  });
+
+  test("another phone's read clears a failed acknowledgement", async () => {
+    const m = await open("sent", "/sent");
+    const read = m.readPage.bind(m);
+    m.readPage = async () => {
+      throw new Error("offline");
+    };
+    await click(/A quieter swim/);
+    await until(() => text().includes("Try again"), "read failed");
+    await act(async () => {
+      await read(pageId);
+    });
+    expect(text()).toContain("It goes on");
+    expect(text()).not.toContain("Try again");
+  });
+
   test("chart labels, measured zero, missing sample and actual destination including port", async () => {
     await open("sent", "/sent");
     await click(/An evening swim/);
-    const rows = [...document.querySelectorAll("ol[aria-label=swimmers] li")];
+    const rows = [...document.querySelectorAll("ol[aria-label=Swimmers] li")];
     expect(rows.map((r) => r.querySelector("strong")?.textContent)).toEqual([
       "14",
       "0",
@@ -228,7 +294,7 @@ describe("Sent to you", () => {
       };
     };
     await click(/A quieter swim/);
-    expect(document.querySelector("figure h2")?.textContent).toBe("Afternoons · swimmers");
+    expect(document.querySelector("figure h2")?.textContent).toBe("Afternoons · Swimmers");
     expect(document.querySelector("figcaption")?.textContent).toContain("The pool was closed.");
     expect(document.querySelector("figure ol")).toBeNull();
   });

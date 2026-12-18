@@ -251,7 +251,8 @@ The real client subscribes to [summaries](../../packages/protocol/README.md#sent
 Only the open route holds a body in memory. It waits for the current delivery ID, then calls
 `openPage`. After a paint in a visible document, `readPage` starts the seven days. The hub
 supplies the deadline and decides whether releasing Keep removes an expired or superseded
-edition immediately. A replacement has a new ID. Keep the old view only while its own ID
+edition immediately. Switching back to seven days asks for confirmation first.
+A replacement has a new ID. Keep the old view only while its own ID
 remains in the inbox. An open letter stays readable through a disconnect and its controls
 wait for a fresh list. A refusal clears the letter. Hubs without pages omit the Home row.
 

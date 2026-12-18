@@ -605,9 +605,11 @@ that also implements row hit testing, screen coverage, feedback and timeouts.
    separate `HubMessage::parse` path reads ordinary display messages only. Reconnect
    for full definitions on `Effect::Resync` or frame loss. Call `Hub::reset` on disconnect
    even when the last picture stays visible. Ignore frames from previous connections.
-3. Call `Hub::settled` after drawing the resting frame. Report local covers (including
-   sleep) with `cover_rows(true)` and their end with `cover_rows(false)`. A cover
-   withdraws the offer. Wait for a new scene offer or resync. Hub talk is automatic.
+3. Capture `Hub::row_render()` before drawing the resting frame. Pass that receipt
+   with the presented frame to `Hub::settled_rows` in place of `settled`. Report local
+   covers (including sleep) with `cover_rows(true)` and their end with `cover_rows(false)`.
+   Redraw on wake. An unused offer can survive a local cover, but every press and
+   render receipt from before the cover is invalid. Hub talk is automatic.
 4. For a visible hit, pass the widget ID and original `Part::RowText(i)` or `RowDot(i)`
    index to `row_down`. Call `cancel_row` on movement off the target, gesture cancellation
    or navigation. Hit test again for `row_up(widget, i, &mut outbox)`. Send the returned

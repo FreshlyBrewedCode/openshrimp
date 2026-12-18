@@ -23,7 +23,7 @@
 //!   middle does; flicks step it as left and right do ([`Hub::press`]).
 
 mod rows;
-pub use rows::RowResult;
+pub use rows::{RowRender, RowResult};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -207,8 +207,10 @@ impl Hub {
     /// The screen is at rest on `frame`: forgotten widgets it does not show are not drawn any
     /// more (one it still shows waits for the scene that takes it away).
     pub fn settled(&mut self, frame: &Frame) {
-        if let Some(rows) = &mut self.rows {
-            rows.settled(self.frame.as_ref() == Some(frame));
+        if self.frame.as_ref() != Some(frame) {
+            if let Some(rows) = &mut self.rows {
+                rows.invalidate_render();
+            }
         }
         self.gone
             .retain(|id, _| frame.panes.iter().any(|p| p.widget == *id));

@@ -34,7 +34,8 @@ fn connect(h: &mut Hub, f: &Value) {
 }
 
 fn settle(h: &mut Hub) {
-    h.settled(&h.frame.clone().unwrap());
+    let render = h.row_render();
+    h.settled_rows(&h.frame.clone().unwrap(), render);
 }
 
 fn ready(f: &Value) -> Hub {
@@ -462,7 +463,54 @@ fn only_the_focused_drawing_changes_input_and_a_stale_frame_disarms_it() {
     stale.panes[0].widget = "other".into();
     assert!(h.row_down("w", 4));
     h.settled(&stale);
+    assert!(!h.row_down("w", 4));
     settle(&mut h);
     assert!(h.row_up("w", 4, &mut Outbox::default()).is_none());
+    assert!(h.row_down("w", 4));
+}
+
+#[test]
+fn old_pixels_cannot_arm_a_new_drawing_with_identical_geometry() {
+    let f = fixture();
+    let mut h = ready(&f);
+    let frame = h.frame.clone().unwrap();
+    let render = h.row_render();
+    receive(&mut h, &f["patch"]);
+    receive(&mut h, &next_scene(&f));
+    assert_eq!(h.frame.as_ref(), Some(&frame));
+    h.settled(&frame);
+    assert!(!h.row_down("w", 4));
+    h.settled_rows(&frame, render);
+    assert!(!h.row_down("w", 4));
+    settle(&mut h);
+    assert!(h.row_down("w", 4));
+}
+
+#[test]
+fn wake_needs_a_redraw_and_new_press_but_no_hub_traffic() {
+    let f = fixture();
+    let mut h = ready(&f);
+    let render = h.row_render();
+    let mut out = Outbox::default();
+    assert!(h.row_down("w", 4));
+    h.cover_rows(true);
+    settle(&mut h);
+    assert!(!h.row_down("w", 4));
+    h.cover_rows(false);
+    h.settled_rows(&h.frame.clone().unwrap(), render);
+    assert!(!h.row_down("w", 4));
+    settle(&mut h);
+    assert!(h.row_up("w", 4, &mut out).is_none());
+    assert!(h.row_down("w", 4));
+}
+
+#[test]
+fn replacement_cannot_reuse_a_drawing_token() {
+    let mut f = fixture();
+    let mut h = ready(&f);
+    f["define"]["rev"] = json!(2);
+    f["define"]["elements"][0]["props"] = f["patch"]["set"]["list"].clone();
+    assert_eq!(receive(&mut h, &f["define"]), Effect::Resync);
+    assert_eq!(state(&h), RowState::Current);
     assert!(!h.row_down("w", 4));
 }

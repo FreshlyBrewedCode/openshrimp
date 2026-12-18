@@ -74,6 +74,9 @@ pub(super) struct Fields<'a> {
     pub row_result: Option<RowResult>,
 }
 
+/// Capture when rendering begins. Geometry alone cannot identify a list's contents.
+pub struct RowRender(Offer, u64);
+
 struct Drawing {
     id: String,
     rev: u32,
@@ -99,6 +102,7 @@ pub(super) struct Rows {
     pending: Option<u32>,
     settled: bool,
     covered: bool,
+    render_epoch: u64,
     pub talk: bool,
 }
 
@@ -130,12 +134,10 @@ impl Rows {
         self.settled = false;
     }
 
-    pub fn settled(&mut self, matches: bool) {
-        if matches {
-            self.settled = self.offer.is_some();
-        } else {
-            self.clear_offer();
-        }
+    pub fn invalidate_render(&mut self) {
+        self.render_epoch = self.render_epoch.wrapping_add(1);
+        self.pressed = None;
+        self.settled = false;
     }
 
     pub fn forget(&mut self, id: &str) {
@@ -152,6 +154,10 @@ impl Rows {
     }
 
     pub fn define(&mut self, w: &Widget, drawing: Option<Token>) -> bool {
+        // An identical repeat was handled before define. A replacement needs a new token.
+        if drawing.is_some() && self.drawing(&w.id) == drawing {
+            return false;
+        }
         self.forget(&w.id);
         let Some(token) = drawing else { return true };
         if self.drawings.len() >= 8
@@ -216,7 +222,7 @@ impl Rows {
         if focus(s).and_then(|id| self.drawing(id)) != Some(o.drawing) {
             return false;
         }
-        if self.talk || self.covered || self.spent == Some(o.offer) {
+        if self.talk || self.spent == Some(o.offer) {
             self.clear_offer();
             return true;
         }
@@ -263,13 +269,39 @@ impl Hub {
         Effect::Resync
     }
 
-    /// Local screens, including a dark panel, cancel input. After uncovering,
-    /// wait for a fresh scene offer. Hub talk is tracked independently.
+    /// Capture just before composing the resting frame. A local cover does not
+    /// change hub focus, so an unused offer can survive it, but a press cannot.
+    pub fn row_render(&self) -> Option<RowRender> {
+        let r = self.rows.as_ref()?;
+        if r.covered || r.talk {
+            return None;
+        }
+        Some(RowRender(r.offer?, r.render_epoch))
+    }
+
+    /// After presenting that frame, enable only the exact drawing it contains.
+    /// Calling settled alone cannot enable a new drawing.
+    pub fn settled_rows(&mut self, frame: &Frame, render: Option<RowRender>) {
+        self.settled(frame);
+        if let Some(r) = &mut self.rows {
+            r.settled = !r.covered
+                && !r.talk
+                && render.is_some_and(|RowRender(offer, epoch)| {
+                    r.offer == Some(offer) && r.render_epoch == epoch
+                });
+            if !r.settled {
+                r.pressed = None;
+            }
+        }
+    }
+
+    /// Local screens, including a dark panel, cancel input until a fresh render.
+    /// Hub talk is tracked independently.
     pub fn cover_rows(&mut self, covered: bool) {
         if let Some(r) = &mut self.rows {
             r.covered = covered;
             if covered {
-                r.clear_offer();
+                r.invalidate_render();
             }
         }
     }

@@ -98,7 +98,13 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 - **Source of truth:** `packages/schema` (Apache-2.0) holds the catalog, `validateWidget()`
   (errors written for the model to fix), the time-value evaluator, `tokens.json`, the scenario
   files and JSON Schemas generated from the Zod schemas.
-- Phone screens use a richer, nested phone catalog in the same json-render envelope.
+
+## Sent pages
+
+A phone page has its own versioned catalog in `packages/schema` ([ADR 0018](adr/0018-pages-and-widgets.md)).
+The author supplies a title and parts in reading order (text, links, comparisons and short trends).
+The reader owns the layout and the hub supplies trusted sender information separately. Live parts
+will share typed hub data with widgets. Each view has its own lifetime.
 
 ## Live data
 

@@ -14,7 +14,7 @@ const linkGuide = "Use an absolute HTTPS URL without credentials.";
 // Allow ordinary right-to-left text, but no direction overrides, controls or lone surrogates.
 const unsafe = /[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}]|<[!/?a-z]/iu;
 const visible = /[^\s\p{Default_Ignorable_Code_Point}]/u;
-const plain = (max: number) =>
+export const plain = (max: number) =>
   z
     .string()
     .min(1)

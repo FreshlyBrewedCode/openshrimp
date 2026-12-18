@@ -59,10 +59,43 @@ completion and cancellation.
 
 Negotiate live parts separately. On disconnect an open page can mark its in-memory readings
 stale and count down to zero. Disable edits until a fresh snapshot arrives. Queue nothing.
-For a list, allow setting a named row done or undone. The hub derives the operation and
-source from the binding, checks the peer, owner, grant, part, generation, revision and row
-membership, and rejects stale or replayed changes atomically. Device row input needs its
-own negotiated event and drawing revision. Older devices can display the list read-only.
+Device row input needs its own negotiated event and drawing revision. Older devices can
+display the list read-only.
+
+### Shared resources and stale edits
+
+The [data](../../packages/schema/src/resource.ts) and [pure transitions](../../packages/hub/src/resources.ts)
+for [#345](https://github.com/FreshlyBrewedCode/openshrimp/issues/345) stand alone. They add
+no live parts or commands to either link.
+
+- The hub issues independent opaque UUIDs for a resource, its generation and each row.
+  Never derive them from a sender, delivery, part, widget, label or position. Bind to the
+  resource ID and generation. A replacement gets a fresh identity even under the same name.
+  Never reuse a generation after recreating a source or a row ID for a different item.
+- Start at revision 1. Every operation must match the exact ID, generation and revision.
+  Each accepted change advances the revision once. Refuse changes at the largest safe
+  integer. Retirement discards the contents and leaves a terminal version marker.
+- A list holds 1–8 rows of up to 20 characters each, the device List limits. Row membership
+  is fixed in this generation. Set a member's done flag explicitly. Refuse unknown rows,
+  toggles and redundant sets. The view decides which unfinished row to highlight.
+- A countdown has an absolute ISO deadline with a zone, seconds and at most millisecond
+  precision. Both views can use `$countdown`. Only the hub scheduler can complete a running
+  timer, at or after the deadline by the hub clock. Cancellation and completion compete for
+  the same revision. Whichever commits first ends the timer, even across a clock change.
+
+### Before connecting a view
+
+The trusted hub must authenticate the peer, check the owner and current export and grants,
+and resolve the exact live delivery and part or widget and drawing revision. Derive the
+source and allowed operation from that binding. Check the row is offered for editing.
+An ID alone grants nothing. Keep the revision the peer saw. A stale tap cannot be retried
+against a newer snapshot. Retirement and scheduling remain internal to the hub.
+
+Serialize those checks with the transition against the latest durable state. Fail closed
+if the store is unavailable. Commit the new revision atomically before answering, updating
+views or signalling completion. A deadline callback must reload and compare its captured
+version, including on restart. Only the successful commit from running to completed can
+signal completion. Replaying a callback or loading an ended timer emits nothing.
 
 ### A page has its own lifetime
 

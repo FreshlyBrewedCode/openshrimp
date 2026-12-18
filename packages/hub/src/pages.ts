@@ -1,22 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  closeSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { MAX_INBOX_PAGES, PageSummary } from "@openshrimp/protocol";
 import { PageSchema, type Page } from "@openshrimp/schema";
 import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
 import { newerFormat } from "./format.ts";
 import type { Clock, Log } from "./hub.ts";
+import { SnapshotFile, UncertainWrite } from "./snapshot-file.ts";
 import type { TokenRecord } from "./tokens.ts";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -138,12 +128,11 @@ function identity(by: typeof BRAIN_OWNER | TokenRecord) {
  * A damaged or newer snapshot disables just this inbox until restored, never starts it empty.
  */
 export class PageInbox {
-  private readonly file: string;
+  private readonly file: SnapshotFile;
   private state: Snapshot | null = null;
   private cancel?: () => void;
   private writeFailed = false;
   private retryCleanupAt = 0;
-  private parentSynced = false;
 
   /** Best effort, after commit only. No replay on load or retry. */
   onDelivery?: (page: Pick<PageSummary, "id" | "sender" | "title">) => void;
@@ -152,20 +141,15 @@ export class PageInbox {
     dir: string,
     private readonly clock: Clock,
     private readonly log: Log = () => {},
-    private readonly flushDirectory: (fd: number) => void = fsyncSync,
+    flushDirectory?: (fd: number) => void,
   ) {
-    this.file = join(dir, "pages", "inbox.json");
+    this.file = new SnapshotFile(join(dir, "pages", "inbox.json"), MAX_BYTES, flushDirectory);
     try {
-      rmSync(this.file + ".tmp", { force: true });
-      const info = lstatSync(this.file, { throwIfNoEntry: false });
-      if (!info) {
+      const raw = this.file.read();
+      if (raw === undefined) {
         this.state = { v: 1, items: [], retired: [] };
         return;
       }
-      if (!info.isFile() || info.size > MAX_BYTES) throw unavailable();
-      const raw: unknown = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(this.file)),
-      );
       if (newerFormat(raw, 1)) {
         this.log("pages: newer inbox format, left untouched. Upgrade the hub to read it.");
         return;
@@ -357,51 +341,14 @@ export class PageInbox {
       );
   }
 
-  private syncDirectory(dir: string) {
-    const fd = openSync(dir, "r");
-    try {
-      this.flushDirectory(fd);
-    } catch (error) {
-      // Some filesystems reject fsync on directories. Never mask a real I/O failure.
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;
-    } finally {
-      closeSync(fd);
-    }
-  }
-
   private commit(next: Snapshot) {
-    const tmp = this.file + ".tmp";
     try {
-      const bytes = Buffer.from(JSON.stringify(next));
-      if (bytes.length > MAX_BYTES) throw unavailable();
-      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-      if (!this.parentSynced) {
-        this.syncDirectory(dirname(dirname(this.file)));
-        this.parentSynced = true;
-      }
-      const fd = openSync(tmp, "wx", 0o600);
-      try {
-        try {
-          writeFileSync(fd, bytes);
-          fsyncSync(fd);
-        } finally {
-          closeSync(fd);
-        }
-        renameSync(tmp, this.file);
-      } catch (e) {
-        rmSync(tmp, { force: true });
-        throw e;
-      }
-      try {
-        this.syncDirectory(dirname(this.file));
-      } catch {
-        // The rename is visible. Never overwrite it with an older in-memory snapshot.
+      this.file.write(next);
+    } catch (error) {
+      if (error instanceof UncertainWrite) {
         this.close();
         this.log("pages: cannot confirm inbox durability. Check storage and restart the hub.");
-        throw unavailable();
       }
-    } catch {
       if (this.state && !this.writeFailed)
         this.log("pages: cannot save inbox. Check free space and permissions.");
       this.writeFailed = true;

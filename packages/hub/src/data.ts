@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Clock, Log } from "./hub.ts";
 import { PageInbox } from "./pages.ts";
+import { ResourceStore } from "./resource-store.ts";
 import { Scheduler } from "./schedule.ts";
 import { DocStore, VersionedStore } from "./store.ts";
 
@@ -15,6 +16,7 @@ import { DocStore, VersionedStore } from "./store.ts";
  *     runtime/<id>.json       what the runtime keeps per app: paused, the widgets it shows
  *     agents/agent-<id>.json  each reported agent: its last report, filled in, and its timers
  *     pages/inbox.json        sent pages, read times, Keep and delivery receipts
+ *     resources/state.json    shared lists, countdowns and creation receipts (after start)
  *     brain/<role>.json       the brain's session id per role (brain/acp.ts); brain/<role>/ its cwd
  *
  * Opening reads schedules and the page inbox. It prunes expired pages and moves an old
@@ -44,6 +46,7 @@ export interface Data {
   /** The reported agents, `agent-<id>` (agents.ts). */
   agents: DocStore;
   pages: PageInbox;
+  resources: ResourceStore;
   schedules: Scheduler;
 }
 
@@ -60,6 +63,7 @@ export function openData(dir: string, opts: { clock: Clock; log?: Log; timeZone?
     runtime: new DocStore(join(dir, "runtime"), { maxBytes: MAX_RUNTIME_BYTES, log }),
     agents: new DocStore(join(dir, "agents"), { maxBytes: MAX_AGENT_BYTES, log }),
     pages: new PageInbox(dir, opts.clock, log),
+    resources: new ResourceStore(dir, opts.clock, log),
     schedules: new Scheduler({
       dir,
       clock: opts.clock,

@@ -120,6 +120,11 @@ The client checks the catalog and delivery ID before handing it to the reader. A
 read acknowledgement lets the reader wait until the page is visible. Page operations cannot
 answer asks. Device messages, HTTP endpoints and MCP expose no inbox reads.
 
+[Shared lists and countdowns](agents/hub.md#shared-resources) have their own private snapshot.
+The hub derives timer work from the committed resources at startup and after every change.
+Page expiry and widget visibility leave them alone. This is internal storage only. Connecting
+a view still requires the binding and authority checks in [ADR 0018](adr/0018-pages-and-widgets.md).
+
 ## Live data
 
 The device evaluates no expressions. Live data comes in four typed forms:

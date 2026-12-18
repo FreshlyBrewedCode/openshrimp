@@ -86,7 +86,7 @@ describe("the home stack", () => {
     const panes = [...document.querySelectorAll("main > .pane")].map(
       (p) => nameOf(p).split(":")[0],
     );
-    expect(panes).toEqual(["Shrimps", "Apps", "Connections", "Settings"]);
+    expect(panes).toEqual(["Shrimps", "Sent to you", "Apps", "Connections", "Settings"]);
     // No strip on the home stack.
     expect(document.querySelector(".strip")).toBeNull();
   });
@@ -100,6 +100,7 @@ describe("the home stack", () => {
     expect(nameOf(panes[0]!)).toStartWith("Mail asks: Send mail to Robin?");
     expect(panes.slice(2).map((p) => nameOf(p).split(":")[0])).toEqual([
       "Shrimps",
+      "Sent to you",
       "Apps",
       "Connections",
       "Settings",
@@ -140,6 +141,129 @@ describe("the home stack", () => {
     )!;
     expect(conn.classList.contains("need")).toBe(true);
     expect(nameOf(conn)).toContain("Calendar: sign in again");
+  });
+});
+
+describe("Sent to you", () => {
+  const pageId = "00000000-0000-4000-8000-000000000001";
+  const keep = () =>
+    document.querySelectorAll<HTMLInputElement>('[aria-label="How long it stays"] input')[1]!;
+  test("browsing summaries leaves the letter unread. A visible open starts its week, Keep follows the hub", async () => {
+    const m = await open("sent", "/");
+    expect(h1()).toBe("News for you");
+    await click(/^Sent to you: 1 new/);
+    expect(h1()).toBe("Sent to you");
+    expect(text()).not.toContain("Go at 8:00.");
+    let hidden = true;
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (hidden ? "hidden" : "visible"),
+    });
+    try {
+      await click(/A quieter swim/);
+      expect(hash()).toBe(`#/sent/${pageId}`);
+      expect(h1()).toBe("A quieter swim");
+      expect(text()).toContain("From your assistant");
+      expect(document.querySelector("article strong")?.textContent).toBe("Go at 8:00.");
+      expect(document.querySelectorAll("figure")).toHaveLength(2);
+      expect(document.querySelectorAll("article ul li")).toHaveLength(2);
+      const link = document.querySelector("article a")!;
+      expect(link.textContent).toContain("pool.example · opens your browser");
+      expect(link.getAttribute("href")).toBe("https://pool.example/hours");
+      expect(link.getAttribute("rel")).toContain("noreferrer");
+      await settle(55);
+      const hiddenPages = m.pages.get();
+      expect(Array.isArray(hiddenPages) && hiddenPages[0]?.readAt).toBeNull();
+      hidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await until(() => text().includes("It goes on"), "a visible first read");
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
+    await act(async () => keep().click());
+    expect(keep().checked).toBe(true);
+    expect(text()).toContain("Until you let it go");
+    await click("Back");
+    await until(() => h1() === "Sent to you", "inbox");
+    expect(button(/A quieter swim/).textContent).toContain("Kept");
+    await click("Back");
+    await until(() => h1() === "All calm", "home");
+  });
+
+  test("chart labels, measured zero, missing sample and actual destination including port", async () => {
+    await open("sent", "/sent");
+    await click(/An evening swim/);
+    const rows = [...document.querySelectorAll("ol[aria-label=swimmers] li")];
+    expect(rows.map((r) => r.querySelector("strong")?.textContent)).toEqual([
+      "14",
+      "0",
+      "No count",
+    ]);
+    expect(rows.map((r) => r.querySelectorAll("i").length)).toEqual([1, 0, 0]);
+    expect(document.querySelector("a")?.textContent).toContain("recreation-centre.example:8443");
+  });
+
+  test("a figure can stand alone and all missing readings leave the explanation", async () => {
+    const m = await open("sent", "/sent");
+    const openPage = m.openPage.bind(m);
+    m.openPage = async (id) => {
+      const result = await openPage(id);
+      if (result.gone) return result;
+      const part = result.page.parts.find((p) => p.type === "Trend")!;
+      return {
+        ...result,
+        page: {
+          ...result.page,
+          parts: [
+            {
+              ...part,
+              title: "Afternoons",
+              caption: "The pool was closed.",
+              samples: part.samples.map((s) => ({ ...s, value: null })),
+            },
+          ],
+        },
+      };
+    };
+    await click(/A quieter swim/);
+    expect(document.querySelector("figure h2")?.textContent).toBe("Afternoons · swimmers");
+    expect(document.querySelector("figcaption")?.textContent).toContain("The pool was closed.");
+    expect(document.querySelector("figure ol")).toBeNull();
+  });
+
+  test("the open letter stays read-only across a drop, then follows the new list by ID", async () => {
+    const m = await open("sent", "/sent");
+    await click(/Packing for the pool/);
+    await act(async () => m.dropLink(100));
+    expect(text()).toContain("Goggles");
+    expect(text()).toContain("Reconnecting");
+    expect(keep().closest("fieldset")!.disabled).toBe(true);
+    await act(async () => wideWindow(1200));
+    expect(document.querySelector(".column.main article")?.textContent).toContain("Goggles");
+    await act(async () => wideWindow(null));
+    await until(() => !keep().closest("fieldset")!.disabled, "the fresh list");
+    const pages = m.pages.get();
+    if (!Array.isArray(pages)) throw new Error("expected inbox");
+    await act(async () => m.pages.set(pages.slice(0, 2)));
+    expect(h1()).toBe("This one is gone");
+    expect(text()).not.toContain("Goggles");
+    expect(document.querySelector("article")).toBeNull();
+  });
+
+  test("an old delivery, unavailable inbox, older hub and empty inbox are distinct", async () => {
+    const m = await open("one", "/sent/old");
+    expect(h1()).toBe("This one is gone");
+    await click("Back");
+    expect(text()).toContain("Nothing now");
+    await act(async () => m.pages.set({ unavailable: true }));
+    expect(text()).toContain("inbox is unavailable");
+    expect(text()).not.toContain("Nothing now");
+    await act(async () => m.pages.set("unsupported"));
+    expect(text()).toContain("Update your hub");
+    await click("Back");
+    expect(text()).not.toContain("Sent to you");
   });
 });
 

@@ -10,6 +10,8 @@ import { memoryStore } from "../phone/store.ts";
 import { parsePairingAddress } from "../qr/address.ts";
 import { RealHubClient, refusal, toAsk, type OwnerPort, type Visibility } from "./real.ts";
 import { HubError, type HubEvent } from "./types.ts";
+import { BRAIN_OWNER } from "../../../hub/src/brain/index.ts";
+import { sentFixture } from "./sent-fixture.ts";
 import { FakePushService } from "../../../hub/src/push/fake-push.ts";
 import { newP256Pair } from "../../../hub/src/push/webpush.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "../../../hub/src/update/fake-github.ts";
@@ -387,6 +389,41 @@ describe("updates (#270)", () => {
 });
 
 describe("the state, from the hub's topics", () => {
+  test("the inbox reflects series replacement, retained editions and release across reconnect", async () => {
+    const k = await kit({ shrimp: "none" });
+    const inbox = k.serving.data!.pages;
+    const { client } = await phone(k);
+    const page = sentFixture(Date.now())[0]!.page;
+    const send = (requestId: string) =>
+      inbox.deliver(BRAIN_OWNER, { requestId, series: "swim", page }).id;
+    const ids = () => {
+      const pages = client.pages.get();
+      return Array.isArray(pages) ? pages.map((p) => p.id) : [];
+    };
+    const first = send("first");
+    await until(() => ids()[0] === first);
+    expect(await client.openPage(first)).toMatchObject({ gone: false, page });
+    expect(inbox.open(first)?.summary.readAt).toBeNull();
+    await client.readPage(first);
+    expect(inbox.open(first)?.summary.expiresAt).toBeNumber();
+    await client.keepPage(first, true);
+    const second = send("second");
+    await until(() => ids()[0] === second);
+    expect(ids()).toEqual([second, first]);
+    k.serving.owner.disconnectAll();
+    await until(() => client.hub.get().link.kind === "lost");
+    await expect(client.keepPage(second, true)).rejects.toMatchObject({ code: "not-connected" });
+    const third = send("third");
+    await until(() => client.hub.get().link.kind === "connected" && ids()[0] === third);
+    expect(ids()).toEqual([third, first]);
+    expect(await client.openPage(second)).toEqual({ gone: true });
+    expect(await client.keepPage(first, false)).toEqual({ gone: true });
+    await until(() => ids().length === 1);
+    expect(ids()).toEqual([third]);
+    k.store.remove("pixel");
+    await until(() => client.hub.get().link.kind === "refused");
+    expect(client.pages.get()).toBeNull();
+  });
   test("the hub, the paired simulator and its live screen, apps, connections, settings", async () => {
     const k = await kit();
     const { client } = await phone(k);
@@ -607,6 +644,7 @@ function fakePort() {
     setState(s: typeof state): void;
   } = {
     subscribed,
+    supportsPages: false,
     state: {
       get: () => state as never,
       subscribe: (fn) => {
@@ -700,6 +738,7 @@ describe("the client without a hub", () => {
     port.set("shrimps", []);
     expect(c.hub.get().link.kind).toBe("connected");
     expect(c.can("answer")).toBe(true);
+    expect(c.pages.get()).toBe("unsupported");
     expect(c.can("set-role")).toBe(false);
     // The same object until something changed (React's external store needs it).
     expect(c.hub.get()).toBe(c.hub.get());

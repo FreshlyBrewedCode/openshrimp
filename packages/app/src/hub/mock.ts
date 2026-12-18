@@ -1,3 +1,5 @@
+import type { PageOpenResult, PageUpdateResult } from "@openshrimp/protocol";
+import { sentFixture } from "./sent-fixture.ts";
 import {
   APPS,
   ASKS,
@@ -31,6 +33,7 @@ import {
   type HubEvent,
   type HubInfo,
   type Live,
+  type Inbox,
   type Notifications,
   type PairingSession,
   type PairOutcome,
@@ -103,6 +106,8 @@ export class MockHubClient implements HubClient {
   readonly kind = "mock" as const;
   readonly hub: Value<HubInfo>;
   readonly shrimps: Value<Shrimp[]>;
+  readonly pages: Value<Inbox>;
+  private readonly deliveries: ReturnType<typeof sentFixture>;
   readonly apps: Value<App[]>;
   readonly connections: Value<Connection[]>;
   readonly asks: Value<Ask[]>;
@@ -165,6 +170,8 @@ export class MockHubClient implements HubClient {
       showing: SIMULATOR.showing,
       brief: SIMULATOR.brief,
     });
+    this.deliveries = fixture === "sent" ? sentFixture(t) : [];
+    this.pages = new Value<Inbox>(this.deliveries.map((d) => d.summary));
     this.apps = new Value(APPS.map((a) => ({ ...a })));
     const mail = fixture === "ask" || fixture === "busy";
     this.connections = new Value(connections(mail));
@@ -205,6 +212,46 @@ export class MockHubClient implements HubClient {
       this.screens.set(shrimp, v);
     }
     return v;
+  }
+
+  private async delivery(id: string) {
+    const link = this.hub.get().link;
+    if (link.kind !== "connected")
+      throw new HubError("not-connected", "Wait for the hub to reconnect.");
+    await this.wait();
+    if (this.hub.get().link !== link) throw new HubError("unreachable", "The link dropped.");
+    const inbox = this.pages.get();
+    if (!Array.isArray(inbox)) throw new HubError("unreachable", "The inbox is unavailable.");
+    return { inbox, summary: inbox.find((s) => s.id === id) };
+  }
+
+  async openPage(id: string): Promise<PageOpenResult> {
+    const { summary } = await this.delivery(id);
+    const page = this.deliveries.find((d) => d.summary.id === id)?.page;
+    return summary && page ? { gone: false, summary, page } : { gone: true };
+  }
+
+  readPage(id: string) {
+    return this.updatePage(id);
+  }
+
+  keepPage(id: string, kept: boolean) {
+    return this.updatePage(id, kept);
+  }
+
+  private async updatePage(id: string, keep?: boolean): Promise<PageUpdateResult> {
+    const { inbox, summary } = await this.delivery(id);
+    if (!summary) return { gone: true };
+    const readAt = keep === undefined ? (summary.readAt ?? this.now()) : summary.readAt;
+    const kept = keep ?? summary.kept;
+    const expiresAt = !kept && readAt !== null ? readAt + 7 * 86_400_000 : null;
+    if (expiresAt !== null && expiresAt <= this.now()) {
+      this.pages.set(inbox.filter((s) => s !== summary));
+      return { gone: true };
+    }
+    const updated = { ...summary, readAt, kept, expiresAt };
+    this.pages.set(inbox.map((s) => (s === summary ? updated : s)));
+    return { gone: false, summary: updated };
   }
 
   async forgetShrimp(id: string): Promise<void> {

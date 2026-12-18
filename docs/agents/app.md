@@ -56,7 +56,7 @@ The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 
 | Flag                   | What it does                                                                                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `first-run` (no shrimp: the app opens on the first run)                            |
+| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `sent` (three pages), `first-run` (no shrimp: the app opens on the first run)      |
 | `latency=<ms>`         | every request waits this long (default 350); the link connects after it                                                                                            |
 | `arrive=<s>`           | an ask ("Send mail to Robin?") arrives after this long                                                                                                             |
 | `shrimp=<s>`           | the shrimp answers every open ask this long after it came (the race)                                                                                               |
@@ -238,6 +238,26 @@ decides which phone this is:
   `http://127.0.0.1:7970/oauth/callback?code=…` (or by itself with `signInMs`).
 - **No secrets at rest** beyond the phone's own key; the service worker still caches the shell
   only (the link's WebAssembly is a hashed file of the shell, from the app's own origin).
+
+## Sent to you (#335)
+
+Open `/app/?fixture=sent#/` for Home or `/app/?fixture=sent#/sent` for the inbox. Open the first
+report to see both figures. At 320 px with a 22 px root font, the five days switch to rows.
+The second report has long labels, a zero, a missing count and a link with a port. The last
+one is kept. Try `__mock.dropLink(5000)` while reading. Any absent ID under `#/sent/<id>`
+shows the gone screen. The default `one` fixture has an empty inbox.
+
+The real client subscribes to [summaries](../../packages/protocol/README.md#sent-pages).
+Only the open route holds a body in memory. It waits for the current delivery ID, then calls
+`openPage`. After a paint in a visible document, `readPage` starts the seven days. The hub
+supplies the deadline and decides whether releasing Keep removes an expired or superseded
+edition immediately. A replacement has a new ID. Keep the old view only while its own ID
+remains in the inbox. An open letter stays readable through a disconnect and its controls
+wait for a fresh list. A refusal clears the letter. Hubs without pages omit the Home row.
+
+To exercise the real client, the inbox test in `src/hub/real.test.ts` delivers synthetic
+editions with `PageInbox.deliver` on a temporary hub and checks the owner link through
+replacement, reconnect, release and removal. The reader uses no other content endpoint.
 
 ## Headlines (#213)
 

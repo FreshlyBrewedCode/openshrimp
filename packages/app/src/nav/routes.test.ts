@@ -10,6 +10,8 @@ const ALL: Route[] = [
   { name: "pair", first: true },
   { name: "pair-code", first: true },
   { name: "paired", id: "new-1", first: false },
+  { name: "sent" },
+  { name: "page", id: "delivery" },
   { name: "apps" },
   { name: "connections" },
   { name: "connection", id: "mail" },

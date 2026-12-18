@@ -1352,8 +1352,16 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
   Asks, On | Off); **filter chips** (All, Asks, Runs); **sheets** for short flows (the login step,
   forgetting a shrimp); the line with the **undo**.
 - **The home stack:** the state as the headline ("All calm", "Needs you"), the asks on top
-  (newest first), then Shrimps, Apps, Connections, Settings in an order that never changes. No
-  tab bar.
+  (newest first), then Shrimps, Sent to you, Apps, Connections, Settings. An unread page changes
+  a calm headline to “News for you” and gives the [row](builds/pages-home.png) the latest
+  unread title. Questions keep priority. No tab bar.
+- **Sent to you** ([round 11](rounds/round-11-phone.md#3--a-thing-it-sent),
+  [ADR 0018](../adr/0018-pages-and-widgets.md)). The [letter](builds/pages-light.png)
+  uses round 13’s provisional A2, a short divider above each new subject and pale yellow
+  for plots. The [dark theme](builds/pages-desktop.png) keeps the inset dark. Labelled
+  columns become [rows](builds/pages-narrow.png) as a group when a name or number needs
+  more space. Missing readings have words and a real zero has a number. The app supplies
+  the sender, time and [Keep control](builds/pages-kept.png).
 - **Approvals:** two panes in a fixed order (only reads, changes things), the server's order
   inside; a change applies where the row stands.
 - **The shrimp** is on the phone only in the first run (its three bubbles, the hint on the first

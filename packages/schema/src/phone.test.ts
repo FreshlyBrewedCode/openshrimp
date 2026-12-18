@@ -18,6 +18,14 @@ describe("the phone's themes", () => {
       for (const v of Object.values(phoneTheme(name))) expect(v).toMatch(/^#[0-9A-F]{6}$/);
   });
 
+  test("round 13's labels and bars read on the inset", () => {
+    for (const name of ["light", "dark"] as const) {
+      const t = phoneTheme(name);
+      expect(contrast(t.fg, t.inset)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t.bar, t.inset)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test("round 6's colours: warm white light, the device's dark", () => {
     expect(phoneTheme("light")).toMatchObject({ bg: "#F4EFE8", bg2: "#E9E3DA", dim: "#5A5652" });
     expect(phoneTheme("dark")).toMatchObject({ bg: "#000000", bg2: "#1A1816", dim: "#8A8580" });

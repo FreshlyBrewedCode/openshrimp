@@ -243,3 +243,43 @@ view's widget current from the agents it knows, and no integration knows views e
 - **Compatibility.** An asked view's document is named `agents-v-…`, which a hub from before
   does not read; a hub from before, started on data from this one, shows its one grid again.
   A device sees only ordinary `Entities` widgets: no firmware change.
+
+## Amendment 6 (2026-12-18): a waiting agent asks in its project's grid (#317, #371)
+
+[Round 12](../design/rounds/round-12-questions.md) changes amendments 3 and 5 for an explicit
+waiting question. The first step defines the hub's private lifecycle. Reporting and drawing
+follow separately in #318.
+
+- **One widget.** The project's `Entities` root may ask (`needs-you`). ShrimpOS draws the
+  question on an orange head and keeps the roster black with its usual colours. A lone agent
+  has just the head. Start on the oldest waiting question. Middle opens the short text, one
+  question at a time in the order sent. The only action here is **Later**. Keep the shared
+  **12 agents across grids** (amendment 5, #285). The hub keeps the batch, sending display
+  detail only on opening. A display limit never ends a wait.
+- **The harness says when.** Only a top-level agent actually waiting in its question tool
+  (such as `AskUserQuestion`) opens an ask. Prose, a finished turn, a generic notification and
+  a permission prompt cannot open one. Permissions keep their ordinary status and every
+  decision stays in the terminal. The terminal must remain usable throughout.
+- **One invocation.** Bind the authenticated reporting authority, session and agent to a fresh
+  generation. Number transitions at the source before dispatch. The opening number identifies
+  the whole immutable batch. Retries reuse it, a replacement gets a new one even for identical
+  words. Resolution names the opening, progress closes through its sequence number, and session
+  end closes the generation. Keep the high-water mark after close so a delayed open cannot
+  bring anything back. A newer invocation invalidates its predecessor even if its own batch is
+  unusable. Accept one to four questions, up to four options each, whole or none.
+- **No expiry.** The ordinary six-hour silence rule cannot resolve a question. Losing a reply
+  route leaves it readable. If the integration loses track of the wait, show uncertainty and
+  withhold attention until it confirms the same invocation. Later quiets that invocation for
+  **30 minutes**. When due, seek fresh confirmation before restoring attention. Progress wins
+  over every timer and pending check. A restart loses the batch and Later. Only a fresh
+  registration and current harness snapshot can establish a wait again.
+- **Private display.** Forwarding full questions to the owner's hub needs its own explicit
+  opt-in, off by default. Headline consent alone is insufficient and headline-off still wins.
+  Keep text and options in memory only for this wait, available for private display on a
+  trusted paired device over the encrypted link. Never copy them into agent documents, logs,
+  ordinary widget data, MCP screen listings, model inputs or notifications. No answering or
+  permission relay in this lifecycle.
+- **Older peers.** Require explicit support before sending the new form. Older firmware keeps
+  the separate status widget beside the grid (individual widgets without `Entities`), with no
+  private batch or new actions. A newer device still draws the ordinary widgets from an older
+  hub. A reporter uses the existing status path with an older hub and withholds the full batch.

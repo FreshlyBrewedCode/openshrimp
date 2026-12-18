@@ -140,6 +140,76 @@ describe("the shelf: put_away and bring_back (ADR 0017)", () => {
     if (!r.ok) throw new Error(r.error);
   };
 
+  test("private widgets: compose cannot read, replace or put away, even in a mixed sweep", async () => {
+    const { hub, device } = setup();
+    const brain = { owner: "brain", compose: true };
+    const external = { owner: "token:brain", compose: true };
+    const spec = status("working", { kind: "timer", since: "canary" });
+    const timer = {
+      ...spec,
+      elements: {
+        ...spec.elements,
+        value: { type: "Value", props: { text: { $countdown: { $state: "/end" } } } },
+      },
+      state: { source: "canary-source", end: "2030-01-02T12:40:00Z" },
+    };
+    const r = hub.showPrivate(timer);
+    if (!r.ok) throw Error(r.error);
+    const { id } = r;
+    expect(id).toMatch(/^w-[0-9a-f]{32}$/);
+    for (const by of [external, brain]) {
+      for (const args of [{}, { id }]) {
+        const listing = textOf(await call(hub, "list", args, by));
+        expect(listing).toContain(id);
+        expect(listing).toContain("Private widget");
+        expect(listing).not.toMatch(/canary|12:40|timer/);
+      }
+      expect(hub.show(cpuSpec(), { id, ...by }).ok).toBe(false);
+      expect(hub.dismiss(id, by).ok).toBe(false);
+      for (const change of [{ state: { source: "other" } }, { widget: cpuSpec() }])
+        expect((await call(hub, "update", { id, ...change }, by)).isError).toBe(true);
+    }
+    expect(hub.update(id, { widget: cpuSpec() }).ok).toBe(false);
+    expect(hub.showPrivate({ ...timer, root: "canary-key" }, id)).toEqual({
+      ok: false,
+      error: "Invalid private widget.",
+    });
+    expect(hub.showPrivate(status("needs-you"), id).ok).toBe(false);
+    expect(
+      hub.showPrivate(
+        {
+          ...spec,
+          elements: {
+            ...spec.elements,
+            widget: { ...spec.elements.widget, children: ["value", "switch"] },
+            switch: { type: "Toggle", props: { on: true } },
+          },
+        },
+        id,
+      ).ok,
+    ).toBe(false);
+    expect((await call(hub, "dismiss", { id }, external)).isError).toBe(true);
+    expect((await call(hub, "put_away", { ids: [id] }, external)).isError).toBe(true);
+    shown(hub, cpuSpec(), "normal");
+    await call(hub, "put_away", { all: true }, external);
+    expect(hub.where("normal")).toBe("shelf");
+    expect(hub.where(id)).toBe("screen");
+    await call(hub, "put_away", { all: true, kind: "timer" }, brain);
+    expect(hub.where(id)).toBe("shelf");
+    expect((await call(hub, "bring_back", { id }, external)).isError).toBe(true);
+    expect(hub.where(id)).toBe("shelf");
+    await call(hub, "bring_back", { id }, brain);
+    expect(hub.fullScreen()).toBe(id);
+    expect(hub.showPrivate(status("notice"), id)).toEqual(r);
+    await call(hub, "put_away", { all: true, only: "finished" }, external);
+    expect(hub.has(id)).toBe(true);
+    await call(hub, "put_away", { ids: [id] }, brain);
+    expect(hub.has(id)).toBe(false);
+    expect(hub.showPrivate(timer, id).ok).toBe(false);
+    expect(hub.showPrivate(timer, "normal").ok).toBe(false);
+    expect(JSON.stringify(device.take())).not.toContain("canary");
+  });
+
   test("one call: the finished are dismissed, the living hidden, a question spared", async () => {
     const { hub, device } = setup();
     shown(hub, status("notice"), "done");

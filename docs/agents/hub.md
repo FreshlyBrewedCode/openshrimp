@@ -2273,8 +2273,30 @@ Every widget records who made it, as a plain string (hub state, never sent to de
 
 `update`, `put_away` and `bring_back` (and a `show` over a live id, as the agents API does) work for
 the owner and for any token with the compose grant; anyone else gets an error naming the owner.
-Today every MCP caller has compose, so the rule bites for owners without it: the agents API cannot
-touch a widget it did not make, and later watched agents' notes and apps.
+This rule covers ordinary widgets. The agents API cannot touch a widget it did not make.
+
+### Private widgets
+
+For [#357](https://github.com/FreshlyBrewedCode/openshrimp/issues/357) only tests call
+`Hub.showPrivate(spec)`. It returns an opaque widget ID. Pass that ID as the second argument
+with a complete new spec and seed to refresh the same widget, even on the shelf. A stale ID
+fails. No page operation, app or tool creates these widgets. Nothing is stored across restarts.
+
+- The hub owns the drawing. It refuses questions, controls and grids. Only the built-in
+  assistant can use `put_away` and `bring_back` on these widgets through MCP, including
+  sweeps by kind. Even it gets a placeholder from both forms of `list`. Other compose
+  tokens can still manage ordinary widgets in the same sweep.
+- A signed shrimp on an encrypted link gets the drawing and its usual shelf line. The hub
+  checks the current pairing before sending a definition, patch or shelf change and before
+  acting on the widget. Older catalogs get the usual conversion. A phone key grants only
+  the owner role. Phone previews, unpaired simulators and clear-text links get the same
+  placeholder as `list`. Removing a device stops further delivery. It cannot erase what
+  the device received while paired.
+- [The scene](../adr/0017-the-shelf-put-away-and-bring-back.md) remains shared. Observers
+  can correlate an ID across redraws and infer presence, status, surface, timing, position,
+  focus, waiting, hiding and return. A notice can reveal when a job finished. Navigation
+  and opening the shelf still affect everyone. Only paired encrypted screens can put away
+  a private widget, clear it or bring it back from the shelf.
 
 ### `list`
 

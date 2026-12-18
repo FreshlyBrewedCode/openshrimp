@@ -985,7 +985,10 @@ export function serve(opts: ServeOptions): Serving {
           log,
           apps: appTools,
           fullSchema: opts.mcpFullSchema,
-          livePage: assistant && data ? (args) => livePage(data, args) : undefined,
+          livePage:
+            assistant && data
+              ? (args) => livePage(data, args, () => talk.markUntrusted("a saved list"))
+              : undefined,
           talk: assistant ? talkMcp : null,
           connections: assistant ? connections : null,
           agents,

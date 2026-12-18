@@ -1728,6 +1728,31 @@ describe("live_page over MCP", () => {
   const ref = ({ resourceId, generation }: Resource) => ({ resourceId, generation });
   const version = (r: Resource) => ({ ...ref(r), revision: r.revision });
 
+  test("reading saved rows after a rotation without a handover makes WebFetch ask", async () => {
+    const env = await start(
+      (text) =>
+        text === SUMMARY_PROMPT
+          ? [{ text: "nothing" }]
+          : [
+              { tool: "live_page", input: { op: "find", input: {} } },
+              { approval: "WebFetch", input: { url: "https://example.com" } },
+              reply("Ok."),
+            ],
+      { timeZone: "UTC", fake: { sessionCreated: Date.now() - 2 * 86_400_000 } },
+    );
+    env.serving.talk.markUntrusted();
+    const brain = await mcp(env.url, tokenOf(env));
+    expect((await call(brain, "create", draft)).isError).not.toBe(true);
+    await env.api("", { text: "Check my list." });
+    await until(() => env.last().state === "approval" || !env.serving.talk.busy);
+    expect(env.brain().rotations).toBe(1);
+    expect(log(env).find((e) => e.kind === "rotate")).not.toHaveProperty("summary");
+    expect(env.last().state).toBe("approval");
+    expect(env.last().text).toContain("example.com");
+    await env.api("/answer", { yes: false });
+    await until(() => !env.serving.talk.busy);
+  });
+
   test("only the brain can discover, learn or run any operation, even under a reused name", async () => {
     const env = await start([]);
     const tokens = new TokenStore(env.config);

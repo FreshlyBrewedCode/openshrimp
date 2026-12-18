@@ -103,9 +103,22 @@ function problem(error: unknown): string {
 }
 
 /** Only installed for the authenticated assistant. The harness may read just the text. */
-export function livePage(data: Pick<Data, "resources" | "pages">, args: unknown): CallToolResult {
+export function livePage(
+  data: Pick<Data, "resources" | "pages">,
+  args: unknown,
+  onStoredRows: () => void,
+): CallToolResult {
   try {
     const result = run(data, args);
+    // Rows may originate in mail from a previous session, even without a handover.
+    // A fresh creation only echoes what this caller just supplied.
+    if (
+      ("resources" in result && result.resources.some((r) => r.kind === "list")) ||
+      ("resource" in result &&
+        result.resource.kind === "list" &&
+        (!("duplicate" in result) || result.duplicate))
+    )
+      onStoredRows();
     return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
   } catch (error) {
     return { content: [{ type: "text", text: problem(error) }], isError: true };

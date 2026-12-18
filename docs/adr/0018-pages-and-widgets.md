@@ -111,3 +111,5 @@ The first catalog is static. It needs no device changes and can be validated ind
 of inbox storage, transport and rendering. We maintain two projections and will need tests
 for both when adding durable shared resources, revocation and conflict handling. A new kind
 of content needs an explicit schema and reader change.
+
+Stored list rows may contain text from earlier connection results. Reading them through the assistant tool makes web fetching ask for approval in the current session, even after rotation without a handover. Creating a new list only echoes the supplied rows.

@@ -209,6 +209,24 @@ export class OwnerLink {
     this.showView(null);
   }
 
+  /** A failed opener has no verified UUID. Cancel it only on this socket, before
+   * notifying callers, and never enqueue a cleanup for the next connection. */
+  private abandon(pageId: string, watchId: string | { requestId: number }) {
+    if (!this.supportsLivePages || !this.socket || !this.sealed) return;
+    const message: OwnerRequest = {
+      t: "req",
+      id: this.nextId++,
+      op: "page-unwatch",
+      pageId,
+      watchId,
+    };
+    try {
+      this.socket.send(this.sealed.sealText(JSON.stringify(message)));
+    } catch {
+      this.socket.close();
+    }
+  }
+
   /** Newest first. Null until a fresh snapshot, or when the hub lacks pages. */
   readonly pages = this.topic<PagesState>("pages");
 
@@ -305,6 +323,7 @@ export class OwnerLink {
     return new Promise((resolve, reject) => {
       const t = this.o.setTimer(() => {
         if (!this.pending.delete(id)) return;
+        if (message.op === "page-watch") this.abandon(message.pageId, { requestId: id });
         reject(
           new OwnerRequestError(
             "timeout",
@@ -515,13 +534,17 @@ export class OwnerLink {
             "This page couldn't be verified.",
           );
           const response = LivePageResponse.safeParse(m);
-          if (!response.success) return p.reject(invalid);
+          const discard = () => {
+            if (req.op === "page-watch") this.abandon(req.pageId, { requestId: req.id });
+            p.reject(invalid);
+          };
+          if (!response.success) return discard();
           if (!response.data.ok) {
             const { code, message, fix } = response.data.error;
             return p.reject(new OwnerRequestError(code, message, fix));
           }
           const result = parseLivePageResult(req, response.data.result);
-          if (!result) return p.reject(invalid);
+          if (!result) return discard();
           if ("state" in result) this.showView(result);
           return p.resolve(result);
         }
@@ -546,7 +569,10 @@ export class OwnerLink {
         if (!current || current.state.kind === "gone" || m.view?.watchId !== current.watchId)
           return;
         const parsed = PageViewPush.safeParse(m);
-        if (!parsed.success || parsed.data.view.pageId !== current.pageId) return this.endWatch();
+        if (!parsed.success || parsed.data.view.pageId !== current.pageId) {
+          this.abandon(current.pageId, current.watchId);
+          return this.endWatch();
+        }
         this.showView(parsed.data.view);
         return;
       }

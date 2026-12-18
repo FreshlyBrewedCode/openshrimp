@@ -1273,6 +1273,9 @@ readings. A watch doesn't mark a page read.
    validates replies against pending requests, ignores superseded replies and pushes,
    and discards the view on invalid data for this watch.
 3. On leaving, send `page-unwatch {pageId, watchId}`. Success echoes those fields.
+   If the opening reply times out or fails validation, the client sends a best-effort
+   unwatch on that same link with `watchId: {requestId}` naming the opening request.
+   Only a UUID can authorise a row edit. The initial reply precedes all view pushes.
    Removal ends the watch automatically. Disconnect, revocation and shutdown clear
    the client's view to null. After reconnect, check the delivery and request a fresh
    watch before enabling edits. The client never queues or retries these requests.

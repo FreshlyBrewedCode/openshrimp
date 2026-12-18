@@ -161,7 +161,7 @@ async function enrolWith(
   });
 }
 
-function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin) {
+function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin, requestTimeoutMs = 15_000) {
   const link = new OwnerLink({
     url: linkUrl(h.origin),
     link: linkSync,
@@ -169,7 +169,7 @@ function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin) {
     pin,
     app: "openshrimp-app/test",
     backoff: [50],
-    requestTimeoutMs: 15_000,
+    requestTimeoutMs,
   });
   link.start();
   cleanups.push(() => link.stop());
@@ -1127,6 +1127,71 @@ describe("the owner role: live pages", () => {
     const state = link.livePage.get()?.state;
     return state?.kind === "live" ? state.parts[index] : undefined;
   };
+
+  test("a timed out watch stops streaming even when its initial response arrives late", async () => {
+    const h = await hub();
+    const { pageId, replace } = deliver(h);
+    const p = await phone(h);
+    p.link.stop();
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    let late = "";
+    let send!: (text: string) => void;
+    let pushes = 0;
+    owner.connect = (io) => {
+      send = io.send;
+      return connect({
+        ...io,
+        send(text) {
+          const m = JSON.parse(text);
+          if (m.t === "res" && m.result?.state?.kind === "live") {
+            late = text;
+            return;
+          }
+          if (m.t === "page-view") pushes++;
+          send(text);
+        },
+      });
+    };
+    const link = ownerLink(h, p.identity, p.pin, 300);
+    await until(() => link.supportsLivePages);
+    cleanups.push(link.pages.subscribe(() => {}));
+    await until(() => Array.isArray(link.pages.get()));
+    await expect(link.request("page-watch", { pageId })).rejects.toMatchObject({ code: "timeout" });
+    await until(() => h.lines.some((line) => line.endsWith("page-unwatch")));
+    expect(late).not.toBe("");
+    send(late);
+    const next = replace();
+    await until(() => {
+      const pages = link.pages.get();
+      return Array.isArray(pages) && pages.some((x) => x.id === next);
+    });
+    await link.request("page-read", { pageId: next });
+    expect(link.livePage.get()).toBeNull();
+    expect(pushes).toBe(0);
+  });
+
+  test("an earlier request cannot publish removal ahead of the watch response", async () => {
+    const h = await hub();
+    const { pageId, replace } = deliver(h);
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    owner.connect = (io) => {
+      const handle = connect(io);
+      return {
+        ...handle,
+        receive(text) {
+          if (JSON.parse(text).op !== "page-watch") return handle.receive(text);
+          handle.receive(JSON.stringify({ t: "req", id: 9000, op: "page-read", pageId }));
+          handle.receive(text);
+          replace();
+        },
+      };
+    };
+    const { link } = await phone(h);
+    await link.request("page-watch", { pageId });
+    await until(() => link.livePage.get()?.state.kind === "gone");
+  });
 
   test("two encrypted links share one offered row, one winning press and one deadline", async () => {
     const clock = new ManualClock(Date.now());

@@ -13,6 +13,10 @@ export const PageWatch = z.strictObject({
   pageId: PageSummary.shape.id,
   watchId: z.uuidv4().lowercase(),
 });
+/** Before receiving the UUID, the opener can cancel by its connection-local request ID. */
+export const PageUnwatch = PageWatch.extend({
+  watchId: z.union([PageWatch.shape.watchId, z.strictObject({ requestId: z.uint32() })]),
+});
 export const PageRow = PageWatch.extend({
   partId,
   revision: ResourceVersion.shape.revision,
@@ -72,8 +76,13 @@ export function parseLivePageResult(
     return r.success && r.data.pageId === request.pageId ? r.data : null;
   }
   if (request.op === "page-unwatch") {
-    const r = PageWatch.safeParse(result);
-    return r.success && r.data.pageId === request.pageId && r.data.watchId === request.watchId
+    const r = PageUnwatch.safeParse(result);
+    return r.success &&
+      r.data.pageId === request.pageId &&
+      (typeof request.watchId === "string"
+        ? r.data.watchId === request.watchId
+        : typeof r.data.watchId !== "string" &&
+          r.data.watchId.requestId === request.watchId.requestId)
       ? r.data
       : null;
   }

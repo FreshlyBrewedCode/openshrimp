@@ -5,7 +5,7 @@ import {
   type PageOpenResult,
   type PageUpdateResult,
 } from "./pages.ts";
-import { PageRow, PageWatch, type PageView, type PageViewPush } from "./live-page.ts";
+import { PageRow, PageUnwatch, type PageView, type PageViewPush } from "./live-page.ts";
 import type { Parsed } from "./messages.ts";
 import { RELEASE_CHANNELS, type ReleaseChannel } from "./release.ts";
 import type { Scene } from "./scene.ts";
@@ -279,7 +279,7 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   req("page-read", { pageId: PageSummary.shape.id }),
   req("page-keep", { pageId: PageSummary.shape.id, kept: z.boolean() }),
   req("page-watch", { pageId: PageSummary.shape.id }),
-  req("page-unwatch", PageWatch.shape),
+  req("page-unwatch", PageUnwatch.shape),
   req("page-set-row", PageRow.shape),
   /** A tool runs or asks; both apply at once (a paired phone is trusted, #104). */
   req("set-approval", { connection: Name, tool: z.string().min(1).max(128), mode: ToolMode }),
@@ -830,7 +830,7 @@ export interface OwnerResults {
   "page-read": PageUpdateResult;
   "page-keep": PageUpdateResult;
   "page-watch": PageView;
-  "page-unwatch": z.infer<typeof PageWatch>;
+  "page-unwatch": z.infer<typeof PageUnwatch>;
   "page-set-row": z.infer<typeof PageRow>;
   "set-approval": { before: "runs" | "asks"; after: "runs" | "asks" };
   "set-app": { on: boolean };

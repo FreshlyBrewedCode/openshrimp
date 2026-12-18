@@ -238,6 +238,15 @@ class OwnerSession {
   >();
   /** The only projection this link may act on. Never shared with another phone or tab. */
   private watch: PageView | null = null;
+  private watchRequest = -1;
+  private matchesWatch(pageId: string, watchId: string | { requestId: number }) {
+    return (
+      this.watch?.pageId === pageId &&
+      (typeof watchId === "string"
+        ? this.watch.watchId === watchId
+        : this.watchRequest === watchId.requestId)
+    );
+  }
   private readonly flows = new Map<string, OwnerPairFlow>();
   /** Requests running now, and the rate bucket (`OWNER_BURST`, `OWNER_RATE`). */
   private inflight = 0;
@@ -357,12 +366,7 @@ class OwnerSession {
     this.tokens = Math.min(OWNER_BURST, this.tokens + ((now - this.filled) / 1000) * OWNER_RATE);
     this.filled = now;
     if (this.inflight >= MAX_OWNER_INFLIGHT || this.tokens < 1) {
-      if (
-        m.op === "page-unwatch" &&
-        this.watch?.watchId === m.watchId &&
-        this.watch.pageId === m.pageId
-      )
-        this.watch = null;
+      if (m.op === "page-unwatch" && this.matchesWatch(m.pageId, m.watchId)) this.watch = null;
       this.o.log(`owner: phone ${this.phone.name}: ${m.op} refused (too many requests)`);
       this.send({
         t: "res",
@@ -545,7 +549,17 @@ class OwnerSession {
     this.inflight++;
     let r: Res;
     try {
-      r = await this.handle(m);
+      // Send the initial projection in this turn. An older request finishing at an
+      // await must never push a change before the phone knows the new watch ID.
+      if (m.op === "page-watch" && !this.o.pages) {
+        r = fail("unknown", "no page inbox", "Pages aren't available on this hub.");
+      } else if (m.op === "page-watch") {
+        this.say(m.op);
+        const view = this.projection(m.pageId, randomUUID());
+        this.watch = view.state.kind === "gone" ? null : view;
+        this.watchRequest = m.id;
+        r = { ok: true, result: view };
+      } else r = await this.handle(m);
     } catch (e) {
       r = fail(
         "unavailable",
@@ -587,7 +601,7 @@ class OwnerSession {
     this.event(e);
   }
 
-  private async handle(m: OwnerRequest): Promise<Res> {
+  private async handle(m: Exclude<OwnerRequest, { op: "page-watch" }>): Promise<Res> {
     const o = this.o;
     const phone = this.phone!;
     const ok = (result: Record<string, unknown> = {}): Res => ({ ok: true, result });
@@ -613,19 +627,13 @@ class OwnerSession {
       case "unsubscribe":
         for (const t of m.topics) this.sent.delete(t);
         return ok();
-      case "page-watch":
       case "page-unwatch":
       case "page-set-row": {
         if (!o.pages)
           return fail("unknown", "no page inbox", "Pages aren't available on this hub.");
         this.say(m.op);
-        if (m.op === "page-watch") {
-          const view = this.projection(m.pageId, randomUUID());
-          this.watch = view.state.kind === "gone" ? null : view;
-          return ok(view);
-        }
         const { pageId, watchId } = m;
-        if (this.watch?.watchId !== watchId || this.watch.pageId !== pageId)
+        if (!this.matchesWatch(pageId, watchId))
           return fail("conflict", "watch ended", "Reopen this page.");
         if (m.op === "page-unwatch") {
           this.watch = null;

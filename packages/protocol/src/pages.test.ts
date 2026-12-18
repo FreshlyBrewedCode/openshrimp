@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { MAX_PAGE_BYTES } from "@openshrimp/schema";
+import { PageViewPush, parseLivePageResult } from "./live-page.ts";
 import { DeviceMessage, HubMessage } from "./messages.ts";
 import { MAX_INBOX_PAGES, PagesChange, PagesState, parsePageResult } from "./pages.ts";
 
@@ -84,4 +85,52 @@ test("validate received titles, bodies and delivery identity, including in delta
     expect(parsePageResult(request, bad)).toBeNull();
   expect(parsePageResult({ ...request, op: "page-read" }, good)).toBeNull();
   expect(parsePageResult({ ...request, op: "page-keep", kept: true }, good)).toBeNull();
+});
+
+test("the largest live response and push fit the link and only carry bounded readings", () => {
+  const watchId = crypto.randomUUID();
+  const part = {
+    partId: "a".repeat(24),
+    kind: "list",
+    revision: Number.MAX_SAFE_INTEGER,
+    rows: Array.from({ length: 8 }, () => ({
+      rowId: crypto.randomUUID(),
+      text: "漢".repeat(20),
+      done: false,
+    })),
+  };
+  const parts = Array.from({ length: 4 }, (_, i) => ({ ...part, partId: "a".repeat(23) + i }));
+  const view = { pageId: summary.id, watchId, state: { kind: "live", parts } };
+  const req = { ...request, op: "page-watch" } as const;
+  const push = { t: "page-view", view };
+  const res = { t: "res", id: req.id, ok: true, result: view };
+  for (const message of [push, res]) {
+    expect(new TextEncoder().encode(JSON.stringify(message)).length).toBeLessThanOrEqual(65_518);
+    expect(HubMessage.safeParse(message).success).toBe(false);
+  }
+  expect(parseLivePageResult(req, view)).toEqual(view);
+  expect(PageViewPush.safeParse(push).success).toBe(true);
+  for (const invalid of [
+    [...parts, part],
+    [part, part],
+    [{ ...part, rows: [] }],
+    [{ ...part, rows: [...part.rows, part.rows[0]] }],
+    [{ ...part, rows: [part.rows[0], part.rows[0]] }],
+    [{ ...part, rows: [{ ...part.rows[0], text: "<script>" }] }],
+    [{ ...part, resourceId: crypto.randomUUID() }],
+    [{ ...part, revision: 0 }],
+    [{ partId: "clock", kind: "countdown", revision: 1, deadline: "noon", status: "running" }],
+    [{ partId: "clock", kind: "unavailable", rows: part.rows }],
+  ]) {
+    const bad = { ...view, state: { kind: "live", parts: invalid } };
+    expect(PageViewPush.safeParse({ ...push, view: bad }).success).toBe(false);
+    expect(parseLivePageResult(req, bad)).toBeNull();
+  }
+  expect(parseLivePageResult(req, { ...view, pageId: crypto.randomUUID() })).toBeNull();
+  expect(
+    parseLivePageResult(
+      { ...req, op: "page-unwatch", watchId },
+      { pageId: summary.id, watchId: crypto.randomUUID() },
+    ),
+  ).toBeNull();
 });

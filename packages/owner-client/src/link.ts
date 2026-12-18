@@ -4,6 +4,13 @@ import {
   fromBase64url,
   OWNER_VERSION,
   PAGE_OPS,
+  LIVE_PAGE_OPS,
+  LivePageResponse,
+  PageViewPush,
+  isLivePageOp,
+  offersPageRow,
+  parseLivePageResult,
+  type PageView,
   MAX_INBOX_PAGES,
   PagesState,
   PagesChange,
@@ -162,10 +169,44 @@ export class OwnerLink {
     const w = this.welcome;
     return (
       this.running &&
+      this.socket !== null &&
+      this.sealed !== null &&
       w?.owner === OWNER_VERSION &&
       Array.isArray(w.ops) &&
       PAGE_OPS.every((op) => w.ops.includes(op))
     );
+  }
+
+  get supportsLivePages(): boolean {
+    return this.supportsPages && LIVE_PAGE_OPS.every((op) => this.welcome!.ops.includes(op));
+  }
+
+  private view: PageView | null = null;
+  private readonly viewListeners = new Set<() => void>();
+  /** A watch is explicit. Listeners alone never open a page or resume a disconnected watch. */
+  readonly livePage: Live<PageView | null> = {
+    get: () => this.view,
+    subscribe: (fn) => {
+      this.viewListeners.add(fn);
+      return () => this.viewListeners.delete(fn);
+    },
+  };
+
+  private showView(view: PageView | null) {
+    if (this.view === view) return;
+    this.view = view;
+    for (const fn of [...this.viewListeners]) fn();
+  }
+
+  /** Invalidate pending answers too, including a return to the same delivery. */
+  private endWatch(except?: number) {
+    for (const [id, p] of this.pending) {
+      if (id === except || !isLivePageOp(p.op)) continue;
+      this.pending.delete(id);
+      p.cancel();
+      p.reject(new OwnerRequestError("conflict", "watch ended", "Reopen this page."));
+    }
+    this.showView(null);
   }
 
   /** Newest first. Null until a fresh snapshot, or when the hub lacks pages. */
@@ -180,6 +221,7 @@ export class OwnerLink {
   /** Close for good: pending requests fail, nothing reconnects. */
   stop() {
     this.running = false;
+    this.showView(null);
     this.clearPages();
     if (this.timer !== null) this.o.clearTimer(this.timer);
     this.timer = null;
@@ -230,12 +272,13 @@ export class OwnerLink {
     args: Omit<Extract<OwnerRequest, { op: Op }>, "t" | "id" | "op">,
   ): Promise<OwnerResults[Op]> {
     const id = this.nextId++;
-    const message = { t: "req", id, op, ...args } as unknown as OwnerRequest;
+    const message = { ...args, t: "req", id, op } as unknown as OwnerRequest;
     if (
-      (isPageOp(op) ||
-        ((message.op === "subscribe" || message.op === "unsubscribe") &&
-          message.topics.includes("pages"))) &&
-      !this.supportsPages
+      (isLivePageOp(op) && !this.supportsLivePages) ||
+      (!this.supportsPages &&
+        (isPageOp(op) ||
+          ((message.op === "subscribe" || message.op === "unsubscribe") &&
+            message.topics.includes("pages"))))
     ) {
       return Promise.reject(
         this.running && this.welcome
@@ -246,6 +289,18 @@ export class OwnerLink {
               "Reconnect to the hub and try again.",
             ),
       );
+    }
+    if (message.op === "page-unwatch" || message.op === "page-set-row") {
+      if (
+        !this.view ||
+        this.view.watchId !== message.watchId ||
+        this.view.pageId !== message.pageId ||
+        this.view.state.kind === "gone" ||
+        (message.op === "page-set-row" && !offersPageRow(this.view, message))
+      )
+        return Promise.reject(
+          new OwnerRequestError("conflict", "stale view", "Check the latest page."),
+        );
     }
     return new Promise((resolve, reject) => {
       const t = this.o.setTimer(() => {
@@ -268,6 +323,8 @@ export class OwnerLink {
       };
       this.pending.set(id, p);
       if (this.current.kind === "connected") this.transmit(p);
+      // Notify only after sending. A listener can close the link or open another page.
+      if (op === "page-watch" || op === "page-open" || op === "page-unwatch") this.endWatch(id);
     });
   }
 
@@ -344,6 +401,7 @@ export class OwnerLink {
       const refuse = (code: string) => {
         refused = true;
         this.running = false;
+        this.showView(null);
         this.clearPages();
         this.setState({ kind: "refused", code, fix: REFUSAL_FIX[code] ?? REFUSAL_FIX["sign-in"]! });
         for (const [id, p] of this.pending) {
@@ -408,6 +466,7 @@ export class OwnerLink {
     const b = this.o.backoff;
     const wait = b[Math.min(this.failures, b.length - 1)]!;
     this.failures++;
+    this.showView(null);
     this.setState({ kind: "lost", retryInMs: wait });
     // Requests that went out on the dead socket may never be answered: send them again later
     // only if the hub never saw them is unknowable, so they fail; those not sent yet wait.
@@ -432,6 +491,7 @@ export class OwnerLink {
   private handle(m: OwnerHubMessage, refuse: (code: string) => void) {
     switch (m.t) {
       case "owner-welcome": {
+        this.endWatch();
         this.failures = 0;
         this.clearPages();
         this.setState({ kind: "connected", welcome: m });
@@ -448,6 +508,23 @@ export class OwnerLink {
         this.pending.delete(m.id);
         p.cancel();
         const req = p.message;
+        if (req.op === "page-watch" || req.op === "page-unwatch" || req.op === "page-set-row") {
+          const invalid = new OwnerRequestError(
+            "invalid",
+            "invalid live response",
+            "This page couldn't be verified.",
+          );
+          const response = LivePageResponse.safeParse(m);
+          if (!response.success) return p.reject(invalid);
+          if (!response.data.ok) {
+            const { code, message, fix } = response.data.error;
+            return p.reject(new OwnerRequestError(code, message, fix));
+          }
+          const result = parseLivePageResult(req, response.data.result);
+          if (!result) return p.reject(invalid);
+          if ("state" in result) this.showView(result);
+          return p.resolve(result);
+        }
         if (m.ok && (req.op === "page-open" || req.op === "page-read" || req.op === "page-keep")) {
           const result = parsePageResult(req, m.result);
           if (!result)
@@ -462,6 +539,15 @@ export class OwnerLink {
         }
         if (m.ok) p.resolve(m.result);
         else p.reject(new OwnerRequestError(m.error.code, m.error.message, m.error.fix));
+        return;
+      }
+      case "page-view": {
+        const current = this.view;
+        if (!current || current.state.kind === "gone" || m.view?.watchId !== current.watchId)
+          return;
+        const parsed = PageViewPush.safeParse(m);
+        if (!parsed.success || parsed.data.view.pageId !== current.pageId) return this.endWatch();
+        this.showView(parsed.data.view);
         return;
       }
       case "snapshot": {

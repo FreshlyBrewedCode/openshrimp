@@ -132,6 +132,7 @@ export {
   OwnerHello,
   OwnerPhoneMessage,
   OwnerRequest,
+  LivePageResponse,
   PairProof,
   parseJoin,
   parseOwnerHubMessage,
@@ -283,3 +284,13 @@ export {
   type PageOpenResult,
   type PageUpdateResult,
 } from "./pages.ts";
+export {
+  LIVE_PAGE_OPS,
+  PageView,
+  PageViewPush,
+  isLivePageOp,
+  offersPageRow,
+  parseLivePageResult,
+  type PageReading,
+  type LivePageRequest,
+} from "./live-page.ts";

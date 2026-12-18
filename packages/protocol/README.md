@@ -1255,6 +1255,51 @@ and 16-digit timestamps. The snapshot takes 47,561 bytes. Replacing all 80 entri
 including both ID lists takes 53,816 bytes. A 24 KiB page in its response takes 25,249
 bytes. Each fits the 65,518-byte Noise payload limit.
 
+#### Live parts on one open page
+
+Check `OwnerLink.supportsLivePages` on each connection. This requires the three static
+operations above **and** `page-watch`, `page-unwatch` and `page-set-row` in the welcome.
+Without them use the static body. Neither the summaries nor `page-open` contain live
+readings. A watch doesn't mark a page read.
+
+1. Fetch the v1 body with `page-open`. For the open delivery call
+   `link.request("page-watch", {pageId})`. The hub returns a complete
+   [view](src/live-page.ts) `{pageId, watchId, state}`. Each watch gets a fresh UUID v4
+   from the hub, even for the same delivery. Both `page-open` and `page-watch` replace
+   any previous watch on this link.
+2. Read `link.livePage.get()` and subscribe to `link.livePage` for changes. The hub
+   sends `{t:"page-view", view}` with the whole view when it changes, on the owner
+   tick or after a request. Each message replaces the previous readings. The client
+   validates replies against pending requests, ignores superseded replies and pushes,
+   and discards the view on invalid data for this watch.
+3. On leaving, send `page-unwatch {pageId, watchId}`. Success echoes those fields.
+   Removal ends the watch automatically. Disconnect, revocation and shutdown clear
+   the client's view to null. After reconnect, check the delivery and request a fresh
+   watch before enabling edits. The client never queues or retries these requests.
+
+| `state.kind`  | Meaning                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| `static`      | The delivery has no bindings. Read the original text.                                                  |
+| `gone`        | The delivery is missing, expired or replaced. Clear the body and controls.                             |
+| `unavailable` | Storage is unavailable. Clear readings and controls. The watch can recover.                            |
+| `live`        | `parts` contains 1–4 distinct Text part IDs in reading order, each with a reading or a missing source. |
+
+Match each `partId` to the fallback Text part. A `list` gives a positive `revision` and
+1–8 offered `rows` of `{rowId, text, done}`. A `countdown` gives a `revision`, absolute
+`deadline` and `status` (`running`, `completed` or `cancelled`). Count down locally.
+Only the hub ends timers. A part with `kind: "unavailable"` has lost its source and
+carries only its `partId`. Other readings stay usable. Resource IDs, generations and
+hidden rows stay at the hub. Even four full lists fit in one Noise frame.
+
+To check or uncheck an offered row, send
+`page-set-row {pageId, watchId, partId, rowId, revision, done}` with the identity
+and revision **from the displayed view** and the desired boolean. Success echoes
+those fields with the committed revision advanced by one. Wait for the new view.
+The hub checks the phone, the last offer on that link and the current binding and
+revision before committing. A stale, hidden, mismatched or redundant press gets
+`conflict`. Storage failure can return `unavailable`. Never replay a press with
+a newer watch or revision.
+
 ## The scene
 
 `Scene` (also exported from `@openshrimp/os`, which makes them) lists the panes in stack order,

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { MAX_INBOX_PAGES, PageSummary } from "@openshrimp/protocol";
+import { MAX_INBOX_PAGES, PageSummary, type PageReading } from "@openshrimp/protocol";
 import { ELEMENT_KEY, ResourceRowId, ResourceVersion, type Page } from "@openshrimp/schema";
 import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
@@ -169,6 +169,19 @@ export class PageBindings {
       throw new ResourceError("unavailable");
     }
     this.entries = entries;
+  }
+
+  /** Resolve the bindings once, in reading order. An absent source still has a place. */
+  readings(item: Delivery): PageReading[] {
+    const parts = this.find(item);
+    if (!parts) return [];
+    const readings: PageReading[] = [];
+    for (const { id } of item.page.parts) {
+      const part = parts.find((p) => p.partId === id);
+      if (part)
+        readings.push({ partId: id, ...(this.reading(item, part) ?? { kind: "unavailable" }) });
+    }
+    return readings;
   }
 
   project(item: Delivery, partId: string) {

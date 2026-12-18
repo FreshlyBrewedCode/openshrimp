@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   fromBase64url,
   KEY_BYTES,
   isPageOp,
+  isLivePageOp,
+  offersPageRow,
+  type PageView,
   OWNER_OPS,
   OWNER_TOPICS,
   OWNER_VERSION,
@@ -29,7 +33,8 @@ import { LoginError } from "../connections/oauth/flow.ts";
 import { fingerprint, verifyEd25519, type DeviceDirectory } from "../device-auth.ts";
 import { isPhone, type DeviceStore } from "../devices.ts";
 import type { Clock, Hub, Log } from "../hub.ts";
-import type { PageInbox } from "../pages.ts";
+import { InboxError, type PageInbox } from "../pages.ts";
+import { ResourceError } from "../resource-store.ts";
 import type { Pairing } from "../pairing.ts";
 import type { PushService } from "../push/service.ts";
 import type { SecretStore } from "../secrets/index.ts";
@@ -231,6 +236,8 @@ class OwnerSession {
     string,
     { items: Map<string, string>; order: string[] } | { json: string }
   >();
+  /** The only projection this link may act on. Never shared with another phone or tab. */
+  private watch: PageView | null = null;
   private readonly flows = new Map<string, OwnerPairFlow>();
   /** Requests running now, and the rate bucket (`OWNER_BURST`, `OWNER_RATE`). */
   private inflight = 0;
@@ -260,7 +267,10 @@ class OwnerSession {
 
   private send(m: OwnerHubMessage) {
     // A delivery or expiry can race the devices.json watch without a phone request.
-    if (!this.ended && (m.t === "snapshot" || m.t === "change") && m.topic === "pages")
+    if (
+      !this.ended &&
+      (m.t === "page-view" || ((m.t === "snapshot" || m.t === "change") && m.topic === "pages"))
+    )
       this.recheck();
     if (!this.ended) this.io.send(JSON.stringify(m));
   }
@@ -275,6 +285,7 @@ class OwnerSession {
   end() {
     if (this.ended) return;
     this.ended = true;
+    this.watch = null;
     this.cancelHello?.();
     for (const f of this.flows.values()) if (!f.closed) this.o.pairing.close("ended");
     this.flows.clear();
@@ -329,7 +340,7 @@ class OwnerSession {
           ok: false,
           error: {
             code: op && !OWNER_OPS.includes(op as never) ? "unknown" : "invalid",
-            message: op && isPageOp(op) ? "invalid page request" : r.error,
+            message: op && (isPageOp(op) || isLivePageOp(op)) ? "invalid page request" : r.error,
             fix: "The app and the hub don't match. Reload the app.",
           },
         });
@@ -339,11 +350,19 @@ class OwnerSession {
     if (m.t === "owner-hello") return this.hello(m);
     if (!this.phone)
       return this.refuse("invalid", "say owner-hello first", "a request before owner-hello");
+    // A replacement ends the previous watch even if the new request hits the rate limit.
+    if (m.op === "page-watch" || m.op === "page-open") this.watch = null;
     // The limits (`MAX_OWNER_INFLIGHT`, `OWNER_BURST`/`OWNER_RATE`): refused, not queued.
     const now = this.o.clock.now();
     this.tokens = Math.min(OWNER_BURST, this.tokens + ((now - this.filled) / 1000) * OWNER_RATE);
     this.filled = now;
     if (this.inflight >= MAX_OWNER_INFLIGHT || this.tokens < 1) {
+      if (
+        m.op === "page-unwatch" &&
+        this.watch?.watchId === m.watchId &&
+        this.watch.pageId === m.pageId
+      )
+        this.watch = null;
       this.o.log(`owner: phone ${this.phone.name}: ${m.op} refused (too many requests)`);
       this.send({
         t: "res",
@@ -401,7 +420,7 @@ class OwnerSession {
       hub: { id: toBase64url(this.o.hub.hubId), name: this.o.hubName, version: this.o.hub.version },
       phone: { name: rec.name, fingerprint: rec.fingerprint },
       now: this.o.clock.now(),
-      ops: OWNER_OPS.filter((op) => this.o.pages !== null || !isPageOp(op)),
+      ops: OWNER_OPS.filter((op) => this.o.pages !== null || !(isPageOp(op) || isLivePageOp(op))),
     });
   }
 
@@ -457,6 +476,15 @@ class OwnerSession {
     this.send({ t: "snapshot", topic: topic as Topic, data });
   }
 
+  private projection(pageId: string, watchId: string): PageView {
+    try {
+      if (this.o.pages) return { pageId, watchId, state: this.o.pages.view(pageId) };
+    } catch {
+      // A store failure clears all offers. Keep watching for recovery.
+    }
+    return { pageId, watchId, state: { kind: "unavailable" } };
+  }
+
   /** Send what changed in every subscribed topic. True while it listens to anything. */
   push(): boolean {
     if (this.ended || !this.phone) return false;
@@ -496,7 +524,14 @@ class OwnerSession {
         ...(moved ? { order } : {}),
       });
     }
-    return this.sent.size > 0;
+    if (this.watch && !this.ended) {
+      const next = this.projection(this.watch.pageId, this.watch.watchId);
+      if (JSON.stringify(next.state) !== JSON.stringify(this.watch.state)) {
+        this.watch = next.state.kind === "gone" ? null : next;
+        this.send({ t: "page-view", view: next });
+      }
+    }
+    return !this.ended && (this.sent.size > 0 || this.watch !== null);
   }
 
   // ---------- requests ----------
@@ -512,11 +547,15 @@ class OwnerSession {
     try {
       r = await this.handle(m);
     } catch (e) {
-      r = fail("unavailable", (e as Error).message, "Something went wrong at the hub. Try again.");
+      r = fail(
+        "unavailable",
+        isLivePageOp(m.op) ? "page unavailable" : (e as Error).message,
+        "Something went wrong at the hub. Try again.",
+      );
     } finally {
       this.inflight--;
     }
-    if (!this.ended && isPageOp(m.op)) this.recheck();
+    if (!this.ended && (isPageOp(m.op) || isLivePageOp(m.op))) this.recheck();
     if (this.ended) return;
     if (!r.ok)
       this.o.log(`owner: phone ${this.phone!.name}: ${m.op} refused (${r.code}: ${r.message})`);
@@ -574,6 +613,41 @@ class OwnerSession {
       case "unsubscribe":
         for (const t of m.topics) this.sent.delete(t);
         return ok();
+      case "page-watch":
+      case "page-unwatch":
+      case "page-set-row": {
+        if (!o.pages)
+          return fail("unknown", "no page inbox", "Pages aren't available on this hub.");
+        this.say(m.op);
+        if (m.op === "page-watch") {
+          const view = this.projection(m.pageId, randomUUID());
+          this.watch = view.state.kind === "gone" ? null : view;
+          return ok(view);
+        }
+        const { pageId, watchId } = m;
+        if (this.watch?.watchId !== watchId || this.watch.pageId !== pageId)
+          return fail("conflict", "watch ended", "Reopen this page.");
+        if (m.op === "page-unwatch") {
+          this.watch = null;
+          return ok({ pageId, watchId });
+        }
+        // Check the offer actually sent on this link, then resolve it again and commit
+        // synchronously. A guessed newer revision must never take a stale tap's place.
+        if (offersPageRow(this.watch, m)) {
+          const { partId, revision, rowId, done } = m;
+          try {
+            o.pages.setRow({ pageId, partId, revision, rowId, done });
+            return ok({ pageId, watchId, partId, revision: revision + 1, rowId, done });
+          } catch (e) {
+            if (
+              !(e instanceof ResourceError || e instanceof InboxError) ||
+              e.code === "unavailable"
+            )
+              return fail("unavailable", "page storage unavailable", "Try again later.");
+          }
+        }
+        return fail("conflict", "row not offered", "Check the latest list and try again.");
+      }
       case "page-open":
       case "page-read":
       case "page-keep": {

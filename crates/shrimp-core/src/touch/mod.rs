@@ -24,6 +24,7 @@
 //! Coordinates are design units (the 240 square), times ms on any monotonic clock.
 
 pub mod cst92xx;
+pub mod rows;
 pub mod rules;
 pub mod target;
 #[cfg(test)]

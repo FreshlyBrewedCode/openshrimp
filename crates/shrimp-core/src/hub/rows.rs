@@ -1,6 +1,9 @@
 //! Checklist edits belong to one encrypted connection. Keep their tokens out
 //! of ordinary widgets, the content morph's copies and the retry queue.
 
+mod view;
+pub use view::RowFrame;
+
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -10,6 +13,7 @@ use serde::Deserialize;
 use super::{Effect, Hub};
 use crate::frame::Frame;
 use crate::input::Outbox;
+use crate::layout::checklist::PAGE;
 use crate::protocol::{from_hex, HubMessage, Layout, RowLink, Scene};
 use crate::widget::{Kind, ListRow, PatchSet, RowPatch, RowState, Widget};
 
@@ -75,12 +79,13 @@ pub(super) struct Fields<'a> {
 }
 
 /// Capture when rendering begins. Geometry alone cannot identify a list's contents.
-pub struct RowRender(Offer, u64);
+pub struct RowRender(Offer, u32, u64);
 
 struct Drawing {
     id: String,
     rev: u32,
     token: Token,
+    first: usize,
 }
 
 #[derive(PartialEq)]
@@ -103,6 +108,7 @@ pub(super) struct Rows {
     settled: bool,
     covered: bool,
     render_epoch: u64,
+    view: Option<view::Presented>,
     pub talk: bool,
 }
 
@@ -130,14 +136,14 @@ impl Rows {
         if let Some(old) = self.offer.take() {
             self.spent = Some(old.offer);
         }
-        self.pressed = None;
-        self.settled = false;
+        self.invalidate_render();
     }
 
     pub fn invalidate_render(&mut self) {
         self.render_epoch = self.render_epoch.wrapping_add(1);
         self.pressed = None;
         self.settled = false;
+        self.view = None;
     }
 
     pub fn forget(&mut self, id: &str) {
@@ -160,18 +166,23 @@ impl Rows {
         }
         self.forget(&w.id);
         let Some(token) = drawing else { return true };
+        let Some(rows) = list(w) else { return false };
         if self.drawings.len() >= 8
             || w.id.is_empty()
             || w.id.encode_utf16().count() > 64
-            || list(w).is_none()
             || self.drawings.iter().any(|d| d.token == token)
         {
             return false;
         }
+        let current = rows
+            .iter()
+            .position(|row| row.state != RowState::Done)
+            .unwrap_or(rows.len() - 1);
         self.drawings.push(Drawing {
             id: w.id.clone(),
             rev: w.rev,
             token,
+            first: current / PAGE * PAGE,
         });
         true
     }
@@ -210,6 +221,8 @@ impl Rows {
                 self.clear_offer();
             }
             self.drawings[i].token = token;
+            let last = (list(w)?.len() - 1) / PAGE * PAGE;
+            self.drawings[i].first = self.drawings[i].first.min(last);
         }
         Some(changed)
     }
@@ -239,6 +252,7 @@ impl Hub {
     /// and before receiving this link's welcome. Call `reset` on disconnect.
     pub fn begin_rows(&mut self, _link: RowLink) {
         self.reset();
+        self.row_link = self.row_link.wrapping_add(1);
         self.rows = Some(Box::default());
     }
 
@@ -276,7 +290,7 @@ impl Hub {
         if r.covered || r.talk {
             return None;
         }
-        Some(RowRender(r.offer?, r.render_epoch))
+        Some(RowRender(r.offer?, self.row_link, r.render_epoch))
     }
 
     /// After presenting that frame, enable only the exact drawing it contains.
@@ -286,10 +300,11 @@ impl Hub {
         if let Some(r) = &mut self.rows {
             r.settled = !r.covered
                 && !r.talk
-                && render.is_some_and(|RowRender(offer, epoch)| {
-                    r.offer == Some(offer) && r.render_epoch == epoch
+                && render.is_some_and(|RowRender(offer, link, epoch)| {
+                    self.row_link == link && r.offer == Some(offer) && r.render_epoch == epoch
                 });
             if !r.settled {
+                r.view = None;
                 r.pressed = None;
             }
         }
@@ -309,6 +324,9 @@ impl Hub {
     fn row_target(&self, widget: &str, row: u8) -> Option<Press> {
         let r = self.rows.as_ref()?;
         if !r.settled
+            || r.view
+                .as_ref()
+                .is_some_and(|v| !v.hits.iter().any(|(i, _)| *i == row))
             || r.pending.is_some()
             || self.row_result.is_some()
             || focus(self.live_scene()?)? != widget

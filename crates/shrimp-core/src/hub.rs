@@ -23,7 +23,7 @@
 //!   middle does; flicks step it as left and right do ([`Hub::press`]).
 
 mod rows;
-pub use rows::{RowRender, RowResult};
+pub use rows::{RowFrame, RowRender, RowResult};
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -134,6 +134,7 @@ pub struct Hub {
     whole_grids: bool,
     rows: Option<Box<rows::Rows>>,
     row_result: Option<RowResult>,
+    row_link: u32,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the
@@ -449,6 +450,9 @@ impl Hub {
             }
             HubMessage::Scene(s) => {
                 if let Some(rows) = &mut self.rows {
+                    if self.scene.as_ref() != Some(&s) {
+                        rows.invalidate_render();
+                    }
                     if !self.welcomed || !rows.scene(&s, fields.and_then(|f| f.row_offer)) {
                         return self.row_resync();
                     }
@@ -543,14 +547,14 @@ impl Hub {
 
     /// A short press on the hub's scene (not the middle's double press): true when this device
     /// took it itself, the press then goes nowhere else. Top (left) and bottom (right) step the
-    /// pointer of a grid shown alone full screen ([`Hub::step_pointer`]); every other press, and
-    /// these at the grid's ends, goes to the hub as before.
+    /// page of a focused checklist or the pointer of a grid ([`Hub::step_pointer`]).
+    /// At either end the press goes to the hub as before.
     /// Middle opens the pointed item of such a grid, and closes it again ([`Hub::toggle_open`]).
     pub fn press(&mut self, b: Button) -> bool {
         self.cancel_row();
         match b {
-            Button::Top => self.step_pointer(false),
-            Button::Bottom => self.step_pointer(true),
+            Button::Top => self.step_rows(false) || self.step_pointer(false),
+            Button::Bottom => self.step_rows(true) || self.step_pointer(true),
             Button::Middle => self.toggle_open(),
         }
     }

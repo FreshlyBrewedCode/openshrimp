@@ -42,22 +42,7 @@ pub fn list_row(
     let dy = y + (lh - m.dot) / 2.0;
     let done = row.state == RowState::Done;
     let i = index.min(u8::MAX as usize) as u8;
-    let dot = Draw::Rect {
-        x,
-        y: dy,
-        w: m.dot,
-        h: m.dot,
-        r: m.dot / 2.0,
-        fill: done.then(|| ctx.color(ColorRole::Dim)),
-        stroke: (!done).then(|| {
-            let role = if row.state == RowState::Current {
-                ColorRole::Accent
-            } else {
-                ColorRole::Muted
-            };
-            (ctx.color(role), m.ring)
-        }),
-    };
+    let dot = list_dot(ctx, row, x, dy);
     let tx = x + m.dot + m.dot_gap;
     let color = ctx.color(if done {
         ColorRole::Dim
@@ -78,6 +63,27 @@ pub fn list_row(
             draw: ctx.line(&r, tx, y, w - (tx - x), lh, 0.0),
         },
     ]
+}
+
+pub(super) fn list_dot(ctx: &Ctx, row: &ListRow, x: f32, y: f32) -> Draw {
+    let m = metrics::LIST;
+    let done = row.state == RowState::Done;
+    Draw::Rect {
+        x,
+        y,
+        w: m.dot,
+        h: m.dot,
+        r: m.dot / 2.0,
+        fill: done.then(|| ctx.color(ColorRole::Dim)),
+        stroke: (!done).then(|| {
+            let role = if row.state == RowState::Current {
+                ColorRole::Accent
+            } else {
+                ColorRole::Muted
+            };
+            (ctx.color(role), m.ring)
+        }),
+    }
 }
 
 /// A progress bar: the track, and the fill when there is progress.

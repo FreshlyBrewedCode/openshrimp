@@ -111,6 +111,27 @@ test("cancel and completion during downtime each produce a single dismissible ou
   expect(open().hub.ids()).toEqual([]);
 });
 
+test("retrying stop after restart preserves a cancelled countdown's off state", () => {
+  const { open, clock } = setup();
+  const first = open();
+  const timer = first.store.create(brain, {
+    kind: "countdown",
+    requestId: "leave",
+    deadline: new Date(clock.now() + 1000).toISOString(),
+  }).resource;
+  first.displays.change("show", version(timer));
+  const ended = first.store.edit(brain, { ...version(timer), op: "cancel" });
+  const stop = { ...version(ended), displayRevision: 1 };
+  const off = { where: "off", displayRevision: 2 } as const;
+  expect(first.displays.change("stop", stop)).toEqual({ display: off });
+  first.close();
+  const next = open();
+  expect(next.hub.ids()).toEqual([]);
+  expect(next.displays.describe(ended)).toEqual(off);
+  expect(next.displays.change("stop", stop)).toEqual({ display: off });
+  expect(next.hub.ids()).toEqual([]);
+});
+
 test("missing, mismatched, corrupt and newer bindings restore no drawing", () => {
   const { open, file, state, lines } = setup();
   const first = open();

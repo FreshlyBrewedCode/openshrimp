@@ -60,7 +60,8 @@ and handovers.
 
 6. Only when explicitly asked to share on the shrimp, use op "show". It shares the WHOLE
 list (even rows omitted from a page) or running countdown on ALL paired shrimp, read-only.
-Never copy it into a public widget. Use "stop" to remove the widget everywhere, leaving
+If the request names one screen or refers to a subset of rows, explain that scope and
+ask before sharing the whole source everywhere. Never copy it into a public widget. Use "stop" to remove the widget everywhere, leaving
 the source and pages intact. Both take {resourceId, generation, revision, displayRevision}.
 Use find first and copy display.displayRevision (omit on first show when display is absent).
 Check the returned display.where: screen, waiting, shelf or off. This is the hub's scene,

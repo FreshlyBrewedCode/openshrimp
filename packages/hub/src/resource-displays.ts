@@ -136,6 +136,7 @@ export class ResourceDisplays {
         const source = this.resources.get(BRAIN_OWNER, entry);
         if (!source || source.kind !== entry.kind) continue;
         if (
+          entry.active &&
           source.kind === "countdown" &&
           source.status !== "running" &&
           !overdue.has(source.generation)

@@ -11,6 +11,7 @@ use crate::time::Ms;
 #[derive(Default)]
 pub struct RowTouch {
     finger: Option<Finger>,
+    began_disabled: bool,
 }
 
 struct Finger {
@@ -46,6 +47,10 @@ impl RowTouch {
             Some(Touch::Down { x, y }) => {
                 self.finger = None;
                 hub.cancel_row();
+                self.began_disabled = hub.rows_waiting(x, y);
+                if self.began_disabled {
+                    return RowAction::Consumed;
+                }
                 let Some((index, live)) = hub.row_hit(x, y, now) else {
                     return RowAction::Pass;
                 };
@@ -81,7 +86,10 @@ impl RowTouch {
                 let Some(finger) = self.finger.take() else {
                     // A row arrived under an existing contact, or input is
                     // waiting for an offer and its first settled drawing.
-                    return if hub.row_hit(x, y, now).is_some() || hub.rows_waiting() {
+                    return if self.began_disabled
+                        || hub.row_hit(x, y, now).is_some()
+                        || hub.rows_waiting(x, y)
+                    {
                         RowAction::Consumed
                     } else {
                         RowAction::Pass
@@ -97,6 +105,7 @@ impl RowTouch {
             }
             Some(Touch::Cancel | Touch::Gesture(Gesture::Flick { .. })) => {
                 self.finger = None;
+                self.began_disabled = false;
                 hub.cancel_row();
                 return RowAction::Pass;
             }

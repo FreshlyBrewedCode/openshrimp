@@ -13,6 +13,10 @@ use crate::widget::{Kind, RowState, Widget};
 
 pub(crate) const PAGE: usize = metrics::LIST.rows.at(Step::Full).unwrap() as usize;
 
+pub(crate) fn rows_top(height: f32) -> f32 {
+    height - metrics::PANE.padding_y.get(Step::Half) - PAGE as f32 * TARGET
+}
+
 pub(crate) fn draws(
     widget: &Widget,
     pane: &Pane,
@@ -39,7 +43,7 @@ pub(crate) fn draws(
     let end = (first + PAGE).min(rows.len());
     let x = ctx.pad_x;
     let w = ctx.size.w - 2.0 * x;
-    let top = ctx.size.h - metrics::PANE.padding_y.get(Step::Half) - PAGE as f32 * TARGET;
+    let top = rows_top(ctx.size.h);
     let mut draws = if let Some(lines) = feedback {
         // Borrow only the byline. No row moves or becomes covered.
         let style = type_scale::TIME;

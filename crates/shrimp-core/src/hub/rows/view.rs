@@ -133,8 +133,22 @@ impl Hub {
 
     /// During a page turn or between offers there is no safe hit map.
     /// A second tap must not escape to the pane while its rows are disabled.
-    pub(crate) fn rows_waiting(&self) -> bool {
-        self.rows.as_ref().is_some_and(|r| r.view.is_none()) && self.checklist().is_some()
+    pub(crate) fn rows_waiting(&self, x: f32, y: f32) -> bool {
+        if self.rows.as_ref().is_some_and(|r| r.view.is_some()) || self.checklist().is_none() {
+            return false;
+        }
+        let Some(pane) = self.frame.as_ref().and_then(|f| f.panes.first()) else {
+            return false;
+        };
+        // Reserve the row slots while waiting. The byline still navigates.
+        let pad = crate::tokens::profile::PADDING_X;
+        Rect {
+            x: pane.rect.x + pad,
+            y: pane.rect.y + checklist::rows_top(pane.rect.h),
+            w: pane.rect.w - 2.0 * pad,
+            h: PAGE as f32 * TARGET,
+        }
+        .contains(x, y)
     }
 
     pub(in crate::hub) fn step_rows(&mut self, forward: bool) -> bool {

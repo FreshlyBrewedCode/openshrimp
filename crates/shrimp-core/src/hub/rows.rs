@@ -86,6 +86,7 @@ struct Drawing {
     rev: u32,
     token: Token,
     first: usize,
+    focused: bool,
 }
 
 #[derive(PartialEq)]
@@ -131,6 +132,14 @@ fn focus(s: &Scene) -> Option<&str> {
     s.alone_full()
 }
 
+fn initial_page(rows: &[ListRow]) -> usize {
+    let current = rows
+        .iter()
+        .position(|row| row.state != RowState::Done)
+        .unwrap_or(rows.len() - 1);
+    current / PAGE * PAGE
+}
+
 impl Rows {
     pub fn clear_offer(&mut self) {
         if let Some(old) = self.offer.take() {
@@ -174,15 +183,12 @@ impl Rows {
         {
             return false;
         }
-        let current = rows
-            .iter()
-            .position(|row| row.state != RowState::Done)
-            .unwrap_or(rows.len() - 1);
         self.drawings.push(Drawing {
             id: w.id.clone(),
             rev: w.rev,
             token,
-            first: current / PAGE * PAGE,
+            first: initial_page(rows),
+            focused: false,
         });
         true
     }
@@ -221,13 +227,23 @@ impl Rows {
                 self.clear_offer();
             }
             self.drawings[i].token = token;
-            let last = (list(w)?.len() - 1) / PAGE * PAGE;
-            self.drawings[i].first = self.drawings[i].first.min(last);
+            let rows = list(w)?;
+            let drawing = &mut self.drawings[i];
+            drawing.first = if drawing.focused {
+                drawing.first.min((rows.len() - 1) / PAGE * PAGE)
+            } else {
+                initial_page(rows)
+            };
         }
         Some(changed)
     }
 
     pub fn scene(&mut self, s: &Scene, offer: Option<Offer>) -> bool {
+        if let Some(id) = focus(s) {
+            if let Some(d) = self.drawings.iter_mut().find(|d| d.id == id) {
+                d.focused = true;
+            }
+        }
         let Some(o) = offer else {
             self.clear_offer();
             return true;

@@ -455,3 +455,46 @@ fn failure_feedback_borrows_the_byline_without_changing_the_rows() {
         RowResult::Unavailable.feedback()
     );
 }
+
+#[test]
+fn pending_rows_consume_the_whole_tap_even_when_a_split_arrives() {
+    let f = fixture();
+    let mut h = shared(&f);
+    let mut input = PanelInput::default();
+    present(&mut h, 0);
+    sent(input.tap(&mut h, 80., 70., 500));
+    input.sample(&mut h, Sample::at(80., 70.), 620);
+    let split = json!({"t":"scene","scene":{"profile":"square-240","layout":"stack","panes":[
+        {"widget":"other","length":119,"size":"half","surface":"black"},
+        {"widget":"w","length":119,"size":"half","surface":"white"}]}});
+    receive(&mut h, &split);
+    assert_eq!(
+        input.sample(&mut h, Sample::up(), 690),
+        (RowAction::Consumed, Action::None)
+    );
+}
+
+#[test]
+fn byline_navigation_works_while_the_save_is_pending() {
+    let mut h = shared(&fixture());
+    let mut input = PanelInput::default();
+    present(&mut h, 0);
+    sent(input.tap(&mut h, 80., 70., 500));
+    assert_eq!(
+        input.tap(&mut h, 85., 25., 620),
+        (RowAction::Pass, Action::Tap("w".into()))
+    );
+}
+
+#[test]
+fn first_focus_uses_the_latest_unfinished_row() {
+    let mut f = fixture();
+    f["define"]["elements"][0]["props"]["rows"][3]["state"] = json!("current");
+    f["define"]["elements"][0]["props"]["rows"][4]["state"] = json!("todo");
+    let mut h = Hub::default();
+    connect(&mut h, &f);
+    receive(&mut h, &f["define"]);
+    receive(&mut h, &f["patch"]);
+    receive(&mut h, &next_scene(&f));
+    assert_eq!(words(&present(&mut h, 0))[1], "5–8/8");
+}

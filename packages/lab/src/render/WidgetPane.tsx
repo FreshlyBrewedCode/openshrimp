@@ -1,3 +1,4 @@
+import type { Checklist } from "./checklist.ts";
 import {
   resolveWidget,
   type PaneName,
@@ -26,6 +27,7 @@ export interface WidgetPaneProps {
   /** Force one step's rules (catalog pages only). */
   step?: PaneName;
   measure?: Measure;
+  checklist?: Checklist;
   className?: string;
   /** Touch: called with the target (a Choice button, a Toggle) when one is clicked. */
   onInput?: (hit: Hit) => void;
@@ -43,11 +45,12 @@ export function WidgetPane({
   surface,
   step,
   measure = canvasMeasure,
+  checklist,
   className,
   onInput,
 }: WidgetPaneProps) {
   const resolved = useMemo(() => resolveWidget(widget, now), [widget, now]);
-  const layout = layoutWidget(resolved, size, { measure, corners, surface, step });
+  const layout = layoutWidget(resolved, size, { measure, corners, surface, step, checklist });
   const c = normalizeCorners(corners);
   const style: CSSProperties = {
     position: "relative",

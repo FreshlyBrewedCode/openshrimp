@@ -11,6 +11,7 @@ import {
   toBase64url,
   type FirmwareTrust,
   type Hello,
+  type HubMessage,
   type UpdateCancel,
   type UpdateOffer,
   type UpdateState,
@@ -52,6 +53,7 @@ import {
   type TrustVia,
 } from "./trust.ts";
 import { WRONG_MS } from "../sim/splash.ts";
+import { beginRows, endRows, receiveRows, setRow, turnPage, type RowPress } from "./rows.ts";
 import * as ask from "./update.ts";
 
 /** A page of "Older hub" appearing now: its guard and its 20 s both count from here. */
@@ -159,6 +161,7 @@ export class DeviceClient {
   private state: DeviceState;
   private socket: Socket | null = null;
   private timer: unknown = null;
+  private rowTimer: unknown = null;
   private failures = 0;
   private running = false;
   private readonly listeners = new Set<() => void>();
@@ -220,6 +223,36 @@ export class DeviceClient {
     if (this.state.pairing?.step === "stopped") return this.retryPairing();
     this.send({ kind: "button", button, press });
   }
+  /** A local page turn, including a vertical flick. At the ends the hub steps on. */
+  stepRows(forward: boolean): boolean {
+    const s = this.state;
+    const rows =
+      s.rows && s.link === "connected" && s.talk.state === "idle" && turnPage(s.rows, forward);
+    if (!rows) return false;
+    this.set({ ...s, rows });
+    return true;
+  }
+
+  sendRow(press: RowPress) {
+    const socket = this.socket;
+    const transmit = this.transmit;
+    if (!socket || !transmit || this.lifelineSocket === socket) return;
+    const edit = setRow(this.state, press);
+    if (!edit) return;
+    // Consume first. Even a failed write cannot be repeated.
+    this.set(edit.state);
+    if (socket !== this.socket) return;
+    try {
+      transmit(encode(edit.event));
+    } catch {
+      return this.resync(socket);
+    }
+    this.rowTimer = this.opts.setTimer(() => {
+      if (this.socket === socket && this.state.rows?.pending?.n === edit.event.n)
+        this.resync(socket);
+    }, 10_000);
+  }
+
   choose(widget: string, element: string, value: string) {
     this.send({ kind: "choose", widget, element, value });
   }
@@ -285,6 +318,7 @@ export class DeviceClient {
 
   stop() {
     this.running = false;
+    if (this.state.rows) this.set({ ...this.state, link: "connecting", rows: null });
     if (this.timer !== null) this.opts.clearTimer(this.timer);
     this.timer = null;
     const socket = this.socket;
@@ -298,6 +332,10 @@ export class DeviceClient {
 
   private set(next: DeviceState) {
     if (next === this.state) return;
+    if (this.rowTimer !== null && !next.rows?.pending) {
+      this.opts.clearTimer(this.rowTimer);
+      this.rowTimer = null;
+    }
     this.state = next;
     for (const fn of [...this.listeners]) fn();
   }
@@ -349,14 +387,18 @@ export class DeviceClient {
       this.transmit = (text) => socket.send(text);
       socket.onopen = () => socket.send(encode(this.hello()));
       socket.onmessage = (e) => {
-        if (typeof e.data === "string") this.handle(e.data, socket);
+        if (typeof e.data !== "string") return;
+        const r = parseHubMessage(e.data);
+        if (r.ok) this.handle(r.message, socket);
       };
     }
     socket.onclose = () => {
       if (this.socket === socket) this.lost();
     };
-    // `onclose` always follows an error; nothing to do here.
-    socket.onerror = () => {};
+    // Disarm a negotiated drawing before another pointer event can run.
+    socket.onerror = () => {
+      if (this.state.rows) this.resync(socket);
+    };
   }
 
   /** Version 3, connect mode (NK): frame 1, the hub's frame 2, a signed hello, sealed messages. */
@@ -369,6 +411,7 @@ export class DeviceClient {
     let opened = false;
     // The message version said in this link's `hello` (it follows the hub's `hub` message).
     let spoken = this.opts.protocol;
+    let rows = false;
     this.transmit = (text) => {
       if (link) socket.send(link.sealText(text));
     };
@@ -381,8 +424,10 @@ export class DeviceClient {
       if (pin) this.ending = { pairing: { step: "cant-verify", hub: pin.hub } };
     };
     socket.onmessage = (e) => {
+      if (this.socket !== socket) return;
       // A text frame: a hub that does not speak version 3 here (a version 2 challenge).
-      if (typeof e.data === "string" || !(e.data instanceof ArrayBuffer)) return socket.close();
+      if (typeof e.data === "string" || !(e.data instanceof ArrayBuffer))
+        return this.resync(socket);
       const frame = new Uint8Array(e.data);
       if (!link) {
         try {
@@ -396,7 +441,10 @@ export class DeviceClient {
           this.ending = null;
           const sig = mod.sign(seed, MODE.connect, hubId, done.hash);
           if (intro.ok) spoken = helloVersion(intro.message.v, this.opts.protocol);
+          rows =
+            !!pin && intro.ok && intro.message.rowEdits === true && spoken === PROTOCOL_VERSION;
           const hello: Hello = {
+            ...(rows ? { rowEdits: true } : {}),
             ...this.hello(),
             v: spoken,
             key: toBase64url(mod.devicePublicKey(seed)),
@@ -415,16 +463,22 @@ export class DeviceClient {
       try {
         m = link.open(frame);
       } catch {
-        return socket.close();
+        return this.resync(socket);
       }
       if (m.kind !== "text") return;
       // The hub removed this simulator (`device remove`): forget the hub and pair again.
       const r = parseHubMessage(m.text);
+      if (rows && !r.ok) return this.resync(socket);
+      if (rows && r.ok && r.message.t === "welcome") {
+        // Only the first welcome belongs to the hello that earned this echo.
+        if (this.state.link === "connected") return this.resync(socket);
+        if (r.message.v !== PROTOCOL_VERSION) rows = false;
+      }
       if (r.ok && r.message.t === "error" && r.message.code === "not-paired" && pin) {
         this.opts.secure!.pins.forget(this.opts.url);
         this.dropTrust();
         this.ending = { retryMs: 0, pairing: { step: "looking" }, unrefuse: true };
-        return socket.close();
+        return this.resync(socket);
       }
       // The hub keeps this simulator on the lifeline (ADR 0015, section 5): it said why in a
       // `version` error (kept as the state's error); the screen says it to the person.
@@ -465,7 +519,7 @@ export class DeviceClient {
         if (this.socket === socket) this.offerFirmwareKey(pin ? "pinned" : "other", r.message.key);
         return;
       }
-      this.handle(m.text, socket, true);
+      if (r.ok) this.handle(r.message, socket, true, rows);
       // Answers about the firmware key go out on this link, to the pinned hub only.
       if (pin && r.ok && r.message.t === "welcome") this.flushTrust();
       // A question hidden by the dropped link: its hub offers it again now, or has forgotten it.
@@ -826,19 +880,37 @@ export class DeviceClient {
     }
     if (this.timer !== null) this.opts.clearTimer(this.timer);
     this.timer = null;
-    this.set({ ...this.state, link: "connecting", hub: null, pairing });
+    this.set({ ...this.state, link: "connecting", hub: null, pairing, rows: null });
     if (this.running) this.connect();
   }
 
-  /** One message from the hub, on either version. */
-  private handle(text: string, socket: Socket, encrypted = false) {
+  /** Disarm immediately, even when WebSocket.close takes time to finish. */
+  private resync(socket: Socket) {
     if (this.socket !== socket) return;
-    const r = parseHubMessage(text);
-    if (!r.ok) return;
-    const wasConnected = this.state.link === "connected";
-    const next = receive(this.state, r.message, this.opts.clock());
-    this.set(r.message.t === "welcome" ? { ...next, encrypted, pairing: null } : next);
-    if (r.message.t === "welcome" && !wasConnected) {
+    this.lost();
+    socket.close();
+  }
+
+  /** One message from the hub, on either version. */
+  private handle(m: HubMessage, socket: Socket, encrypted = false, negotiated = false) {
+    if (this.socket !== socket) return;
+    const s = this.state;
+    const now = this.opts.clock();
+    let next = receive(s, m, now);
+    if (m.t === "welcome") {
+      const rows = negotiated ? beginRows() : null;
+      next = { ...next, encrypted, pairing: null, rows };
+    } else if (negotiated && s.link === "connected" && s.rows) {
+      const rows = receiveRows(s.rows, s, m, next, now);
+      if (!rows) return this.resync(socket);
+      if (m.t === "ack" && s.rows.pending?.n === m.n && !m.rowResult && !rows.page?.offer)
+        return this.resync(socket);
+      if (rows !== s.rows) next = { ...next, rows };
+    } else if (negotiated && (m.t === "define" || m.t === "patch" || m.t === "scene")) {
+      return this.resync(socket);
+    }
+    this.set(next);
+    if (m.t === "welcome" && s.link !== "connected") {
       this.failures = 0;
       // After a reconnect: what the hub never acknowledged, if it is still fresh.
       for (const event of resendable(this.state, this.opts.clock())) this.transmit?.(encode(event));
@@ -856,7 +928,7 @@ export class DeviceClient {
     next = { ...next, updateAsk: ask.linkLost(next.updateAsk, performance.now()) };
     // Pairing's own waits are not a lost hub: the screen says what is going on.
     if (end?.quiet && next.link === "unreachable") next = { ...next, link: "connecting" };
-    this.set(next);
+    this.set(endRows(next, this.opts.clock()));
     if (!this.running || end?.stop) return;
     if (end?.retryMs !== undefined) {
       this.timer = this.opts.setTimer(() => this.connect(), end.retryMs);

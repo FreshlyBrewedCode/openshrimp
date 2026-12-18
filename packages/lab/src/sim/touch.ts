@@ -128,6 +128,13 @@ export class Recogniser {
     }
   }
 
+  /** A cancelled pointer or lost capture must never become a tap on lift. */
+  cancel(): Touch | null {
+    if (this.st.s !== "down") return null;
+    this.st = { s: "spent", quiet: 0 };
+    return { kind: "cancel" };
+  }
+
   /** The clock alone: a contact that rested `TAP_MS` is a grip. */
   poll(now: number): Touch | null {
     if (this.st.s === "down" && now - this.st.t >= TAP_MS) {

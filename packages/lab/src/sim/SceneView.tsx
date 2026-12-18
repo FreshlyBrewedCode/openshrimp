@@ -233,6 +233,7 @@ function PaneView({
   const pane = (spec: WidgetSpec, surface: SurfaceName, input: boolean) => (
     <WidgetPane
       widget={spec}
+      checklist={layer.checklist}
       size={size}
       now={now}
       corners={contentCorners}

@@ -132,6 +132,7 @@ export function Screens({
   onTouch,
   onGesture,
   onContact,
+  onMove,
   contentMotion = "morph",
   captions = true,
   bare = false,
@@ -163,6 +164,7 @@ export function Screens({
   onGesture?: (touch: Touch) => void;
   /** A finger came down on the glass (`true`) or the last one left it (a resting finger holds a reply). */
   onContact?: (down: boolean) => void;
+  onMove?: (x: number, y: number) => void;
   captions?: boolean;
   /** Only the 480 px screen, no captions (`?bare`, for screenshots). */
   bare?: boolean;
@@ -200,7 +202,7 @@ export function Screens({
       />
       {overlay}
       {hold}
-      {onGesture && <TouchSurface onTouch={onGesture} onContact={onContact} />}
+      {onGesture && <TouchSurface onTouch={onGesture} onContact={onContact} onMove={onMove} />}
     </Device>
   );
   if (bare) return screen(PANEL_UNIT);
@@ -241,10 +243,12 @@ export function Screens({
 export function TouchSurface({
   onTouch,
   onContact,
+  onMove,
 }: {
   onTouch: (touch: Touch) => void;
   /** The first finger came down (`true`), the last one left (after the gesture it made). */
   onContact?: (down: boolean) => void;
+  onMove?: (x: number, y: number) => void;
 }) {
   const rec = useRef(new Recogniser());
   const contacts = useRef(new Map<number, { x: number; y: number }>());
@@ -279,6 +283,18 @@ export function TouchSurface({
     emit(rec.current.feed(sample(), performance.now()));
     schedule();
   };
+  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!contacts.current.has(e.pointerId)) return;
+    const point = at(e);
+    contacts.current.set(e.pointerId, point);
+    onMove?.(point.x, point.y);
+    feed();
+  };
+  const cancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!contacts.current.has(e.pointerId)) return;
+    emit(rec.current.cancel());
+    lift(e);
+  };
   const lift = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!contacts.current.delete(e.pointerId)) return;
     feed();
@@ -296,13 +312,14 @@ export function TouchSurface({
         if (first) onContact?.(true);
         feed();
       }}
-      onPointerMove={(e) => {
-        if (!contacts.current.has(e.pointerId)) return;
-        contacts.current.set(e.pointerId, at(e));
-        feed();
+      onPointerMove={move}
+      onPointerUp={(e) => {
+        // The last point can differ from both down and the last pointermove.
+        move(e);
+        lift(e);
       }}
-      onPointerUp={lift}
-      onPointerCancel={lift}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onContextMenu={(e) => e.preventDefault()}
       style={{
         position: "absolute",

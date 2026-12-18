@@ -1,5 +1,5 @@
 import { SHELF_WIDGET } from "@openshrimp/protocol";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeLink, hubUrl } from "../device/hub-url.ts";
 import { servedByHub } from "../device/served.ts";
 import { canvasMeasure } from "../render/measure.ts";
@@ -64,6 +64,7 @@ import {
 } from "../sim/overlay.ts";
 import { useButtonKeys } from "../sim/useButtonKeys.ts";
 import { firstLayer, screenCover, type CardName, type Layer } from "../sim/screen.ts";
+import { RowTouch } from "../sim/rows.ts";
 import { LIVE_MS, sceneAction, type Touch } from "../sim/touch.ts";
 import {
   aloneFull,
@@ -396,7 +397,9 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     return () => clearInterval(id);
   }, []);
 
+  const [rows] = useState(() => new RowTouch());
   const onButtonDown = (button: DeviceButton) => {
+    rows.present(null, performance.now());
     lastInput.current = performance.now();
     setDownAt((d) => ({ ...d, [button]: performance.now() }));
     const d = double.current;
@@ -425,6 +428,14 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     },
     () => client.openShelf(),
   );
+  const onButtonUp = (button: DeviceButton) => {
+    setDownAt((d) => {
+      const other = { ...d };
+      delete other[button];
+      return other;
+    });
+    holds.onUp();
+  };
   const onButton = (button: DeviceButton, kind: Press) => {
     // Let go: the quiet minute of "Update?" counts from here.
     lastInput.current = performance.now();
@@ -489,6 +500,13 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
       d.first = performance.now();
       return;
     }
+    if (
+      kind === "short" &&
+      button !== "middle" &&
+      shownScene === state.scene &&
+      client.stepRows(button === "bottom")
+    )
+      return;
     // A grid alone full screen: left and right step its pointer, middle opens its item (#222).
     if (kind === "short" && gridTakes(button)) return;
     client.press(button, kind);
@@ -509,7 +527,11 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
     if (t.kind === "down") touchDown.current = performance.now();
     lastInput.current = performance.now();
     touching.current = t.kind === "down";
-    if (t.kind === "down" || t.kind === "cancel") return;
+    // Check the current connection even if React has yet to commit its new view.
+    const sceneTouch = shownScene === state.scene && !questionUp && !isOpen(ovRef.current);
+    const action = rows.feed(t, sceneTouch ? client.getState().rows : null, performance.now());
+    if (typeof action === "object") client.sendRow(action);
+    if (action || t.kind === "down" || t.kind === "cancel") return;
     const what = t.kind === "tap" ? "tap" : `flick ${t.dir}`;
     // "Update?": a tap on a pill answers it (each from its half of the top band).
     if (questionUp) {
@@ -642,7 +664,7 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
         return void gridTakes("middle");
     }
   };
-  const pressed = useButtonKeys(onButton, undefined, onButtonDown, holds.onUp, holds.holdOf);
+  const pressed = useButtonKeys(onButton, undefined, onButtonDown, onButtonUp, holds.holdOf);
   useEffect(() => {
     anyDown.current = pressed.size > 0;
   }, [pressed]);
@@ -717,19 +739,86 @@ export function HubSimulator({ onSource }: { onSource: (source: Source) => void 
   ) : view.kind === "scene" && !view.strip && (frame.panes.length === 0 || fromEmpty) ? (
     <EmptyMark step={emptyStep(devNow - sp.start)} />
   ) : null;
+  const layers = layersAt(motion, anim, reduced, contentMotion !== "snap");
+  const candidate = shownScene === state.scene && !moving ? state.rows?.page : null;
+  const page =
+    candidate && frame.panes[0]?.widget === candidate.widget && hubSpecs[candidate.widget]
+      ? candidate
+      : null;
+  if (page) {
+    const spec = hubSpecs[page.widget]!;
+    const f = state.rows?.feedback;
+    layers.set(page.widget, {
+      spec,
+      mix: 1,
+      checklist: {
+        first: page.first,
+        feedback:
+          f && f.widget === page.widget && devNow < f.until
+            ? f.stale
+              ? ["List changed.", "Check again."]
+              : ["Couldn't confirm save.", "Check the list."]
+            : undefined,
+      },
+    });
+  }
+
+  // Commit a resting picture before starting its guard. Covers invalidate the receipt
+  // locally, even if the same offer and identical pixels return without a hub message.
+  const [wake, setWake] = useState(0);
+  useLayoutEffect(() => {
+    const reset = () => {
+      rows.present(null, performance.now());
+      setWake((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", reset);
+    window.addEventListener("blur", reset);
+    window.addEventListener("focus", reset);
+    return () => {
+      document.removeEventListener("visibilitychange", reset);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("focus", reset);
+    };
+  }, [rows]);
+  const receipt =
+    page?.offer &&
+    state.link === "connected" &&
+    state.talk.state === "idle" &&
+    !shows(ov, wall) &&
+    !questionUp &&
+    !Object.keys(downAt).length &&
+    view.kind === "scene" &&
+    !view.strip
+      ? page
+      : null;
+  useLayoutEffect(() => {
+    if (!receipt || document.hidden) return;
+    // A single animation callback can run before the first paint of this commit.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (!document.hidden && client.getState().rows?.page === receipt)
+          rows.present(receipt, performance.now());
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      rows.present(null, performance.now());
+    };
+  }, [client, rows, receipt, wake, downAt]);
   const screens = (
     <Screens
       frame={frame}
       dots={dotsAt(motion.dots, frame, anim)}
-      layers={layersAt(motion, anim, reduced, contentMotion !== "snap")}
+      layers={layers}
       now={client.now()}
       pressed={pressed}
       onButton={onButton}
       onButtonDown={onButtonDown}
-      onButtonUp={holds.onUp}
+      onButtonUp={onButtonUp}
       holdOf={holds.holdOf}
       onTouch={onTouch}
       onGesture={onGesture}
+      onMove={(x, y) => rows.move(x, y)}
       onContact={(down) => step((o) => [finger(o, down, performance.now()), null])}
       contentMotion={contentMotion}
       bare={bare}

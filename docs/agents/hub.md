@@ -102,6 +102,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/headline-jobs.json  when the agents' headline jobs of the last day ran ({"v":1,"sent":[ms,…]}: times only), for the caps
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
   pages/inbox.json        sent pages, read times, Keep and delivery receipts (mode 0600, [Page inbox](#page-inbox))
+  pages/bindings.json     assistant resource references by delivery and part (mode 0600, [Page bindings](#page-bindings))
   resources/state.json    shared lists, countdowns and creation receipts (mode 0600, [Shared resources](#shared-resources))
   push.json               the phones' Web Push subscriptions, one each (mode 0600; [Web Push](#web-push-questions-on-the-phone-292))
   firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
@@ -131,8 +132,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   moved entries are over its new budget keeps them all and may then only shrink.
 - **A corrupt file** (invalid JSON or unexpected shape) is logged and renamed to
   `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
-  newest manifest version falls back to the one before. The [page inbox](#page-inbox) and
-  [shared resources](#shared-resources) stay in place for recovery.
+  newest manifest version falls back to the one before. The [page inbox](#page-inbox),
+  [bindings](#page-bindings) and [shared resources](#shared-resources) stay in place for recovery.
 - **Reported agents come back** (#84): every agent the agents API knows is a document in
   `agents/`, written when it changes (a report that changes nothing rewrites it at most once a
   minute, for its "last heard" time). At start the hub puts them back as they were, before a
@@ -172,7 +173,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   skipped with one line in the log (`format.ts`: "… is in format 2 (written by openshrimp …);
   this hub reads format 1: left as it is"), never set aside as corrupt; a new write of that
   same item in the older format replaces it, which the newer hub reads. **What code guards
-  today:** the agents' documents (`format.ts`), the page inbox, shared resources and
+  today:** the agents' documents (`format.ts`), the page inbox, bindings, shared resources and
   `launch.json` (the hub reads a newer one as none and says so). The update files keep
   a newer hub's fields when they write
   ([Updates](#updates-openshrimp-update)). **For everything else it is a process rule today**,
@@ -228,6 +229,41 @@ phones. Only `serve` writes it. Run one hub per data dir.
   an older snapshot loses changes since the backup, including reads and retry records.
   Hubs predating pages ignore this directory. Leave it intact on rollback. Re-upgrade
   with a compatible reader to resume cleanup, including time spent offline.
+
+### Page bindings
+
+Only trusted code in the hub can call `PageInbox.deliverBound(BRAIN_OWNER, delivery, bindings)`.
+The existing [delivery](#asking-for-a-page) supplies the fallback text. Keep the references
+separate. External senders need grants and revocation cleanup before they can use resources.
+No tool, link or app exposes these calls.
+
+- Bind 1–4 distinct Text parts by `partId`. Each names the assistant’s own [resource](#shared-resources)
+  by `kind`, `resourceId` and `generation`. A list also names 1–8 distinct offered `rowIds`.
+  The page and source determine part and row order. Retries must match the original bindings,
+  even after an edit or retirement. The inbox hashes bound request IDs with a reserved
+  `bound:` prefix and checks both forms on every send. Losing the bindings file cannot
+  turn a bound receipt into a static one. Never replay a bound request as a static send
+  on a downgraded hub, which only checks the original static digest.
+- `project(pageId, partId)` checks the current inbox, a digest of the immutable delivery
+  including sender, request and body, and the current source. It gives the revision and
+  offered rows or the countdown deadline and status. Missing and retired sources give
+  no reading. `setRow({pageId, partId, rowId, revision, done})` repeats those checks and
+  commits only an offered row at the revision seen. A stale tap needs a fresh projection.
+  Keep preserves access until the inbox removes that edition. Source lifetime is independent.
+- **Write order.** Under the single hub writer, validate first and reserve a fresh delivery
+  UUID. Flush the [binding snapshot](../../packages/hub/src/page-bindings.ts) before committing
+  the unchanged v1 inbox. Only the inbox commit makes a binding reachable. At each new bound
+  delivery, discard records absent from the current inbox, retaining even the predecessor
+  about to be replaced. The checksummed format 1 snapshot holds up to 80 deliveries plus one
+  staged record in 192 KiB. A failed inbox commit can leave an inert record until the next
+  stage. A directory flush failure after rename disables the affected store until restart.
+- **Rollback and recovery.** Earlier inbox readers ignore the separate file. They can open,
+  keep, expire and replace static pages. On upgrade only surviving deliveries can resolve.
+  A missing binding file leaves pages static. A damaged or newer file stays untouched and
+  blocks live access and bound sends. Assistant retries also fail when the original bindings
+  cannot be checked. Static reads and new static deliveries still work. For recovery stop the
+  hub and back up the inbox, bindings and resources together. Restoring old copies can undo
+  later releases, edits and retirements.
 
 ### Asking for a page
 

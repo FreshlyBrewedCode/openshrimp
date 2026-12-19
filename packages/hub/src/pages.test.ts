@@ -334,14 +334,11 @@ test("an uncertain rename disables writes until reload and preserves the new rea
   const { id } = box.deliver(BRAIN_OWNER, input("one"));
   box.close();
   let calls = 0;
-  const failing = new PageInbox(
-    dir,
-    clock,
-    (line) => lines.push(line),
-    () => {
+  const failing = new PageInbox(dir, clock, (line) => lines.push(line), {
+    flushDirectory: () => {
       if (++calls === 2) throw Object.assign(new Error("disk"), { code: "EIO" });
     },
-  );
+  });
   expect(() => failing.markRead(id)).toThrow(/unavailable/);
   expect(() => failing.deliver(BRAIN_OWNER, input("two"))).toThrow(/unavailable/);
   expect(clock.nextTimer()).toBeUndefined();

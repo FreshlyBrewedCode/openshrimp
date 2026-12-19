@@ -6,6 +6,14 @@ import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
 import { newerFormat } from "./format.ts";
 import type { Clock, Log } from "./hub.ts";
+import {
+  ASSISTANT_SENDER,
+  PageBindings,
+  parseBindings,
+  SetPageRow,
+  type Bindings,
+} from "./page-bindings.ts";
+import { ResourceError, type ResourceStore } from "./resource-store.ts";
 import { SnapshotFile, UncertainWrite } from "./snapshot-file.ts";
 import type { TokenRecord } from "./tokens.ts";
 
@@ -115,7 +123,7 @@ export type { PageSummary };
 
 /** Only verified hub identities enter here. Neither a session token nor its hash goes on disk. */
 function identity(by: typeof BRAIN_OWNER | TokenRecord) {
-  if (by === BRAIN_OWNER) return { scope: BRAIN_OWNER, sender: "Your assistant" };
+  if (by === BRAIN_OWNER) return { scope: BRAIN_OWNER, sender: ASSISTANT_SENDER };
   if (!by.grants.includes("compose") || !/^[A-Za-z0-9._-]{1,40}$/.test(by.name))
     throw new InboxError("refused", "Only an authorised assistant may send a page.");
   // Token names are reusable, and the short ID alone is only 32 bits.
@@ -129,6 +137,7 @@ function identity(by: typeof BRAIN_OWNER | TokenRecord) {
  */
 export class PageInbox {
   private readonly file: SnapshotFile;
+  private readonly bindings: PageBindings;
   private state: Snapshot | null = null;
   private cancel?: () => void;
   private writeFailed = false;
@@ -141,8 +150,12 @@ export class PageInbox {
     dir: string,
     private readonly clock: Clock,
     private readonly log: Log = () => {},
-    flushDirectory?: (fd: number) => void,
+    {
+      resources,
+      flushDirectory,
+    }: { resources?: ResourceStore; flushDirectory?: (fd: number) => void } = {},
   ) {
+    this.bindings = new PageBindings(dir, resources, log, flushDirectory);
     this.file = new SnapshotFile(join(dir, "pages", "inbox.json"), MAX_BYTES, flushDirectory);
     try {
       const raw = this.file.read();
@@ -188,6 +201,20 @@ export class PageInbox {
     return item ? { summary: summary(item), page: structuredClone(item.page) } : null;
   }
 
+  /** Internal owner projections only. Neither calling this nor closing a view changes retention. */
+  project(pageId: string, partId: string) {
+    const item = this.current(this.clock.now()).items.find((x) => x.id === pageId);
+    return item ? this.bindings.project(item, partId) : null;
+  }
+
+  setRow(input: unknown) {
+    const tap = SetPageRow.safeParse(input);
+    if (!tap.success) throw new ResourceError("invalid");
+    const item = this.current(this.clock.now()).items.find((x) => x.id === tap.data.pageId);
+    if (!item) throw new InboxError("gone", "The page has expired or been replaced.");
+    this.bindings.setRow(item, tap.data);
+  }
+
   markRead(id: string): PageSummary | null {
     const now = this.clock.now();
     const state = this.current(now);
@@ -223,25 +250,46 @@ export class PageInbox {
     by: typeof BRAIN_OWNER | TokenRecord,
     input: unknown,
   ): { id: string; duplicate: boolean } {
+    return this.send(by, input, null);
+  }
+
+  /** Trusted hub path only. The public delivery envelope stays strictly static. */
+  deliverBound(by: typeof BRAIN_OWNER | TokenRecord, input: unknown, bindings: unknown) {
+    if (by !== BRAIN_OWNER) throw new ResourceError("refused");
+    return this.send(by, input, parseBindings(bindings));
+  }
+
+  private send(by: typeof BRAIN_OWNER | TokenRecord, input: unknown, bindings: Bindings | null) {
     const { scope, sender } = identity(by);
     const parsed = PageDelivery.safeParse(input);
     if (!parsed.success) throw new InboxError("invalid", deliveryProblem(parsed.error));
     const { requestId, page } = parsed.data;
     const series = parsed.data.series ? hash(scope, parsed.data.series) : null;
-    const request = hash(scope, requestId);
+    // Keep the delivery kind in the inbox receipt even if the binding file is lost.
+    // A public request ID cannot contain a colon. Static receipts retain their v1 digest.
+    const plain = hash(scope, requestId);
+    const bound = hash(scope, "bound:" + requestId);
+    const request = bindings ? bound : plain;
+    const other = bindings ? plain : bound;
     const now = this.clock.now();
     const { items, retired } = this.current(now);
-    const prior = items.find((x) => x.request === request);
+    if (retired.some((x) => x.request === request || x.request === other))
+      throw new InboxError("gone", "Already delivered. The page has expired or been replaced.");
+    const prior =
+      items.find((x) => x.request === other) ?? items.find((x) => x.request === request);
     if (prior) {
-      if (prior.series !== series || JSON.stringify(prior.page) !== JSON.stringify(page))
+      if (
+        prior.request !== request ||
+        prior.series !== series ||
+        JSON.stringify(prior.page) !== JSON.stringify(page) ||
+        (by === BRAIN_OWNER && !this.bindings.matches(prior, bindings))
+      )
         throw new InboxError(
           "conflict",
           "This requestId already delivered another page. Use a new ID for a new delivery.",
         );
       return { id: prior.id, duplicate: true };
     }
-    if (retired.some((x) => x.request === request))
-      throw new InboxError("gone", "Already delivered. The page has expired or been replaced.");
 
     const previous = series ? items.find((x) => !x.superseded && x.series === series) : undefined;
     const rest = items.filter((x) => x !== previous || x.kept);
@@ -262,22 +310,21 @@ export class PageInbox {
       );
 
     const id = randomUUID();
+    const item: Item = {
+      id,
+      sender,
+      request,
+      series,
+      superseded: false,
+      sentAt: now,
+      readAt: null,
+      kept: false,
+      page,
+    };
+    if (bindings) this.bindings.stage(item, items, bindings);
     this.commit({
       v: 1,
-      items: [
-        {
-          id,
-          sender,
-          request,
-          series,
-          superseded: false,
-          sentAt: now,
-          readAt: null,
-          kept: false,
-          page,
-        },
-        ...rest.map((x): Item => (x === previous ? { ...x, superseded: true } : x)),
-      ],
+      items: [item, ...rest.map((x): Item => (x === previous ? { ...x, superseded: true } : x))],
       retired:
         previous && !previous.kept
           ? [...retired, { request: previous.request, until: now + WEEK }]

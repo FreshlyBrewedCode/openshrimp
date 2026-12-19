@@ -122,8 +122,10 @@ answer asks. Device messages, HTTP endpoints and MCP expose no inbox reads.
 
 [Shared lists and countdowns](agents/hub.md#shared-resources) have their own private snapshot.
 The hub derives timer work from the committed resources at startup and after every change.
-Page expiry and widget visibility leave them alone. This is internal storage only. Connecting
-a view still requires the binding and authority checks in [ADR 0018](adr/0018-pages-and-widgets.md).
+Page expiry and widget visibility leave them alone. The hub can privately [bind a Text part](agents/hub.md#page-bindings)
+to an assistant resource when it delivers a page. The inbox and owner link still carry the
+static page alone. Connecting a reader requires separate negotiation and authority checks
+under [ADR 0018](adr/0018-pages-and-widgets.md).
 
 ## Live data
 

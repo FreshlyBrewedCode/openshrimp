@@ -6,6 +6,7 @@ import {
   type PageSpan,
 } from "@openshrimp/schema";
 import { memo, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { LivePart, type Readings } from "./live-parts.tsx";
 import { Icon } from "../ui/icons.tsx";
 
 function spans(items: PageSpan[]) {
@@ -108,12 +109,28 @@ function Plot({ part }: { part: FigurePart }) {
   );
 }
 
-export const Letter = memo(function Letter({ page }: { page: Page }) {
+export const Letter = memo(function Letter({
+  page,
+  readings,
+}: {
+  page: Page;
+  readings?: Readings;
+}) {
+  const state = readings?.view.state;
+  const parts = state?.kind === "live" ? state.parts : [];
   return (
     <article className="letter">
-      {page.parts.map((part) => (
-        <Part key={part.id} part={part} />
-      ))}
+      {state?.kind === "unavailable" && (
+        <output>Live updates are unavailable. Showing the original page.</output>
+      )}
+      {page.parts.map((part) => {
+        const reading = parts.find((p) => p.partId === part.id);
+        return readings && reading && part.type === "Text" ? (
+          <LivePart key={part.id} markdown={part.markdown} part={reading} readings={readings} />
+        ) : (
+          <Part key={part.id} part={part} />
+        );
+      })}
     </article>
   );
 });

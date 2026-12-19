@@ -1,5 +1,11 @@
-import type { PageOpenResult, PageUpdateResult } from "@openshrimp/protocol";
-import { sentFixture } from "./sent-fixture.ts";
+import {
+  offersPageRow,
+  type PageOpenResult,
+  type PageReading,
+  type PageUpdateResult,
+  type PageView,
+} from "@openshrimp/protocol";
+import { liveFixture, sentFixture } from "./sent-fixture.ts";
 import {
   APPS,
   ASKS,
@@ -35,10 +41,12 @@ import {
   type Live,
   type Inbox,
   type Notifications,
+  type PageSession,
   type PairingSession,
   type PairOutcome,
   type PairProof,
   type Role,
+  type RowEdit,
   type Settings,
   type Shrimp,
   type ShrimpScreen,
@@ -107,6 +115,10 @@ export class MockHubClient implements HubClient {
   readonly hub: Value<HubInfo>;
   readonly shrimps: Value<Shrimp[]>;
   readonly pages: Value<Inbox>;
+  pageSession: PageSession | null = null;
+  readonly livePage = new Value<PageView | null>(null);
+  private parts: PageReading[] = [];
+  private opening = 0;
   private readonly deliveries: ReturnType<typeof sentFixture>;
   readonly apps: Value<App[]>;
   readonly connections: Value<Connection[]>;
@@ -170,7 +182,20 @@ export class MockHubClient implements HubClient {
       showing: SIMULATOR.showing,
       brief: SIMULATOR.brief,
     });
-    this.deliveries = fixture === "sent" ? sentFixture(t) : [];
+    if (fixture === "live") {
+      const delivery = liveFixture(t);
+      this.deliveries = [delivery];
+      this.parts = delivery.parts;
+      this.later(12 * 60_000, () => {
+        this.setReadings(
+          this.parts.map((p) =>
+            p.kind === "countdown" && p.status === "running"
+              ? { ...p, status: "completed", revision: p.revision + 1 }
+              : p,
+          ),
+        );
+      });
+    } else this.deliveries = fixture === "sent" ? sentFixture(t) : [];
     this.pages = new Value<Inbox>(this.deliveries.map((d) => d.summary));
     this.apps = new Value(APPS.map((a) => ({ ...a })));
     const mail = fixture === "ask" || fixture === "busy";
@@ -227,9 +252,58 @@ export class MockHubClient implements HubClient {
   }
 
   async openPage(id: string): Promise<PageOpenResult> {
+    this.opening++;
+    this.livePage.set(null);
     const { summary } = await this.delivery(id);
     const page = this.deliveries.find((d) => d.summary.id === id)?.page;
     return summary && page ? { gone: false, summary, page } : { gone: true };
+  }
+
+  async watchPage(pageId: string): Promise<PageView> {
+    const opening = ++this.opening;
+    this.livePage.set(null);
+    const { summary } = await this.delivery(pageId);
+    if (opening !== this.opening) throw new HubError("conflict", "Reopen this page.");
+    const view: PageView = {
+      pageId,
+      watchId: crypto.randomUUID(),
+      state: !summary
+        ? { kind: "gone" }
+        : this.parts.length
+          ? { kind: "live", parts: this.parts }
+          : { kind: "static" },
+    };
+    this.livePage.set(view);
+    return view;
+  }
+
+  unwatchPage(pageId: string, watchId: string) {
+    const view = this.livePage.get();
+    if (view?.pageId === pageId && view.watchId === watchId) this.livePage.set(null);
+  }
+
+  async setPageRow(edit: RowEdit) {
+    const { summary } = await this.delivery(edit.pageId);
+    if (!summary || !offersPageRow(this.livePage.get(), edit))
+      throw new HubError("conflict", "Check the latest list and try again.");
+    this.setReadings(
+      this.parts.map((p) =>
+        p.kind === "list" && p.partId === edit.partId
+          ? {
+              ...p,
+              revision: p.revision + 1,
+              rows: p.rows.map((r) => (r.rowId === edit.rowId ? { ...r, done: edit.done } : r)),
+            }
+          : p,
+      ),
+    );
+  }
+
+  /** Simulate a change at the hub, even while the phone is away. */
+  setReadings(parts: PageReading[]) {
+    this.parts = parts;
+    const view = this.livePage.get();
+    if (view?.state.kind === "live") this.livePage.set({ ...view, state: { kind: "live", parts } });
   }
 
   readPage(id: string) {
@@ -866,7 +940,9 @@ export class MockHubClient implements HubClient {
             since: was.kind === "lost" && was.since !== undefined ? was.since : this.now(),
           }
         : link;
+    this.pageSession = l.kind === "connected" ? { offsetMs: this.now() - Date.now() } : null;
     this.hub.set({ ...this.hub.get(), link: l });
+    if (!this.pageSession) this.livePage.set(null);
   }
 
   private emit(e: HubEvent): void {

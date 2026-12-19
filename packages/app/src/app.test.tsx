@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { App } from "./App.tsx";
 import { NEXT_CODE, type Fixture } from "./hub/fixtures.ts";
 import { MockHubClient, type MockOptions } from "./hub/mock.ts";
+import type { RowEdit } from "./hub/types.ts";
 import { HubProvider } from "./hub/react.tsx";
 import { Router } from "./nav/router.tsx";
 import { encodeJoinCode, joinLink, type JoinInput } from "@openshrimp/protocol";
@@ -148,6 +149,200 @@ describe("Sent to you", () => {
   const pageId = "00000000-0000-4000-8000-000000000001";
   const keep = () =>
     document.querySelectorAll<HTMLInputElement>('[aria-label="How long it stays"] input')[1]!;
+  const row = (name: string) =>
+    [...document.querySelectorAll<HTMLInputElement>('article input[type="checkbox"]')].find(
+      (input) => input.parentElement?.textContent === name,
+    )!;
+  const tick = async (name: string) => act(async () => row(name).click());
+
+  test("a list changes only on a committed view, including when another reader wins", async () => {
+    const m = await open("live", "/sent");
+    expect(m.livePage.get()).toBeNull();
+    await click(/Friday’s swim/);
+    const view = m.livePage.get()!;
+    if (view.state.kind !== "live") throw new Error("expected readings");
+    const list = view.state.parts.find((p) => p.kind === "list")!;
+    expect(row("Towel").labels?.[0]?.textContent).toBe("Towel");
+    expect(text()).toContain("1 of 3 done");
+    const commit = m.setPageRow.bind(m);
+    const edits: RowEdit[] = [];
+    m.setPageRow = async (edit) => {
+      edits.push(edit);
+    };
+    await tick("Towel");
+    expect(edits).toEqual([
+      {
+        pageId: view.pageId,
+        watchId: view.watchId,
+        partId: "bag",
+        rowId: list.rows[1]!.rowId,
+        revision: 1,
+        done: true,
+      },
+    ]);
+    expect(row("Towel").checked).toBe(false);
+    expect(row("Goggles").getAttribute("aria-disabled")).toBe("true");
+    await tick("Goggles");
+    expect(edits).toHaveLength(1);
+    await act(async () => commit(edits[0]!));
+    expect(row("Towel").checked).toBe(true);
+    expect(text()).toContain("2 of 3 done");
+    m.setPageRow = async (edit) => {
+      edits.push(edit);
+      await commit({ ...edit, rowId: list.rows[0]!.rowId });
+      await commit(edit);
+    };
+    await tick("Towel");
+    expect(text()).toContain("The list changed");
+    expect(row("Goggles").checked).toBe(false);
+    expect(row("Towel").checked).toBe(true);
+    expect(edits).toHaveLength(2);
+    m.setPageRow = commit;
+    await tick("Towel");
+    expect(text()).toContain("0 of 3 done");
+    expect(text()).not.toContain("The list changed");
+
+    // Another reader ticks the row between pointer down and click.
+    row("Towel").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    await act(async () => commit({ ...edits[0]!, revision: 4 }));
+    await tick("Towel");
+    expect(text()).toContain("The list changed");
+    expect(row("Towel").checked).toBe(true);
+  });
+
+  test("a held pointer cannot undo an overlapping Space activation", async () => {
+    await open("live", "/sent");
+    await click(/Friday’s swim/);
+    const input = row("Towel");
+    input.parentElement!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    await tick("Towel");
+    expect(input.checked).toBe(true);
+    await tick("Towel");
+    expect(text()).toContain("The list changed");
+    expect(input.checked).toBe(true);
+    await tick("Towel");
+    expect(input.checked).toBe(false);
+  });
+
+  test("the corrected clock at zero waits for the hub. Losing one source preserves the rest", async () => {
+    const m = await open("live", "/sent", { now: () => Date.now() - 3600_000 });
+    await click(/Friday’s swim/);
+    const view = m.livePage.get()!;
+    if (view.state.kind !== "live") throw new Error("expected readings");
+    const timer = view.state.parts.find((p) => p.kind === "countdown")!;
+    const list = view.state.parts.find((p) => p.kind === "list")!;
+    const clock = () => document.querySelector("[role=timer]")?.textContent;
+    expect(clock()).toMatch(/^(11:5\d|12:00)$/);
+    await act(async () => m.setReadings([{ ...timer, deadline: new Date(0).toISOString() }, list]));
+    expect(clock()).toBe("0:00");
+    expect(text()).toContain("Waiting for the hub");
+    await act(async () => m.setReadings([{ ...timer, status: "completed" }, list]));
+    expect(clock()).toBeUndefined();
+    expect(text()).toContain("Completed");
+    await act(async () =>
+      m.setReadings([
+        { ...timer, status: "cancelled" },
+        { partId: "bag", kind: "unavailable" },
+      ]),
+    );
+    expect(text()).toContain("Cancelled");
+    expect(text()).toContain("no longer available");
+    expect(text()).not.toContain("Towel");
+    expect(text()).toContain("In the water");
+    expect(document.querySelector("article input")).toBeNull();
+    await act(async () => m.livePage.set({ ...view, state: { kind: "unavailable" } }));
+    expect(text()).toContain("Live updates are unavailable");
+    expect(text()).not.toContain("Cancelled");
+    await act(async () => m.livePage.set({ ...view, state: { kind: "gone" } }));
+    expect(h1()).toBe("This one is gone");
+    expect(document.querySelector("article")).toBeNull();
+  });
+
+  test("reconnect waits for the inbox, then a new watch. A downgrade restores the descriptions", async () => {
+    const m = await open("live", "/sent");
+    await click(/Friday’s swim/);
+    await until(() => text().includes("It goes on"), "read");
+    const inbox = m.pages.get();
+    const first = m.livePage.get()!;
+    const watch = m.watchPage.bind(m);
+    const gate = Promise.withResolvers<void>();
+    let calls = 0;
+    m.watchPage = async (id) => {
+      calls++;
+      await gate.promise;
+      return watch(id);
+    };
+    await act(async () => {
+      m.dropLink(25);
+      m.pages.set(null);
+    });
+    expect(text()).toContain("Last known list");
+    expect(row("Towel").disabled).toBe(true);
+    expect(keep().closest("fieldset")!.disabled).toBe(true);
+    await until(() => m.hub.get().link.kind === "connected", "reconnect");
+    expect(calls).toBe(0);
+    await act(async () => m.pages.set(inbox));
+    expect(calls).toBe(1);
+    expect(row("Towel").disabled).toBe(true);
+    await act(async () => gate.resolve());
+    expect(m.livePage.get()!.watchId).not.toBe(first.watchId);
+    expect(row("Towel").disabled).toBe(false);
+    await act(async () => {
+      m.pages.set(null);
+      m.pageSession = null;
+    });
+    await act(async () => m.pages.set(inbox));
+    expect(calls).toBe(1);
+    expect(text()).toContain("Check your packing list");
+    expect(document.querySelector("article input")).toBeNull();
+    expect(document.querySelector("[role=timer]")).toBeNull();
+  });
+
+  test("a watch that answers after Back is released without touching a newer opening", async () => {
+    const m = await open("live", "/sent");
+    const watch = m.watchPage.bind(m);
+    for (const reopen of [false, true]) {
+      const gate = Promise.withResolvers<void>();
+      m.watchPage = async (id) => {
+        const view = await watch(id);
+        await gate.promise;
+        return view;
+      };
+      await click(/Friday’s swim/);
+      expect(m.livePage.get()).not.toBeNull();
+      await click("Back");
+      await until(() => h1() === "Sent to you", "inbox");
+      m.watchPage = watch;
+      if (reopen) await click(/Friday’s swim/);
+      const newer = m.livePage.get();
+      await act(async () => gate.resolve());
+      expect(m.livePage.get()).toBe(reopen ? newer : null);
+      if (reopen) {
+        await tick("Towel");
+        expect(text()).toContain("2 of 3 done");
+      }
+    }
+  });
+
+  test("a failed watch leaves the letter, a retry restores the rows, removal erases both", async () => {
+    const m = await open("live", "/sent");
+    const watch = m.watchPage.bind(m);
+    m.watchPage = async () => {
+      throw new Error("failed");
+    };
+    await click(/Friday’s swim/);
+    expect(text()).toContain("Showing the original page");
+    expect(text()).toContain("In the water");
+    m.watchPage = watch;
+    await click("Try again");
+    expect(text()).toContain("Towel");
+    await act(async () => m.pages.set([]));
+    expect(h1()).toBe("This one is gone");
+    expect(m.livePage.get()).toBeNull();
+    expect(text()).not.toContain("In the water");
+  });
+
   test("browsing summaries leaves the letter unread. A visible open starts its week, Keep follows the hub", async () => {
     const m = await open("sent", "/");
     expect(h1()).toBe("News for you");

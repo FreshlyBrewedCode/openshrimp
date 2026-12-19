@@ -19,7 +19,16 @@ import type {
  * screenshots (`?fixture=`).
  */
 
-export const FIXTURES = ["one", "two", "ask", "two-ask", "busy", "sent", "first-run"] as const;
+export const FIXTURES = [
+  "one",
+  "two",
+  "ask",
+  "two-ask",
+  "busy",
+  "sent",
+  "live",
+  "first-run",
+] as const;
 export type Fixture = (typeof FIXTURES)[number];
 
 export const HUB_NAME = "Home hub";

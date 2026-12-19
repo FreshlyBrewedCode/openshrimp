@@ -1183,3 +1183,93 @@ button.pane:has(.sent-row) {
   flex-wrap: wrap;
   justify-content: space-between;
 }
+
+/* Live parts keep their place in the letter. */
+.letter-clock {
+  margin-inline: -28px;
+  padding: 18px 28px;
+  background: var(--bg2);
+}
+.letter > * + :is(.letter-clock, .letter-list) {
+  margin-top: 24px;
+}
+.reading-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.letter-clock h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.letter-clock strong {
+  font-size: 2.25rem;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.letter output {
+  display: block;
+}
+.letter section output:not(:empty) {
+  margin-top: 10px;
+  color: var(--dim);
+  font-size: 1rem;
+}
+.letter-list .reading-title {
+  margin-bottom: 10px;
+}
+.letter-list label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 0;
+  text-align: start;
+  font-weight: 600;
+}
+.letter-list label + label {
+  border-top: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+}
+.letter-list label span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border: 2px solid var(--fg);
+  border-radius: 50%;
+}
+.letter-list input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  scroll-margin-block: 12px calc(110px + var(--safe-bottom));
+}
+.letter-list label:has(input:focus-visible) {
+  outline: 3px solid var(--fg);
+  outline-offset: 2px;
+}
+.letter-list [aria-disabled="true"] {
+  cursor: default;
+}
+.letter-list input:disabled + span {
+  border-style: dashed;
+}
+.letter-list input:checked + span {
+  background: var(--fg);
+  color: var(--bg);
+}
+.letter-list input:checked ~ bdi {
+  color: var(--dim);
+}

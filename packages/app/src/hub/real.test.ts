@@ -11,7 +11,7 @@ import { parsePairingAddress } from "../qr/address.ts";
 import { RealHubClient, refusal, toAsk, type OwnerPort, type Visibility } from "./real.ts";
 import { HubError, type HubEvent } from "./types.ts";
 import { BRAIN_OWNER } from "../../../hub/src/brain/index.ts";
-import { sentFixture } from "./sent-fixture.ts";
+import { liveFixture, sentFixture } from "./sent-fixture.ts";
 import { FakePushService } from "../../../hub/src/push/fake-push.ts";
 import { newP256Pair } from "../../../hub/src/push/webpush.ts";
 import { FakeGitHub, fixtureKey, makeRelease } from "../../../hub/src/update/fake-github.ts";
@@ -598,6 +598,57 @@ describe("the state, from the hub's topics", () => {
     await until(() => client.hub.get().link.kind === "refused");
     expect(client.pages.get()).toBeNull();
   });
+  test("a fresh watch after reconnect cannot be closed or edited by the previous reader", async () => {
+    const k = await kit({ shrimp: "none" });
+    const { pages, resources } = k.serving.data!;
+    const { client } = await phone(k);
+    const list = resources.create(BRAIN_OWNER, {
+      kind: "list",
+      requestId: "bag",
+      rows: ["Towel", "Hidden"],
+    }).resource;
+    if (list.kind !== "list") throw new Error("expected list");
+    const rowId = list.rows[0]!.rowId;
+    const { page } = liveFixture(Date.now());
+    const { id: pageId } = pages.deliverBound(BRAIN_OWNER, { page, requestId: "plan" }, [
+      {
+        partId: "bag",
+        kind: "list",
+        resourceId: list.resourceId,
+        generation: list.generation,
+        rowIds: [rowId],
+      },
+    ]);
+    const session = client.pageSession;
+    expect(session).not.toBeNull();
+    await client.openPage(pageId);
+    const first = await client.watchPage(pageId);
+    const edit = { pageId, watchId: first.watchId, partId: "bag", rowId, revision: 1, done: true };
+    k.serving.owner.disconnectAll();
+    await until(() => client.hub.get().link.kind === "lost");
+    expect(client.livePage.get()).toBeNull();
+    await expect(client.setPageRow(edit)).rejects.toMatchObject({ code: "not-connected" });
+    await until(
+      () => client.hub.get().link.kind === "connected" && Array.isArray(client.pages.get()),
+    );
+    expect(client.pageSession).not.toBe(session);
+    expect(client.livePage.get()).toBeNull();
+    const second = await client.watchPage(pageId);
+    client.unwatchPage(pageId, first.watchId);
+    await expect(client.setPageRow(edit)).rejects.toMatchObject({ code: "conflict" });
+    expect(client.livePage.get()).toEqual(second);
+    await client.setPageRow({ ...edit, watchId: second.watchId });
+    await until(() => client.livePage.get() !== second);
+    expect(client.livePage.get()?.state).toEqual({
+      kind: "live",
+      parts: [
+        { kind: "list", partId: "bag", revision: 2, rows: [{ rowId, text: "Towel", done: true }] },
+      ],
+    });
+    client.unwatchPage(pageId, second.watchId);
+    expect(client.livePage.get()).toBeNull();
+  });
+
   test("the hub, the paired simulator and its live screen, apps, connections, settings", async () => {
     const k = await kit();
     const { client } = await phone(k);
@@ -819,6 +870,8 @@ function fakePort() {
   } = {
     subscribed,
     supportsPages: false,
+    supportsLivePages: false,
+    livePage: { get: () => null, subscribe: () => () => {} },
     state: {
       get: () => state as never,
       subscribe: (fn) => {

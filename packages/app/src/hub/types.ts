@@ -1,9 +1,11 @@
 import type {
   HeadlinesState,
-  Scene,
-  PagesState,
+  OwnerResults,
   PageOpenResult,
+  PagesState,
   PageUpdateResult,
+  PageView,
+  Scene,
 } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import type { PairingAddress } from "../qr/address.ts";
@@ -442,6 +444,10 @@ export class HubError extends Error {
 
 export type Inbox = PagesState | "unsupported" | null;
 
+/** A new object per welcome that offers live parts. Keep the clock correction with the view. */
+export type PageSession = { offsetMs: number };
+export type RowEdit = OwnerResults["page-set-row"];
+
 export interface HubClient {
   /** "mock" draws a note where the real hub would leave the app (the provider's page). */
   readonly kind: "mock" | "hub";
@@ -465,6 +471,11 @@ export interface HubClient {
   /** Newest first. Null until a snapshot, unsupported on older hubs. */
   readonly pages: Live<Inbox>;
   openPage(pageId: string): Promise<PageOpenResult>;
+  readonly pageSession: PageSession | null;
+  readonly livePage: Live<PageView | null>;
+  watchPage(pageId: string): Promise<PageView>;
+  unwatchPage(pageId: string, watchId: string): void;
+  setPageRow(edit: RowEdit): Promise<void>;
   readPage(pageId: string): Promise<PageUpdateResult>;
   keepPage(pageId: string, kept: boolean): Promise<PageUpdateResult>;
 

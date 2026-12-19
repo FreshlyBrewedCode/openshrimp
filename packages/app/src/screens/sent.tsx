@@ -5,6 +5,7 @@ import { HubError, type Inbox } from "../hub/types.ts";
 import { Icon, KindIcon } from "../ui/icons.tsx";
 import { ago, Key, Pane, Screen, Seg, Strip } from "../ui/kit.tsx";
 import { Letter } from "./letter.tsx";
+import { usePageWatch } from "./live-parts.tsx";
 
 const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
 const fullDate = new Intl.DateTimeFormat("en-GB", {
@@ -151,14 +152,7 @@ export function Reader({ id }: { id: string }) {
       />
     );
   if (Array.isArray(pages) && !summary) return <Gone />;
-  return (
-    <Delivery
-      id={id}
-      summary={summary}
-      connected={link.kind === "connected"}
-      note={status(pages)}
-    />
-  );
+  return <Delivery id={id} summary={summary} connected={link.kind === "connected"} inbox={pages} />;
 }
 
 function Gone() {
@@ -177,16 +171,17 @@ function Delivery({
   id,
   summary,
   connected,
-  note,
+  inbox,
 }: {
   id: string;
   summary: PageSummary | undefined;
   connected: boolean;
-  note: string | null;
+  inbox: Inbox;
 }) {
   const hub = useHub();
   const now = useNow();
   const ready = connected && !!summary;
+  const note = status(inbox);
   const [opened, setOpened] = useState<PageOpenResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const gone = useCallback(() => setOpened({ gone: true }), []);
@@ -206,7 +201,17 @@ function Delivery({
     };
   }, [hub, id, ready, opened, error]);
 
+  const watch = usePageWatch(
+    id,
+    ready && opened?.gone === false,
+    inbox !== null && !Array.isArray(inbox),
+  );
   if (opened?.gone) return <Gone />;
+  if (watch.readings?.view.state.kind === "gone") {
+    // Drop the body even if the inbox removal arrives later.
+    gone();
+    return <Gone />;
+  }
   if (!opened)
     return (
       <Screen
@@ -229,7 +234,13 @@ function Delivery({
       title={opened.page.title}
       strip={<Strip />}
     >
-      <Letter page={opened.page} />
+      {watch.failed && (
+        <Pane alt>
+          <output>Couldn’t check for live updates. Showing the original page.</output>
+          <Key onClick={watch.retry}>Try again</Key>
+        </Pane>
+      )}
+      <Letter page={opened.page} readings={watch.readings} />
       <Retention summary={summary ?? opened.summary} ready={ready} stale={stale} gone={gone} />
     </Screen>
   );

@@ -110,7 +110,9 @@ MCP tool `send_page`. The hub binds the brain or verified compose token to the d
 Watched agents and scheduled apps have no page tools. The brain log records the outcome alone.
 The hub keeps [one inbox](agents/hub.md#page-inbox) across the owner’s phones. Acknowledging a
 read starts a seven-day clock unless kept. Unread pages wait, up to twenty. Each series replaces
-its preceding unkept edition within that sender’s inbox history.
+its preceding unkept edition within that sender’s inbox history. After a fresh delivery
+the hub can send [one encrypted alert](agents/hub.md#sent-page-notifications-337) per
+opted-in phone. The delivery ID opens the page, even when newer pages have arrived.
 
 The [encrypted owner role](../packages/protocol/README.md#sent-pages) offers a live list of
 summaries to enrolled phones. Only the phone opening a specific delivery gets its body.

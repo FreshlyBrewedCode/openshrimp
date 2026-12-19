@@ -3,6 +3,8 @@ import {
   cacheKey,
   hashFor,
   keep,
+  openNotification,
+  type NotificationClients,
   PRECACHE,
   showPush,
   shownFor,
@@ -15,7 +17,7 @@ import {
  * `Service-Worker-Allowed`).
  *
  * It also shows the notifications of Web Push (#292): one per push (iOS wants one for every
- * push), and a tap opens that question. It keeps nothing of them: no cache, no storage; what a
+ * push), and a tap opens that question or page. It keeps nothing of them: no cache, no storage; what a
  * notification says lives in the phone's notification list only.
  */
 
@@ -33,11 +35,6 @@ interface PushEvent extends ExtendableEvent {
 interface NotificationEvent extends ExtendableEvent {
   notification: Notification;
 }
-interface WindowClient {
-  url: string;
-  focus(): Promise<WindowClient>;
-  postMessage(m: unknown): void;
-}
 interface Worker {
   registration: {
     scope: string;
@@ -45,11 +42,7 @@ interface Worker {
     getNotifications(o?: { tag?: string }): Promise<Notification[]>;
   };
   skipWaiting(): Promise<void>;
-  clients: {
-    claim(): Promise<void>;
-    matchAll(o: { type: "window"; includeUncontrolled: boolean }): Promise<WindowClient[]>;
-    openWindow(url: string): Promise<WindowClient | null>;
-  };
+  clients: NotificationClients & { claim(): Promise<void> };
   addEventListener(type: "install" | "activate", f: (e: ExtendableEvent) => void): void;
   addEventListener(type: "fetch", f: (e: FetchEvent) => void): void;
   addEventListener(type: "push", f: (e: PushEvent) => void): void;
@@ -125,20 +118,8 @@ sw.addEventListener("push", (e) => {
 });
 
 sw.addEventListener("notificationclick", (e) => {
-  const ask = (e.notification.data as { ask?: unknown } | null)?.ask;
+  const data = e.notification.data as { ask?: unknown; pageId?: unknown } | null;
   e.notification.close();
-  const hash = hashFor(ask);
-  e.waitUntil(
-    (async () => {
-      const s = scope();
-      const open = (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).find(
-        (c) => c.url.startsWith(s.href),
-      );
-      if (open) {
-        // The app moves there itself (main.tsx): a page already open keeps its link.
-        open.postMessage({ kind: "open", hash });
-        await open.focus();
-      } else await sw.clients.openWindow(new URL(hash, s).href);
-    })(),
-  );
+  const hash = hashFor(data?.ask, data?.pageId);
+  e.waitUntil(openNotification(sw.clients, scope(), hash));
 });

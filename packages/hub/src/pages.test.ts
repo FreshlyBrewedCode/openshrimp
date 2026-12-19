@@ -257,9 +257,12 @@ test("damage, unknown formats and torn writes preserve the last snapshot for rec
 test("failed replacement, first read and cleanup never acknowledge a failed write or leak content", () => {
   const { box, dir, file, text, lines, clock, reopen } = setup();
   const { id } = box.deliver(BRAIN_OWNER, input("one", "daily"));
+  const delivered: string[] = [];
+  box.onDelivery = ({ id }) => delivered.push(id);
   const old = text();
   mkdirSync(file + ".tmp");
   expect(() => box.deliver(BRAIN_OWNER, input("two", "daily"))).toThrow(/unavailable/);
+  expect(delivered).toEqual([]);
   expect(() => box.markRead(id)).toThrow(/unavailable/);
   expect(box.list()[0]?.readAt).toBeNull();
   expect(text()).toBe(old);

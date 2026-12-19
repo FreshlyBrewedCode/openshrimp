@@ -5,6 +5,7 @@ import { loadLink } from "@openshrimp/link";
 import { App } from "./App.tsx";
 import { PhoneApp } from "./boot.tsx";
 import { FIXTURES, UPDATE_STATES, type Fixture, type UpdateFixture } from "./hub/fixtures.ts";
+import { isSignInReturn } from "./hub/sign-in.ts";
 import { MockHubClient } from "./hub/mock.ts";
 import { browserStore } from "./phone/store.ts";
 import { isInstalled, isIos } from "./phone/support.ts";
@@ -17,7 +18,7 @@ import "./styles.css";
  * The phone app. Served by a hub (a build) it is **the real app**: this phone's key, the owner
  * link to its hub (`boot.tsx`). With `?fixture=…`, and always in development (Vite), it runs on
  * **the mock**, which the query sets up for playtests and screenshots (`docs/agents/app.md`):
- * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`,
+ * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`, `pages`,
  * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated), `updates` (an
  * update moment: `current`, `ask`, `hub`, `restarting`, `updating`, `done`, `waiting`,
  * `went-back`, `off`). Both take
@@ -70,6 +71,7 @@ function notifyFlags(v: string | null) {
   const can = (["install", "blocked", "unsupported", "hub"] as const).find((c) => f.has(c));
   return {
     on: f.has("on"),
+    pages: f.has("pages"),
     preview: f.has("preview"),
     ...(f.has("lapsed") ? { lapsed: true } : {}),
     ...(can ? { can } : {}),
@@ -95,12 +97,18 @@ if (import.meta.env.PROD && "serviceWorker" in navigator)
   void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, {
     scope: import.meta.env.BASE_URL,
   });
-// A tap on a notification while the app is open: the worker says where (a question).
-if ("serviceWorker" in navigator)
+// A tap on a notification while the app is open: the worker says where (a question or a sent page).
+if (!onMock && !isSignInReturn(location.href, location.origin) && "serviceWorker" in navigator)
   navigator.serviceWorker.addEventListener("message", (e: MessageEvent) => {
     const m = e.data as { kind?: unknown; hash?: unknown } | null;
-    if (m?.kind === "open" && typeof m.hash === "string" && /^#\/(asks\/[^/]+)?$/.test(m.hash))
+    if (
+      m?.kind === "open" &&
+      typeof m.hash === "string" &&
+      /^#\/((asks|sent)\/[^/]+)?$/.test(m.hash)
+    ) {
       location.hash = m.hash;
+      e.ports[0]?.postMessage(m.hash);
+    }
   });
 
 // Layout measures text (the shrimp's screens), so the fonts load before the first render.

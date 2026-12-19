@@ -97,6 +97,12 @@ async function withKey(r: ServiceWorkerRegistration, k: string): Promise<Subscri
   }
 }
 
+// Off holds this lock from the hub edit through browser cleanup. A second tab that
+// already sees Off must wait for cleanup before reusing or creating a subscription.
+export function withPushLock<T>(run: () => Promise<T>): Promise<T> {
+  return globalThis.navigator?.locks?.request("openshrimp-push", run) ?? run();
+}
+
 /** The real browser's. */
 export function browserPush(): PushPort {
   const registration = async () => {
@@ -132,12 +138,12 @@ export function browserPush(): PushPort {
       if (permission !== "granted")
         throw new PushRefused("denied", "Notifications were not allowed.");
       const [r, k] = await Promise.all([registration(), key()]);
-      return withKey(r, k);
+      return withPushLock(() => withKey(r, k));
     },
     async renew(key) {
       if (support() !== "yes" || Notification.permission !== "granted")
         throw new PushRefused("denied", "The permission is not given.");
-      return withKey(await registration(), key);
+      return withPushLock(async () => withKey(await registration(), key));
     },
     async current() {
       if (support() === "unsupported" || support() === "install") return null;

@@ -22,7 +22,7 @@ import {
   type Topic,
   type UpdatesState,
 } from "@openshrimp/protocol";
-import { browserPush, PushRefused, type PushPort } from "../phone/push.ts";
+import { browserPush, PushRefused, withPushLock, type PushPort } from "../phone/push.ts";
 import { matchesRedirect, SIGN_IN_CHANNEL } from "./sign-in.ts";
 import {
   HubError,
@@ -399,9 +399,8 @@ export class RealHubClient implements HubClient {
           ? { can: "hub", on: false, preview: false }
           : {
               can: support,
-              on: h!.push!.on,
-              preview: h!.push!.preview,
-              ...(this.pushLapsed && !h!.push!.on ? { lapsed: true } : {}),
+              ...h!.push!,
+              ...(this.pushLapsed && !h!.push!.on && !h!.push!.pages ? { lapsed: true } : {}),
             };
         pushMemo = { key, value };
         return value;
@@ -768,7 +767,11 @@ export class RealHubClient implements HubClient {
     for (const f of [...this.pushListeners]) f();
   }
 
-  async setNotifications(on: boolean, preview: boolean): Promise<void> {
+  async setNotifications(
+    on: boolean,
+    preview: boolean,
+    pages = this.notifications.get().pages,
+  ): Promise<void> {
     this.pushPress++;
     const info = this.hub.get();
     // Checked before the permission is asked: never a prompt for a request that can't go out.
@@ -777,10 +780,36 @@ export class RealHubClient implements HubClient {
         "not-connected",
         `Not connected to ${info.name}. This works again once the link is back.`,
       );
-    if (!on) {
-      await this.req("push-unsubscribe", {});
-      await this.push.unsubscribe().catch(() => {});
+    const current = this.notifications.get();
+    const guard = current.rev ? { rev: current.rev } : {};
+    if (pages && current.pages === undefined)
+      throw new HubError("unknown", "Update the hub to turn on page notifications.");
+    if (!on && !pages) {
+      await withPushLock(async () => {
+        await this.req("push-unsubscribe", guard);
+        await this.push.unsubscribe().catch(() => {});
+      });
       this.pushChanged();
+      return;
+    }
+    const prefs = pushPreferences(on, preview, pages);
+    if (
+      current.rev &&
+      this.can("push-reduce") &&
+      prefs.channels &&
+      (!on || current.on) &&
+      (!pages || current.pages) &&
+      (!preview || current.preview)
+    ) {
+      const { rev } = await this.req("push-reduce", {
+        rev: current.rev,
+        channels: prefs.channels,
+        preview,
+      });
+      // This press superseded any startup renewal. Refresh a rotated endpoint without
+      // prompting or making the reduction depend on browser permission.
+      if (rev && this.push.support() === "yes")
+        void this.refreshReduced(rev, prefs).catch(() => {});
       return;
     }
     this.pushLapsed = false;
@@ -793,7 +822,13 @@ export class RealHubClient implements HubClient {
       throw new HubError("refused", pushWords(e));
     }
     this.pushChanged();
-    await this.req("push-subscribe", { ...sub, preview });
+    await this.req("push-subscribe", { ...sub, ...prefs, ...guard });
+  }
+
+  private async refreshReduced(rev: string, prefs: ReturnType<typeof pushPreferences>) {
+    const cur = await this.push.current();
+    if (!cur || (cur.key !== null && cur.key !== (await this.vapidKey()))) return;
+    await this.req("push-subscribe", { ...cur.sub, ...prefs, rev });
   }
 
   async testNotification(): Promise<{ ok: boolean; text: string }> {
@@ -810,14 +845,30 @@ export class RealHubClient implements HubClient {
    * showing On while nothing arrives. And notifications of questions no longer open are closed
    * whenever the asks change.
    */
-  private async resyncPush(preview: boolean): Promise<void> {
-    // A press of the switch meanwhile wins: each step below checks first.
+  private async resyncPush({
+    on,
+    preview,
+    pages,
+    rev,
+  }: NonNullable<HubState["push"]>): Promise<void> {
+    // Echo the original revision even on a failed renewal. A change in another tab can race
+    // both browser work and the hub's asynchronous key checks. Older hubs have no such guard.
+    const guard = rev ? { rev } : {};
     const press = this.pushPress;
-    const pressed = () => this.pushPress !== press;
+    const superseded = () => {
+      const now = this.notifications.get();
+      return (
+        this.pushPress !== press ||
+        now.rev !== rev ||
+        now.on !== on ||
+        now.pages !== pages ||
+        now.preview !== preview
+      );
+    };
     const cur = await this.push.current();
-    if (pressed()) return;
+    if (superseded()) return;
     if (!cur) {
-      await this.link.request("push-unsubscribe", {});
+      await this.link.request("push-unsubscribe", guard);
       return;
     }
     let sub = cur.sub;
@@ -825,21 +876,25 @@ export class RealHubClient implements HubClient {
     if (cur.key !== null && this.can("push-key")) {
       // Straight on the link, like the requests around it: this runs as the link comes up.
       const key = await this.vapidKey(true);
-      if (pressed()) return;
+      if (superseded()) return;
       if (cur.key !== key) {
         try {
           sub = await this.push.renew(key);
         } catch {
-          if (pressed()) return;
-          await this.link.request("push-unsubscribe", {});
+          if (superseded()) return;
+          await this.link.request("push-unsubscribe", guard);
           this.pushLapsed = true;
           this.pushChanged();
           return;
         }
-        if (pressed()) return;
+        if (superseded()) return;
       }
     }
-    await this.link.request("push-subscribe", { ...sub, preview });
+    await this.link.request("push-subscribe", {
+      ...sub,
+      ...pushPreferences(on, preview, pages),
+      ...guard,
+    });
   }
 
   private watchPush(hubTopic: OwnerLive<HubState | null>) {
@@ -847,9 +902,15 @@ export class RealHubClient implements HubClient {
     this.offs.push(
       hubTopic.subscribe(() => {
         const h = hubTopic.get();
-        if (synced || !h?.push?.on || this.link.state.get().kind !== "connected") return;
+        if (
+          synced ||
+          !h?.push ||
+          (!h.push.on && !h.push.pages) ||
+          this.link.state.get().kind !== "connected"
+        )
+          return;
         synced = true;
-        void this.resyncPush(h.push.preview).catch(() => {});
+        void this.resyncPush(h.push).catch(() => {});
       }),
     );
     let last = "";
@@ -914,6 +975,13 @@ export class RealHubClient implements HubClient {
 }
 
 const noop = () => {};
+
+/** Older hubs accept only the original, strict question subscription. */
+function pushPreferences(on: boolean, preview: boolean, pages?: boolean) {
+  if (pages === undefined) return { preview };
+  const channels = pages ? (on ? "both" : "pages") : "questions";
+  return { preview, channels } as const;
+}
 
 /** Why notifications could not be turned on, in words. */
 function pushWords(e: unknown): string {

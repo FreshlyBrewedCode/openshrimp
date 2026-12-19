@@ -280,7 +280,7 @@ export interface Serving {
   phonePairing: Pairing;
   /** The owner role (the phone app's link, ADR 0014). */
   owner: OwnerService;
-  /** Web Push for questions (#292). */
+  /** Web Push for questions and pages. */
   push: PushService;
   /** The brains (`brain.json`): each role's brain, its status, the brain's MCP token. */
   brains: Brains;
@@ -530,7 +530,7 @@ export function serve(opts: ServeOptions): Serving {
   // The system update (#237), made below once the device updates exist; the owner role asks for
   // it per request.
   let system: SystemUpdate | null = null;
-  // Web Push for questions (#292): off until a phone turns it on; with none subscribed it never
+  // Web Push for questions and pages: off until a phone turns it on; with none subscribed it never
   // calls out (and runs no timer).
   const push = new PushService({
     file: opts.dataDir ? join(opts.dataDir, PUSH_FILE) : null,
@@ -595,6 +595,7 @@ export function serve(opts: ServeOptions): Serving {
   });
   // The questions it looks at are the phone's (the owner role's asks).
   push.start(() => owner.asks.list());
+  if (data) data.pages.onDelivery = (page) => push.page(page);
   hub.onTalkInput((input) => {
     const by = `device ${input.device}`;
     const party = { device: input.device, who: input.who, connection: input.connection };

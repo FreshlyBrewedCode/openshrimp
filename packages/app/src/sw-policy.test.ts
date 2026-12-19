@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cacheKey, hashFor, keep, showPush, shownFor } from "./sw-policy.ts";
+import { cacheKey, hashFor, keep, openNotification, showPush, shownFor } from "./sw-policy.ts";
 
 const scope = new URL("https://hub.example/app/");
 const k = (path: string, method = "GET") => keep(new URL(path, scope), scope, method);
@@ -74,6 +74,40 @@ describe("what a push shows (#292)", () => {
     expect(hashFor(undefined)).toBe("#/");
   });
 
+  test("a page keeps only its delivery ID and can't close or open a question", async () => {
+    const pageId = crypto.randomUUID();
+    const shown = shownFor({
+      v: 1,
+      kind: "page",
+      pageId,
+      ask: "other",
+      open: [],
+      title: "OpenShrimp",
+      body: "A page was sent to you.",
+    });
+    expect(shown).toEqual({
+      title: "OpenShrimp",
+      body: "A page was sent to you.",
+      pageId,
+      tag: `page:${pageId}`,
+    });
+    let data: unknown;
+    await showPush(
+      {
+        getNotifications: async () => [],
+        showNotification: async (_, options) => {
+          data = options.data;
+        },
+      },
+      shown,
+      "icon",
+    );
+    expect(data).toEqual({ pageId });
+    expect(hashFor(undefined, pageId)).toBe(`#/sent/${pageId}`);
+    expect(hashFor(undefined, "../asks/x")).toBe("#/");
+    expect(shownFor({ kind: "page", pageId: "bad", ask: "other" })).toEqual(shownFor(null));
+  });
+
   test("anything else still shows a plain notification (iOS wants one per push), as text", () => {
     expect(shownFor(null)).toEqual({
       title: "OpenShrimp",
@@ -115,5 +149,54 @@ describe("a push always shows", () => {
     const r = reg(() => Promise.reject(new Error("no list")));
     await showPush(r.reg, shownFor({ title: "Q", ask: "c", open: ["a"] }), "icon");
     expect(r.shown).toEqual(["Q"]);
+  });
+});
+
+describe("a notification tap", () => {
+  const hash = hashFor(undefined, crypto.randomUUID());
+  const destination = new URL(hash, scope).href;
+  const windows = (query: string, acknowledge: boolean) => {
+    const events: unknown[] = [];
+    const clients = {
+      matchAll: async () => [
+        {
+          url: scope.href + query,
+          postMessage(m: unknown, ports?: MessagePort[]) {
+            events.push(m);
+            if (acknowledge) ports?.[0]?.postMessage(hash);
+            ports?.[0]?.close();
+          },
+          focus: async () => events.push("focus"),
+        },
+      ],
+      openWindow: async (url: string) => events.push(url),
+    };
+    return { events, clients };
+  };
+
+  test("a warm app handles the page in place and questions need no acknowledgement", async () => {
+    const { clients, events } = windows("", true);
+    await openNotification(clients, scope, hash);
+    await openNotification(clients, scope, "#/asks/a");
+    expect(events).toEqual([
+      { kind: "open", hash },
+      "focus",
+      { kind: "open", hash: "#/asks/a" },
+      "focus",
+    ]);
+  });
+
+  test("an old app ignoring the message opens the exact delivery in a fresh window", async () => {
+    const { clients, events } = windows("", false);
+    await openNotification(clients, scope, hash);
+    expect(events).toEqual([{ kind: "open", hash }, destination]);
+  });
+
+  test("a sign-in callback or fixture never receives the delivery ID", async () => {
+    for (const query of ["?state=a&code=b", "?error=cancel&state=a", "?fixture=busy"]) {
+      const { clients, events } = windows(query, true);
+      await openNotification(clients, scope, hash);
+      expect(events).toEqual([destination]);
+    }
   });
 });

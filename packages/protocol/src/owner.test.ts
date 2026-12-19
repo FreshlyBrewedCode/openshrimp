@@ -145,6 +145,7 @@ describe("owner messages", () => {
         auth: AUTH,
         preview: false,
       },
+      { op: "push-reduce", channels: "pages", preview: false, rev: crypto.randomUUID() },
       { op: "push-unsubscribe" },
       { op: "push-test" },
     ];
@@ -170,6 +171,9 @@ describe("owner messages", () => {
       // The Yes names the release it was given for.
       { op: "updates-start" },
       { op: "updates-cancel", version: "0.4.0" },
+      { op: "push-reduce", channels: "both", preview: false },
+      { op: "push-reduce", channels: "none", preview: false, rev: crypto.randomUUID() },
+      { op: "push-unsubscribe", rev: "" },
       // A subscription is whole: both keys, of their lengths, and the preview said.
       {
         op: "push-subscribe",

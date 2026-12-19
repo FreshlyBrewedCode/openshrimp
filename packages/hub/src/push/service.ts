@@ -8,10 +8,16 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { fromBase64url, toBase64url, type AskItem, type PushMessage } from "@openshrimp/protocol";
+import {
+  fromBase64url,
+  toBase64url,
+  type AskItem,
+  type PageSummary,
+  type PushMessage,
+} from "@openshrimp/protocol";
 import { z } from "zod";
 import type { Clock, Log } from "../hub.ts";
 import type { SecretStore } from "../secrets/store.ts";
@@ -26,7 +32,7 @@ import {
 } from "./webpush.ts";
 
 /**
- * Web Push for questions (#292; ADR 0014, open question 8 as amended): a phone that turned it
+ * Web Push for questions and pages (#292, #337; ADR 0014, open question 8 as amended): a phone that turned it
  * on gets a notification when an agent, an app or the assistant asks something, while the app
  * is closed. Off by default; with no phone subscribed the hub makes no outbound call for it (no
  * timer even runs).
@@ -37,6 +43,8 @@ import {
  * - **Subscriptions** belong to a phone (its key): at most one each, in `<data dir>/push.json`
  *   (mode 0600, written atomically). A phone that is removed (`device remove`), or whose push
  *   service answers 404 or 410, is dropped from it.
+ * - **Pages:** a separate opt-in. The inbox tells us once, after committing a new page.
+ *   No polling, replay or retry. Only the title can be previewed.
  * - **When:** a question is pushed once, `PUSH_DELAY_MS` after it appeared and only if it is
  *   still open then (answered on the shrimp at once: no push); to one phone at most one push
  *   every `PUSH_GAP_MS`, the questions that came meanwhile folded into the next one ("2 more").
@@ -70,17 +78,23 @@ export const PAD_TO = 1024;
 /** The open ids a push carries (for closing answered notifications); more: none are sent. */
 export const MAX_OPEN_IDS = 20;
 
-const Sub = z.object({
+const Address = z.object({
   endpoint: z.string(),
   p256dh: z.string(),
   auth: z.string(),
   preview: z.boolean().default(false),
   since: z.string(),
 });
-type Sub = z.infer<typeof Sub>;
+const Questions = Address.extend({ channels: z.enum(["questions", "both"]).default("questions") });
+const PagesOnly = Address.extend({ channels: z.literal("pages") });
+type Sub = z.infer<typeof Questions> | z.infer<typeof PagesOnly>;
+
+// A rollback treats every entry in phones as permission for questions. Keep pages-only
+// subscriptions out of that map. An older writer can drop page opt-ins but never grant one.
 const PushDoc = z.object({
   v: z.literal(1),
-  phones: z.record(z.string(), Sub),
+  phones: z.record(z.string(), Questions),
+  pagesOnly: z.record(z.string(), PagesOnly).optional(),
 });
 
 export interface PushPhones {
@@ -123,12 +137,30 @@ export interface PushServiceOptions {
 }
 
 export type PushError = {
-  code: "invalid" | "unavailable" | "refused";
+  code: "invalid" | "unavailable" | "refused" | "conflict";
   message: string;
   fix: string;
 };
 
+type Phone = { key: string; name: string };
+type Change = { ok: true } | ({ ok: false } & PushError);
+
+const stale: Change = {
+  ok: false,
+  code: "conflict",
+  message: "notification preferences changed",
+  fix: "Your notification settings changed. Check them and try again.",
+};
+const unsaved: Change = {
+  ok: false,
+  code: "unavailable",
+  message: "could not save notifications",
+  fix: "Your hub couldn't save your notification settings. Check the hub's storage and try again.",
+};
+
 export class PushService {
+  /** Per phone, including while off. A restart invalidates all pending browser work. */
+  private readonly revisions = new Map<string, string>();
   private subs = new Map<string, Sub>();
   private vapid: P256Pair | null = null;
   private cancelLook: (() => void) | null = null;
@@ -166,10 +198,22 @@ export class PushService {
     return this.file !== null && this.o.secrets !== null;
   }
 
+  revision(key: string): string {
+    const current = this.revisions.get(key);
+    if (current) return current;
+    const rev = crypto.randomUUID();
+    this.revisions.set(key, rev);
+    return rev;
+  }
+
   /** What the phone's `hub` topic says about it. */
-  state(phoneKey: string): { on: boolean; preview: boolean } {
+  state(phoneKey: string) {
     const s = this.subs.get(phoneKey);
-    return { on: s !== undefined, preview: s?.preview ?? false };
+    return {
+      on: !!s && s.channels !== "pages",
+      pages: !!s && s.channels !== "questions",
+      preview: s?.preview ?? false,
+    };
   }
 
   /** The VAPID public key (base64url, 65 bytes), made the first time. */
@@ -206,9 +250,12 @@ export class PushService {
 
   /** A phone turns push on (or changes `preview`): its subscription replaces the one it had. */
   async subscribe(
-    phone: { key: string; name: string },
-    s: { endpoint: string; p256dh: string; auth: string; preview: boolean },
-  ): Promise<{ ok: true } | ({ ok: false } & PushError)> {
+    phone: Phone,
+    s: Omit<z.infer<typeof Address>, "since"> & {
+      channels?: Sub["channels"] | undefined;
+      rev?: string | undefined;
+    },
+  ): Promise<Change> {
     if (!this.available)
       return {
         ok: false,
@@ -233,6 +280,8 @@ export class PushService {
         message: "p256dh or auth is not a key",
         fix: "This browser's subscription can't be used. Turn notifications off and on again.",
       };
+    // Check pairing after the last await so a removal wins over a pending subscription.
+    await this.key(true);
     if (!this.o.phones.lookup(phone.key)?.phone)
       return {
         ok: false,
@@ -240,38 +289,97 @@ export class PushService {
         message: "not a phone",
         fix: "This phone is not paired.",
       };
-    // The key exists before anything is kept (the phone subscribed with it already).
-    await this.key(true);
     const had = this.subs.get(phone.key);
+    // Check here, after the last await. Even Off followed by On is a new subscription.
+    if (s.rev !== undefined && s.rev !== this.revision(phone.key)) return stale;
+    // A questions-only app cannot give consent to show page titles on the lock screen.
+    if (!s.channels && had && had.channels !== "questions" && !had.preview && s.preview)
+      return {
+        ok: false,
+        code: "conflict",
+        message: "previews also affect pages",
+        fix: "Update the app to change previews for questions and sent pages together.",
+      };
+    const channels = s.channels ?? (had && had.channels !== "questions" ? "both" : "questions");
     // The app sends its subscription again at each start: the same one changes nothing.
     if (
       had?.endpoint === e.url.href &&
       had.p256dh === s.p256dh &&
       had.auth === s.auth &&
+      had.channels === channels &&
       had.preview === s.preview
     )
       return { ok: true };
-    this.subs.set(phone.key, {
-      endpoint: e.url.href,
-      p256dh: s.p256dh,
-      auth: s.auth,
-      preview: s.preview,
-      since: had?.endpoint === e.url.href ? had.since : new Date(this.o.clock.now()).toISOString(),
-    });
-    this.save();
-    this.o.log(
-      `push: ${phone.name} ${had ? "changed its notifications" : "turned notifications on"} (${e.url.host}${s.preview ? ", with the question" : ""})`,
+    return this.commit(
+      phone,
+      {
+        endpoint: e.url.href,
+        p256dh: s.p256dh,
+        auth: s.auth,
+        preview: s.preview,
+        channels,
+        since:
+          had?.endpoint === e.url.href ? had.since : new Date(this.o.clock.now()).toISOString(),
+      },
+      e.url.host,
     );
+  }
+
+  /** Only remove channels or hide text. No browser subscription travels with this request. */
+  reduce(phone: Phone, prefs: Pick<Sub, "channels" | "preview"> & { rev: string }): Change {
+    const had = this.subs.get(phone.key);
+    if (
+      !had ||
+      prefs.rev !== this.revision(phone.key) ||
+      (had.channels !== "both" && prefs.channels !== had.channels) ||
+      (!had.preview && prefs.preview)
+    )
+      return stale;
+    return this.commit(phone, { ...had, channels: prefs.channels, preview: prefs.preview });
+  }
+
+  private commit(phone: Phone, sub: Sub, host?: string): Change {
+    const had = this.subs.get(phone.key);
+    const next = new Map(this.subs);
+    next.set(phone.key, sub);
+    if (!this.save(next)) return unsaved;
+    this.subs = next;
+    this.revisions.delete(phone.key);
+    if (sub.channels === "pages") this.pushed.delete(phone.key);
+    else if (!had || had.channels === "pages") {
+      // Another phone may already be polling. Ignore questions open before this opt-in.
+      this.pushed.set(
+        phone.key,
+        new Set(
+          this.asks?.()
+            .filter((a) => !a.answered)
+            .map((a) => a.id),
+        ),
+      );
+    }
+    this.disarmIfIdle();
+    const action = had ? "changed its notifications" : "turned notifications on";
+    const detail = host ? ` (${host}${sub.preview ? ", with previews" : ""})` : "";
+    this.o.log(`push: ${phone.name} ${action}${detail}`);
     this.arm();
     return { ok: true };
   }
 
-  unsubscribe(phone: { key: string; name: string }, why = "turned notifications off") {
-    if (!this.subs.delete(phone.key)) return false;
-    this.pushed.delete(phone.key);
-    this.lastSent.delete(phone.key);
-    this.save();
-    this.o.log(`push: ${phone.name} ${why}`);
+  unsubscribe(phone: Phone, rev?: string): Change {
+    if (rev !== undefined && rev !== this.revision(phone.key)) return stale;
+    // Even an absent phone may still be on disk after a failed automatic removal.
+    const next = new Map(this.subs);
+    next.delete(phone.key);
+    if (!this.save(next)) return unsaved;
+    if (this.drop(phone.key)) this.o.log(`push: ${phone.name} turned notifications off`);
+    return { ok: true };
+  }
+
+  private drop(key: string) {
+    if (!this.subs.delete(key)) return false;
+    this.revisions.delete(key);
+    this.pushed.delete(key);
+    this.lastSent.delete(key);
     this.disarmIfIdle();
     return true;
   }
@@ -291,15 +399,31 @@ export class PushService {
     let any = false;
     for (const key of [...this.subs.keys()])
       if (!paired(key)) {
-        this.subs.delete(key);
-        this.pushed.delete(key);
-        this.lastSent.delete(key);
+        this.drop(key);
         any = true;
         this.o.log("push: dropped the notifications of a phone that was removed");
       }
-    if (any) {
-      this.save();
-      this.disarmIfIdle();
+    if (any) this.save(this.subs);
+  }
+
+  /** No Topic header: two distinct pages must never replace one another in transit. */
+  page({ id, title, sender }: Pick<PageSummary, "id" | "title" | "sender">) {
+    if (this.closed || !this.available) return;
+    for (const [key, sub] of this.subs) {
+      if (sub.channels === "questions") continue;
+      const assistant = sender === "Your assistant";
+      const msg: PushMessage = {
+        v: 1,
+        kind: "page",
+        pageId: id,
+        title: sub.preview && assistant ? "Your assistant" : "OpenShrimp",
+        body: sub.preview
+          ? title
+          : assistant
+            ? "Your assistant sent you something."
+            : "A page was sent to you.",
+      };
+      this.send(key, sub, msg).catch(() => this.o.log("push: page notification failed"));
     }
   }
 
@@ -321,7 +445,10 @@ export class PushService {
         v: 1,
         kind: "test",
         title: "OpenShrimp",
-        body: "Notifications work. A question will look like this.",
+        body:
+          sub.channels === "pages"
+            ? "Notifications work."
+            : "Notifications work. A question will look like this.",
       },
       "test",
     );
@@ -342,14 +469,18 @@ export class PushService {
 
   // ---------- the look at the questions ----------
 
+  private hasQuestions() {
+    return [...this.subs.values()].some((s) => s.channels !== "pages");
+  }
+
   private arm() {
-    if (this.closed || !this.available || this.cancelLook || this.subs.size === 0 || !this.asks)
+    if (this.closed || !this.available || this.cancelLook || !this.hasQuestions() || !this.asks)
       return;
     // The baseline is what is open when the look starts (push turned on, or the hub started).
     if (this.seen === null) this.look();
     this.cancelLook = this.o.clock.later(PUSH_LOOK_MS, () => {
       this.cancelLook = null;
-      if (this.subs.size === 0) {
+      if (!this.hasQuestions()) {
         this.seen = null;
         return;
       }
@@ -359,7 +490,7 @@ export class PushService {
   }
 
   private disarmIfIdle() {
-    if (this.subs.size > 0) return;
+    if (this.hasQuestions()) return;
     this.cancelLook?.();
     this.cancelLook = null;
     this.seen = null;
@@ -390,7 +521,7 @@ export class PushService {
     if (this.o.phones.readable && !this.o.phones.readable()) return;
     const openIds = open.length <= MAX_OPEN_IDS ? open.map((a) => a.id) : undefined;
     for (const [key, sub] of this.subs) {
-      if (this.sending.has(key)) continue;
+      if (sub.channels === "pages" || this.sending.has(key)) continue;
       const done = this.pushed.get(key) ?? new Set<string>();
       const fresh = due.filter((a) => !done.has(a.id));
       if (fresh.length === 0) continue;
@@ -405,7 +536,7 @@ export class PushService {
     }
   }
 
-  private async send(key: string, sub: Sub, msg: PushMessage, topic: string): Promise<SendResult> {
+  private async send(key: string, sub: Sub, msg: PushMessage, topic?: string): Promise<SendResult> {
     const name = this.o.phones.lookup(key)?.name ?? "a phone";
     if (!this.o.phones.lookup(key)?.phone) {
       if (this.o.phones.readable && !this.o.phones.readable())
@@ -418,7 +549,7 @@ export class PushService {
       this.o.log("push: the push key is not readable; nothing sent");
       return { kind: "failed", why: "the hub's push key is not readable" };
     }
-    this.sending.add(key);
+    if (msg.kind === "ask") this.sending.add(key);
     try {
       const r = await sendPush(
         {
@@ -431,23 +562,29 @@ export class PushService {
           vapid,
           sub: VAPID_SUB,
           nowS: Math.floor(this.o.clock.now() / 1000),
-          topic,
+          ...(topic ? { topic } : {}),
+          // Encryption and the key lookup both yield. Check again at the actual POST.
+          current: () =>
+            !this.closed && this.subs.get(key) === sub && !!this.o.phones.lookup(key)?.phone,
           urgency: msg.kind === "ask" ? "high" : "normal",
           padTo: PAD_TO,
           ...(this.o.fetch ? { fetch: this.o.fetch } : {}),
         },
       );
-      if (r.kind === "gone" && this.subs.get(key)?.endpoint === sub.endpoint)
-        this.unsubscribe(
-          { key, name },
-          `lost its subscription (the push service answered ${r.status}): dropped`,
+      if (r.kind === "gone" && this.subs.get(key)?.endpoint === sub.endpoint) {
+        this.drop(key);
+        this.save(this.subs);
+        this.o.log(
+          `push: ${name} lost its subscription (the push service answered ${r.status}): dropped`,
         );
-      else if (r.kind === "failed") this.o.log(`push: to ${name}: not sent (${r.why})`);
+      } else if (r.kind === "failed") this.o.log(`push: to ${name}: not sent (${r.why})`);
       else if (r.kind === "sent")
-        this.o.log(`push: to ${name}: ${msg.kind === "ask" ? "a question" : "a test"}`);
+        this.o.log(
+          `push: to ${name}: ${msg.kind === "ask" ? "a question" : msg.kind === "page" ? "a page" : "a test"}`,
+        );
       return r;
     } finally {
-      this.sending.delete(key);
+      if (msg.kind === "ask") this.sending.delete(key);
     }
   }
 
@@ -458,7 +595,10 @@ export class PushService {
     if (!file || !existsSync(file)) return;
     try {
       const doc = PushDoc.parse(JSON.parse(readFileSync(file, "utf8")));
-      this.subs = new Map(Object.entries(doc.phones));
+      this.subs = new Map<string, Sub>([
+        ...Object.entries(doc.phones),
+        ...Object.entries(doc.pagesOnly ?? {}),
+      ]);
     } catch {
       const v = (() => {
         try {
@@ -489,33 +629,41 @@ export class PushService {
   }
 
   /**
-   * Write the subscriptions (atomically, 0600). Never throws: a write that fails (a full disk) is
-   * logged, and the change holds in memory for this run. Nothing is written after `close`.
+   * Owner edits publish only after rename. Automatic removal (prune, 404/410) takes effect
+   * immediately even on a full disk. Nothing is written after `close`.
    */
-  private save() {
+  private save(subs: Map<string, Sub>): boolean {
     const file = this.file;
-    if (!file || this.closed) return;
-    const doc = { v: 1, phones: Object.fromEntries(this.subs) };
+    if (!file || this.closed) return false;
+    const phones: Record<string, Sub> = {};
+    const pagesOnly: Record<string, Sub> = {};
+    for (const [key, s] of subs) {
+      if (s.channels === "pages") pagesOnly[key] = s;
+      else phones[key] = s;
+    }
+    const doc = { v: 1, phones, pagesOnly };
     const tmp = `${file}.${process.pid}.tmp`;
     try {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       const fd = openSync(tmp, "w", 0o600);
       try {
-        writeSync(fd, `${JSON.stringify(doc, null, 2)}\n`);
+        writeFileSync(fd, `${JSON.stringify(doc, null, 2)}\n`);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
       renameSync(tmp, file);
+      return true;
     } catch (e) {
       this.o.log(
-        `push: ${file} could not be written (${(e as NodeJS.ErrnoException).code ?? "error"}); the change holds until the hub restarts`,
+        `push: ${file} could not be written (${(e as NodeJS.ErrnoException).code ?? "error"})`,
       );
       try {
         rmSync(tmp, { force: true });
       } catch {
         /* nothing left to clean */
       }
+      return false;
     }
   }
 }

@@ -665,27 +665,61 @@ describe("notifications (#292)", () => {
 
   test("off by default; one switch turns them on, then the question's text and a test", async () => {
     const m = await open("one", "/settings");
-    expect(text()).toContain("Questions while the app is closed");
+    expect(text()).toContain("Questions and sent pages");
     await click(/^Notifications/);
     expect(hash()).toBe("#/settings/notifications");
     expect(h1()).toBe("Notifications");
-    expect(text()).toContain("Off. Your hub sends nothing for it.");
+    expect(text()).toContain("With this off, it still waits in the app.");
     expect(text()).toContain("never what it says");
-    // No test while off, no second switch.
+    // No test or previews while both are off.
+    expect(seg("Notifications for sent pages", "off")!.checked).toBe(true);
     expect(() => button("Send a test")).toThrow();
-    expect(seg("Show the question in the notification", "on")).toBeNull();
+    expect(seg("Show the text in notifications", "on")).toBeNull();
     await act(async () => seg("Notifications for questions", "on")!.click());
     await until(() => m.notifications.get().on, "on");
     expect(m.notifications.get()).toEqual({
       can: "yes",
       on: true,
+      pages: false,
       preview: false,
     });
     expect(text()).toContain("Only who asks, in general words");
-    await act(async () => seg("Show the question in the notification", "on")!.click());
+    await act(async () => seg("Show the text in notifications", "on")!.click());
     await until(() => m.notifications.get().preview, "preview");
     await click("Send a test");
     await until(() => text().includes("Sent. It should show in a moment."), "the test");
+    await act(async () => seg("Notifications for questions", "off")!.click());
+    await until(() => !m.notifications.get().on, "off");
+  });
+
+  test("a shared preview, separate choices and a test even with only pages on", async () => {
+    const m = await open("one", "/settings/notifications");
+    const press = async (label: string, v: "on" | "off") => {
+      await act(async () => seg(label, v)!.click());
+      await until(() => !!seg(label, v)?.checked, label);
+    };
+    await press("Notifications for sent pages", "on");
+    expect(text()).toContain("Your assistant sent you something.");
+    expect(m.notifications.get()).toMatchObject({ on: false, preview: false, pages: true });
+    await click("Send a test");
+    await until(() => text().includes("Sent. It should show"), "test");
+    await press("Show the text in notifications", "on");
+    expect(text()).toContain("Only the page title.");
+    await press("Notifications for questions", "on");
+    await press("Notifications for sent pages", "off");
+    expect(m.notifications.get()).toMatchObject({ on: true, preview: true, pages: false });
+  });
+
+  test("blocked permission still lets the owner hide previews and disable either channel", async () => {
+    const m = await open("one", "/settings/notifications", {
+      notifications: { on: true, pages: true, preview: true, can: "blocked" },
+    });
+    await act(async () => seg("Show the text in notifications", "off")!.click());
+    await until(() => !m.notifications.get().preview, "hidden");
+    await act(async () => seg("Notifications for sent pages", "off")!.click());
+    await until(() => !m.notifications.get().pages, "pages off");
+    expect(m.notifications.get().on).toBe(true);
+    expect(seg("Notifications for sent pages", "on")).toBeNull();
     await act(async () => seg("Notifications for questions", "off")!.click());
     await until(() => !m.notifications.get().on, "off");
   });
@@ -713,7 +747,7 @@ describe("notifications (#292)", () => {
       notifications: { lapsed: true },
     });
     expect(text()).toContain("has a new notification key");
-    expect(text()).not.toContain("Off. Your hub sends nothing for it.");
+    expect(text()).toContain("Turn notifications on again.");
     await act(async () => seg("Notifications for questions", "on")!.click());
     await until(() => m.notifications.get().on, "on");
     expect(m.notifications.get().lapsed).toBeUndefined();

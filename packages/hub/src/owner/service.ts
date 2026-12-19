@@ -414,7 +414,9 @@ class OwnerSession {
         const push = this.o.push?.();
         return {
           ...st.hub(this.phone!.name),
-          ...(push?.available ? { push: push.state(this.phone!.key) } : {}),
+          ...(push?.available
+            ? { push: { ...push.state(this.phone!.key), rev: push.revision(this.phone!.key) } }
+            : {}),
         };
       }
       case "shrimps":
@@ -835,6 +837,7 @@ class OwnerSession {
       }
       case "push-key":
       case "push-subscribe":
+      case "push-reduce":
       case "push-unsubscribe":
       case "push-test": {
         const push = o.push?.() ?? null;
@@ -847,8 +850,14 @@ class OwnerSession {
         const who = { key: phone.key, name: phone.name };
         if (m.op === "push-key") return ok({ key: await push.publicKey() });
         if (m.op === "push-unsubscribe") {
-          push.unsubscribe(who);
-          return ok({ on: false });
+          const r = push.unsubscribe(who, m.rev);
+          return r.ok ? ok({ on: false }) : fail(r.code, r.message, r.fix);
+        }
+        if (m.op === "push-reduce") {
+          const r = push.reduce(who, m);
+          return r.ok
+            ? ok({ preview: m.preview, rev: push.revision(who.key) })
+            : fail(r.code, r.message, r.fix);
         }
         if (m.op === "push-test") {
           this.say("asked for a test notification");

@@ -50,15 +50,20 @@ export interface HubInfo {
 }
 
 /**
- * Notifications for questions on this phone (Web Push, #292). `can`: `yes`, or why not here:
+ * Notifications for questions and pages on this phone. `can`: `yes`, or why not here:
  * `install` (an iPhone's Safari tab: only the app on the Home Screen gets them), `unsupported`
  * (this browser), `blocked` (the permission was refused: the phone's settings give it back),
  * `hub` (the hub doesn't offer them: an older hub, or one without a data folder or secret store).
  */
 export interface Notifications {
+  /** The hub's revision for this subscription, when supported. */
+  rev?: string;
   can: "yes" | "install" | "unsupported" | "blocked" | "hub";
+  /** Whether questions notify. */
   on: boolean;
-  /** The question's text shows in the notification (off: only who asks, in general words). */
+  /** Whether sent pages notify. Absent on a hub with question notifications only. */
+  pages?: boolean;
+  /** Shared by questions (asker and headline) and pages (title only). */
   preview: boolean;
   /**
    * They were on, and this app turned them off: the browser's subscription was made with a key
@@ -492,13 +497,13 @@ export interface HubClient {
    */
   setHeadlines(patch: { source?: HeadlineSource; style?: string }): Promise<"now" | "restart">;
 
-  /** Notifications for questions on this phone (Web Push, #292). */
+  /** Notifications for questions and pages on this phone. */
   readonly notifications: Live<Notifications>;
   /**
    * Turn them on (or change `preview`), or off. Turning on asks the browser's permission: call it
    * straight from the press (iOS asks only inside one).
    */
-  setNotifications(on: boolean, preview: boolean): Promise<void>;
+  setNotifications(on: boolean, preview: boolean, pages?: boolean): Promise<void>;
   /** One notification now, to this phone: whether it went out, in words. */
   testNotification(): Promise<{ ok: boolean; text: string }>;
   /** The Notifications screen opened: get ready, so a press waits for less (the hub's key). */

@@ -756,3 +756,11 @@ Task 1 (the spike) settles the first six.
 >   that checks the VAPID token and opens the message with the browser's key, as Apple's does.
 >   Whether WebKit wants `pushManager.subscribe` inside the press too (the app asks the permission
 >   first in the press, then subscribes) is the first thing the iPhone test answers.
+
+> **Amended 2026-12-18 (#337).** [Round 11](../design/rounds/round-11-phone.md#3--a-thing-it-sent)
+> adds a second opt-in to the same subscription. Each phone chooses Questions and Sent to you
+> separately. Both share Show the text. A sent page shows general words by default and at
+> most its title with previews. A tap identifies one delivery. The hub attempts the alert
+> after committing the page, with no replay on startup or reconnect. Missing a notification
+> leaves the page in the inbox. See [delivery and rollback](../agents/hub.md#sent-page-notifications-337)
+> and the [browser check](../agents/app.md#installed-browser-check-337).

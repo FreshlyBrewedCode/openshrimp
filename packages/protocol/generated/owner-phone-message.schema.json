@@ -862,6 +862,19 @@
             },
             "preview": {
               "type": "boolean"
+            },
+            "channels": {
+              "type": "string",
+              "enum": [
+                "questions",
+                "pages",
+                "both"
+              ]
+            },
+            "rev": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
           },
           "required": [
@@ -889,7 +902,55 @@
             },
             "op": {
               "type": "string",
+              "const": "push-reduce"
+            },
+            "channels": {
+              "type": "string",
+              "enum": [
+                "questions",
+                "pages",
+                "both"
+              ]
+            },
+            "preview": {
+              "type": "boolean"
+            },
+            "rev": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "op",
+            "channels",
+            "preview",
+            "rev"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "req"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "op": {
+              "type": "string",
               "const": "push-unsubscribe"
+            },
+            "rev": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             }
           },
           "required": [

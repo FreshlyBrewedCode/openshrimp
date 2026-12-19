@@ -1175,16 +1175,32 @@ version updates them); its moments come as `event` `{kind: "update", event: {ste
 
 **Web Push** (#292, additive: an app hides it when the hub's `ops` lack it): `push-key` →
 `{key}` (the hub's VAPID public key, an uncompressed P-256 point, base64url; made the first time
-it is asked for), `push-subscribe {endpoint, p256dh, auth, preview}` → `{on: true, preview}`
+it is asked for), `push-subscribe {endpoint, p256dh, auth, preview, channels?, rev?}` → `{on: true, preview}`
 (this phone's subscription, as `PushSubscription.toJSON()` gives it; it replaces the one the
-phone had; `preview`: the question's text in the notification; refused unless the endpoint is
+phone had; `preview` controls the text in the notification; refused unless the endpoint is
 `https://` on a known push service: Apple's, Google's, Mozilla's, Microsoft's),
-`push-unsubscribe` → `{on: false}`, `push-test` → `{ok, text}` (one notification now, at most
-one every 10 s). The `hub` topic's `push {on, preview}` is this phone's state (absent: a hub
-that can't push). What a push carries (`PushMessage`, encrypted for the phone by RFC 8291):
+`push-unsubscribe {rev?}` → `{on: false}`, `push-test` → `{ok, text}` (one notification now, at most
+one every 10 s). The `hub` topic's `push {on, preview, pages?, rev?}` is this phone's state (absent
+when the hub can't push). Here `on` means questions. Only a hub that reports a boolean
+`pages` accepts `channels` (#337). Send `questions`, `pages` or `both` on subscription and
+renewal. Omitting it enables questions and preserves any existing page opt-in. If that
+would enable page title previews, the hub refuses with `conflict`. The reply's `on: true`
+acknowledges the subscription. Unsubscribe removes both channels.
+
+When present, echo the phone's opaque `rev` (UUID) from **before** the browser work, even
+on automatic renewal or unsubscribe. It changes on every subscription edit, removal and
+hub restart. A stale revision returns `conflict`. Older phones can omit it. Older hubs
+reject extra fields, so omit `rev` when absent from the topic. A hub offering `push-reduce`
+accepts `{channels, preview, rev}` → `{preview, rev}` (new revision) to remove a channel or hide previews using
+the saved subscription. It refuses to enable anything. A failed save returns `unavailable`
+and leaves the previous preferences in effect.
+
+What a push carries (`PushMessage`, encrypted for the phone by RFC 8291):
 `{v: 1, kind: "ask", ask, title, body, open?}` (`open`: the ids still open, so the service
-worker closes the notifications of questions answered meanwhile) or `{v: 1, kind: "test",
-title, body}`; text only.
+worker closes the notifications of questions answered meanwhile), `{v: 1, kind: "test",
+title, body}` or `{v: 1, kind: "page", pageId, title, body}`. A page notification uses
+general words or a title-only preview. The opaque delivery ID opens `#/sent/<pageId>`.
+The reader fetches content through the [owner link](#sent-pages).
 
 **An ask's question as the hub composed it** (#171): `question` is the shrimp's bubble (the
 headline, then what the Yes rests on); `headline` is the question alone, the phone's title (a

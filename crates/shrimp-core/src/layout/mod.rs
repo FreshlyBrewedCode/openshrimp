@@ -20,6 +20,7 @@
 
 mod ask;
 mod byline;
+pub(crate) mod checklist;
 mod column;
 pub(crate) mod entities;
 mod parts;
@@ -370,8 +371,7 @@ pub fn layout(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> P
     layout_pane(widget, pane, now, measure)
 }
 
-/// [`layout`] without the grid of one's own form.
-fn layout_pane(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> PaneLayout {
+fn context<'a>(widget: &Widget, pane: &Pane, now: Ms, measure: &'a dyn Measure) -> Ctx<'a> {
     let size = pane.size;
     let real_step = Step::for_size(size.w, size.h);
     let step = pane.step.unwrap_or(real_step);
@@ -387,7 +387,7 @@ fn layout_pane(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> 
     } else {
         metrics::PANE.corner_shift
     } / 2.0;
-    let ctx = Ctx {
+    Ctx {
         step,
         size,
         corners: c,
@@ -412,7 +412,14 @@ fn layout_pane(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> 
             .as_ref()
             .map(|t| Str::time_forms(t, now))
             .unwrap_or_default(),
-    };
+    }
+}
+
+/// [`layout`] without the grid of one's own form.
+fn layout_pane(widget: &Widget, pane: &Pane, now: Ms, measure: &dyn Measure) -> PaneLayout {
+    let ctx = context(widget, pane, now, measure);
+    let (size, step, colors) = (ctx.size, ctx.step, ctx.colors);
+    let surface = pane.surface.unwrap_or(widget.own_surface());
 
     let els: Vec<El> = widget
         .elements

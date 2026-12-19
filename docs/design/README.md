@@ -845,12 +845,41 @@ at once and costs one tap. Nothing is drawn larger for touch.
 | a pane, a quarter or more             | 240 × 58 and up  | 9.4 mm and up | navigates                                                                                                        |
 | a strip, a peek                       | 240 × 30 to 34   | 4.9 to 5.5 mm | navigates only                                                                                                   |
 | a roster icon, "+N" (the grid)        | 22, cell 30 × 36 | 4.9 × 5.8 mm  | navigates, the nearest icon wins (#223); to be tried (fallback: a tap on the roster steps on, `ROSTER_STEPS_ON`) |
-| a list row, a toggle                  | rows of about 26 | 4.2 mm        | not yet: a row ticked by touch needs rows of 44                                                                  |
+| a list row, a toggle                  | rows of about 26 | 4.2 mm        | read-only at this density                                                                                        |
 | position dots, badges, pips, the mark | 8, 12, 8 × 4, 30 | 1.3 to 4.9 mm | never a target                                                                                                   |
 
 The numbers are `metrics.Touch` in `tokens.json`: `tapTravel` 12, `tapMs` 500, `flickTravel` 24,
 `flickMs` 400, `straight` 2, `palmQuietMs` 500, `edgeBand` 24, `shelfBand` 24, `liveMs` 400, `target` 44,
 `navigate` 30, `pillHitW` / `pillHitH` 120 / 46, `tileCell` 63.
+
+#### Focused shared checklist
+
+The [core prototype](../agents/core.md#focused-checklist-in-the-core-365) gives a shared
+List its own full-screen layout only on a link that negotiated row edits. The byline
+keeps the name and shows the visible range. The four slots are fixed, including on a
+short last page. A new list opens to the page with the first unfinished row, or the
+last page when all are done. The orange ring can move to another page as checks
+arrive. The page stays where the reader left it.
+
+Each slot spans x = 30 to 210 and is 44 units high, starting at y = 48, 92, 136 or 180.
+The dot sits on the slot's centre line. The words start at x = 56, step from 20 to 17
+and can take two lines at 15. A long word can break across those lines, with an
+ellipsis as the last resort. The dot and the words share one target. Neighbours meet
+at the boundary, which belongs to the lower row. Empty slots have no row target.
+
+- Flick up or press right for the next page, down or left for the previous one.
+  As on a grid, stepping past either end goes to the hub. Middle and a tap on the
+  byline leave focus as usual. Sideways, shelf and top-edge flicks keep their meanings.
+- Tap a row to check it, or tap a completed row to reopen it. Only a fresh offer
+  and a page at rest for 400 ms can take a tap. The marks always show what the hub
+  last sent. On a conflict or failure a short message replaces just the byline.
+- A split, a peek, an ordinary List and an older peer keep the usual read-only
+  layout. A tap on a small pane still opens it. Firmware and simulator activation
+  follow separately.
+
+Host renders show [rows 1–4](builds/checklist-first.png), [rows 5–8](builds/checklist-second.png),
+[a completed list](builds/checklist-done.png), [a stale edit](builds/checklist-stale.png)
+and [an unconfirmed save](builds/checklist-failed.png).
 
 ## What a pane says (round 5)
 
@@ -1060,8 +1089,8 @@ and 3), plus the root.
 | bar          | thins at a third; becomes the pane's bottom edge below that                                  | —                                                                                                           |
 | edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          | —                                                                                                           |
 | steps        | up to seven segments; ends in a check; drops below a third                                   | —                                                                                                           |
-| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     | not yet (rows of 26; ticking by touch needs 44)                                                             |
-| toggle       | becomes the words on / off below a half                                                      | not yet (as list rows)                                                                                      |
+| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     | only a [focused shared checklist](#focused-shared-checklist) in the core                                    |
+| toggle       | becomes the words on / off below a half                                                      | not yet                                                                                                     |
 | choice       | two buttons, down to a third; long left / right answer it, so does a tap                     | a tap answers at once (hit area ≥ 44: as drawn at 46, into the padding at 40 and 34)                        |
 | trend        | up to twelve bars; full and half only                                                        | —                                                                                                           |
 | celebrate    | happy shrimp and confetti; full screen only, ends a flow                                     | —                                                                                                           |

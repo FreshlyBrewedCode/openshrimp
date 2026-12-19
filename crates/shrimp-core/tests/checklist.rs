@@ -514,3 +514,6 @@ fn replacement_cannot_reuse_a_drawing_token() {
     assert_eq!(state(&h), RowState::Current);
     assert!(!h.row_down("w", 4));
 }
+
+#[path = "checklist/touch.rs"]
+mod touch;

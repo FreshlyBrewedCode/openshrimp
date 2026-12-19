@@ -594,8 +594,8 @@ text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `y
 ### Receiving checklist edits (#363)
 
 Firmware and the simulator still use the read-only path. The core implements the
-[receiver contract](../../packages/protocol/README.md#checklist-edits) for a caller
-that also implements row hit testing, screen coverage, feedback and timeouts.
+[receiver contract](../../packages/protocol/README.md#checklist-edits). The
+[focused layout and touch path](#focused-checklist-in-the-core-365) below wrap steps 3–4.
 
 1. In the verified encrypted `Connect::finish` callback, build and sign `Hello::for_link`
    as usual. A ready caller uses `to_json_with_rows()` to get the text and an optional
@@ -623,6 +623,52 @@ that also implements row hit testing, screen coverage, feedback and timeouts.
 `hub/rows.rs` holds at most eight drawings (the hub’s active display limit), one
 offer, one press and one pending number. The shared [recording](../../packages/protocol/checklist.json)
 is checked by the protocol tests and replayed in `tests/checklist.rs`.
+
+### Focused checklist in the core (#365)
+
+[Geometry and gestures](../design/README.md#focused-shared-checklist) follow Round 7.
+To reproduce the five 480 × 480 PNGs and run the receiver and touch tests, from the
+repo root run
+
+```sh
+nix develop -c cargo run -p shrimp-render --bin checklist -- docs/design/builds
+nix develop -c cargo test -p shrimp-core --test checklist
+```
+
+The host uses the protocol recording with synthetic labels and the core rasterizer
+in column strips. The signed hello fields are stand-ins. No connection is opened.
+
+For a future device integration, keep one `touch::rows::RowTouch` beside the
+`Recogniser` and use the same monotonic clock for presentation and input.
+
+1. Before input and whenever screen ownership changes, call `Hub::cover_rows` with
+   the combined condition. Include `screen::cover(&panel).covered()`, dim or asleep,
+   any layer above the scene, local overlay animation and any transition. Consume
+   wake contacts. On uncover, clear the cover and request a fresh resting frame even
+   if the hub sent nothing. Hub talk also revokes the offer and needs a new one.
+2. At rest try `Hub::compose_rows(&frame, &measure, feedback)`. This captures
+   `row_render()` before layout and returns a `RowFrame` with its `display` and the
+   hit boxes from the actual keyed dots. Draw it directly, bypassing the ordinary
+   List cache and content morph. Keep normal position dots. After the last strip,
+   call `page.present(&mut hub, &frame, now)` with that frame. It calls
+   `settled_rows` and installs hits only for a matching receipt. A page turn
+   invalidates the receipt even on a round trip with identical geometry. A redraw
+   of the same view keeps its rest clock. For `None` use the ordinary composition
+   and `settled_rows(&frame, None)` at rest.
+3. For scene input pass **every** sample and `recogniser.feed(sample, now)` to
+   `rows.feed(&mut hub, sample, touch, now, &mut outbox)`, even when `touch` is
+   `None`. Forward a polled cancellation with `Sample::up()`. A tap reports its
+   start, so the adapter checks every point and the last position before lift.
+   `RowAction::Pass` continues ordinary routing including flicks. Stop on
+   `Consumed`. For `Send(n, text)` send once and handle timeouts as above. Cancel
+   a press when another input takes over. Route short presses and `Action::Step`
+   through `Hub::press` as for grids. Redraw when taken locally. A page turn
+   changes no widget revision and needs no hub event.
+4. Drain results as in step 5 above. While the same list remains visible, pass
+   the result as `feedback` for a short interval, then redraw with `None`. The
+   caller owns the timer and can use `RowResult::feedback()` elsewhere if the
+   list has gone away. The page stays readable between offers, with taps blocked
+   until the new drawing and offer settle.
 
 ### Touch (`touch`, #145)
 

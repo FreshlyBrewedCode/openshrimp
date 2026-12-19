@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Clock, Log } from "./hub.ts";
+import { PageInbox } from "./pages.ts";
 import { Scheduler } from "./schedule.ts";
 import { DocStore, VersionedStore } from "./store.ts";
 
@@ -13,10 +14,11 @@ import { DocStore, VersionedStore } from "./store.ts";
  *     stores/<id>.json        each app's store: one JSON document, ≤ 64 KiB
  *     runtime/<id>.json       what the runtime keeps per app: paused, the widgets it shows
  *     agents/agent-<id>.json  each reported agent: its last report, filled in, and its timers
+ *     pages/inbox.json        sent pages, read times, Keep and delivery receipts
  *     brain/<role>.json       the brain's session id per role (brain/acp.ts); brain/<role>/ its cwd
  *
- * Opening reads nothing but the schedule files and creates nothing (but for moving an old
- * `schedules.json` into `schedules/`); directories appear on the
+ * Opening reads schedules and the page inbox. It prunes expired pages and moves an old
+ * `schedules.json` into `schedules/`. Directories appear on the
  * first write. Other live widgets are not here: they stay in memory (see docs/agents/hub.md).
  */
 
@@ -41,6 +43,7 @@ export interface Data {
   runtime: DocStore;
   /** The reported agents, `agent-<id>` (agents.ts). */
   agents: DocStore;
+  pages: PageInbox;
   schedules: Scheduler;
 }
 
@@ -56,6 +59,7 @@ export function openData(dir: string, opts: { clock: Clock; log?: Log; timeZone?
     stores: new DocStore(join(dir, "stores"), { maxBytes: MAX_STORE_BYTES, log }),
     runtime: new DocStore(join(dir, "runtime"), { maxBytes: MAX_RUNTIME_BYTES, log }),
     agents: new DocStore(join(dir, "agents"), { maxBytes: MAX_AGENT_BYTES, log }),
+    pages: new PageInbox(dir, opts.clock, log),
     schedules: new Scheduler({
       dir,
       clock: opts.clock,

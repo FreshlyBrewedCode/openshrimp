@@ -105,6 +105,9 @@ A phone page has its own versioned catalog in `packages/schema` ([ADR 0018](adr/
 The author supplies a title and parts in reading order (text, links, comparisons and short trends).
 The reader owns the layout and the hub supplies trusted sender information separately. Live parts
 will share typed hub data with widgets. Each view has its own lifetime.
+The hub keeps [one inbox](agents/hub.md#page-inbox) across the owner’s phones. Acknowledging a
+read starts a seven-day clock unless kept. Unread pages wait, up to twenty. Each series replaces
+its preceding unkept edition within that sender’s inbox history.
 
 ## Live data
 

@@ -605,7 +605,7 @@ export async function callTool(
       if (!a.success) return badArgs(a.error);
       const { ids, only, kind } = a.data;
       // A sweep (all) goes by the hub's own rules (`sweep`), the same as the tile "Clear".
-      const chosen = ids ?? hub.sweep({ only, kind });
+      const chosen = ids ?? hub.sweep({ only, kind }, by);
       return putAwayAnswer(hub.putAway(chosen, by, { named: ids !== undefined }));
     }
     case "show_agents": {

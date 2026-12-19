@@ -48,7 +48,7 @@ import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { MemorySecretStore } from "./secrets/index.ts";
 import { serve, type ServeOptions, type Serving } from "./server.ts";
-import { deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
+import { cpuSpec, deviceKey, SecureDevice, type DeviceKey } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 import { writeTools } from "./connections/tools.ts";
 import { JoinFlow, PHONE_WINDOW_MS } from "./phone-api.ts";
@@ -505,6 +505,23 @@ describe("the owner role: the state it pushes", () => {
     const all = JSON.stringify([hubTopic.get(), shrimps.get(), screen.get(), settings.get()]);
     expect(all).not.toContain("super-secret-value-123");
     void s;
+  });
+
+  test("private widget contents stay out of the phone's screen and shrimp summaries", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const { device } = await shrimp(h);
+    const spec = cpuSpec();
+    spec.elements.label.props.text = "canary";
+    const shown = h.serving.hub.showPrivate(spec);
+    if (!shown.ok) throw Error(shown.error);
+    const definition = await device.until((m) => m.t === "define" && m.id === shown.id);
+    expect(JSON.stringify(definition)).toContain("canary");
+    const screen = await topic<ScreenState>(p.link, "screen:desk");
+    const shrimps = await topic<ShrimpItem[]>(p.link, "shrimps");
+    expect(JSON.stringify(screen.get()?.widgets[shown.id])).toContain("Private widget");
+    expect(shrimps.get()?.[0]?.showing).toContain("Private widget");
+    expect(JSON.stringify([screen.get(), shrimps.get(), h.lines])).not.toContain("canary");
   });
 
   test("the agents' grid (#215): the shrimp's line says how many and what needs you", async () => {

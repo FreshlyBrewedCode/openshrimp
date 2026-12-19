@@ -1,3 +1,4 @@
+import { BRAIN_OWNER } from "./brain/brain.ts";
 import { gridChange, GridBatch } from "./grid-patches.ts";
 import { errorMs, QUESTION_TAKES_MS } from "./bubble-time.ts";
 import { randomBytes } from "node:crypto";
@@ -46,6 +47,7 @@ import {
 } from "@openshrimp/protocol";
 import {
   formatIssues,
+  INTERACTIVE,
   PROFILE_IDS,
   SCHEMA_VERSION,
   validateWidget,
@@ -404,6 +406,8 @@ interface Live {
   id: string;
   spec: WidgetSpec;
   state: Record<string, unknown>;
+  /** For paired encrypted screens only. The ordinary spec and state are safe to publish. */
+  privateView?: { spec: WidgetSpec; state: Record<string, unknown> };
   /** Bumped when the shape changes (a new `define`); value changes go out as patches. */
   rev: number;
   shape: string;
@@ -442,7 +446,7 @@ interface Session {
    */
   catalog1: { elements: readonly string[] | undefined } | null;
   /** What this device holds: per widget the rev and compiled form last sent. */
-  sent: Map<string, { rev: number; compiled: CompiledWidget }>;
+  sent: Map<string, { rev: number; compiled: CompiledWidget; privateView: boolean }>;
   lastScene: string;
   cancelHello: (() => void) | null;
   /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
@@ -780,18 +784,85 @@ export class Hub {
       }
       return r.ok ? { ok: true, id, warnings: checked.warnings } : r;
     }
+    this.add(
+      {
+        id,
+        spec: checked.spec,
+        state: checked.state,
+        owner,
+        settled: opts.quiet === true,
+        ...(life ? { life } : {}),
+      },
+      opts.since,
+    );
+    return { ok: true, id, warnings: checked.warnings };
+  }
+
+  /**
+   * Internal producer only. Supply a complete drawing each time. An id refreshes an existing
+   * private widget, never creates one or resurrects a dismissal. No values in errors or warnings.
+   */
+  showPrivate(input: unknown, id?: string): Result<{ id: string }> {
+    const w = id === undefined ? undefined : this.widgets.get(id);
+    if (id !== undefined && !w?.privateView) return { ok: false, error: "No such private widget." };
+    const checked = this.check(input, undefined);
+    if (!checked.ok) return { ok: false, error: "Invalid private widget." };
     const { spec, state } = checked;
+    const { status, surface } = rootProps(spec);
+    if (
+      status === "needs-you" ||
+      Object.values(spec.elements).some(
+        (e) => e.type !== "Widget" && (e.type === "Entities" || INTERACTIVE.includes(e.type)),
+      )
+    )
+      return { ok: false, error: "Private widgets are display only." };
+
+    // Only the layout inputs are shared. Even element keys, the byline and the seed can carry
+    // private data. Build the public view from scratch before any flush or scene change.
+    const placeholder: WidgetSpec = {
+      schemaVersion: SCHEMA_VERSION,
+      root: "widget",
+      elements: {
+        widget: {
+          type: "Widget",
+          props: { status, ...(surface ? { surface } : {}) },
+          children: ["headline", "label"],
+        },
+        headline: { type: "Headline", props: { text: "Paired only" } },
+        label: { type: "Label", props: { text: "Private widget" } },
+      },
+    };
+    const view = { spec, state: structuredClone(state) };
+    if (w?.privateView) {
+      const renew = shapeOf(spec) !== shapeOf(w.privateView.spec);
+      const news = JSON.stringify(spec) !== JSON.stringify(w.privateView.spec);
+      w.privateView = view;
+      this.replace(w, placeholder, {}, false, news, renew);
+      return { ok: true, id: w.id };
+    }
+    const fresh = this.newId(16);
+    this.add({
+      id: fresh,
+      spec: placeholder,
+      state: {},
+      owner: "hub",
+      settled: false,
+      privateView: view,
+    });
+    return { ok: true, id: fresh };
+  }
+
+  private add(
+    widget: Pick<Live, "id" | "spec" | "state" | "owner" | "settled" | "life" | "privateView">,
+    since?: number,
+  ) {
+    const { id, spec, settled } = widget;
     const w: Live = {
-      id,
-      spec,
-      state,
+      ...widget,
       rev: this.reviveRev(id),
       shape: shapeOf(spec),
-      owner,
       lastFlush: -Infinity,
       timer: null,
-      settled: opts.quiet === true,
-      ...(life ? { life } : {}),
     };
     this.widgets.set(id, w);
     this.flush(w);
@@ -801,10 +872,9 @@ export class Hub {
       widget: id,
       status: root.status,
       surface: osSurface(spec),
-      ...(opts.since !== undefined ? { since: opts.since } : {}),
-      ...(opts.quiet ? { quiet: true } : {}),
+      ...(since !== undefined ? { since } : {}),
+      ...(settled ? { quiet: true } : {}),
     });
-    return { ok: true, id, warnings: checked.warnings };
   }
 
   /**
@@ -826,6 +896,8 @@ export class Hub {
       };
     const denied = by && this.denied(w, by);
     if (denied) return denied;
+    if (w.privateView)
+      return { ok: false, error: "Only the private producer can update this widget." };
     const seed = (change.widget as { state?: Record<string, unknown> } | undefined)?.state;
     const checked = this.check(change.widget ?? w.spec, { ...w.state, ...seed, ...change.state });
     if (!checked.ok) return checked;
@@ -890,7 +962,7 @@ export class Hub {
         out.missing.push(id);
         continue;
       }
-      const denied = by && this.denied(w, by);
+      const denied = by && this.denied(w, by, "visibility");
       if (denied) {
         out.refused.push({ id, error: denied.error });
         continue;
@@ -919,12 +991,17 @@ export class Hub {
    * away would do (`putAwayOf`: finished is dismissed, alive is hidden). Open questions are in it
    * and spared by `putAway`, so its answer can say so.
    */
-  sweep(filter: { only?: "finished" | "alive"; kind?: string } = {}): string[] {
+  sweep(filter: { only?: "finished" | "alive"; kind?: string } = {}, by?: Actor): string[] {
     const { only, kind } = filter;
     return this.snapshot()
       .widgets.filter((w) => {
-        const root = w.spec.elements[w.spec.root]?.props as { kind?: string } | undefined;
-        if (kind && (root?.kind ?? "app") !== kind) return false;
+        // The assistant can put away its timers by kind. A compose token cannot probe their kind.
+        if (kind) {
+          const privateView =
+            by?.owner === BRAIN_OWNER && by.compose && this.widgets.get(w.id)?.privateView;
+          if ((rootProps(privateView ? privateView.spec : w.spec).kind ?? "app") !== kind)
+            return false;
+        }
         const as = this.putAwayOf(w.id);
         if (only === "finished" && as !== "dismiss") return false;
         if (only === "alive" && as !== "hide") return false;
@@ -992,14 +1069,22 @@ export class Hub {
     const w = this.widgets.get(id);
     const was = this.where(id);
     if (!w || !was) return { ok: false, error: `No widget "${id}" is live; show it again.` };
-    const denied = by && this.denied(w, by);
+    const denied = by && this.denied(w, by, "visibility");
     if (denied) return denied;
     this.input({ type: "bring-back", widget: id });
     return { ok: true, was, now: this.where(id) ?? was };
   }
 
   /** The refusal when `by` may not change `w`, else null. */
-  private denied(w: Live, by: Actor): { ok: false; error: string } | null {
+  private denied(
+    w: Live,
+    by: Actor,
+    action: "change" | "visibility" = "change",
+  ): { ok: false; error: string } | null {
+    if (w.privateView) {
+      if (action === "visibility" && by.owner === BRAIN_OWNER && by.compose) return null;
+      return { ok: false, error: `Widget "${w.id}" is managed by the hub.` };
+    }
     if (mayChange(w.owner, by)) return null;
     return {
       ok: false,
@@ -1033,9 +1118,9 @@ export class Hub {
     });
   }
 
-  private newId(): string {
+  private newId(bytes = 4): string {
     let id: string;
-    do id = `w-${randomBytes(4).toString("hex")}`;
+    do id = `w-${randomBytes(bytes).toString("hex")}`;
     while (this.widgets.has(id));
     return id;
   }
@@ -1129,10 +1214,20 @@ export class Hub {
 
   /** Send what this device lacks of the widget; false when it was up to date. */
   private sendWidget(d: Session, w: Live): boolean {
-    const v2 = compile(w.spec, w.state, d.support);
+    // Check here, including on a delayed flush or fresh hello. The device-store watch can
+    // arrive after a removal. Diff only against what this connection actually received.
+    const view = w.privateView && this.privateScreen(d) ? w.privateView : w;
+    const v2 = compile(view.spec, view.state, d.support);
     const compiled = d.catalog1 ? toCatalog1(v2, d.catalog1.elements) : v2;
-    const sent = d.sent.get(w.id);
-    d.sent.set(w.id, { rev: w.rev, compiled });
+    const privateView = view !== w;
+    let sent = d.sent.get(w.id);
+    // Pairing can change independently of the drawing revision. Receivers ignore a
+    // repeated define until they forget the old one. Never patch across that boundary.
+    if (sent && sent.privateView !== privateView) {
+      this.send(d, { t: "forget", id: w.id });
+      sent = undefined;
+    }
+    d.sent.set(w.id, { rev: w.rev, compiled, privateView });
     const previous = sent?.rev === w.rev ? sent.compiled : null;
     if (sent && d.grids) {
       const change = gridChange(w.id, sent.rev, sent.compiled, compiled, w.rev);
@@ -1145,6 +1240,8 @@ export class Hub {
         )
           return false;
         d.grids.add(change);
+        // Never leave private shelf lines queued across a pairing change.
+        if (privateView) d.grids.flush();
         return true;
       }
     }
@@ -1332,9 +1429,21 @@ export class Hub {
    * a status change and the move it causes are one transition); send the scene if it changed;
    * drop widgets the OS let go of.
    */
-  private input(input: OsInput) {
+  private input(input: OsInput, buttonFrom?: Session) {
     const now = this.clock.now();
-    const next = this.arranged(reduce(this.os, input, now), now);
+    const reduced = reduce(this.os, input, now);
+    // Older firmware dismisses a notice with a long top press, without naming the widget.
+    // Check the actual reduction: a peek may have expired on this very press.
+    if (
+      buttonFrom &&
+      reduced.widgets.length < this.os.widgets.length &&
+      this.os.widgets.some(
+        (w) => this.widgets.get(w.id)?.privateView && !reduced.widgets.some((x) => x.id === w.id),
+      ) &&
+      !this.privateScreen(buttonFrom)
+    )
+      return this.error(buttonFrom, "invalid", "a private widget needs a paired encrypted screen");
+    const next = this.arranged(reduced, now);
     if (next === this.os) {
       // A hidden widget's new content: the open shelf shows it.
       if (!this.batching) this.updateShelf();
@@ -1396,12 +1505,13 @@ export class Hub {
   }
 
   /** The shelf composed from the widgets as they are now. */
-  private shelfNow(): WidgetSpec | null {
+  private shelfNow(includePrivate = false): WidgetSpec | null {
     return shelfSpec(
       this.os,
       (id) => {
         const w = this.widgets.get(id);
-        return w && ({ ...w.spec, state: w.state } as WidgetSpec);
+        const view = includePrivate && w?.privateView ? w.privateView : w;
+        return view && ({ ...view.spec, state: view.state } as WidgetSpec);
       },
       this.clock.now(),
       this.utcOffset,
@@ -1431,6 +1541,9 @@ export class Hub {
     if (w.shape !== shape) w.rev++;
     w.spec = spec;
     w.shape = shape;
+    if (shelved(this.os).some((entry) => this.widgets.get(entry.id)?.privateView))
+      w.privateView = { spec: this.shelfNow(true)!, state: {} };
+    else delete w.privateView;
     this.shelfLive = w;
     if (!only) {
       w.timer?.();
@@ -1473,6 +1586,11 @@ export class Hub {
     const entry = shelved(this.os).find((w) => shelfItemId(w) === e.value);
     if (!entry || !this.os.shelf)
       return this.error(d, "invalid", `"${e.value}" is not on the shelf (it changed meanwhile)`);
+    if (
+      this.widgets.get(entry.id)?.privateView &&
+      (e.element !== "items" || !this.privateScreen(d))
+    )
+      return this.error(d, "invalid", "a private widget needs a paired encrypted screen");
     this.bringBack(entry.id);
     this.log(`${entry.id}: brought back from the shelf on device ${device}`);
   }
@@ -1655,13 +1773,22 @@ export class Hub {
       });
   }
 
+  private stillPaired(key: string): boolean {
+    const record = this.signIn.directory.lookup(key);
+    return !!record && !record.phone;
+  }
+
+  private privateScreen(d: Session): boolean {
+    return !d.refusing && !!d.link.secure && !!d.who?.key && this.stillPaired(d.who.key);
+  }
+
   /**
    * Close the connections of signed devices that are no longer paired (`device remove`). The
    * server calls it when the device store changes.
    */
   recheckDevices() {
     for (const d of [...this.devices])
-      if (d.who?.key && !this.signIn.directory.lookup(d.who.key)) {
+      if (d.who?.key && !this.stillPaired(d.who.key)) {
         this.log(`device ${describeDevice(d.who)} was removed: closing its connection`);
         this.fatal(d, "not-paired", `not paired any more: key ${d.who.fingerprint}`);
       }
@@ -2109,7 +2236,7 @@ export class Hub {
 
   private handleEvent(d: Session, e: Event) {
     if (e.kind === "button")
-      return this.input({ type: "button", button: e.button, press: e.press });
+      return this.input({ type: "button", button: e.button, press: e.press }, d);
     if (e.kind === "shelf" || ("widget" in e && e.widget === SHELF_WIDGET))
       return this.shelfEvent(d, e);
     if (
@@ -2294,13 +2421,20 @@ export class Hub {
     // The control centre's tile "Clear" (#255): the sweep the assistant's `put_away` with `all`
     // does, as the hub itself (the person on the device clears every owner's widgets).
     if (e.kind === "clear") {
-      const r = this.putAway(this.sweep(), undefined, { onDevice: true });
+      const ids = this.sweep();
+      const allowed =
+        ids.some((id) => this.widgets.get(id)?.privateView) && !this.privateScreen(d)
+          ? ids.filter((id) => !this.widgets.get(id)?.privateView)
+          : ids;
+      const r = this.putAway(allowed, undefined, { onDevice: true });
       return this.log(
         `clear on device ${describeDevice(d.who!)}: ${r.dismissed.length} dismissed, ${r.hidden.length} hidden, ${r.spared.length} spared`,
       );
     }
     const w = this.widgets.get(e.widget);
     if (!w) return this.error(d, "unknown-widget", `no widget "${e.widget}"`);
+    if (w.privateView && ((e.kind !== "dismiss" && e.kind !== "tap") || !this.privateScreen(d)))
+      return this.error(d, "invalid", "not available on a private widget");
     // Sent away on the device (a hold of left, a flick to the side): put away (ADR 0017). A
     // finished widget is dismissed and its owner hears it; one that is alive goes to the shelf
     // and its owner hears nothing; a question is never put away.

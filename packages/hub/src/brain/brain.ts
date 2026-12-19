@@ -12,6 +12,9 @@
  * `answerApproval` (Yes / No on the device).
  */
 
+/** The owner of the widgets the brain makes over MCP (not `token:<name>`: no user token can take it). */
+export const BRAIN_OWNER = "brain";
+
 export const BRAIN_ROLES = ["assistant", "cheap"] as const;
 export type BrainRole = (typeof BRAIN_ROLES)[number];
 

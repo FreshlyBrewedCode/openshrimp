@@ -10,6 +10,7 @@ import {
   fromBase64url,
   MAX_AUDIO_FRAME,
   pcm16Bytes,
+  SHELF_WIDGET,
   toBase64url,
 } from "@openshrimp/protocol";
 import { FakeBrain } from "./brain/fake.ts";
@@ -17,7 +18,16 @@ import { FakeSpeech } from "./voice/fake.ts";
 import { DeviceStore, loadHubId } from "./devices.ts";
 import { LINK_KEY_FILE, loadLinkKey } from "./link-key.ts";
 import { serve, type ServeOptions, type Serving } from "./server.ts";
-import { cpuSpec, deviceKey, hello, ReferenceDevice, SecureDevice, waitFor } from "./test-kit.ts";
+import { PATCH_INTERVAL_MS } from "./hub.ts";
+import {
+  cpuSpec,
+  deviceKey,
+  hello,
+  ManualClock,
+  ReferenceDevice,
+  SecureDevice,
+  waitFor,
+} from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
 
 // Protocol version 3 for real: Bun.serve, real WebSockets, the WebAssembly link on both ends.
@@ -317,6 +327,190 @@ describe("version 2 next to it: today's firmware, byte for byte", () => {
     expect(serving.hub.connectedDevices()).toMatchObject([{ name: "desk", encrypted: true }]);
     expect(readFileSync(devices.file, "utf8")).toBe(before);
     expect(fromBase64url(desk.key)).not.toBeNull();
+  });
+});
+
+describe("private widgets on the shared scene", () => {
+  const list = (word: string, status = "working") => ({
+    schemaVersion: 2,
+    root: "root",
+    elements: {
+      root: { type: "Widget", props: { status, since: "canary" }, children: ["canary", "name"] },
+      canary: { type: "List", props: { rows: [{ text: word, state: "todo" }] } },
+      name: { type: "Label", props: { text: { $state: "/name" } } },
+    },
+    state: { name: `canary ${word}` },
+  });
+
+  test("sync, patch, open shelf, reconnect and completion keep the same slots with separate contents", async () => {
+    const clock = new ManualClock();
+    const { serving, devices, hubKey, loopUrl, lines } = start({ clock });
+    const { hub } = serving;
+    const old = deviceKey();
+    devices.add("paired", desk.key);
+    devices.add("legacy", old.key);
+    const shown = hub.showPrivate(list("first"));
+    if (!shown.ok) throw Error(shown.error);
+    const { id } = shown;
+    const { device: paired } = await secure(loopUrl, hubKey, desk, {
+      extra: { gridPatches: true },
+    });
+    const { device: unpaired } = await secure(loopUrl, hubKey, deviceKey(), {
+      extra: { gridPatches: true, device: "guest" },
+    });
+    const { device: plainOld } = await plain(loopUrl, old, { extra: { catalog: 1 } });
+    for (const d of [paired, unpaired, plainOld])
+      expect(await d.until((m) => m.t === "scene")).toMatchObject({
+        scene: { panes: [{ widget: id }] },
+      });
+    expect(JSON.stringify(paired.messages)).toContain("canary first");
+    expect(JSON.stringify([await health(serving), hub.snapshot(), hub.get(id)])).not.toContain(
+      "canary",
+    );
+    for (const d of [unpaired, plainOld])
+      expect(JSON.stringify(d.messages)).toContain("Private widget");
+
+    const events: unknown[] = [];
+    hub.onWidgetEvent((e) => events.push(e));
+    for (const d of [unpaired, paired]) {
+      d.send({ t: "event", kind: "toggle", widget: id, element: "canary", value: true });
+      d.send({ t: "event", kind: "choose", widget: id, element: "canary", value: "canary", n: 10 });
+      await d.until((m) => m.t === "ack" && m.n === 10);
+    }
+    unpaired.send({ t: "event", kind: "dismiss", widget: id });
+    unpaired.send({ t: "event", kind: "clear", n: 11 });
+    await unpaired.until((m) => m.t === "ack" && m.n === 11);
+    expect(events).toEqual([]);
+    expect(hub.where(id)).toBe("screen");
+    expect(hub.showPrivate(list("second"), id)).toEqual(shown);
+    clock.advance(PATCH_INTERVAL_MS);
+    expect(JSON.stringify(await paired.until((m) => m.t === "patch" && m.id === id))).toContain(
+      "canary second",
+    );
+    paired.send({ t: "event", kind: "dismiss", widget: id });
+    paired.send({ t: "event", kind: "shelf" });
+    const shelf = await paired.until((m) => m.t === "define" && m.id === SHELF_WIDGET);
+    expect(JSON.stringify(shelf)).toContain("canary second");
+    expect(hub.where(id)).toBe("shelf");
+    const publicShelf = await unpaired.until((m) => m.t === "define" && m.id === SHELF_WIDGET);
+    expect(JSON.stringify(publicShelf)).toContain("Private widget");
+    if (publicShelf?.t !== "define") throw Error("missing shelf");
+    const [item] = publicShelf.elements[0]!.props.items as [{ id: string }];
+    const choose = {
+      t: "event",
+      kind: "choose",
+      widget: SHELF_WIDGET,
+      element: "items",
+      value: item.id,
+    } as const;
+    unpaired.send({ ...choose, n: 1 });
+    await unpaired.until((m) => m.t === "ack" && m.n === 1);
+    expect(hub.where(id)).toBe("shelf");
+    expect(hub.showPrivate(list("third"), id)).toEqual(shown);
+    clock.advance(PATCH_INTERVAL_MS);
+    expect(JSON.stringify(await paired.until((m) => m.t === "grids"))).toContain("canary third");
+
+    // An older protocol inside Noise still has the device role on reconnect.
+    const { device: again } = await secure(loopUrl, hubKey, desk, { extra: { v: 2, catalog: 1 } });
+    await again.until((m) => m.t === "scene");
+    for (const key of [id, SHELF_WIDGET])
+      expect(
+        JSON.stringify(again.messages.find((m) => m.t === "define" && m.id === key)),
+      ).toContain("canary third");
+    const { device: guest } = await secure(loopUrl, hubKey, deviceKey());
+    await guest.until((m) => m.t === "scene");
+    again.send(choose);
+    await again.until((m) => m.t === "forget" && m.id === SHELF_WIDGET);
+    expect(hub.fullScreen()).toBe(id);
+    again.send({ t: "event", kind: "clear", n: 2 });
+    await again.until((m) => m.t === "ack" && m.n === 2);
+    expect(hub.where(id)).toBe("shelf");
+    expect(hub.showPrivate(list("last", "notice"), id)).toEqual(shown);
+    expect(hub.where(id)).toBe("screen");
+    expect(
+      JSON.stringify(await again.until((m) => m.t === "define" && m.id === id && m.rev === 1)),
+    ).toContain("canary last");
+    for (const d of [plainOld, unpaired, guest]) {
+      await d.until((m) => m.t === "define" && m.id === id && m.rev === 1);
+      expect(JSON.stringify(d.messages)).not.toMatch(
+        /canary|first|second|third|last|1 of 1|0 of 1/,
+      );
+    }
+    unpaired.send({ t: "event", kind: "button", button: "top", press: "long", n: 12 });
+    await unpaired.until((m) => m.t === "ack" && m.n === 12);
+    expect(hub.has(id)).toBe(true);
+    again.send({ t: "event", kind: "button", button: "top", press: "long" });
+    await again.until((m) => m.t === "forget" && m.id === id);
+    expect(hub.has(id)).toBe(false);
+    expect(JSON.stringify([await health(serving), lines, events])).not.toContain("canary");
+    expect([
+      ...paired.oddities,
+      ...again.oddities,
+      ...unpaired.oddities,
+      ...guest.oddities,
+    ]).toEqual([]);
+  });
+
+  test("a receiver ignoring repeated revisions changes views across a pairing gap", async () => {
+    const clock = new ManualClock();
+    const { serving, devices, hubKey, loopUrl } = start({ clock });
+    devices.add("paired", desk.key);
+    const { device } = await secure(loopUrl, hubKey, desk);
+    const shown = serving.hub.showPrivate(list("initial"));
+    if (!shown.ok) throw Error(shown.error);
+    const { id } = shown;
+    // Both ShrimpOS and the lab ignore a define for a revision they still hold.
+    const drawing = () => {
+      let held: { rev: number; elements: unknown } | undefined;
+      for (const m of device.messages) {
+        if (m.t === "forget" && m.id === id) held = undefined;
+        if (m.t === "define" && m.id === id && held?.rev !== m.rev) held = m;
+      }
+      return JSON.stringify(held?.elements);
+    };
+    await device.until((m) => m.t === "define" && m.id === id);
+    expect(drawing()).toContain("canary initial");
+    for (const [word, expected] of [
+      ["removed", "Private widget"],
+      ["again", "canary again"],
+    ] as const) {
+      if (word === "removed") devices.remove("paired");
+      else devices.add("paired", desk.key);
+      const before = device.messages.length;
+      expect(serving.hub.showPrivate(list(word), id)).toEqual(shown);
+      clock.advance(PATCH_INTERVAL_MS);
+      await device.until(
+        (m) => m.t === "define" && m.id === id && device.messages.indexOf(m) >= before,
+      );
+      expect(drawing()).toContain(expected);
+      expect(drawing()).not.toContain("canary removed");
+    }
+  });
+
+  test("removal and a change to the phone role take effect before the watch fires", async () => {
+    const clock = new ManualClock();
+    const { serving, devices, hubKey, loopUrl } = start({ clock });
+    const { hub } = serving;
+    devices.add("paired", desk.key);
+    const { device } = await secure(loopUrl, hubKey, desk, { extra: { gridPatches: true } });
+    const shown = hub.showPrivate(list("initial"));
+    if (!shown.ok) throw Error(shown.error);
+    const { id } = shown;
+    await device.until((m) => m.t === "define" && m.id === id);
+    hub.putAway([id]);
+    device.send({ t: "event", kind: "shelf" });
+    await device.until((m) => m.t === "define" && m.id === SHELF_WIDGET);
+    device.messages.length = 0;
+    expect(hub.showPrivate(list("pending"), id)).toEqual(shown);
+    devices.remove("paired");
+    clock.advance(PATCH_INTERVAL_MS);
+    devices.enrol("phone", desk.key, { device: "mobile", profile: "phone", firmware: "test" });
+    expect(hub.showPrivate(list("phone-only", "notice"), id)).toEqual(shown);
+    hub.recheckDevices();
+    expect(await device.untilClosed()).toBe(true);
+    expect(device.messages.at(-1)).toMatchObject({ t: "error", code: "not-paired" });
+    expect(JSON.stringify(device.messages)).not.toMatch(/canary|pending|phone-only/);
+    expect(device.oddities).toEqual([]);
   });
 });
 

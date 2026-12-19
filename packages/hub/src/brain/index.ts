@@ -37,9 +37,6 @@ export { HARNESS_POLICY, policyFor, RUNS_WITHOUT_ASKING, TOOL_POLICY } from "./p
 export { CHEAP_INSTRUCTIONS, complete, compress, type CheapResult } from "./cheap.ts";
 export { BrainLog, formatEntry, readBrainLog } from "./log.ts";
 
-/** The owner of the widgets the brain makes over MCP (not `token:<name>`: no user token can take it). */
-export const BRAIN_OWNER = "brain";
-
 const INSTRUCTIONS = readFileSync(new URL("./instructions.md", import.meta.url), "utf8").trim();
 
 /**

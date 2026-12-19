@@ -104,7 +104,7 @@ A widget is **content**, not layout ([ADR 0002](adr/0002-widget-format.md)):
 A phone page has its own versioned catalog in `packages/schema` ([ADR 0018](adr/0018-pages-and-widgets.md)).
 The author supplies a title and parts in reading order (text, links, comparisons and short trends).
 The reader owns the layout and the hub supplies trusted sender information separately. Live parts
-will share typed hub data with widgets. Each view has its own lifetime.
+use typed hub resources independently of widgets. Each view has its own lifetime.
 The assistant can [send a requested page](agents/hub.md#asking-for-a-page) with the write-only
 MCP tool `send_page`. The hub binds the brain or verified compose token to the delivery.
 Watched agents and scheduled apps have no page tools. The brain log records the outcome alone.
@@ -122,8 +122,10 @@ answer asks. Device messages, HTTP endpoints and MCP expose no inbox reads.
 
 [Shared lists and countdowns](agents/hub.md#shared-resources) have their own private snapshot.
 The hub derives timer work from the committed resources at startup and after every change.
-Page expiry and widget visibility leave them alone. The hub can privately [bind a Text part](agents/hub.md#page-bindings)
-to an assistant resource when it delivers a page. The v1 body stays static. An enrolled
+Page expiry and widget visibility leave them alone. Only the built-in assistant’s in-memory token
+can discover or call [`live_page`](agents/hub.md#live-pages-from-the-assistant) over MCP.
+It creates and finds its own sources, changes them by exact version and delivers letters
+with [Text parts bound to them](agents/hub.md#page-bindings). The v1 body stays static. An enrolled
 phone can separately [watch one delivery](../packages/protocol/README.md#live-parts-on-one-open-page)
 per link. The hub checks the current watch, offered rows and durable revision on every
 edit under [ADR 0018](adr/0018-pages-and-widgets.md).

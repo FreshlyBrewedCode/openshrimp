@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Talk } from "@openshrimp/protocol";
-import type { Page } from "@openshrimp/schema";
+import type { Page, Resource } from "@openshrimp/schema";
 import { APPROVAL_TIMEOUT_MS } from "./brain/brain.ts";
 import { FakeBrain, type FakeBrainOptions, type FakeTurn } from "./brain/fake.ts";
 import {
@@ -114,9 +114,9 @@ async function start(
   opts: Partial<ServeOptions> & { roles?: unknown; fake?: Partial<FakeBrainOptions> } = {},
 ): Promise<Env> {
   const config = mkdtempSync(join(tmpdir(), "osh-talk-config-"));
-  const data = mkdtempSync(join(tmpdir(), "osh-talk-data-"));
+  const data = opts.dataDir ?? mkdtempSync(join(tmpdir(), "osh-talk-data-"));
   cleanups.push(() => rmSync(config, { recursive: true, force: true }));
-  cleanups.push(() => rmSync(data, { recursive: true, force: true }));
+  if (!opts.dataDir) cleanups.push(() => rmSync(data, { recursive: true, force: true }));
   const roles = "roles" in opts ? opts.roles : { assistant: { acp: { agent: "claude-code" } } };
   if (roles !== undefined) writeFileSync(join(config, "brain.json"), JSON.stringify(roles));
   const clock = new ManualClock(Date.now());
@@ -1488,6 +1488,7 @@ describe("the tool table", () => {
       "reply",
       "say",
       "send_page",
+      "live_page",
       "list",
       "guide",
       "app_list",
@@ -1704,6 +1705,255 @@ describe("send_page over MCP", () => {
     const retired = await send(client);
     expect(retired.isError).toBe(true);
     expect(JSON.stringify(retired)).toContain("replaced");
+  });
+});
+
+describe("live_page over MCP", () => {
+  const draft = { requestId: "private-list", kind: "list", rows: ["Private towel", "Private cap"] };
+  const page: Page = {
+    schemaVersion: 1,
+    title: "Private visit",
+    parts: [
+      { type: "Text", id: "where", markdown: "Private meeting point." },
+      { type: "Text", id: "kit", markdown: "## Pack\nBring a towel and cap." },
+      { type: "Text", id: "start", markdown: "## Start\nTomorrow at noon." },
+    ],
+  };
+  const call = (client: Client, op: string, input: unknown = {}) =>
+    client.callTool({ name: "live_page", arguments: { op, input } }) as Promise<
+      ToolResult & { structuredContent?: Record<string, unknown> }
+    >;
+  const guide = (client: Client) =>
+    client.callTool({ name: "guide", arguments: { topic: "page" } });
+  const ref = ({ resourceId, generation }: Resource) => ({ resourceId, generation });
+  const version = (r: Resource) => ({ ...ref(r), revision: r.revision });
+
+  test("reading saved rows after a rotation without a handover makes WebFetch ask", async () => {
+    const env = await start(
+      (text) =>
+        text === SUMMARY_PROMPT
+          ? [{ text: "nothing" }]
+          : [
+              { tool: "live_page", input: { op: "find", input: {} } },
+              { approval: "WebFetch", input: { url: "https://example.com" } },
+              reply("Ok."),
+            ],
+      { timeZone: "UTC", fake: { sessionCreated: Date.now() - 2 * 86_400_000 } },
+    );
+    env.serving.talk.markUntrusted();
+    const brain = await mcp(env.url, tokenOf(env));
+    expect((await call(brain, "create", draft)).isError).not.toBe(true);
+    await env.api("", { text: "Check my list." });
+    await until(() => env.last().state === "approval" || !env.serving.talk.busy);
+    expect(env.brain().rotations).toBe(1);
+    expect(log(env).find((e) => e.kind === "rotate")).not.toHaveProperty("summary");
+    expect(env.last().state).toBe("approval");
+    expect(env.last().text).toContain("example.com");
+    await env.api("/answer", { yes: false });
+    await until(() => !env.serving.talk.busy);
+  });
+
+  test("only the brain can discover, learn or run any operation, even under a reused name", async () => {
+    const env = await start([]);
+    const tokens = new TokenStore(env.config);
+    const brain = await mcp(env.url, tokenOf(env));
+    expect((await brain.listTools()).tools.filter((t) => t.name === "live_page")).toHaveLength(1);
+    expect(JSON.stringify(await guide(brain))).toContain("live_page");
+    const list = (await call(brain, "create", draft)).structuredContent!.resource as Resource;
+    if (list.kind !== "list") throw new Error("expected list");
+    const rowId = list.rows[0]!.rowId;
+    const delivery = {
+      requestId: "private-send",
+      page,
+      bindings: [{ ...ref(list), partId: "kit", kind: "list", rowIds: [rowId] }],
+    };
+    const external = tokens.create("brain", { grants: ["compose"] });
+    for (const token of [tokens.create("observer"), external]) {
+      const client = await mcp(env.url, token.token);
+      expect(JSON.stringify(await client.listTools())).not.toContain("live_page");
+      expect(JSON.stringify(await guide(client))).not.toContain("live_page");
+      for (const [op, input] of Object.entries({
+        create: draft,
+        find: {},
+        send: delivery,
+        set: { ...version(list), rowId, done: true },
+        cancel: version(list),
+        retire: version(list),
+      })) {
+        const denied = await call(client, op, input);
+        expect(denied.isError).toBe(true);
+        expect(JSON.stringify(denied)).not.toMatch(/Private|private-|resourceId/);
+      }
+      expect((await client.callTool({ name: "send_page", arguments: delivery })).isError).toBe(
+        true,
+      );
+    }
+    const foreign = env.serving.data!.resources.create(external.record, draft).resource;
+    expect((await call(brain, "find")).structuredContent).toEqual({
+      resources: [list],
+      next: null,
+    });
+    expect((await call(brain, "retire", version(foreign))).isError).toBe(true);
+    expect(env.serving.data!.pages.list()).toEqual([]);
+  });
+
+  test("create, deliver, edit from a page, recover after restart and expiry, reuse and retire", async () => {
+    const deadline = new Date(Date.now() + 10 * 86_400_000).toISOString();
+    const timer = { kind: "countdown", requestId: "private-timer", deadline };
+    const env = await start([
+      [
+        { approval: "live_page", input: { op: "create", input: draft } },
+        { tool: "live_page", input: { op: "create", input: timer } },
+        { tool: "live_page", input: { op: "find", input: { "private-key": true } } },
+        reply("Prepared."),
+      ],
+    ]);
+    await env.api("", { text: "Prepare a list and a countdown." });
+    await until(() => !env.serving.talk.busy);
+    const client = await mcp(env.url, tokenOf(env));
+    const first = await call(client, "find");
+    expect(JSON.parse(first.content[0]!.text)).toEqual(first.structuredContent);
+    const found = first.structuredContent!.resources as Resource[];
+    expect(found).toHaveLength(2);
+    const list = found.find((r) => r.kind === "list")!;
+    const clock = found.find((r) => r.kind === "countdown")!;
+    const rowId = list.rows[0]!.rowId;
+    const delivery = {
+      requestId: "private-send",
+      series: "private-series",
+      page,
+      bindings: [
+        { ...ref(list), kind: "list", partId: "kit", rowIds: [rowId] },
+        { ...ref(clock), kind: "countdown", partId: "start" },
+      ],
+    };
+    const box = env.serving.data!.pages;
+    const alerts: string[] = [];
+    box.onDelivery = ({ id }) => alerts.push(id);
+    const sent = await call(client, "send", delivery);
+    const id = box.list()[0]!.id;
+    expect(sent.structuredContent).toEqual({ id, duplicate: false });
+    expect(box.open(id)?.page).toEqual(page);
+    box.setRow({ pageId: id, partId: "kit", revision: 1, rowId, done: true });
+    expect(env.serving.hub.ids()).toEqual([]);
+    await env.serving.stop();
+
+    const next = await start([], { dataDir: env.data });
+    const brain = await mcp(next.url, tokenOf(next));
+    const inbox = next.serving.data!.pages;
+    inbox.onDelivery = ({ id }) => alerts.push(id);
+    expect((await call(brain, "send", delivery)).structuredContent).toEqual({
+      id,
+      duplicate: true,
+    });
+    expect(alerts).toEqual([id]);
+    const edit = { ...version(list), rowId, done: false };
+    const stale = await call(brain, "set", edit);
+    expect(stale.isError).toBe(true);
+    expect(JSON.stringify(stale)).toContain("Stale");
+    const retry = await call(brain, "create", draft);
+    expect(retry.structuredContent).toMatchObject({
+      duplicate: true,
+      resource: { ...ref(list), revision: 2, rows: [{ rowId, done: true }, list.rows[1]] },
+    });
+    for (const [op, input] of [
+      ["create", { ...draft, rows: ["Private change"] }],
+      ["send", { ...delivery, bindings: delivery.bindings.slice(1) }],
+      ["send", { ...delivery, "private-key": true }],
+      ["retire", ref(clock)],
+      ["cancel", { ...version(clock), generation: list.generation }],
+      ["complete", version(clock)],
+      ["set", { ...edit, revision: 2, op: "retire" }],
+    ] as const) {
+      const failed = await call(brain, op, input);
+      expect(failed.isError).toBe(true);
+      expect(JSON.stringify(failed)).not.toMatch(/Private|private-|[0-9a-f]{8}-/);
+    }
+    inbox.markRead(id);
+    next.clock.t += 7 * 86_400_000;
+    expect(inbox.list()).toEqual([]);
+    expect((await call(brain, "send", delivery)).isError).toBe(true);
+    expect((await call(brain, "find")).structuredContent!.resources).toHaveLength(2);
+    expect(
+      (await call(brain, "send", { ...delivery, requestId: "private-again" })).structuredContent,
+    ).toMatchObject({ duplicate: false });
+    const second = inbox.list()[0]!.id;
+    expect(alerts).toEqual([id, second]);
+    expect((await call(brain, "set", { ...edit, revision: 2 })).structuredContent).toMatchObject({
+      resource: { revision: 3 },
+    });
+    expect(inbox.project(second, "kit")).toMatchObject({
+      revision: 3,
+      rows: [{ rowId, done: false }],
+    });
+    expect((await call(brain, "cancel", version(clock))).structuredContent).toMatchObject({
+      resource: { revision: 2, status: "cancelled" },
+    });
+    expect(inbox.project(second, "start")).toMatchObject({ status: "cancelled" });
+    expect((await call(brain, "retire", version(clock))).isError).toBe(true);
+    for (const [r, revision] of [
+      [list, 3],
+      [clock, 2],
+    ] as const)
+      expect(
+        (await call(brain, "retire", { ...ref(r), revision })).structuredContent,
+      ).toMatchObject({ resource: { kind: "retired" } });
+    expect((await call(brain, "find")).structuredContent).toEqual({ resources: [], next: null });
+    expect(inbox.open(second)?.page).toEqual(page);
+    expect(inbox.view(second)).toMatchObject({
+      kind: "live",
+      parts: [{ kind: "unavailable" }, { kind: "unavailable" }],
+    });
+    expect(next.serving.hub.ids()).toEqual([]);
+    const logs =
+      env.lines.concat(next.lines).join("\n") +
+      readFileSync(join(env.data, "brain", "log.jsonl"), "utf8");
+    for (const secret of [
+      "Private ",
+      "private-",
+      deadline,
+      list.resourceId,
+      clock.generation,
+      rowId,
+      id,
+      second,
+    ])
+      expect(logs).not.toContain(secret);
+    const entries = log(env).filter((e) => e.kind === "tool" && e.tool === "live_page");
+    expect(entries.slice(0, 3)).toMatchObject([
+      { args: "[private]", result: "ok" },
+      { args: "[private]", result: "ok" },
+      { args: "[private]", result: "failed" },
+    ]);
+  });
+
+  test("a failed delivery leaves recoverable sources, with a bounded cursor across retirement", async () => {
+    const env = await start([]);
+    const client = await mcp(env.url, tokenOf(env));
+    for (let i = 0; i < 9; i++) await call(client, "create", { ...draft, requestId: "item-" + i });
+    const first = (await call(client, "find")).structuredContent!;
+    const resources = first.resources as Resource[];
+    expect(resources).toHaveLength(8);
+    const last = resources.at(-1)!;
+    expect(first.next).toBe(last.resourceId);
+    if (last.kind !== "list") throw new Error("expected list");
+    writeFileSync(join(env.data, "pages"), "blocks the directory");
+    const failed = await call(client, "send", {
+      requestId: "private-send",
+      page,
+      bindings: [{ ...ref(last), partId: "kit", kind: "list", rowIds: [last.rows[0]!.rowId] }],
+    });
+    expect(failed.isError).toBe(true);
+    expect(failed.structuredContent).toBeUndefined();
+    expect((await call(client, "find")).structuredContent).toEqual(first);
+    expect((await call(client, "retire", version(last))).isError).toBeFalsy();
+    const more = (await call(client, "find", { after: first.next })).structuredContent!;
+    expect(more.resources).toHaveLength(1);
+    expect(more.next).toBeNull();
+    expect((await call(client, "find")).structuredContent).toEqual({
+      resources: [...resources.slice(0, -1), ...(more.resources as Resource[])],
+      next: null,
+    });
   });
 });
 

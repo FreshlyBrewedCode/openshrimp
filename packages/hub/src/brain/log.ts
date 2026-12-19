@@ -14,7 +14,7 @@ import { redactSecrets } from "../secrets/redact.ts";
 /**
  * What was sent to the brain and what came back (#108): an append-only file of JSON lines,
  * `<data dir>/brain/log.jsonl` (mode 0600), read with `openshrimp brain log`. It holds the
- * user's sentences, tool calls (only the outcome for send_page or a failed guide request),
+ * user's sentences, tool calls (only the outcome for page tools or a failed guide request),
  * approvals and their answers, replies and bubbles, turns the brain started by itself, the
  * daily rotation with its summary, how each turn ended, and the cheap role's jobs (where the
  * text came from and its size, never the text, which may be a whole prompt; and the result: the

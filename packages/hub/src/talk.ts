@@ -1460,13 +1460,14 @@ export class TalkFlow {
   /** A tool call the brain made over MCP, with its result: into the brain log. */
   observe(tool: string, args: unknown, r: CallToolResult) {
     if (tool === "reply" || tool === "say") return;
-    // A report may contain private links. Even failed calls can carry the entire draft.
-    if (tool === "send_page" || (tool === "guide" && r.isError)) {
+    // A failed call can carry a whole draft. A successful lookup can return private rows.
+    if (tool === "send_page" || tool === "live_page" || (tool === "guide" && r.isError)) {
+      const success = tool === "send_page" ? "delivered" : "ok";
       this.opts.brainLog?.append({
         kind: "tool",
         tool,
         args: "[private]",
-        result: r.isError ? "failed" : r.structuredContent?.duplicate ? "duplicate" : "delivered",
+        result: r.isError ? "failed" : r.structuredContent?.duplicate ? "duplicate" : success,
         ...(r.isError ? { error: true as const } : {}),
       });
       return;
@@ -1740,21 +1741,21 @@ export class TalkFlow {
   }
 
   /**
-   * A connection's result reached the brain: its session holds content from outside (a mail
+   * A connection result or stored list reached the brain: its session holds content from outside (a mail
    * can say anything). Until the session rotates, the harness's outbound tools ask (policy.ts).
    */
-  markUntrusted() {
-    this.markSession(this.opts.brain()?.session()?.id ?? "no-session");
+  markUntrusted(source: "a connection" | "a saved list" = "a connection") {
+    this.markSession(this.opts.brain()?.session()?.id ?? "no-session", source);
   }
 
-  private markSession(id: string) {
+  private markSession(id: string, source = "a connection") {
     if (this.untrustedSessions.includes(id)) return;
     this.untrustedSessions.push(id);
     this.untrustedSessions.splice(0, Math.max(0, this.untrustedSessions.length - UNTRUSTED_KEPT));
     if (this.opts.brainLog)
       writeUntrusted(this.opts.brainLog.dir, this.untrustedSessions, this.log);
     this.log(
-      "talk: the brain's session has read content from a connection; web fetching asks from now on in it",
+      `talk: the brain's session has read content from ${source}; web fetching asks from now on in it`,
     );
   }
 

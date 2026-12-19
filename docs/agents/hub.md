@@ -298,12 +298,61 @@ for this tool, even for an invalid draft. The user's own words, other tool calls
 and daily summaries still follow the [brain log rules](#talking-to-the-brain-the-talk-flow).
 The chosen harness may keep its own transcript.
 
+### Live pages from the assistant
+
+Try “Send my swim plan to my phone with a checklist for towel and goggles and a countdown
+until I leave in half an hour.” Open the letter in **Sent to you**, check a row and ask
+which items are left. Ask to cancel the countdown to see **Cancelled** in the letter.
+Retire a source only when the user asks to remove it everywhere.
+
+The [brain’s in-memory token](#the-brains-mcp-token) alone gets `live_page` and the live
+section of `guide` topic `page`. The hub checks the token on each request. A compose token
+named `brain` still gets only static delivery. Both page tool names are reserved against app
+actions. The [tool](../../packages/hub/src/mcp-live-page.ts) uses `{op, input}`. A success
+returns the same JSON as text and in `structuredContent`.
+
+| op       | input                                                                           | Result                                                                    |
+| -------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `create` | `{requestId, kind: "list", rows}` or `{requestId, kind: "countdown", deadline}` | `{resource, duplicate}` under the [source limits](#shared-resources)      |
+| `find`   | `{}`, then `{after: next}` until `next` is null                                 | `{resources, next}` with up to eight current sources in resource ID order |
+| `send`   | The static delivery plus `bindings` as in [Page bindings](#page-bindings)       | The same receipt as `send_page`                                           |
+| `set`    | `{resourceId, generation, revision, rowId, done}`                               | `{resource}` with the updated list                                        |
+| `cancel` | `{resourceId, generation, revision}`                                            | `{resource}` with the ended countdown                                     |
+| `retire` | `{resourceId, generation, revision}`                                            | `{resource}` with only the retired version                                |
+
+Give each bound Text part a leading `## ` heading and a useful description for static
+readers. The live reader uses that heading and replaces the description with the current
+reading. On retirement it explains the missing source. The rest of the letter stays readable,
+including any text the author wrote about the source. Keep essential context in another part.
+
+Create each source separately. Send only on request. The hub adds no widget, alarm or
+scheduled follow-up. Delivery uses the existing [private notification](#sent-page-notifications-337).
+A failed send can leave both sources running. Report what succeeded and what remains
+uncertain. After a lost reply repeat only the identical creation or delivery within its
+receipt window, including the original keys, deadline and bindings. A changed input under
+the same key conflicts. A new edition takes a new delivery key and can reuse the sources.
+
+After a restart, expired page or failed send, `find` still includes unbound lists and ended
+timers. Each call reads current state, so start over to include new sources sorted before
+the cursor. Check ambiguous matches with the user. Changes require the exact version seen.
+On conflict or an uncertain change, inspect current state and never automatically replay
+the change. The tool exposes no inbox reads or completion command. The brain log keeps
+only the outcome. Results go to the chosen brain, which may keep its own transcript.
+
+To exercise this without a provider, use the fake brain and real MCP client in
+[talk.test.ts](../../packages/hub/src/talk.test.ts) on a temporary hub. For a browser run,
+serve the built app there and [enrol](#phones-enrolment-and-the-owner-role-adr-0014) a
+fresh Chromium profile. Check that `find` sees a row checked in the letter, including after
+restart. Retry the original send and count one delivery hook in total. Check cancellation
+and retirement in the open letter. Block a separate delivery, recover the remaining source
+with `find` and retire it by its current version.
+
 ### Shared resources
 
 The [resource store](../../packages/hub/src/resource-store.ts) is internal to the hub.
 Run one `serve` per data dir. Pages and widgets have independent lifetimes. A phone can
-act only through the offered rows of a [page binding](#page-bindings). No tool or app
-has direct access. Before connecting any caller, enforce the
+act only through the offered rows of a [page binding](#page-bindings). Only the built-in
+assistant gets [source operations](#live-pages-from-the-assistant) over MCP. Enforce the
 [authority and binding checks](../adr/0018-pages-and-widgets.md#before-connecting-a-view).
 
 - **Creation and retries.** The hub supplies the verified identity separately. Ownership
@@ -1369,10 +1418,10 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
 - Which tools run without asking is one table, `brain/policy.ts` (the connections' tools have a
   setting each, [Connections](#connections-openshrimp-connection)):
 
-  |                     | Runs without asking                                                                                                                                                                                                                                                                                 | Asks (the approval: No / Yes)                                                                                                          |
-  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-  | The hub's tools     | `reply`, `say`, `send_page`, `list`, `guide`, `app_list`, `show`, `update`, `put_away`, `bring_back`, `dismiss` (the old name), `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
-  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                                                                                     | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
+  |                     | Runs without asking                                                                                                                                                                                                                                                                                              | Asks (the approval: No / Yes)                                                                                                          |
+  | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+  | The hub's tools     | `reply`, `say`, `send_page`, `live_page`, `list`, `guide`, `app_list`, `show`, `update`, `put_away`, `bring_back`, `dismiss` (the old name), `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
+  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                                                                                                  | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
 
   The fixed names go to Claude Code as allowed tools (of the harness's only `WebSearch`, when
   the session has it); the apps' actions change with the apps, and `WebFetch` depends on the
@@ -1613,7 +1662,8 @@ true|false, "approval": id}` (the id required for a yes; a yes with the local ke
 - **The brain log** (`brain/log.ts`): `<data dir>/brain/log.jsonl`, append-only JSON lines, mode
   0600: each sentence (and who sent it), tool calls with their arguments and
   result (cut at 1,000 characters; the harness's own tools with their input and `done` or
-  `failed`, only an outcome for [`send_page`](#asking-for-a-page) or a failed guide request),
+  `failed`, only an outcome for [`send_page`](#asking-for-a-page),
+  [`live_page`](#live-pages-from-the-assistant) or a failed guide request),
   approvals and their answers (`time-out` for none), replies and `say` bubbles (and
   whether they waited), turns the brain started by itself, the daily rotation with its summary,
   fallbacks and how each turn ended, and the cheap role's jobs (`cheap`: where the text came from
@@ -2088,6 +2138,8 @@ sizes. The following tools compose the screen and send pages.
 | `guide`       | `topic` accepts `widget` and, with a data dir, `app` and `page` (`app_guide` still works)                                                       | the requested manual with limits and examples                                   |
 | `send_page`   | `requestId`, `page`, optional `series` (with a data dir)                                                                                        | a [delivery receipt](#asking-for-a-page) or a hint on what to fix               |
 
+The built-in assistant also gets [`live_page`](#live-pages-from-the-assistant) with a data dir.
+
 **Putting away** ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md), design round
 9): one tool, whatever the user called it ("clear the screen", "hide this", "get rid of it").
 The hub decides per widget through the OS (`putAwayAs` in `packages/os`): a finished one (a
@@ -2200,7 +2252,8 @@ tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows pa
 #257's review (a withdrawn question, `bring_back` named in `show`) the list is 9,770 bytes.
 `show_agents` (#307, the live views) added 323 bytes (80 tokens): the list is 10,094 bytes, and
 the test's bound was 10,150. The `send_page` envelope and guide topic (#336) add about
-500 bytes, bringing the bound to 10,650. Only a call to `guide` brings in the page kit.
+500 bytes, bringing the bound to 10,650. The built-in assistant alone gets another 389 bytes
+for `live_page` (#355). Only a call to `guide` brings in the page kit.
 
 For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
 `OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by

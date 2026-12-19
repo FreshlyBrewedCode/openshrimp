@@ -161,7 +161,7 @@ async function enrolWith(
   });
 }
 
-function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin) {
+function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin, requestTimeoutMs = 15_000) {
   const link = new OwnerLink({
     url: linkUrl(h.origin),
     link: linkSync,
@@ -169,7 +169,7 @@ function ownerLink(h: TestHub, identity: OwnerIdentity, pin: HubPin) {
     pin,
     app: "openshrimp-app/test",
     backoff: [50],
-    requestTimeoutMs: 15_000,
+    requestTimeoutMs,
   });
   link.start();
   cleanups.push(() => link.stop());
@@ -1067,6 +1067,444 @@ describe("the owner role: pages", () => {
     box.list = original;
     await until(() => list()?.[0]?.title === page.title);
     expect(p.link.state.get().kind).toBe("connected");
+  });
+});
+
+describe("the owner role: live pages", () => {
+  function deliver(h: TestHub) {
+    const { pages, resources } = h.serving.data!;
+    const list = resources.create(BRAIN_OWNER, {
+      kind: "list",
+      requestId: "list",
+      rows: ["Visible row", "Hidden row"],
+    }).resource;
+    if (list.kind !== "list") throw new Error("expected list");
+    const deadline = new Date(h.serving.owner.o.clock.now() + 10_000).toISOString();
+    const timer = resources.create(BRAIN_OWNER, {
+      kind: "countdown",
+      requestId: "timer",
+      deadline,
+    }).resource;
+    const page: Page = {
+      schemaVersion: 1,
+      title: "Plan",
+      parts: ["tasks", "timer"].map((id) => ({
+        type: "Text",
+        id,
+        markdown: "Private fallback",
+      })),
+    };
+    const series = "plan";
+    const rowId = list.rows[0]!.rowId;
+    const { id: pageId } = pages.deliverBound(BRAIN_OWNER, { requestId: "live", page, series }, [
+      {
+        partId: "timer",
+        kind: "countdown",
+        resourceId: timer.resourceId,
+        generation: timer.generation,
+      },
+      {
+        partId: "tasks",
+        kind: "list",
+        resourceId: list.resourceId,
+        generation: list.generation,
+        rowIds: [rowId],
+      },
+    ]);
+    const tap = (watchId: string) => ({
+      pageId,
+      watchId,
+      partId: "tasks",
+      rowId,
+      revision: 1,
+      done: true,
+    });
+    const replace = () => pages.deliver(BRAIN_OWNER, { requestId: "replacement", page, series }).id;
+    return { pages, resources, page, pageId, list, timer, deadline, tap, replace };
+  }
+
+  const part = (link: OwnerLink, index: number) => {
+    const state = link.livePage.get()?.state;
+    return state?.kind === "live" ? state.parts[index] : undefined;
+  };
+
+  test("a timed out watch stops streaming even when its initial response arrives late", async () => {
+    const h = await hub();
+    const { pageId, replace } = deliver(h);
+    const p = await phone(h);
+    p.link.stop();
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    let late = "";
+    let send!: (text: string) => void;
+    let pushes = 0;
+    owner.connect = (io) => {
+      send = io.send;
+      return connect({
+        ...io,
+        send(text) {
+          const m = JSON.parse(text);
+          if (m.t === "res" && m.result?.state?.kind === "live") {
+            late = text;
+            return;
+          }
+          if (m.t === "page-view") pushes++;
+          send(text);
+        },
+      });
+    };
+    const link = ownerLink(h, p.identity, p.pin, 300);
+    await until(() => link.supportsLivePages);
+    cleanups.push(link.pages.subscribe(() => {}));
+    await until(() => Array.isArray(link.pages.get()));
+    await expect(link.request("page-watch", { pageId })).rejects.toMatchObject({ code: "timeout" });
+    await until(() => h.lines.some((line) => line.endsWith("page-unwatch")));
+    expect(late).not.toBe("");
+    send(late);
+    const next = replace();
+    await until(() => {
+      const pages = link.pages.get();
+      return Array.isArray(pages) && pages.some((x) => x.id === next);
+    });
+    await link.request("page-read", { pageId: next });
+    expect(link.livePage.get()).toBeNull();
+    expect(pushes).toBe(0);
+  });
+
+  test("an earlier request cannot publish removal ahead of the watch response", async () => {
+    const h = await hub();
+    const { pageId, replace } = deliver(h);
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    owner.connect = (io) => {
+      const handle = connect(io);
+      return {
+        ...handle,
+        receive(text) {
+          if (JSON.parse(text).op !== "page-watch") return handle.receive(text);
+          handle.receive(JSON.stringify({ t: "req", id: 9000, op: "page-read", pageId }));
+          handle.receive(text);
+          replace();
+        },
+      };
+    };
+    const { link } = await phone(h);
+    await link.request("page-watch", { pageId });
+    await until(() => link.livePage.get()?.state.kind === "gone");
+  });
+
+  test("two encrypted links share one offered row, one winning press and one deadline", async () => {
+    const clock = new ManualClock(Date.now());
+    const h = await hub({ clock });
+    const a = (await phone(h)).link;
+    const b = (await phone(h, undefined, "second")).link;
+    const { pages, resources, pageId, list, deadline, timer, tap } = deliver(h);
+    const [first, second] = await Promise.all([
+      a.request("page-watch", { pageId }),
+      b.request("page-watch", { pageId }),
+    ]);
+    expect(first.watchId).not.toBe(second.watchId);
+    expect(first.state).toEqual({
+      kind: "live",
+      parts: [
+        { partId: "tasks", kind: "list", revision: 1, rows: [list.rows[0]!] },
+        { partId: "timer", kind: "countdown", revision: 1, deadline, status: "running" },
+      ],
+    });
+    expect(second.state).toEqual(first.state);
+    expect(pages.open(pageId)?.summary.readAt).toBeNull();
+    const presses = await Promise.allSettled([
+      a.request("page-set-row", tap(first.watchId)),
+      b.request("page-set-row", tap(second.watchId)),
+    ]);
+    expect(presses.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(presses.find((r) => r.status === "rejected")?.reason).toMatchObject({
+      code: "conflict",
+    });
+    clock.advance(OWNER_TICK_MS);
+    for (const link of [a, b]) {
+      await until(() => {
+        const reading = part(link, 0);
+        return reading?.kind === "list" && reading.revision === 2;
+      });
+      expect(part(link, 0)).toMatchObject({ rows: [{ done: true }] });
+    }
+    await expect(a.request("page-set-row", tap(first.watchId))).rejects.toMatchObject({
+      code: "conflict",
+    });
+    clock.advance(10_000);
+    for (const link of [a, b])
+      await until(() => {
+        const reading = part(link, 1);
+        return reading?.kind === "countdown" && reading.status === "completed";
+      });
+    resources.edit(BRAIN_OWNER, {
+      op: "retire",
+      resourceId: list.resourceId,
+      generation: list.generation,
+      revision: 2,
+    });
+    clock.advance(OWNER_TICK_MS);
+    for (const link of [a, b]) {
+      await until(() => part(link, 0)?.kind === "unavailable");
+      expect(part(link, 0)).toEqual({ partId: "tasks", kind: "unavailable" });
+      expect(part(link, 1)?.kind).toBe("countdown");
+    }
+    for (const value of [
+      pageId,
+      first.watchId,
+      second.watchId,
+      list.resourceId,
+      list.generation,
+      timer.resourceId,
+      list.rows[0]!.rowId,
+      "Visible row",
+      "Hidden row",
+      deadline,
+    ])
+      expect(h.lines.join("")).not.toContain(value);
+  });
+
+  test("the hub rejects forged, cross-link, superseded and unoffered presses even from a paired peer", async () => {
+    const h = await hub({ clock: new ManualClock(Date.now()) });
+    const { pageId, pages, list, tap, page, resources } = deliver(h);
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    let forge: Record<string, unknown> = {};
+    owner.connect = (io) => {
+      const handle = connect(io);
+      return {
+        ...handle,
+        receive(text) {
+          const message = JSON.parse(text);
+          handle.receive(
+            message.op === "page-set-row" ? JSON.stringify({ ...message, ...forge }) : text,
+          );
+        },
+      };
+    };
+    const a = (await phone(h)).link;
+    const b = (await phone(h, undefined, "second")).link;
+    const other = pages.deliver(BRAIN_OWNER, { requestId: "other", page }).id;
+    const foreign = await b.request("page-watch", { pageId });
+    const old = await a.request("page-watch", { pageId });
+    expect((await a.request("page-watch", { pageId: other })).state).toEqual({ kind: "static" });
+    const active = await a.request("page-watch", { pageId });
+    expect(active.watchId).not.toBe(old.watchId);
+    await expect(a.request("page-set-row", tap(old.watchId))).rejects.toMatchObject({
+      code: "conflict",
+    });
+    for (forge of [
+      { watchId: old.watchId },
+      { watchId: foreign.watchId },
+      { pageId: other },
+      { partId: "timer" },
+      { rowId: list.rows[1]!.rowId },
+      { revision: 2 },
+      { done: false },
+    ])
+      await expect(a.request("page-set-row", tap(active.watchId))).rejects.toMatchObject({
+        code: "conflict",
+      });
+    for (forge of [{ resourceId: list.resourceId }, { revision: -1 }, { done: "toggle" }])
+      await expect(a.request("page-set-row", tap(active.watchId))).rejects.toMatchObject({
+        code: "invalid",
+      });
+    expect(resources.get(BRAIN_OWNER, list)).toEqual(list);
+    // Advance the actual source behind the phone's back. Guessing that revision would
+    // pass a compare-and-set alone. This link was still offered revision 1.
+    resources.edit(BRAIN_OWNER, {
+      op: "set",
+      resourceId: list.resourceId,
+      generation: list.generation,
+      revision: 1,
+      rowId: list.rows[1]!.rowId,
+      done: true,
+    });
+    forge = { revision: 2 };
+    await expect(a.request("page-set-row", tap(active.watchId))).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(resources.get(BRAIN_OWNER, list)?.revision).toBe(2);
+    forge = {};
+    const key = { pageId, watchId: active.watchId };
+    expect(await a.request("page-unwatch", key)).toEqual(key);
+    expect(a.livePage.get()).toBeNull();
+    await b.request("page-read", { pageId });
+    await until(() => {
+      const reading = part(b, 0);
+      return reading?.kind === "list" && reading.revision === 2;
+    });
+    await b.request("page-set-row", { ...tap(foreign.watchId), revision: 2 });
+    await a.request("page-read", { pageId });
+    expect(a.livePage.get()).toBeNull();
+    expect(h.lines.join("")).not.toContain(list.resourceId);
+  });
+
+  test("a static peer receives only v1, and live negotiation is checked again after reconnect", async () => {
+    const h = await hub();
+    const { pageId, list, page } = deliver(h);
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    let older = false;
+    const frames: string[] = [];
+    owner.connect = (io) =>
+      connect({
+        ...io,
+        send(text) {
+          frames.push(text);
+          const message = JSON.parse(text);
+          if (older && message.t === "owner-welcome") {
+            message.ops = message.ops.filter((op: string) => op !== "page-set-row");
+            return io.send(JSON.stringify(message));
+          }
+          io.send(text);
+        },
+      });
+    const { link } = await phone(h);
+    cleanups.push(link.pages.subscribe(() => {}));
+    const open = await link.request("page-open", { pageId });
+    expect(open).toEqual({ gone: false, summary: h.serving.data!.pages.list()[0]!, page });
+    expect(frames.join("")).not.toContain("Visible row");
+    expect(frames.join("")).not.toContain(list.rows[0]!.rowId);
+    expect(link.supportsLivePages).toBe(true);
+    await link.request("page-watch", { pageId });
+    older = true;
+    owner.disconnectAll();
+    await until(() => link.supportsPages && !link.supportsLivePages);
+    await expect(link.request("page-watch", { pageId })).rejects.toMatchObject({ code: "unknown" });
+    expect(link.livePage.get()).toBeNull();
+    expect(await link.request("page-open", { pageId })).toEqual(open);
+    expect(h.lines.filter((s) => s.endsWith("page-watch"))).toHaveLength(1);
+  });
+
+  test("late answers and pushes cannot take over a new watch, malformed live data fails closed", async () => {
+    const h = await hub();
+    const { pages, pageId, page, tap } = deliver(h);
+    const other = pages.deliver(BRAIN_OWNER, { requestId: "other", page }).id;
+    const owner = h.serving.owner;
+    const connect = owner.connect.bind(owner);
+    let send!: (text: string) => void;
+    let intercept = (text: string) => send(text);
+    owner.connect = (io) => {
+      send = io.send;
+      return connect({ ...io, send: (text) => intercept(text) });
+    };
+    const { link } = await phone(h);
+    let late = "";
+    intercept = (text) => {
+      late = text;
+    };
+    const first = link.request("page-watch", { pageId }).catch((error: OwnerRequestError) => error);
+    await until(() => !!late);
+    intercept = send;
+    await link.request("page-watch", { pageId: other });
+    expect(await first).toMatchObject({ code: "conflict" });
+    const active = await link.request("page-watch", { pageId });
+    send(late);
+    send(
+      JSON.stringify({
+        t: "page-view",
+        view: { ...JSON.parse(late).result, state: { kind: "gone" } },
+      }),
+    );
+    await link.request("page-read", { pageId });
+    expect(link.livePage.get()).toEqual(active);
+    send(
+      JSON.stringify({ t: "page-view", view: { ...active, state: { kind: "live", parts: [] } } }),
+    );
+    await until(() => link.livePage.get() === null);
+    await expect(link.request("page-set-row", tap(active.watchId))).rejects.toMatchObject({
+      code: "conflict",
+    });
+    intercept = (text) => {
+      const m = JSON.parse(text);
+      if (m.t === "res" && m.ok) m.result.pageId = other;
+      send(JSON.stringify(m));
+    };
+    await expect(link.request("page-watch", { pageId })).rejects.toMatchObject({ code: "invalid" });
+    expect(link.livePage.get()).toBeNull();
+    intercept = send;
+    const fresh = await link.request("page-watch", { pageId });
+    intercept = (text) => {
+      const m = JSON.parse(text);
+      if (m.t === "res" && m.ok) m.result.revision++;
+      send(JSON.stringify(m));
+    };
+    await expect(link.request("page-set-row", tap(fresh.watchId))).rejects.toMatchObject({
+      code: "invalid",
+    });
+    await until(() => {
+      const reading = part(link, 0);
+      return reading?.kind === "list" && reading.revision === 2;
+    });
+  });
+
+  test("disconnect, reconnect, removal and shutdown discard authority and queue no edits", async () => {
+    const h = await hub();
+    const { pageId, tap, list, resources } = deliver(h);
+    const { link, name } = await phone(h);
+    const first = await link.request("page-watch", { pageId });
+    h.serving.owner.disconnectAll();
+    await until(() => !link.welcome);
+    expect(link.livePage.get()).toBeNull();
+    await expect(link.request("page-set-row", tap(first.watchId))).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    await expect(link.request("page-watch", { pageId })).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    await until(() => link.supportsLivePages);
+    expect(link.livePage.get()).toBeNull();
+    const next = await link.request("page-watch", { pageId });
+    expect(next.watchId).not.toBe(first.watchId);
+    await expect(link.request("page-set-row", tap(first.watchId))).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(resources.get(BRAIN_OWNER, list)).toEqual(list);
+    const second = (await phone(h, undefined, "second")).link;
+    await second.request("page-watch", { pageId });
+    const seen: unknown[] = [];
+    cleanups.push(link.livePage.subscribe(() => seen.push(link.livePage.get())));
+    h.store.remove(name);
+    resources.edit(BRAIN_OWNER, {
+      op: "retire",
+      resourceId: list.resourceId,
+      generation: list.generation,
+      revision: 1,
+    });
+    await until(() => link.state.get().kind === "refused");
+    expect(seen).toEqual([null]);
+    h.serving.owner.close();
+    await until(() => second.livePage.get() === null);
+    second.stop();
+  });
+
+  test("expiry and replacement end the watch, while unavailable storage clears readings until recovery", async () => {
+    let now = Date.now();
+    const h = await hub({ clock: { ...systemClock, now: () => now } });
+    const { pageId, pages, replace, tap, list, resources } = deliver(h);
+    const { link } = await phone(h);
+    const view = pages.view.bind(pages);
+    pages.view = () => {
+      throw new Error("Private failure");
+    };
+    const start = await link.request("page-watch", { pageId });
+    expect(start.state).toEqual({ kind: "unavailable" });
+    pages.view = view;
+    await until(() => part(link, 0)?.kind === "list");
+    const next = replace();
+    await expect(link.request("page-set-row", tap(start.watchId))).rejects.toMatchObject({
+      code: "conflict",
+    });
+    await until(() => link.livePage.get()?.state.kind === "gone");
+    expect(resources.get(BRAIN_OWNER, list)).toEqual(list);
+    expect((await link.request("page-watch", { pageId })).state.kind).toBe("gone");
+    await link.request("page-read", { pageId: next });
+    expect((await link.request("page-watch", { pageId: next })).state.kind).toBe("static");
+    now += 7 * 24 * 60 * 60 * 1000;
+    await until(() => link.livePage.get()?.state.kind === "gone");
+    expect(h.lines.join("")).not.toContain("Private failure");
   });
 });
 

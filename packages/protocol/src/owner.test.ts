@@ -100,6 +100,16 @@ describe("owner messages", () => {
 
   test("owner-hello and each request parse; extra fields are refused", () => {
     const pageId = crypto.randomUUID();
+    const watchId = crypto.randomUUID();
+    const tap = {
+      op: "page-set-row",
+      pageId,
+      watchId,
+      partId: "list",
+      rowId: crypto.randomUUID(),
+      revision: 1,
+      done: true,
+    };
     const P256 = toBase64url(new Uint8Array(65).fill(4));
     const AUTH = toBase64url(new Uint8Array(16).fill(7));
     expect(
@@ -109,6 +119,9 @@ describe("owner messages", () => {
     ).toBe(true);
     const ok = [
       { op: "subscribe", topics: ["hub", "asks", "screen:desk", "pages"] },
+      { op: "page-watch", pageId },
+      { op: "page-unwatch", pageId, watchId },
+      tap,
       { op: "page-open", pageId },
       { op: "page-read", pageId },
       { op: "page-keep", pageId, kept: false },
@@ -162,6 +175,15 @@ describe("owner messages", () => {
       { op: "page-read", pageId, readAt: 0 },
       { op: "page-keep", pageId, kept: "false" },
       { op: "page-keep", pageId },
+      { op: "page-watch", pageId, watchId },
+      { op: "page-unwatch", pageId },
+      { ...tap, resourceId: crypto.randomUUID() },
+      { ...tap, done: "toggle" },
+      { ...tap, watchId: null },
+      { ...tap, partId: "../list" },
+      { ...tap, revision: 0 },
+      { ...tap, revision: Number.MAX_SAFE_INTEGER + 1 },
+      { ...tap, op: "page-cancel" },
       { op: "pair-submit", session: "p", proof: { kind: "code", code: "12345" } },
       { op: "connection-add", url: "https://x" },
       { op: "set-approval", connection: "mail", tool: "send", mode: "always" },

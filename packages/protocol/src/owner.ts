@@ -5,6 +5,7 @@ import {
   type PageOpenResult,
   type PageUpdateResult,
 } from "./pages.ts";
+import { PageRow, PageUnwatch, type PageView, type PageViewPush } from "./live-page.ts";
 import type { Parsed } from "./messages.ts";
 import { RELEASE_CHANNELS, type ReleaseChannel } from "./release.ts";
 import type { Scene } from "./scene.ts";
@@ -277,6 +278,9 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   req("page-open", { pageId: PageSummary.shape.id }),
   req("page-read", { pageId: PageSummary.shape.id }),
   req("page-keep", { pageId: PageSummary.shape.id, kept: z.boolean() }),
+  req("page-watch", { pageId: PageSummary.shape.id }),
+  req("page-unwatch", PageUnwatch.shape),
+  req("page-set-row", PageRow.shape),
   /** A tool runs or asks; both apply at once (a paired phone is trusted, #104). */
   req("set-approval", { connection: Name, tool: z.string().min(1).max(128), mode: ToolMode }),
   /** An app on (resumed) or off (paused). */
@@ -782,6 +786,22 @@ export type OwnerResponse =
       error: { code: OwnerErrorCode; message: string; fix: string };
     };
 
+/** Validate the envelope before matching a live reading or edit to its pending request. */
+const responseId = z.int().min(0).max(0xffff_ffff);
+export const LivePageResponse = z.discriminatedUnion("ok", [
+  z.strictObject({ t: z.literal("res"), id: responseId, ok: z.literal(true), result: z.unknown() }),
+  z.strictObject({
+    t: z.literal("res"),
+    id: responseId,
+    ok: z.literal(false),
+    error: z.strictObject({
+      code: z.enum(OWNER_ERROR_CODES),
+      message: z.string().max(200),
+      fix: z.string().max(200),
+    }),
+  }),
+]);
+
 export interface OwnerSnapshot {
   t: "snapshot";
   topic: Topic;
@@ -809,6 +829,9 @@ export interface OwnerResults {
   "page-open": PageOpenResult;
   "page-read": PageUpdateResult;
   "page-keep": PageUpdateResult;
+  "page-watch": PageView;
+  "page-unwatch": z.infer<typeof PageUnwatch>;
+  "page-set-row": z.infer<typeof PageRow>;
   "set-approval": { before: "runs" | "asks"; after: "runs" | "asks" };
   "set-app": { on: boolean };
   "forget-shrimp": Record<string, never>;
@@ -872,6 +895,7 @@ export type OwnerHubMessage =
   | OwnerResponse
   | OwnerSnapshot
   | OwnerChange
+  | z.infer<typeof PageViewPush>
   | { t: "event"; event: OwnerEvent };
 
 // ---------- Web Push: what a notification carries (#292) ----------
@@ -927,7 +951,7 @@ export function parseOwnerHubMessage(text: string): Parsed<OwnerHubMessage> {
   const t = (json as { t?: unknown } | null)?.t;
   if (
     typeof t === "string" &&
-    ["owner-welcome", "owner-error", "res", "snapshot", "change", "event"].includes(t)
+    ["owner-welcome", "owner-error", "res", "snapshot", "change", "page-view", "event"].includes(t)
   )
     return { ok: true, message: json as OwnerHubMessage };
   return { ok: false, error: `not an owner message (t: ${String(t)})` };

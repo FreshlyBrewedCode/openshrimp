@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { MAX_INBOX_PAGES, PageSummary } from "@openshrimp/protocol";
+import { MAX_INBOX_PAGES, PageSummary, type PageView } from "@openshrimp/protocol";
 import { PageSchema, type Page } from "@openshrimp/schema";
 import { z } from "zod";
 import { BRAIN_OWNER } from "./brain/index.ts";
@@ -205,6 +205,13 @@ export class PageInbox {
   project(pageId: string, partId: string) {
     const item = this.current(this.clock.now()).items.find((x) => x.id === pageId);
     return item ? this.bindings.project(item, partId) : null;
+  }
+
+  view(pageId: string): PageView["state"] {
+    const item = this.current(this.clock.now()).items.find((x) => x.id === pageId);
+    if (!item) return { kind: "gone" };
+    const parts = this.bindings.readings(item);
+    return parts.length ? { kind: "live", parts } : { kind: "static" };
   }
 
   setRow(input: unknown) {

@@ -235,7 +235,9 @@ phones. Only `serve` writes it. Run one hub per data dir.
 Only trusted code in the hub can call `PageInbox.deliverBound(BRAIN_OWNER, delivery, bindings)`.
 The existing [delivery](#asking-for-a-page) supplies the fallback text. Keep the references
 separate. External senders need grants and revocation cleanup before they can use resources.
-No tool, link or app exposes these calls.
+Only the [owner watch](../../packages/protocol/README.md#live-parts-on-one-open-page)
+can read the projection and set offered rows over the link. Test with synthetic bound
+deliveries on a temporary hub as in [owner.test.ts](../../packages/hub/src/owner.test.ts).
 
 - Bind 1–4 distinct Text parts by `partId`. Each names the assistant’s own [resource](#shared-resources)
   by `kind`, `resourceId` and `generation`. A list also names 1–8 distinct offered `rowIds`.
@@ -299,8 +301,9 @@ The chosen harness may keep its own transcript.
 ### Shared resources
 
 The [resource store](../../packages/hub/src/resource-store.ts) is internal to the hub.
-Run one `serve` per data dir. Pages and widgets have independent lifetimes. No public tool,
-link message or app grant provides access. Before connecting any caller, enforce the
+Run one `serve` per data dir. Pages and widgets have independent lifetimes. A phone can
+act only through the offered rows of a [page binding](#page-bindings). No tool or app
+has direct access. Before connecting any caller, enforce the
 [authority and binding checks](../adr/0018-pages-and-widgets.md#before-connecting-a-view).
 
 - **Creation and retries.** The hub supplies the verified identity separately. Ownership

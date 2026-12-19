@@ -1357,7 +1357,7 @@ an ordinary ask (#104). Built in `packages/app` ([agents/app.md](../agents/app.m
   unread title. Questions keep priority. No tab bar.
 - **Sent to you** ([round 11](rounds/round-11-phone.md#3--a-thing-it-sent),
   [ADR 0018](../adr/0018-pages-and-widgets.md)). The [letter](builds/pages-light.png)
-  uses round 13’s provisional A2, a short divider above each new subject and pale yellow
+  uses round 13’s A2, a short divider above each new subject and pale yellow
   for plots. The [dark theme](builds/pages-desktop.png) keeps the inset dark. Labelled
   columns become [rows](builds/pages-narrow.png) as a group when a name or number needs
   more space. Missing readings have words and a real zero has a number. The app supplies

@@ -1145,7 +1145,7 @@ role. Error codes of a request: `unknown` (the hub does not know the op: hide th
 `invalid`, `not-found`, `conflict`, `refused`, `timeout`, `unavailable`.
 
 **Topics** (`subscribe {topics}`): `hub`, `shrimps`, `apps`, `connections` (with each tool's
-`mode`), `asks`, `settings`, `updates` (`UpdatesState`: the version the hub runs and how it was
+`mode`), `asks`, [`pages`](#sent-pages), `settings`, `updates` (`UpdatesState`: the version the hub runs and how it was
 installed, the update settings, what each channel means, the next daily check, the last check
 and what it found, one sentence for all of it), and `screen:<shrimp>` (the scene and the
 widgets it names, each its spec with its state; only while subscribed). Names and states only: never a secret, a token, a
@@ -1201,7 +1201,43 @@ revision, which is a new, open ask. The app sends `rev` only when the ask carrie
 older hub's strict schema refuses the field. The phone answers what it sees but never owns an
 exchange: it holds no microphone, and an exchange's owner stays the shrimp that opened it.
 
-The client side, without a page: `@openshrimp/owner-client` (Apache-2.0).
+The client is `@openshrimp/owner-client` (Apache-2.0).
+
+### Sent pages
+
+Use owner version 1 inside the encrypted link. Check **every** welcome for all three
+requests in `ops` (`OwnerLink.supportsPages`). Their presence also offers the `pages`
+topic. An older phone receives no unsolicited page data. On older hubs the client leaves
+`pages` out of subscriptions so the other topics continue to work.
+
+`OwnerLink.pages` subscribes while watched. The snapshot is an array of up to 80 summaries,
+newest first. Each has a delivery `id` (UUID v4), `title`, hub-supplied `sender`, `sentAt`,
+`readAt`, `kept` and `expiresAt`. Times are epoch milliseconds. Unread pages have a null
+`readAt`. Unread or kept pages have a null `expiresAt`. The usual `set`, `del` and `order`
+changes reach every subscriber. An unavailable inbox sends a replacement snapshot
+`{unavailable: true}` and a fresh list on recovery. An empty inbox is `[]`.
+
+| Request                    | Successful result for a present page                                        |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `page-open {pageId}`       | `{gone: false, summary, page}` with the [authored page](../schema/pages.md) |
+| `page-read {pageId}`       | `{gone: false, summary}` with the first read time                           |
+| `page-keep {pageId, kept}` | `{gone: false, summary}` with the requested boolean                         |
+
+All three return `{gone: true}` for a missing, expired or replaced delivery, including a
+release of Keep that immediately removes it. A storage error returns `unavailable`. Only
+request the body on explicit open. Acknowledge after displaying it. Repeated acknowledgements
+preserve the first read time. Never substitute a later edition for a missing ID.
+
+The client checks each summary and validates the opened body with `PageSchema`, matching
+the title and requested ID. A failed check rejects the result as `invalid`. The client
+never queues page requests across a disconnect. Reconnect replaces the list from a fresh
+snapshot. Reconcile any open page by ID, clearing its body on removal or revocation.
+The client stores summaries in memory and leaves the body with the caller.
+
+The maximum UTF-8 test cases use 96 four-byte characters per title, the longest sender
+and 16-digit timestamps. The snapshot takes 47,561 bytes. Replacing all 80 entries
+including both ID lists takes 53,816 bytes. A 24 KiB page in its response takes 25,249
+bytes. Each fits the 65,518-byte Noise payload limit.
 
 ## The scene
 
@@ -1226,8 +1262,9 @@ Apache-2.0 while the policy is FSL.
 ## Files other languages read
 
 [`generated/`](generated/): `device-message.schema.json` and `hub-message.schema.json`, JSON
-Schemas of both directions, generated from the Zod schemas by `bun run generate` (a test fails
-when they are stale).
+Schemas for the two device directions. [`owner-phone-message.schema.json`](generated/owner-phone-message.schema.json)
+covers the separate owner sign-in and requests. Run `bun run generate` here to update all
+three from Zod. A test checks them against the source.
 
 The firmware manifest's test vectors live with the Rust crate,
 [`crates/shrimp-manifest/tests/vectors.json`](../../crates/shrimp-manifest/tests/vectors.json),

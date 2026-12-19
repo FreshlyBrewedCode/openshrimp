@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -37,6 +38,9 @@ import {
   type ShrimpItem,
   type AppItem,
 } from "@openshrimp/protocol";
+import type { Page } from "@openshrimp/schema";
+import { BRAIN_OWNER } from "./brain/index.ts";
+import { systemClock } from "./hub.ts";
 import { FakeBrain } from "./brain/fake.ts";
 import { phoneCommand } from "./cli-phone.ts";
 import { deviceCommand } from "./device-cli.ts";
@@ -181,9 +185,9 @@ async function until(what: () => boolean, ms = 8000) {
 }
 
 /** A connected, enrolled phone: the link, its identity, and its name. */
-async function phone(h: TestHub, identity?: OwnerIdentity) {
+async function phone(h: TestHub, identity?: OwnerIdentity, name?: string) {
   const id = identity ?? (await webCryptoPhone());
-  const w = await openPhoneWindow(h);
+  const w = await openPhoneWindow(h, name);
   const j = parseJoin(w.link)!;
   const r = await enrolWith(h, j.secret, id, j.hubId);
   expect(await w.done).toBe(0);
@@ -827,6 +831,240 @@ describe("the owner role: Web Push for questions", () => {
   });
 });
 
+describe("the owner role: pages", () => {
+  const page: Page = {
+    schemaVersion: 1,
+    title: "Private report",
+    parts: [{ type: "Text", id: "p", markdown: "Private details" }],
+  };
+  const week = 7 * 24 * 60 * 60 * 1000;
+
+  function watch(link: OwnerLink) {
+    cleanups.push(link.pages.subscribe(() => {}));
+    return () => {
+      const value = link.pages.get();
+      return Array.isArray(value) ? value : null;
+    };
+  }
+
+  test("two phones share delivery, first read, Keep, release and idle expiry", async () => {
+    let now = Date.now();
+    const h = await hub({ clock: { ...systemClock, now: () => now } });
+    const box = h.serving.data!.pages;
+    const { device } = await shrimp(h);
+    const a = (await phone(h)).link;
+    const b = (await phone(h, undefined, "second")).link;
+    expect(a.supportsPages && b.supportsPages).toBe(true);
+    const first = watch(a);
+    const second = watch(b);
+    await until(() => first()?.length === 0 && second()?.length === 0);
+    const { id: pageId } = box.deliver(BRAIN_OWNER, { requestId: "private-retry", page });
+    await until(() => first()?.length === 1 && second()?.length === 1);
+    const summary = {
+      id: pageId,
+      title: page.title,
+      sender: "Your assistant",
+      readAt: null,
+      sentAt: now,
+      kept: false,
+      expiresAt: null,
+    };
+    for (const path of ["/health", "/api/pages", "/pages/inbox.json"]) {
+      const body = await (await fetch(h.origin + path)).text();
+      expect(body).not.toContain(page.title);
+      expect(body).not.toContain("Private details");
+    }
+    expect(first()).toEqual([summary]);
+    expect(second()).toEqual([summary]);
+    expect(await a.request("page-open", { pageId })).toEqual({ gone: false, summary, page });
+    expect(box.list()).toEqual([summary]);
+
+    const read = { ...summary, readAt: now, expiresAt: now + week };
+    expect(await a.request("page-read", { pageId })).toEqual({ gone: false, summary: read });
+    await until(() => second()?.[0]?.readAt === now);
+    now += 1000;
+    expect(await b.request("page-read", { pageId })).toEqual({ gone: false, summary: read });
+    expect(await b.request("page-keep", { pageId, kept: true })).toEqual({
+      gone: false,
+      summary: { ...read, kept: true, expiresAt: null },
+    });
+    await until(() => first()?.[0]?.kept === true);
+    await a.request("page-keep", { pageId, kept: false });
+    await until(() => second()?.[0]?.expiresAt === read.expiresAt);
+    now = read.expiresAt;
+    await until(() => first()?.length === 0 && second()?.length === 0);
+    expect(await a.request("page-open", { pageId })).toEqual({ gone: true });
+    expect(await b.request("page-keep", { pageId, kept: true })).toEqual({ gone: true });
+    expect(device.oddities).toEqual([]);
+    const outside = JSON.stringify([device.messages, h.lines]);
+    for (const secret of [page.title, "Private details", "private-retry", pageId])
+      expect(outside).not.toContain(secret);
+  });
+
+  test("replacement while disconnected, a fresh client, and releasing a superseded edition", async () => {
+    const h = await hub();
+    const box = h.serving.data!.pages;
+    const send = (requestId: string) =>
+      box.deliver(BRAIN_OWNER, { requestId, page, series: "daily" }).id;
+    const pageId = send("one");
+    const a = await phone(h);
+    const list = watch(a.link);
+    await until(() => list()?.[0]?.id === pageId);
+    h.serving.owner.disconnectAll();
+    await until(() => a.link.state.get().kind !== "connected");
+    await expect(a.link.request("page-keep", { pageId, kept: true })).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    const next = send("two");
+    await until(() => list()?.[0]?.id === next);
+    expect(list()).toHaveLength(1);
+    for (const op of ["page-open", "page-read"] as const)
+      expect(await a.link.request(op, { pageId })).toEqual({ gone: true });
+    expect(await a.link.request("page-keep", { pageId, kept: true })).toEqual({ gone: true });
+    await a.link.request("page-keep", { pageId: next, kept: true });
+    const latest = send("three");
+    const reloaded = ownerLink(h, a.identity, a.pin);
+    const fresh = watch(reloaded);
+    await until(() => fresh()?.length === 2 && list()?.length === 2);
+    expect(fresh()?.map((p) => p.id)).toEqual([latest, next]);
+    expect(await reloaded.request("page-keep", { pageId: next, kept: false })).toEqual({
+      gone: true,
+    });
+    await until(() => list()?.length === 1 && fresh()?.length === 1);
+    expect(list()?.[0]).toMatchObject({ id: latest, readAt: null, kept: false });
+  });
+
+  test("removal ends a live subscription and clears its summaries", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const box = h.serving.data!.pages;
+    const { id: pageId } = box.deliver(BRAIN_OWNER, { requestId: "one", page });
+    const list = watch(p.link);
+    await until(() => list()?.length === 1);
+    const seen: string[] = [];
+    cleanups.push(p.link.pages.subscribe(() => seen.push(...(list() ?? []).map((s) => s.id))));
+    h.store.remove(p.name);
+    const newer = box.deliver(BRAIN_OWNER, { requestId: "two", page });
+    await until(() => p.link.state.get().kind === "refused");
+    expect(p.link.pages.get()).toBeNull();
+    expect(seen).not.toContain(newer.id);
+    await expect(p.link.request("page-read", { pageId })).rejects.toBeInstanceOf(OwnerRequestError);
+    expect(box.open(pageId)?.summary.readAt).toBeNull();
+  });
+
+  test("only subscribers get titles, only open gets a body, a downgrade still carries asks", async () => {
+    const h = await hub();
+    const owner = h.serving.owner;
+    const frames: string[] = [];
+    const connect = owner.connect.bind(owner);
+    owner.connect = (io) =>
+      connect({
+        ...io,
+        send(text) {
+          frames.push(text);
+          io.send(text);
+        },
+      });
+    const { id: pageId } = h.serving.data!.pages.deliver(BRAIN_OWNER, { requestId: "one", page });
+    const p = await phone(h);
+    // An older phone subscribes only to topics it knows.
+    const asks = await topic<AskItem[]>(p.link, "asks");
+    expect(frames.join("")).not.toContain(page.title);
+    const list = watch(p.link);
+    await until(() => list()?.length === 1);
+    expect(frames.join("")).toContain(page.title);
+    expect(frames.join("")).not.toContain("Private details");
+    await p.link.request("page-open", { pageId });
+    expect(frames.filter((f) => f.includes("Private details"))).toHaveLength(1);
+    // A hub lacking the page ops refuses a mixed subscription, as a pre-pages hub would.
+    owner.o.pages = null;
+    owner.disconnectAll();
+    await until(() => p.link.welcome !== null && !p.link.supportsPages);
+    expect(p.link.pages.get()).toBeNull();
+    await expect(p.link.request("page-open", { pageId })).rejects.toMatchObject({
+      code: "unknown",
+    });
+    h.serving.hub.show(ASK, { owner: "token:test" });
+    await until(() => asks.get()?.length === 1);
+    expect(await p.link.request("answer", { ask: asks.get()![0]!.id, value: "yes" })).toEqual({
+      counted: true,
+    });
+    expect(h.lines.join("")).not.toContain("subscribe refused");
+  });
+
+  test("two subscribers share the backoff after an expiry write fails", async () => {
+    let now = Date.now();
+    const h = await hub({ clock: { ...systemClock, now: () => now } });
+    const box = h.serving.data!.pages;
+    const a = (await phone(h)).link;
+    const b = (await phone(h, undefined, "second")).link;
+    const first = watch(a);
+    const second = watch(b);
+    const { id } = box.deliver(BRAIN_OWNER, { requestId: "one", page });
+    box.markRead(id);
+    await until(() => first()?.length === 1 && second()?.length === 1);
+    const tmp = join(h.data, "pages", "inbox.json.tmp");
+    mkdirSync(tmp);
+    now += week;
+    await until(() => first() === null && second() === null);
+    rmSync(tmp, { recursive: true });
+    now += 59_999;
+    for (const link of [a, b]) {
+      await expect(link.request("page-open", { pageId: id })).rejects.toMatchObject({
+        code: "unavailable",
+      });
+    }
+    now++;
+    await until(() => first()?.length === 0 && second()?.length === 0);
+  });
+
+  test("a storage failure is distinct from empty, recovers live and never echoes details", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const box = h.serving.data!.pages;
+    const { id: pageId } = box.deliver(BRAIN_OWNER, { requestId: "one", page });
+    const list = watch(p.link);
+    await until(() => list()?.length === 1);
+    const original = box.list.bind(box);
+    box.list = box.open = () => {
+      throw new Error("Private details");
+    };
+    await expect(p.link.request("page-open", { pageId })).rejects.toMatchObject({
+      code: "unavailable",
+      message: "page inbox unavailable",
+    });
+    await until(() => list() === null);
+    expect(p.link.pages.get()).toEqual({ unavailable: true });
+    expect(h.lines.join("")).not.toContain("Private details");
+    box.list = original;
+    await until(() => list()?.[0]?.id === pageId);
+    expect(p.link.state.get().kind).toBe("connected");
+  });
+
+  test("the phone refuses malformed authored content even from a paired hub", async () => {
+    const h = await hub();
+    const p = await phone(h);
+    const box = h.serving.data!.pages;
+    const { id: pageId } = box.deliver(BRAIN_OWNER, { requestId: "one", page });
+    const bad = box.open(pageId)!;
+    bad.page.parts = [{ type: "Text", id: "p", markdown: "<script>Private details</script>" }];
+    box.open = () => bad;
+    await expect(p.link.request("page-open", { pageId })).rejects.toMatchObject({
+      code: "invalid",
+    });
+    expect(box.list()[0]?.readAt).toBeNull();
+    const list = watch(p.link);
+    await until(() => list()?.length === 1);
+    const original = box.list.bind(box);
+    box.list = () => [{ ...bad.summary, title: "<i>Title" }];
+    await until(() => list() === null);
+    expect(p.link.pages.get()).toEqual({ unavailable: true });
+    box.list = original;
+    await until(() => list()?.[0]?.title === page.title);
+    expect(p.link.state.get().kind).toBe("connected");
+  });
+});
+
 // ---------- asks: the three kinds, the race ----------
 
 describe("the owner role: asks, the first answer wins", () => {
@@ -1091,6 +1329,11 @@ describe("the owner role: limits and trust (the review of #161)", () => {
     await p.link.request("subscribe", { topics: topics.slice(0, 4) });
     const more = await p.link.request("subscribe", { topics: ["hub"] }).catch((e) => e);
     expect((more as OwnerRequestError).code).toBe("conflict");
+    const stop = p.link.pages.subscribe(() => {});
+    await until(() => p.link.pages.get() !== null);
+    expect(p.link.pages.get()).toEqual({ unavailable: true });
+    stop();
+    expect(p.link.pages.get()).toBeNull();
     await p.link.request("unsubscribe", { topics: ["screen:s0"] });
     await p.link.request("subscribe", { topics: ["hub"] });
   });

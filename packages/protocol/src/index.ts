@@ -271,3 +271,15 @@ export {
   OLDEST_FULL_VERSION,
   type LifelineType,
 } from "./lifeline.ts";
+export {
+  MAX_INBOX_PAGES,
+  PAGE_OPS,
+  PageSummary,
+  PagesState,
+  PagesChange,
+  isPageOp,
+  parsePageResult,
+  type PageRequest,
+  type PageOpenResult,
+  type PageUpdateResult,
+} from "./pages.ts";

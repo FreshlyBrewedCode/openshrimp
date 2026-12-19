@@ -3,6 +3,12 @@ import {
   HUB_ID_BYTES,
   fromBase64url,
   OWNER_VERSION,
+  PAGE_OPS,
+  MAX_INBOX_PAGES,
+  PagesState,
+  PagesChange,
+  isPageOp,
+  parsePageResult,
   parseHubIntro,
   parseOwnerHubMessage,
   PROTOCOL_VERSION,
@@ -110,7 +116,8 @@ interface TopicStore {
  *   hub, the last one leaving unsubscribes it; after a reconnect every topic still listened to
  *   is subscribed again and arrives as a fresh snapshot.
  * - **Requests:** `request(op, args)` resolves with the hub's result or rejects with an
- *   `OwnerRequestError`. One sent while the link is down waits for it (up to the timeout).
+ *   `OwnerRequestError`. Most wait for a connection up to the timeout. Page requests never
+ *   wait for a later connection or run against a hub that did not offer pages.
  * - **Events:** `on(listener)` hears sign-ins and pairing sessions moving on.
  */
 export class OwnerLink {
@@ -150,6 +157,20 @@ export class OwnerLink {
     return this.current.kind === "connected" ? this.current.welcome : null;
   }
 
+  /** Check each welcome, including on reconnect to an older hub. */
+  get supportsPages(): boolean {
+    const w = this.welcome;
+    return (
+      this.running &&
+      w?.owner === OWNER_VERSION &&
+      Array.isArray(w.ops) &&
+      PAGE_OPS.every((op) => w.ops.includes(op))
+    );
+  }
+
+  /** Newest first. Null until a fresh snapshot, or when the hub lacks pages. */
+  readonly pages = this.topic<PagesState>("pages");
+
   start() {
     if (this.running) return;
     this.running = true;
@@ -159,6 +180,7 @@ export class OwnerLink {
   /** Close for good: pending requests fail, nothing reconnects. */
   stop() {
     this.running = false;
+    this.clearPages();
     if (this.timer !== null) this.o.clearTimer(this.timer);
     this.timer = null;
     const s = this.socket;
@@ -187,7 +209,8 @@ export class OwnerLink {
           store.listeners.delete(fn);
           if (store.listeners.size === 0 && store.wanted) {
             store.wanted = false;
-            if (this.current.kind === "connected")
+            if (name === "pages") this.clearPages();
+            if (this.current.kind === "connected" && (name !== "pages" || this.supportsPages))
               void this.request("unsubscribe", { topics: [name] }).catch(() => {});
           }
         };
@@ -208,6 +231,22 @@ export class OwnerLink {
   ): Promise<OwnerResults[Op]> {
     const id = this.nextId++;
     const message = { t: "req", id, op, ...args } as unknown as OwnerRequest;
+    if (
+      (isPageOp(op) ||
+        ((message.op === "subscribe" || message.op === "unsubscribe") &&
+          message.topics.includes("pages"))) &&
+      !this.supportsPages
+    ) {
+      return Promise.reject(
+        this.running && this.welcome
+          ? new OwnerRequestError("unknown", "no page inbox", "Pages aren't available on this hub.")
+          : new OwnerRequestError(
+              "unavailable",
+              "not connected",
+              "Reconnect to the hub and try again.",
+            ),
+      );
+    }
     return new Promise((resolve, reject) => {
       const t = this.o.setTimer(() => {
         if (!this.pending.delete(id)) return;
@@ -254,8 +293,26 @@ export class OwnerLink {
     this.socket.send(this.sealed.sealText(JSON.stringify(p.message)));
   }
 
-  private subscribeOnHub(topics: string[]) {
-    void this.request("subscribe", { topics: topics as Topic[] }).catch(() => {});
+  private subscribeOnHub(names: string[]) {
+    // Older hubs reject the entire subscribe request on a single unknown topic.
+    const topics = names.filter((name) => name !== "pages") as Topic[];
+    if (topics.length) void this.request("subscribe", { topics }).catch(() => {});
+    if (!names.includes("pages") || !this.supportsPages) return;
+    const socket = this.socket;
+    void this.request("subscribe", { topics: ["pages"] }).catch(() => {
+      const s = this.store("pages");
+      if (socket === this.socket && this.supportsPages && s.wanted && s.value === null)
+        this.clearPages({ unavailable: true });
+    });
+  }
+
+  private clearPages(value: PagesState | null = null) {
+    const s = this.store("pages");
+    s.items = null;
+    s.order = [];
+    if (s.value === value) return;
+    s.value = value;
+    this.notify(s);
   }
 
   private connect() {
@@ -287,6 +344,7 @@ export class OwnerLink {
       const refuse = (code: string) => {
         refused = true;
         this.running = false;
+        this.clearPages();
         this.setState({ kind: "refused", code, fix: REFUSAL_FIX[code] ?? REFUSAL_FIX["sign-in"]! });
         for (const [id, p] of this.pending) {
           this.pending.delete(id);
@@ -375,6 +433,7 @@ export class OwnerLink {
     switch (m.t) {
       case "owner-welcome": {
         this.failures = 0;
+        this.clearPages();
         this.setState({ kind: "connected", welcome: m });
         const wanted = [...this.topics].filter(([, s]) => s.wanted).map(([n]) => n);
         if (wanted.length) this.subscribeOnHub(wanted);
@@ -388,12 +447,32 @@ export class OwnerLink {
         if (!p) return;
         this.pending.delete(m.id);
         p.cancel();
+        const req = p.message;
+        if (m.ok && (req.op === "page-open" || req.op === "page-read" || req.op === "page-keep")) {
+          const result = parsePageResult(req, m.result);
+          if (!result)
+            return p.reject(
+              new OwnerRequestError(
+                "invalid",
+                "invalid page response",
+                "This page couldn't be verified.",
+              ),
+            );
+          return p.resolve(result);
+        }
         if (m.ok) p.resolve(m.result);
         else p.reject(new OwnerRequestError(m.error.code, m.error.message, m.error.fix));
         return;
       }
       case "snapshot": {
         const s = this.store(m.topic);
+        if (m.topic === "pages") {
+          if (!s.wanted || !this.supportsPages) return;
+          const state = PagesState.safeParse(m.data);
+          if (!state.success || !Array.isArray(state.data))
+            return this.clearPages({ unavailable: true });
+          m.data = state.data;
+        }
         if (Array.isArray(m.data)) {
           s.items = new Map((m.data as { id: string }[]).map((i) => [i.id, i]));
           s.order = (m.data as { id: string }[]).map((i) => i.id);
@@ -403,6 +482,18 @@ export class OwnerLink {
       }
       case "change": {
         const s = this.store(m.topic);
+        if (m.topic === "pages") {
+          if (!s.wanted || !this.supportsPages) return;
+          const change = PagesChange.safeParse(m);
+          if (!change.success) return this.clearPages({ unavailable: true });
+          if (!s.items) {
+            // A bad frame discarded our baseline. Only a new valid change prompts a
+            // resubscription, so a malformed snapshot cannot cause a request loop.
+            this.subscribeOnHub(["pages"]);
+            return;
+          }
+          m = change.data;
+        }
         if (m.data !== undefined) s.value = m.data;
         else {
           const items = (s.items ??= new Map());
@@ -413,6 +504,11 @@ export class OwnerLink {
           }
           if (m.order) s.order = [...m.order];
           s.order = s.order.filter((id) => items.has(id));
+          if (
+            m.topic === "pages" &&
+            (items.size > MAX_INBOX_PAGES || items.size !== s.order.length)
+          )
+            return this.clearPages({ unavailable: true });
           s.value = s.order.map((id) => items.get(id)!);
         }
         return this.notify(s);

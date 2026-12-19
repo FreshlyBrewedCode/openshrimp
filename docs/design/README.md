@@ -1282,6 +1282,51 @@ account for that bottom colour. #318 still needs negotiated private delivery, po
 order management, input routing, opening and Later. These examples send no actions. Check
 the dark tones on a panel before judging their contrast in daily use.
 
+### Reading a batch and choosing Later (round 12, browser playtest)
+
+[Open card](builds/questions-read.png) · [Long question](builds/questions-long.png) ·
+[Later](builds/questions-later.png) · [Agent moved on](builds/questions-gone.png)
+
+After the usual Bun install, build the standalone page from the checkout root.
+
+```sh
+nix develop -c packages/lab/scripts/questions.sh /tmp/read-questions
+```
+
+Open `/tmp/read-questions/questions.html` directly in Chromium. Keep the script and fonts next
+to it. All three agents are invented. The page runs the hub's in-memory `agentQuestions`
+lifecycle on a manual clock that follows elapsed time between jumps. No server, network,
+account, model, input text or hardware is needed. Reset reloads the examples.
+
+1. The oldest wait points at checkout. Press **Middle** (Enter) to open it. Left and Right
+   (↑ and ↓) or a vertical flick step through three questions. Past either end, Middle or
+   the back arrow returns to the grid. The grid counts asking agents and the card counts
+   questions in one invocation. The option labels are plain words. Try the long third page.
+2. While reading, choose **Ask** on receipts. Go back and check the pointer and order.
+   Step to search or tap its icon, then open it. **+1 min** closes the card and points at
+   the oldest wait again. No question has expired.
+3. On any checkout page, wait 400 ms. Tap **Later** or hold Left for 800 ms. The question
+   mark turns white. **+29 min** keeps the batch quiet. **+1 min** requests a fresh report.
+   Only **Still waiting** brings it back. Repeat with **Move on** before or during the
+   check. The terminal wins and the old question stays gone.
+4. Choose **Move on** while the card is open. “It went on” lasts two seconds. Try **Replace**
+   while holding ↑. The same words belong to a new invocation and the old hold does nothing.
+
+The [reader](../../packages/lab/src/sim/question-reader.ts) takes one fixed roster of stable
+lifecycles and a clock. Feed it paired down/up events, moves and cancellations. Interrupt on
+loss of focus. Poll `view()` during holds and after reports. Pass its grid to `layoutQuestionGrid`
+and its reading or gone state to `layoutQuestionCard`. Only the open page supplies private
+words to the card. The [browser entry](../../packages/lab/src/playtest/questions.tsx) stays
+outside the simulator. The small line under Later shows hold progress. Later returns directly
+to the grid, with the deferred agent still pointed at. Here only live, attention-seeking
+questions open. A label too long for its line and a question too long for the remaining space
+end in an ellipsis at a word boundary. A single word wider than the line becomes just “…”.
+
+For #318 the real integration still needs explicit opt-in and liveness reports, negotiated
+private delivery with older-peer fallback, a Rust card and input routing across live grids,
+including wake and screen changes. Keep real text out of the lab's persistent measurement
+cache. Check memory, touch and readability on the panel. Answering stays in the terminal.
+
 ## The shrimp
 
 The hero icon (`kind: "agent"`) and a component of the kit, not the theme (`R2Shrimp.png`): the
@@ -1488,7 +1533,7 @@ The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R
 Decided, mostly not built yet (the round says what the user decided): round 11, the phone app becomes
 useful (`R11Shape`, `R11Talk`, `R11Morph`, `R11TalkEdge`, `R11Sent`, `R11Settings`, `R11Connect`, `R11Apps`, `R11Desktop`, `R11Dark`,
 `R11TrueHome`, `R11TrueTalk`; [round-11-phone.md](rounds/round-11-phone.md)).
-Round 12, [the grid display](#a-question-in-the-grid-round-12-b-display-only) built on synthetic data, opening and answering still to come (`R12Grid`,
+Round 12, [the grid display](#a-question-in-the-grid-round-12-b-display-only) and [reading playtest](#reading-a-batch-and-choosing-later-round-12-browser-playtest) use synthetic data, answering still to come (`R12Grid`,
 `R12Moments`, `R12Share`, `R12Open`, `R12Answer`, `R12After`, `R12Phone`, `R12True`;
 [round-12-questions.md](rounds/round-12-questions.md)).
 

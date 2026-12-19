@@ -40,6 +40,7 @@ test("only explicit waits count, and the head follows the pointed agent", () => 
   const l = draw(states)!;
   expect(part(l, "agents/fill")).toMatchObject({ h: 142, fill: "#FF6A3D" });
   expect(l.surface).toBe("black");
+  expect(l.questionHead).toEqual({ x: 0, y: 0, w: 240, h: 142 });
   expect(text(l, "byline/time")).toBe("1 of 2");
   expect(part(l, "agents/item0/badge")).toBeUndefined();
   for (const [i, glyph, badge] of [
@@ -57,6 +58,7 @@ test("only explicit waits count, and the head follows the pointed agent", () => 
   ] as const) {
     const p = draw(states, i)!;
     expect(p.surface).toBe("black");
+    expect(p.questionHead).toBeUndefined();
     expect(p.badge).toBe(badge);
     expect(part(p, "agents/fill")).toBeUndefined();
     expect(part(p, "agents/item1/badge")).toEqual(part(l, "agents/item1/badge"));
@@ -64,6 +66,7 @@ test("only explicit waits count, and the head follows the pointed agent", () => 
   expect(text(draw(states, 5, 119)!, "byline/time")).toBe("2 of 2");
   const single = draw(["asking"])!;
   expect(single.surface).toBe("orange");
+  expect(single.questionHead).toEqual({ x: 0, y: 0, w: 240, h: 240 });
   expect(part(single, "agents/pointer")).toBeUndefined();
   expect(draw([])).toBeUndefined();
   expect(draw(Array(13).fill("asking"))).toBeUndefined();

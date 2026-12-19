@@ -288,3 +288,27 @@ test("dragging off a button does not let a second contact take over", () => {
   tap(later);
   expect(a.questions.wantsAttention()).toBe(false);
 });
+
+test("the orange header opens only its displayed ask and never presses Later underneath", () => {
+  const { r, clock, press, a } = setup();
+  const header = { x: 0, y: 0, w: 240, h: 158 };
+  const top = { ...later, header };
+  r.down("tap", top);
+  r.up("tap", top);
+  expect(r.view()).toMatchObject({ kind: "reading", task: "A" });
+  expect(a.questions.wantsAttention()).toBe(true);
+  press("middle");
+  const edge = { x: 120, y: 157, header };
+  r.down("tap", edge);
+  r.move("tap", { x: 120, y: 158 });
+  r.up("tap", edge);
+  expect(r.view().kind).toBe("grid");
+  r.down("tap", edge);
+  a.ask(2);
+  clock.advance(10);
+  r.up("tap", edge);
+  expect(r.view().kind).toBe("grid");
+  r.down("tap", edge);
+  r.up("tap", edge);
+  expect(r.view()).toMatchObject({ kind: "reading", task: "A" });
+});

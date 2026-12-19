@@ -1298,7 +1298,8 @@ to it. All three agents are invented. The page runs the hub's in-memory `agentQu
 lifecycle on a manual clock that follows elapsed time between jumps. No server, network,
 account, model, input text or hardware is needed. Reset reloads the examples.
 
-1. The oldest wait points at checkout. Press **Middle** (Enter) to open it. Left and Right
+1. The oldest wait points at checkout. Tap anywhere on the orange header, tap
+   the selected roster icon or press **Middle** (Enter) to open it. Left and Right
    (↑ and ↓) or a vertical flick step through three questions. Past either end, Middle or
    the back arrow returns to the grid. The grid counts asking agents and the card counts
    questions in one invocation. The option labels are plain words. Try the long third page.

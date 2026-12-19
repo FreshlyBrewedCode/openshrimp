@@ -4,6 +4,7 @@ import {
   type GridAgent,
   type QuestionCard,
   type QuestionGrid,
+  type QuestionGridLayout,
 } from "../render/layout.ts";
 import { metric } from "../render/tokens.ts";
 import { MARK_MS, SIDE_MS } from "./hold.ts";
@@ -21,7 +22,9 @@ export interface ReaderAgent {
 
 type Point = { x: number; y: number };
 export type ReaderButton = "left" | "middle" | "right";
-type Control = ReaderButton | (Point & { roster?: number | null });
+type Control =
+  | ReaderButton
+  | (Point & { roster?: number | null; header?: QuestionGridLayout["questionHead"] });
 type Press = {
   id: string;
   control: Control;
@@ -135,6 +138,9 @@ export function questionReader(project: string, agents: readonly ReaderAgent[], 
       // Keep tracking the recogniser so a deliberate flick still navigates.
       if (
         Math.hypot(start.x - point.x, start.y - point.y) >= TAP_TRAVEL ||
+        (start.header &&
+          contains(start.header, start.x, start.y) &&
+          !contains(start.header, point.x, point.y)) ||
         (open &&
           Object.values(questionPills).some(
             (pill) => contains(pill, start.x, start.y) && !contains(pill, point.x, point.y),
@@ -169,6 +175,12 @@ export function questionReader(project: string, agents: readonly ReaderAgent[], 
         contains(r, control.x, control.y) && contains(r, point.x, point.y);
       if (live && hit(questionPills.later)) defer();
       else if (hit(questionPills.back)) step("middle");
+    } else if (
+      control.header &&
+      contains(control.header, control.x, control.y) &&
+      contains(control.header, point.x, point.y)
+    ) {
+      step("middle");
     } else if (control.roster != null && order[control.roster]) {
       if (control.roster === pointer) step("middle");
       else pointer = control.roster;

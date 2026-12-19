@@ -5,7 +5,11 @@ import { agentQuestions, type WaitingAsk } from "../../../hub/src/agent-question
 import { ManualClock } from "../../../hub/src/manual-clock.ts";
 import { DeviceFrame } from "../render/DeviceFrame.tsx";
 import { loadFonts } from "../render/fonts.ts";
-import { layoutQuestionCard, layoutQuestionGrid, type Layout } from "../render/layout.ts";
+import {
+  layoutQuestionCard,
+  layoutQuestionGrid,
+  type QuestionGridLayout,
+} from "../render/layout.ts";
 import { canvasMeasure } from "../render/measure.ts";
 import { P } from "../render/tokens.ts";
 import { LayoutPane } from "../render/WidgetPane.tsx";
@@ -81,7 +85,7 @@ function tick() {
   last = t;
 }
 
-function controls(button?: ReaderButton, grid?: Layout) {
+function controls(button?: ReaderButton, grid?: QuestionGridLayout) {
   function point(e: PointerEvent, sample = e.nativeEvent) {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
@@ -104,7 +108,7 @@ function controls(button?: ReaderButton, grid?: Layout) {
       const p = point(e);
       reader.down(
         String(e.pointerId),
-        button ?? { ...p, roster: grid && rosterIn(grid, p.x, p.y) },
+        button ?? { ...p, header: grid?.questionHead, roster: grid && rosterIn(grid, p.x, p.y) },
       );
     },
     onPointerMove(e: PointerEvent) {
@@ -190,8 +194,8 @@ function paint() {
         <strong>Round 12 · Offline playtest</strong>
         <h1>Reading questions</h1>
         <p>
-          Press Middle or Enter to open and go back. Step with Left and Right, the ↑ and ↓ keys or a
-          vertical flick.
+          Tap the orange header to open. Middle or Enter opens and goes back. Step with Left and
+          Right, the ↑ and ↓ keys or a vertical flick.
         </p>
         <p>After 0.4 seconds, tap Later or hold Left for 0.8 seconds to put off the whole batch.</p>
         <header>

@@ -2792,12 +2792,17 @@ function questionInk(ctx: Ctx, state: GridAgent["state"]): ReturnType<typeof ent
   };
 }
 
-/** The pane surface is the bottom colour. For touch use rosterIn on the returned layout. */
+/** Only the orange question head opens the pointed ask. The roster has its own hit map. */
+export interface QuestionGridLayout extends Layout {
+  questionHead?: Size & { x: number; y: number };
+}
+
+/** The pane surface is the bottom colour. For roster taps use rosterIn on the returned layout. */
 export function layoutQuestionGrid(
   grid: QuestionGrid,
   size: Size,
   opts: Pick<LayoutOptions, "measure" | "corners">,
-): Layout | undefined {
+): QuestionGridLayout | undefined {
   const { agents } = grid;
   if (!agents.length || agents.length > E("places", "half")) return;
   const waiting = (a: GridAgent) => a.state === "asking";
@@ -2884,6 +2889,7 @@ export function layoutQuestionGrid(
   return {
     step,
     arrangement: "entities",
+    questionHead: waiting(agent) ? { x: 0, y: 0, w: size.w, h: head } : undefined,
     badge: questionInk(ctx, agent.state).badge,
     surface: base,
     colors: surfaceColors(base),

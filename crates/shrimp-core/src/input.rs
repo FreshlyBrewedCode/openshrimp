@@ -156,16 +156,22 @@ impl Outbox {
         self.next
     }
 
+    /// Share the numbering sequence with one-shot edits, without a retry entry.
+    pub(crate) fn take_number(&mut self) -> u32 {
+        let n = self.next;
+        self.next = n.wrapping_add(1);
+        n
+    }
+
     /// Numbers `event` and keeps it. `live`: it goes on the wire now (count it as sent);
     /// otherwise it waits for the next [`Outbox::resend`]. Returns the wire form.
     pub fn push(&mut self, event: Event, now: Ms, live: bool) -> String {
         let p = Pending {
-            n: self.next,
+            n: self.take_number(),
             event,
             at: now,
             sends: live as u8,
         };
-        self.next = self.next.wrapping_add(1);
         let json = p.json();
         if self.pending.len() == MAX_PENDING {
             self.pending.remove(0);

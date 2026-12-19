@@ -212,6 +212,15 @@ struct RawPatch {
     set: PatchSet,
 }
 
+/// Serde also accepts positional arrays for structs. Editable rows and
+/// offers must arrive as named fields, exactly as the protocol specifies.
+pub(crate) fn object<'a, T: Deserialize<'a>>(raw: &'a RawValue) -> Result<T, String> {
+    if !raw.get().starts_with('{') {
+        return Err("expected an object".into());
+    }
+    serde_json::from_str(raw.get()).map_err(json_error)
+}
+
 /// Same bound as the catalog's ENTITIES_MAX and the protocol's grids message.
 pub(crate) const ENTITIES_MAX: usize = 32;
 
@@ -222,28 +231,36 @@ where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
 {
+    bounded_list::<_, _, ENTITIES_MAX>(d)
+}
+
+pub(crate) fn bounded_list<'de, D, T, const MAX: usize>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
     use serde::de::{Error, IgnoredAny, SeqAccess, Visitor};
-    struct List<T>(core::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for List<T> {
+    struct List<T, const MAX: usize>(core::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for List<T, MAX> {
         type Value = Vec<T>;
         fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-            write!(f, "at most {ENTITIES_MAX} entries")
+            write!(f, "at most {MAX} entries")
         }
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
             let mut list = Vec::new();
-            while list.len() < ENTITIES_MAX {
+            while list.len() < MAX {
                 match seq.next_element()? {
                     Some(v) => list.push(v),
                     None => return Ok(list),
                 }
             }
             if seq.next_element::<IgnoredAny>()?.is_some() {
-                return Err(A::Error::invalid_length(ENTITIES_MAX + 1, &self));
+                return Err(A::Error::invalid_length(MAX + 1, &self));
             }
             Ok(list)
         }
     }
-    d.deserialize_seq(List(core::marker::PhantomData))
+    d.deserialize_seq(List::<T, MAX>(core::marker::PhantomData))
 }
 
 // Keep explicit null ("clear") distinct from an absent field ("leave alone").
@@ -656,7 +673,7 @@ pub enum HubMessage<'a> {
 
 impl<'a> HubMessage<'a> {
     /// A `define` from the wire: each element read for its type ([`Element::from_wire`]).
-    fn define(d: RawDefine<'_>) -> Result<Self, String> {
+    fn define(d: RawDefine<'_>, checklist: bool) -> Result<Self, String> {
         let RawDefine {
             id,
             rev,
@@ -670,11 +687,15 @@ impl<'a> HubMessage<'a> {
         let empty = WireProps::from_json("{}")?;
         let mut els = Vec::with_capacity(elements.len());
         for e in elements {
-            els.push(Element::from_wire(
-                e.key,
-                &e.ty,
-                e.props.unwrap_or(&empty.0),
-            )?);
+            let props = e.props.unwrap_or(&empty.0);
+            if checklist && e.ty == "List" {
+                els.push(Element {
+                    key: e.key,
+                    kind: crate::widget::checklist(props)?,
+                });
+            } else {
+                els.push(Element::from_wire(e.key, &e.ty, props)?);
+            }
         }
         Ok(HubMessage::Define(Widget {
             id,
@@ -698,10 +719,14 @@ impl<'a> HubMessage<'a> {
     /// Parses one frame from the hub.
     pub fn parse(json: &'a str) -> Result<Self, String> {
         let tag: Tag = serde_json::from_str(json).map_err(json_error)?;
-        match &*tag.t {
+        Self::parse_tagged(json, &tag.t, false)
+    }
+
+    pub(crate) fn parse_tagged(json: &'a str, tag: &str, checklist: bool) -> Result<Self, String> {
+        match tag {
             "define" => {
                 let d: RawDefine = serde_json::from_str(json).map_err(json_error)?;
-                return HubMessage::define(d);
+                return HubMessage::define(d, checklist);
             }
             "grids" => {
                 return Ok(match serde_json::from_str::<Grids>(json) {
@@ -780,7 +805,7 @@ impl<'a> HubMessage<'a> {
                     .into_iter()
                     .filter_map(|i| {
                         Some(crate::update::lifeline::HubImage {
-                            image: from_hex32(&i.image)?,
+                            image: from_hex(&i.image)?,
                             board: i.board,
                             version: i.version,
                             order: i.order,
@@ -793,10 +818,10 @@ impl<'a> HubMessage<'a> {
     }
 }
 
-/// 32 bytes from 64 lowercase hex digits.
-fn from_hex32(s: &str) -> Option<[u8; 32]> {
+/// A fixed number of bytes from lowercase hex digits.
+pub(crate) fn from_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     let b = s.as_bytes();
-    if b.len() != 64 {
+    if b.len() != 2 * N {
         return None;
     }
     let digit = |c: u8| match c {
@@ -804,7 +829,7 @@ fn from_hex32(s: &str) -> Option<[u8; 32]> {
         b'a'..=b'f' => Some(c - b'a' + 10),
         _ => None,
     };
-    let mut out = [0u8; 32];
+    let mut out = [0u8; N];
     for (i, o) in out.iter_mut().enumerate() {
         *o = digit(b[2 * i])? << 4 | digit(b[2 * i + 1])?;
     }
@@ -827,6 +852,10 @@ pub struct Hello<'a> {
     /// Echoed only to a hub offering grid patches. Older hubs read hello strictly.
     #[serde(rename = "gridPatches", skip_serializing_if = "Option::is_none")]
     pub grid_patches: Option<bool>,
+    #[serde(skip)]
+    rows_offered: bool,
+    #[serde(rename = "rowEdits", skip_serializing_if = "Option::is_none")]
+    row_edits: Option<bool>,
     pub touch: bool,
     pub audio: bool,
     pub buttons: u8,
@@ -856,6 +885,8 @@ impl<'a> Hello<'a> {
             catalog: crate::widget::CATALOG,
             elements: &crate::widget::DRAWN,
             grid_patches: None,
+            rows_offered: false,
+            row_edits: None,
             touch: true,
             audio: false,
             buttons: 3,
@@ -878,15 +909,34 @@ impl<'a> Hello<'a> {
         let mut hello = Self::new(device, firmware);
         if let Some(hub) = intro {
             hello.v = hello_version(hub.v);
+            hello.rows_offered = hub.v >= 3 && hub.row_edits;
             hello.grid_patches = (grid_patches && hub.grid_patches).then_some(true);
         }
         hello
+    }
+
+    /// Opt in only from the pinned, encrypted handshake when the caller can handle
+    /// checklist input. Pass the receipt once to [`crate::hub::Hub::begin_rows`]
+    /// on that same connection. The ordinary `to_json` always stays read-only.
+    pub fn to_json_with_rows(mut self) -> (String, Option<RowLink>) {
+        let ready = self.rows_offered
+            && self.v == 3
+            && self.catalog == 2
+            && self.touch
+            && self.elements.contains(&"List")
+            && self.key.is_some()
+            && self.sig.is_some();
+        self.row_edits = ready.then_some(true);
+        (self.to_json(), ready.then_some(RowLink(())))
     }
 
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
     }
 }
+
+/// Evidence that this link's signed hello echoed the checklist capability.
+pub struct RowLink(());
 
 /// The audio a `listen-start` announces: the frames' payload format and its sample rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1114,6 +1164,8 @@ pub struct HubIntro {
     /// This hub can send patches by item id and accepts hello.gridPatches.
     #[serde(default, rename = "gridPatches")]
     pub grid_patches: bool,
+    #[serde(default, rename = "rowEdits")]
+    pub row_edits: bool,
 }
 
 impl HubIntro {

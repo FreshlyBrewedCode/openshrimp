@@ -97,6 +97,47 @@ pub enum RowState {
     Todo,
 }
 
+/// A row index is meaningful only if every wire row survived intact. Ordinary
+/// read-only Lists keep their lenient parser, which can skip malformed rows.
+pub(crate) fn checklist(props: &RawValue) -> Result<Kind, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct List<'a> {
+        #[serde(borrow, deserialize_with = "crate::protocol::bounded_list::<_, _, 8>")]
+        rows: Vec<&'a RawValue>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Row {
+        text: String,
+        state: String,
+    }
+
+    let list: List = crate::protocol::object(props)?;
+    if list.rows.is_empty() {
+        return Err("empty checklist".into());
+    }
+    let mut rows = Vec::with_capacity(list.rows.len());
+    let mut current = false;
+    for raw in list.rows {
+        let Row { text, state } = crate::protocol::object(raw)?;
+        if text.is_empty() || text.encode_utf16().count() > 20 {
+            return Err("invalid checklist text".into());
+        }
+        let state = match state.as_str() {
+            "done" => RowState::Done,
+            "todo" => RowState::Todo,
+            "current" if !current => {
+                current = true;
+                RowState::Current
+            }
+            _ => return Err("invalid checklist state".into()),
+        };
+        rows.push(ListRow { text, state });
+    }
+    Ok(Kind::List { rows })
+}
+
 /// One item of an Entities element (`EntityItem` in `packages/schema`): a widget folded to its
 /// fields. Its five states: asks (`NeedsYou`), failed (`Notice` with a cross), done (`Notice`
 /// with a check), at work (`Working`), quiet (`Calm`).
@@ -916,6 +957,14 @@ impl<'de> Deserialize<'de> for WireProps {
 /// A `patch`'s `set`: element key → its props to replace.
 pub type PatchSet = BTreeMap<String, WireProps>;
 
+/// A repeated drawing may retransmit its rows, but cannot change them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowPatch {
+    Ordinary,
+    New,
+    Repeat,
+}
+
 /// A defined widget: the protocol's `define`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widget {
@@ -1346,6 +1395,15 @@ impl Widget {
     /// a value does not read the widget stays as it was. An element the widget does not have, or
     /// props that are not an object, set nothing.
     pub fn patch(&mut self, rev: u32, set: &PatchSet) -> Result<bool, String> {
+        self.patch_with_rows(rev, set, RowPatch::Ordinary)
+    }
+
+    pub(crate) fn patch_with_rows(
+        &mut self,
+        rev: u32,
+        set: &PatchSet,
+        drawing: RowPatch,
+    ) -> Result<bool, String> {
         if rev != self.rev {
             return Ok(false);
         }
@@ -1354,13 +1412,21 @@ impl Widget {
             let Some(i) = self.elements.iter().position(|e| &e.key == key) else {
                 continue;
             };
-            if let Some(kind) = self.elements[i].kind.patched(&props.0)? {
+            let replacement = if drawing != RowPatch::Ordinary && key == "list" {
+                Some(checklist(&props.0)?)
+            } else {
+                self.elements[i].kind.patched(&props.0)?
+            };
+            if let Some(kind) = replacement {
                 if kind != self.elements[i].kind {
                     next.push((i, kind));
                 }
             }
         }
         let changed = !next.is_empty();
+        if changed && drawing == RowPatch::Repeat {
+            return Err("changed rows under the same drawing".into());
+        }
         for (i, kind) in next {
             self.elements[i].kind = kind;
         }

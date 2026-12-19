@@ -591,6 +591,39 @@ text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `y
   cap, the link lost, the microphone before the first speech); the lab's
   `sim/overlay.test.ts` checks the same numbers.
 
+### Receiving checklist edits (#363)
+
+Firmware and the simulator still use the read-only path. The core implements the
+[receiver contract](../../packages/protocol/README.md#checklist-edits) for a caller
+that also implements row hit testing, screen coverage, feedback and timeouts.
+
+1. In the verified encrypted `Connect::finish` callback, build and sign `Hello::for_link`
+   as usual. A ready caller uses `to_json_with_rows()` to get the text and an optional
+   single-use `RowLink`. After sending that hello, pass the receipt to `Hub::begin_rows`
+   before this connection’s welcome. Ordinary `to_json()` always omits the echo.
+2. Feed every current-link frame through `Hub::receive(json, still)` in order. The
+   separate `HubMessage::parse` path reads ordinary display messages only. Reconnect
+   for full definitions on `Effect::Resync` or frame loss. Call `Hub::reset` on disconnect
+   even when the last picture stays visible. Ignore frames from previous connections.
+3. Capture `Hub::row_render()` before drawing the resting frame. Pass that receipt
+   with the presented frame to `Hub::settled_rows` in place of `settled`. Report local
+   covers (including sleep) with `cover_rows(true)` and their end with `cover_rows(false)`.
+   Redraw on wake. An unused offer can survive a local cover, but every press and
+   render receipt from before the cover is invalid. Hub talk is automatic.
+4. For a visible hit, pass the widget ID and original `Part::RowText(i)` or `RowDot(i)`
+   index to `row_down`. Call `cancel_row` on movement off the target, gesture cancellation
+   or navigation. Hit test again for `row_up(widget, i, &mut outbox)`. Send the returned
+   text once on this connection. The number shares the outbox sequence but the edit
+   never enters its queue. Use `row_timeout(n)` if confirmation times out.
+5. Drain `take_row_result()` after each message, timeout or disconnect. Only `Saved`
+   confirms a commit. For `Stale` and `Unavailable` use the protocol’s feedback.
+   A bare ack, timeout or link loss gives `Unknown`. Resync if needed. Leave the checks
+   as drawn until the hub supplies new rows, even if the result arrives first.
+
+`hub/rows.rs` holds at most eight drawings (the hub’s active display limit), one
+offer, one press and one pending number. The shared [recording](../../packages/protocol/checklist.json)
+is checked by the protocol tests and replayed in `tests/checklist.rs`.
+
 ### Touch (`touch`, #145)
 
 Design round 7's B · direct, as flicks ([the design README](../design/README.md#touch)). The

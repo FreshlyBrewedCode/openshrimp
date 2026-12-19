@@ -22,6 +22,10 @@
 //! - Touch on that grid's roster (#223) points at an item ([`Hub::point`]) or opens it as
 //!   middle does; flicks step it as left and right do ([`Hub::press`]).
 
+mod rows;
+pub use rows::{RowRender, RowResult};
+
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -29,7 +33,7 @@ use alloc::vec::Vec;
 use crate::buttons::Button;
 use crate::frame::{frame_of, Frame};
 use crate::layout::Answer;
-use crate::protocol::{HubMessage, Scene, StopReason, Talk};
+use crate::protocol::{HubMessage, Scene, StopReason, Talk, TalkState};
 use crate::time::Ms;
 use crate::widget::{GridEdit, Widget};
 
@@ -48,7 +52,7 @@ fn count_only(frame: &Frame, id: &str) -> bool {
 pub enum Effect {
     /// Nothing visible changed.
     None,
-    /// A grid change could not be applied. Reconnect for a fresh set of definitions.
+    /// A change could not be applied. Reconnect for a fresh set of definitions.
     Resync,
     /// The picture may have changed: compose and draw again.
     Redraw,
@@ -128,6 +132,8 @@ pub struct Hub {
     pub shelf: u8,
     /// Kept across reconnects for this boot, even when the hub offers grid changes again.
     whole_grids: bool,
+    rows: Option<Box<rows::Rows>>,
+    row_result: Option<RowResult>,
 }
 
 /// A grid's item opened full screen with the middle button (#222): device state, never on the
@@ -145,6 +151,7 @@ impl Hub {
     /// The connection closed: nothing from it counts until the next `welcome`; the last picture
     /// stays (the screen says the hub is away).
     pub fn reset(&mut self) {
+        self.end_rows();
         self.welcomed = false;
     }
 
@@ -200,6 +207,11 @@ impl Hub {
     /// The screen is at rest on `frame`: forgotten widgets it does not show are not drawn any
     /// more (one it still shows waits for the scene that takes it away).
     pub fn settled(&mut self, frame: &Frame) {
+        if self.frame.as_ref() != Some(frame) {
+            if let Some(rows) = &mut self.rows {
+                rows.invalidate_render();
+            }
+        }
         self.gone
             .retain(|id, _| frame.panes.iter().any(|p| p.widget == *id));
     }
@@ -246,6 +258,7 @@ impl Hub {
     }
 
     fn reject_grid(&mut self, reason: &str) -> Effect {
+        self.end_rows();
         self.whole_grids = true;
         log::warn!("hub: grid change rejected ({reason}), using whole arrays until reboot");
         Effect::Resync
@@ -258,8 +271,21 @@ impl Hub {
     /// The firmware knows when a frame is at rest. Only then can it skip morphs
     /// for hidden changes. Mid-move either end might need the previous words.
     pub fn apply_on(&mut self, msg: HubMessage, still: Option<&Frame>) -> Effect {
+        self.apply_frame(msg, still, None)
+    }
+
+    fn apply_frame(
+        &mut self,
+        msg: HubMessage,
+        still: Option<&Frame>,
+        fields: Option<&rows::Fields>,
+    ) -> Effect {
+        let drawing = fields.and_then(|f| f.row_drawing);
         match msg {
-            HubMessage::Challenge { v, hub_id, nonce } => Effect::Challenge { v, hub_id, nonce },
+            HubMessage::Challenge { v, hub_id, nonce } => {
+                self.end_rows();
+                Effect::Challenge { v, hub_id, nonce }
+            }
             HubMessage::Welcome {
                 v,
                 hub,
@@ -273,6 +299,12 @@ impl Hub {
                     "hub: welcome (protocol {v}, hub {hub}, utc offset {utc_offset:?} min, name {name:?}, talk {:?}, shelf {shelf})",
                     talk.as_ref().map(|t| t.state.name())
                 );
+                if self.welcomed || v != 3 {
+                    self.end_rows();
+                }
+                if let Some(rows) = &mut self.rows {
+                    rows.talk = talk.as_ref().is_some_and(|t| t.state != TalkState::Idle);
+                }
                 self.shelf = shelf;
                 self.stale = core::mem::take(&mut self.widgets);
                 self.welcomed = true;
@@ -280,8 +312,18 @@ impl Hub {
                 Effect::Welcome(now, utc_offset, name, talk)
             }
             HubMessage::Define(mut w) => {
-                if self.widgets.get(&w.id).is_some_and(|old| old.rev == w.rev) {
+                if let Some(old) = self.widgets.get(&w.id).filter(|old| old.rev == w.rev) {
+                    if self.rows.as_ref().is_some_and(|rows| {
+                        rows.drawing(&w.id) != drawing || (drawing.is_some() && old != &w)
+                    }) {
+                        return self.row_resync();
+                    }
                     return Effect::None; // the same define twice is a no-op
+                }
+                if let Some(rows) = &mut self.rows {
+                    if !self.welcomed || !rows.define(&w, drawing) {
+                        return self.row_resync();
+                    }
                 }
                 // A grid's pointer goes to the item that changed last (#215).
                 if let Some(old) = self.widget(&w.id) {
@@ -319,6 +361,9 @@ impl Hub {
                 let mut redraw = false;
                 for change in changes {
                     let id = &change.id;
+                    if self.rows.as_ref().is_some_and(|r| r.drawing(id).is_some()) {
+                        return self.row_resync();
+                    }
                     let visible = self.visible(id);
                     let answer = self.answer(id);
                     let open = self.open_view(id);
@@ -359,21 +404,34 @@ impl Hub {
             HubMessage::Patch { id, rev, set } => {
                 let answer = self.answer(&id);
                 let open = self.open_view(&id);
+                let old = self.rows.as_ref().and_then(|r| r.drawing(&id));
+                if old.is_some() != drawing.is_some() {
+                    return self.row_resync();
+                }
                 let Some(w) = self.widgets.get_mut(&id) else {
                     return Effect::None;
                 };
                 // What the morph needs of the version on screen (a grid's: lean), then the
                 // patch in place (a grid's pointer carried inside, #215).
                 let before = w.before();
-                match w.patch(rev, &set) {
-                    Err(e) => {
-                        // The error names a category and a place, never the hub's content
-                        // (`widget::json_error`), as the `error` branch below logs no message.
-                        log::warn!("hub: patch for {id} ignored: {e}");
-                        return Effect::None;
+                let changed = if let (Some(rows), Some(token)) = (&mut self.rows, drawing) {
+                    let Some(changed) = rows.patch(w, rev, &set, token) else {
+                        return self.row_resync();
+                    };
+                    changed
+                } else {
+                    match w.patch(rev, &set) {
+                        Err(e) => {
+                            // The error names a category and a place, never the hub's content
+                            // (`widget::json_error`), as the `error` branch below logs no message.
+                            log::warn!("hub: patch for {id} ignored: {e}");
+                            return Effect::None;
+                        }
+                        Ok(changed) => changed,
                     }
-                    Ok(true) => self.changed_with_open(&id, Some(before), open, answer),
-                    Ok(false) => {}
+                };
+                if changed {
+                    self.changed_with_open(&id, Some(before), open, answer);
                 }
                 // A patch to the answered Choice itself is a new question.
                 if self
@@ -390,6 +448,11 @@ impl Hub {
                 }
             }
             HubMessage::Scene(s) => {
+                if let Some(rows) = &mut self.rows {
+                    if !self.welcomed || !rows.scene(&s, fields.and_then(|f| f.row_offer)) {
+                        return self.row_resync();
+                    }
+                }
                 if !self.fresh_scene {
                     // The first scene since `welcome`: the old connection's widgets are gone.
                     self.fresh_scene = true;
@@ -411,6 +474,9 @@ impl Hub {
                 Effect::Redraw
             }
             HubMessage::Forget { id } => {
+                if let Some(rows) = &mut self.rows {
+                    rows.forget(&id);
+                }
                 let shown = self.visible(&id);
                 if let Some(w) = self.widgets.remove(&id) {
                     let a = self.answers.remove(&id);
@@ -430,14 +496,28 @@ impl Hub {
                     Effect::None
                 }
             }
-            HubMessage::Ack { n } => Effect::Ack(n),
-            HubMessage::Talk(t) => Effect::Talk(t),
+            HubMessage::Ack { n } => {
+                self.row_ack(n, fields.and_then(|f| f.row_result));
+                Effect::Ack(n)
+            }
+            HubMessage::Talk(t) => {
+                if let Some(rows) = &mut self.rows {
+                    rows.talk = t.state != TalkState::Idle;
+                    if rows.talk {
+                        rows.clear_offer();
+                    }
+                }
+                Effect::Talk(t)
+            }
             HubMessage::Stop(r) => Effect::Stop(r),
             HubMessage::Pairing { open } => Effect::Pairing(open),
             HubMessage::Update(o) => Effect::Update(o),
             HubMessage::UpdateCancel { id } => Effect::UpdateCancel(id),
             HubMessage::FirmwareKey(k) => Effect::FirmwareKey(k),
-            HubMessage::Lifeline(l) => Effect::Lifeline(l),
+            HubMessage::Lifeline(l) => {
+                self.end_rows();
+                Effect::Lifeline(l)
+            }
             HubMessage::Unknown => Effect::None,
             HubMessage::Error {
                 code,
@@ -450,6 +530,7 @@ impl Hub {
                     message.len()
                 );
                 if fatal {
+                    self.end_rows();
                     Effect::Refused(code)
                 } else if code == "update" {
                     Effect::UpdateRefused(message)
@@ -466,6 +547,7 @@ impl Hub {
     /// these at the grid's ends, goes to the hub as before.
     /// Middle opens the pointed item of such a grid, and closes it again ([`Hub::toggle_open`]).
     pub fn press(&mut self, b: Button) -> bool {
+        self.cancel_row();
         match b {
             Button::Top => self.step_pointer(false),
             Button::Bottom => self.step_pointer(true),

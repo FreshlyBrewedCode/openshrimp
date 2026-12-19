@@ -1,0 +1,77 @@
+{
+  "intro": {
+    "t": "hub",
+    "v": 3,
+    "hubId": "oKGio6SlpqeoqaqrrK2urw",
+    "name": "Hub",
+    "rowEdits": true
+  },
+  "welcome": { "t": "welcome", "v": 3, "hub": "test", "now": 1 },
+  "define": {
+    "t": "define",
+    "id": "w",
+    "rev": 1,
+    "rowDrawing": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "status": "calm",
+    "elements": [
+      {
+        "key": "list",
+        "type": "List",
+        "props": {
+          "rows": [
+            { "text": "Bowl", "state": "done" },
+            { "text": "Spoon", "state": "done" },
+            { "text": "Plate", "state": "done" },
+            { "text": "Cup", "state": "done" },
+            { "text": "Cup", "state": "current" },
+            { "text": "Cup", "state": "todo" },
+            { "text": "Fork", "state": "todo" },
+            { "text": "Knife", "state": "todo" }
+          ]
+        }
+      },
+      { "key": "label", "type": "Label", "props": { "text": "Checklist" } }
+    ]
+  },
+  "scene": {
+    "t": "scene",
+    "scene": {
+      "profile": "square-240",
+      "layout": "focus",
+      "panes": [{ "widget": "w", "size": "full", "length": 240, "surface": "black" }]
+    },
+    "rowOffer": {
+      "drawing": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "offer": "0123456789abcdef0123456789abcdef"
+    }
+  },
+  "press": {
+    "t": "event",
+    "kind": "set-row",
+    "n": 42,
+    "offer": "0123456789abcdef0123456789abcdef",
+    "row": 4,
+    "done": true
+  },
+  "patch": {
+    "t": "patch",
+    "id": "w",
+    "rev": 1,
+    "rowDrawing": "cccccccccccccccccccccccccccccccc",
+    "set": {
+      "list": {
+        "rows": [
+          { "text": "Bowl", "state": "done" },
+          { "text": "Spoon", "state": "done" },
+          { "text": "Plate", "state": "done" },
+          { "text": "Cup", "state": "done" },
+          { "text": "Cup", "state": "done" },
+          { "text": "Cup", "state": "current" },
+          { "text": "Fork", "state": "todo" },
+          { "text": "Knife", "state": "todo" }
+        ]
+      }
+    }
+  },
+  "ack": { "t": "ack", "n": 42, "rowResult": "saved" }
+}

@@ -2792,12 +2792,17 @@ function questionInk(ctx: Ctx, state: GridAgent["state"]): ReturnType<typeof ent
   };
 }
 
-/** The pane surface is the bottom colour. For touch use rosterIn on the returned layout. */
+/** Only the orange question head opens the pointed ask. The roster has its own hit map. */
+export interface QuestionGridLayout extends Layout {
+  questionHead?: Size & { x: number; y: number };
+}
+
+/** The pane surface is the bottom colour. For roster taps use rosterIn on the returned layout. */
 export function layoutQuestionGrid(
   grid: QuestionGrid,
   size: Size,
   opts: Pick<LayoutOptions, "measure" | "corners">,
-): Layout | undefined {
+): QuestionGridLayout | undefined {
   const { agents } = grid;
   if (!agents.length || agents.length > E("places", "half")) return;
   const waiting = (a: GridAgent) => a.state === "asking";
@@ -2884,6 +2889,7 @@ export function layoutQuestionGrid(
   return {
     step,
     arrangement: "entities",
+    questionHead: waiting(agent) ? { x: 0, y: 0, w: size.w, h: head } : undefined,
     badge: questionInk(ctx, agent.state).badge,
     surface: base,
     colors: surfaceColors(base),
@@ -2902,7 +2908,7 @@ function questionHero(
   shift: number,
   wide: boolean,
 ): Draw[] {
-  const { size, step, colors: c } = ctx;
+  const { size, step } = ctx;
   const ic = metric("Icon", "size");
   const bh = metric("Byline", "height");
   const byline = (x: number, y: number) =>
@@ -2942,6 +2948,16 @@ function questionHero(
   const free = (head - height) / 2;
   const y = free + Math.max(-free, Math.min(free, shift));
   const out = byline(x, y);
+  questionLabel(ctx, out, project, tail, y);
+  if (fitted) out.push({ ...textDraw(x, y + bh + gap, w, fitted.lh, fitted.lines), key: "agents" });
+  return out;
+}
+
+function questionLabel(ctx: Ctx, out: Draw[], project: string, tail: string, y: number) {
+  const { step, colors: c, padX: x } = ctx;
+  const w = ctx.size.w - 2 * x;
+  const ic = metric("Icon", "size");
+  const bh = metric("Byline", "height");
   const nx = x + ic + metric("Icon", "gap");
   let room = x + w - nx;
   if (tail) {
@@ -2955,6 +2971,186 @@ function questionHero(
   }
   const name = fit(ctx, run("label", typeSizes("label", step)[0] ?? 15, c.text, project), room);
   out.push({ ...textDraw(nx, y, room, bh, [[name]]), key: "agents/name" });
-  if (fitted) out.push({ ...textDraw(x, y + bh + gap, w, fitted.lh, fitted.lines), key: "agents" });
-  return out;
+}
+
+// Round 12, R12Answer's first version. Only the trusted reader supplies these words.
+// No WidgetSpec, option hits or reply route. The reader owns both pill actions.
+export type QuestionCard =
+  | { kind: "gone"; project: string }
+  | {
+      kind: "reading";
+      project: string;
+      task: string;
+      position: string;
+      text: string;
+      options: readonly string[];
+      multiple: boolean;
+      hold: number;
+    };
+
+const cardMetric = (key: string) => metric("QuestionCard", key);
+const pillH = metric("Overlay", "pillH");
+const laterWidth = cardMetric("laterWidth");
+const backWidth = metric("Overlay", "moreW");
+const pillY = metric("Overlay", "pillTop");
+export const questionPills = {
+  later: {
+    x: metricList("Overlay", "pillX")[0]! - laterWidth / 2,
+    y: pillY,
+    w: laterWidth,
+    h: pillH,
+  },
+  back: { x: (P.canvas.width - backWidth) / 2, y: pillY, w: backWidth, h: pillH },
+};
+
+// Cut only between words, including when a single token would run off the screen.
+function cardLines(ctx: Ctx, r: Run, w: number, limit: number) {
+  const lines: string[] = [];
+  const fits = (text: string) => width(ctx, { ...r, text }) <= w;
+  for (const word of r.text.trim().split(/\s+/)) {
+    const last = lines.at(-1);
+    if (last && fits(last + " " + word)) lines[lines.length - 1] += " " + word;
+    else if (lines.length < limit && fits(word)) lines.push(word);
+    else {
+      const end = (lines.pop() ?? "").split(" ");
+      while (end.length && !fits(end.join(" ") + "…")) end.pop();
+      lines.push(end.join(" ") + "…");
+      break;
+    }
+  }
+  return lines.map((text) => [{ ...r, text }]);
+}
+
+export function layoutQuestionCard(card: QuestionCard, measure: Measure): Layout {
+  const reading = card.kind === "reading";
+  const surface = reading ? "orange" : "black";
+  const c = surfaceColors(surface);
+  const x = P.padding.x;
+  const size = { w: P.canvas.width, h: P.canvas.height };
+  const w = size.w - 2 * x;
+  const badge = reading ? "question" : undefined;
+  const ctx: Ctx = {
+    step: "full",
+    size,
+    colors: c,
+    measure,
+    corners: normalizeCorners(P.canvas.cornerRadius),
+    padX: x,
+    padY: metric("Pane", "paddingY", "full"),
+    shift: 0,
+    times: [],
+    hits: [],
+    root: { kind: "agent", badge },
+  };
+  const small = (text: string) => run("time", typeSizes("time", "full")[0]!, c.dim, text);
+  const lh = lineHeight("time", small("").size);
+  const gap = cardMetric("optionsGap");
+  const bh = metric("Byline", "height");
+  const below = metric("Byline", "gapBelow", "full");
+  const goneSize = typeSizes("headline", "full")[1]!;
+  const goneH = lineHeight("headline", goneSize);
+  let y = reading ? cardMetric("top") : (size.h - bh - below - goneH - gap - lh) / 2;
+  const draws = iconDraws(ctx, x, y);
+  questionLabel(ctx, draws, card.project, reading ? card.position : "", y);
+  y += bh;
+  function block(key: string, height: number, lines: Run[][]) {
+    draws.push({ ...textDraw(x, y, w, height, lines), key });
+    y += height * lines.length;
+  }
+  if (!reading) {
+    y += below;
+    block("gone", goneH, [[run("headline", goneSize, c.text, "It went on")]]);
+    y += gap;
+    block("detail", lh, [[small("Nothing left to answer")]]);
+  } else {
+    const { later, back } = questionPills;
+    const strokeWidth = metric("Overlay", "pillBorder");
+    draws.push(
+      { kind: "rect", key: "later", ...later, r: pillH / 2, stroke: c.text, strokeWidth },
+      {
+        ...textDraw(
+          later.x,
+          pillY,
+          later.w,
+          pillH,
+          [[run("button", cardMetric("pillText"), c.text, "Later")]],
+          "center",
+        ),
+        key: "later/label",
+      },
+      {
+        kind: "rect",
+        key: "back",
+        ...back,
+        r: pillH / 2,
+        stroke: color("orangeHalf"),
+        strokeWidth,
+      },
+    );
+    const s = cardMetric("backSize");
+    draws.push({
+      kind: "glyph",
+      key: "back/arrow",
+      glyph: "holdBack",
+      colors: { back: c.text },
+      x: (size.w - s) / 2,
+      y: pillY + (pillH - s) / 2,
+      w: s,
+      h: s,
+    });
+    if (card.hold > 0)
+      draws.push({
+        kind: "rect",
+        key: "later/progress",
+        x: later.x + pillH / 2,
+        y: pillY + pillH - 3 * strokeWidth,
+        w: (later.w - pillH) * card.hold,
+        h: strokeWidth,
+        r: strokeWidth / 2,
+        fill: c.text,
+      });
+    block("task", lh, cardLines(ctx, small(card.task), w, 1));
+    y += cardMetric("taskGap");
+
+    // Keep a label together and carry "or" onto its line (R12Answer).
+    const options: Run[][] = [];
+    for (const [i, label] of card.options.entries()) {
+      const last = i > 0 && i === card.options.length - 1 && !card.multiple;
+      const previous = options.at(-1)?.[0];
+      const next = (last ? "or " : "") + label.trim().replace(/\s+/g, " ");
+      const joined = previous && previous.text + (last ? " " : " · ") + next;
+      if (previous && joined && width(ctx, small(joined)) <= w) previous.text = joined;
+      else options.push(...cardLines(ctx, small(next), w, 1));
+    }
+    const room = size.h - ctx.padY - y - (options.length ? gap + options.length * lh : 0);
+    const sizes = metricList("QuestionCard", "sizes");
+    const text = card.text.trim().replace(/\s+/g, " ");
+    for (const [i, sz] of sizes.entries()) {
+      const height = metricList("QuestionCard", "lineHeights")[i]!;
+      const max = Math.min(metricList("QuestionCard", "lines")[i]!, Math.floor(room / height));
+      const r = run(i === sizes.length - 1 ? "label" : "headline", sz, c.text, text);
+      const full = wrap(ctx, r, w, max);
+      if (!full && i < sizes.length - 1) continue;
+      block(
+        "question",
+        height,
+        full ? full.map((text) => [{ ...r, text }]) : cardLines(ctx, r, w, max),
+      );
+      break;
+    }
+    if (options.length) {
+      y += gap;
+      block("options", lh, options);
+    }
+  }
+  return {
+    step: "full",
+    arrangement: reading ? "ask" : "outcome",
+    surface,
+    colors: c,
+    badge,
+    shown: [],
+    hits: [],
+    draws,
+  };
 }

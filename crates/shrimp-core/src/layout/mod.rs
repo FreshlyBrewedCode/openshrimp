@@ -37,6 +37,7 @@ use crate::tokens::{
 };
 use crate::widget::{Badge, Kind, Widget, WidgetKind};
 
+pub use entities::questions;
 pub use text::Str;
 
 /// A size in design units.
@@ -377,33 +378,17 @@ fn context<'a>(widget: &Widget, pane: &Pane, now: Ms, measure: &'a dyn Measure) 
     let step = pane.step.unwrap_or(real_step);
     let surface = pane.surface.unwrap_or(widget.own_surface());
     let colors = surface.colors();
-    let c = pane.corners;
-    let top = c.tl > 0.0 || c.tr > 0.0;
-    let bottom = c.bl > 0.0 || c.br > 0.0;
-    // A pane rounded on one side only moves its content away from that edge; a strip less
-    // (#94): centred between its divider and the corner's safe line at the content's edge.
-    let corner_shift = if real_step == Step::Strip {
-        metrics::PANE.strip_corner_shift
-    } else {
-        metrics::PANE.corner_shift
-    } / 2.0;
     Ctx {
         step,
         size,
-        corners: c,
+        corners: pane.corners,
         colors,
         measure,
         now,
         pad_x: profile::PADDING_X,
         // Padding follows the pane's real size, also when a catalog page forces a step.
         pad_y: metrics::PANE.padding_y.get(real_step),
-        shift: if top && !bottom {
-            corner_shift
-        } else if bottom && !top {
-            -corner_shift
-        } else {
-            0.0
-        },
+        shift: corner_shift(pane.corners, real_step),
         answer: pane.answer,
         kind: widget.kind,
         badge: widget.badge(),
@@ -502,6 +487,25 @@ pub(crate) fn shown_in_order(set: Vec<El>) -> Vec<Shown> {
 
 pub(crate) fn key(element: u8, part: Part) -> Key {
     Key { element, part }
+}
+
+fn corner_shift(c: Corners, real_step: Step) -> f32 {
+    let top = c.tl > 0.0 || c.tr > 0.0;
+    let bottom = c.bl > 0.0 || c.br > 0.0;
+    // A pane rounded on one side only moves its content away from that edge; a strip less
+    // (#94): centred between its divider and the corner's safe line at the content's edge.
+    let corner_shift = if real_step == Step::Strip {
+        metrics::PANE.strip_corner_shift
+    } else {
+        metrics::PANE.corner_shift
+    } / 2.0;
+    if top && !bottom {
+        corner_shift
+    } else if bottom && !top {
+        -corner_shift
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]

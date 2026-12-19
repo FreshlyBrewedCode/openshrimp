@@ -1,5 +1,5 @@
 import { resolveWidget, type Status, type WidgetSpec } from "@openshrimp/schema";
-import { layoutWidget, type Hit } from "../render/layout.ts";
+import { layoutWidget, type Hit, type Layout } from "../render/layout.ts";
 import type { Measure } from "../render/measure.ts";
 import { metric, P } from "../render/tokens.ts";
 import { cornersOf, type Frame, type FramePane, type Rect } from "./frame.ts";
@@ -271,6 +271,13 @@ export function rosterAt(
     corners: p.corners ?? cornersOf(p.rect),
     surface: p.surface,
   });
+  const px = x - (p.rect.x + (p.rect.w - size.w) / 2);
+  const py = y - (p.rect.y + (p.rect.h - size.h) / 2);
+  return rosterIn(l, px, py);
+}
+
+/** Hit-test the actual roster draws in pane coordinates, including a trusted question grid. */
+export function rosterIn(l: Layout, px: number, py: number): number | null {
   const places: { i: number; x: number; y: number }[] = [];
   for (const d of l.draws) {
     const m = /\/item(\d+)\/icon$/.exec(d.key ?? "");
@@ -286,8 +293,6 @@ export function rosterAt(
   const above = E("icon") / 2 + E("rowGap") / 2;
   const below = E("icon") / 2 + E("pointerGap") + E("pointerHeight") + E("rowGap") / 2;
   const half = E("column") / 2;
-  const px = x - (p.rect.x + (p.rect.w - size.w) / 2);
-  const py = y - (p.rect.y + (p.rect.h - size.h) / 2);
   const inside =
     px >= Math.min(...places.map((c) => c.x - half)) &&
     px < Math.max(...places.map((c) => c.x + half)) &&

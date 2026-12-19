@@ -409,6 +409,12 @@ fn ordinary_lists_peeks_and_splits_use_the_normal_pane_rules() {
     let smaller = h.frame.clone().unwrap();
     assert!(compose(&h).is_none());
     let mut input = PanelInput::default();
+    // Until the split is visible the same coordinates still belong to the old page.
+    assert_eq!(
+        input.tap(&mut h, 80., 70., 300),
+        (RowAction::Consumed, Action::None)
+    );
+    h.settled_rows(&smaller, None);
     assert_eq!(
         input.tap(&mut h, 80., 70., 500),
         (RowAction::Pass, Action::Tap("w".into()))

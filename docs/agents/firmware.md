@@ -648,8 +648,8 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
   (`Map::BOARD`, both Waveshare sources agree; `tune touch_map=<0…7>`: bit 1 swap, 2 mirror x, 4
   mirror y).
 - **The task:** sleeps on the interrupt (a FreeRTOS notification from the pin's ISR), reads the
-  report, feeds the recogniser and sends only its word to the main loop (`Event::Touch`: a contact
-  down, a gesture, a cancel). Nothing is read per frame. With a finger down and no interrupt for
+  report and feeds the recogniser. `Event::Touch` carries down, gesture and cancel decisions
+  plus the samples between them. Nothing is read per frame. With a finger down and no interrupt for
   80 ms it reads once more (a missed lift must not leave a contact down). At start: a reset (low
   20 ms, then 100 ms), the command mode for the chip's id, resolution and check code (logged as
   `touch: CST9220 at 0x5a …`), a reset again.
@@ -700,6 +700,54 @@ recogniser, the hit areas, the rule set, the CST92xx report), so the simulator d
    (`touch_downs` before and after); the wake (a touch on a dark screen only wakes; after the
    Sleep tile only a button does).
 5. The top edge's band of 4 mm and the overlay's pills by finger (needs the user).
+
+## Shared checklists (#369)
+
+C6 and S3 share [the same adapter](../../crates/shrimp-firmware/src/checklist.rs).
+The [core guide](core.md#focused-checklist-in-the-core-365) covers layout and paging.
+The [wire contract](../../packages/protocol/README.md#checklist-edits) is unchanged.
+
+- The pinned handshake waits for the touch task to identify a supported controller and
+  enable its interrupt. Safe mode, a missing driver or an older hub gets no row echo.
+  Only after sending the sealed hello on that socket does the main loop install the
+  receipt. It applies network messages in order through `Hub::receive` before touches.
+  An unreadable or lost frame ends the link. A new connection starts with full definitions.
+- At rest the focused list bypasses the layout cache and content morph. Keep its receipt
+  with the display list through the position dots and `Screen::show`, which waits for the
+  last strip. Rest starts then, or at the end of a wake fade. The 400 ms must precede
+  the down interrupt. Redrawing the same page preserves its age. A local cover, dim,
+  sleep, hold, button or transition invalidates the hits. Redraw after the last cover
+  leaves, including a sinking overlay. The wake contact cannot edit. A hold keeps the
+  selected page visible without hits. Until the replacement frame settles, a tap on
+  the old row area cannot pass through to the new pane.
+- The driver stamps samples at the interrupt. At most eight intermediate reports wait
+  in the event queue. A gap, a read or acknowledge failure, a recovery poll or a report
+  delayed by 80 ms cancels the edit. An unreadable report blocks all touch gestures
+  through a confirmed lift and the palm quiet interval. The serial gesture simulator
+  can navigate but cannot edit rows.
+- A press uses one encrypted write on its original socket. No retry or outbox entry.
+  Only hub drawings move the checks. A conflict or unknown result borrows the byline for
+  three seconds. A failed send or ten seconds without confirmation forces a reconnect.
+  The last page stays readable during the grace period, without offers or hits. The
+  usual reconnecting strip and sleeping card still take their turns.
+
+Run `nix develop -c cargo test -p shrimp-core --test checklist` at the root. The
+[board traces](../../crates/shrimp-core/tests/checklist/firmware.rs) include an in-memory
+encrypted peer and a failed socket write. Rebuild both targets and run
+[`stack-check.py`](#stacks-283). There is no extra frame buffer or task stack.
+The receiver holds at most eight drawings and four visible hits. The offline page
+adds only a page offset to the hub’s existing last picture.
+
+**Still to playtest on both boards** with a synthetic eight-row list and duplicate labels
+
+1. Check both pages, including reopening a completed row, boundaries, rapid taps,
+   out-and-back motion, a second finger, flicks, side buttons, shelf, split and peek.
+   Compare ordinary lifts against `touch_stale` and check for missed interrupts.
+2. Hold a finger through a concurrent edit, stacked controls and talk, sleep and wake.
+   Lose the link during a press and after sending it. Check the byline, the reconnecting
+   strip and the fresh rest interval. Confirm the hub never sees a replay.
+3. Record free heap, its low point, stack minima and frame timing during bursts of
+   patches and page turns. The ELF checker cannot measure runtime high-water marks.
 
 ## The control centre
 
@@ -1871,7 +1919,7 @@ Each list of changes, replacements or ordered ids is limited to 32 entries. The 
 borrows order lists from the frame and decodes one grid's ids at a time. A batch of
 32 orders of 32 ids peaked at 6,656 extra bytes on the 64-bit host.
 
-A rejected change invalidates later diffs. The board logs `grid-resync` and reconnects
+A rejected change invalidates later diffs. The board logs `display-resync` and reconnects
 once for full definitions. It leaves `gridPatches` out of every subsequent `hello` until
 reboot. Whole arrays skip unreadable items just as a definition does, so a future item
 status cannot cause repeated disconnects.

@@ -32,7 +32,8 @@
 //! write while it is still connected is sent once more (it is still the next in nonce order:
 //! nothing else seals while we hold the lock); if that fails too, the socket is marked
 //! broken, nothing more is sealed on it, and the main loop closes it ([`broken`]) and says
-//! why. Every send waits up to [`SEND_MS`] (above lwIP's first retransmission, 1.5 s); while
+//! why. Checklist writes get exactly one attempt ([`Net::send_row`]).
+//! Every send waits up to [`SEND_MS`] (above lwIP's first retransmission, 1.5 s); while
 //! the microphone streams, Wi-Fi power save is off ([`power_save`]) so the hub's ACKs are not
 //! held back to the next beacon.
 
@@ -193,6 +194,9 @@ static JOINING: AtomicBool = AtomicBool::new(false);
 /// Disconnects seen, so a join can tell the old association's end from the new one's start.
 static DISCONNECTS: AtomicU32 = AtomicU32::new(0);
 
+/// Disarm immediately, even while the main loop still drains an older batch.
+static LOST: AtomicU32 = AtomicU32::new(0);
+
 /// The open socket, for every sender: the client's handle (as an address), its generation, the
 /// encrypted link once `NK` is done (version 3), and the buffer frames are sealed into. Set
 /// while the socket is open; cleared under the lock before the client is dropped, so a send that
@@ -200,6 +204,7 @@ static DISCONNECTS: AtomicU32 = AtomicU32::new(0);
 struct Socket {
     handle: usize,
     generation: u32,
+    disconnects: u32,
     link: Option<Link>,
     sealed: Vec<u8>,
     /// Audio may go out (between `listen-start` and the `listen-end` or answer that ends it).
@@ -763,6 +768,7 @@ impl Net {
                 }
                 let need = partial.len() + data.len();
                 if need > MAX_FRAME {
+                    LOST.store(g, Ordering::Release);
                     skipping = true;
                     partial = Vec::new();
                     log::warn!("NUM|ws|frame_too_large|g={g}|over={MAX_FRAME}");
@@ -780,6 +786,7 @@ impl Net {
                             .min(MAX_FRAME)
                     };
                     if partial.try_reserve_exact(want - partial.len()).is_err() {
+                        LOST.store(g, Ordering::Release);
                         skipping = true;
                         partial = Vec::new();
                         let (free, largest, min) = heap();
@@ -797,10 +804,12 @@ impl Net {
                 Ok(WebSocketEventType::Connected) => drop(tx.send(Event::Open(g, t))),
                 // The hub's close frame (its reason, when it gave one): the board did not close.
                 Ok(WebSocketEventType::Close(why)) => {
+                    LOST.store(g, Ordering::Release);
                     CLOSE_RECEIVED.store(true, Ordering::Relaxed);
                     log::info!("NUM|ws|close_frame|g={g}|from=hub|code={why:?}")
                 }
                 Ok(WebSocketEventType::Disconnected) | Ok(WebSocketEventType::Closed) => {
+                    LOST.store(g, Ordering::Release);
                     drop(tx.send(Event::Closed(g, t)))
                 }
                 Ok(WebSocketEventType::Text(m)) => {
@@ -867,6 +876,7 @@ impl Net {
             *SOCKET.lock().unwrap() = Some(Socket {
                 handle: ws.handle() as usize,
                 generation: g,
+                disconnects: DISCONNECTS.load(Ordering::Relaxed),
                 link: None,
                 sealed: Vec::new(),
                 audio: false,
@@ -1023,6 +1033,32 @@ impl Net {
                 None
             }
         }
+    }
+
+    /// A set-row is bound to the generation that negotiated it. No retry
+    /// and no clear-text fallback. The caller abandons this socket on false.
+    pub fn send_row(&mut self, g: u32, text: &str, at: i64) -> bool {
+        if !self.open || !self.current(g) || self.asks != Attempt::Connect {
+            return false;
+        }
+        let mut sock = SOCKET.lock().unwrap();
+        let Some(s) = sock.as_mut().filter(|s| s.generation == g && !s.broken) else {
+            return false;
+        };
+        let Some(link) = s.link.as_mut() else {
+            return false;
+        };
+        let handle = s.handle;
+        let disconnects = s.disconnects;
+        let sent = crate::checklist::send_once(link, &mut s.sealed, text, |frame| {
+            LOST.load(Ordering::Acquire) != g
+                && DISCONNECTS.load(Ordering::Relaxed) == disconnects
+                && connected(handle)
+                && now_us() - at < crate::checklist::STALE_MS * 1000
+                && send_bin(handle, frame, SEND_MS)
+        });
+        s.broken = !sent;
+        sent
     }
 
     /// Sends one message; false if there is no open socket or the send failed. Sealed on

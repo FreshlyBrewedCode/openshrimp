@@ -517,3 +517,6 @@ fn replacement_cannot_reuse_a_drawing_token() {
 
 #[path = "checklist/touch.rs"]
 mod touch;
+
+#[path = "checklist/firmware.rs"]
+mod firmware;

@@ -50,6 +50,7 @@ pub struct Setup {
     pub firmware: String,
     /// The main loop may have turned grid changes off after a rejected edit.
     pub grid_patches: bool,
+    pub touch: bool,
 }
 
 fn stack_left() -> u32 {
@@ -162,8 +163,17 @@ fn connect(g: u32, pin: &Pin, setup: &Setup, rx: &Receiver<Vec<u8>>, events: &Se
     }
     let Ok(f2) = rx.recv() else { return };
     let t1 = now_us();
+    let mut rows = None;
     match c.finish(&f2, &setup.seed, |key, sig, intro| {
-        crate::hello_json(key, sig, Some(intro), setup.grid_patches)
+        let (text, receipt) = crate::hello_json(
+            key,
+            sig,
+            Some(intro),
+            setup.grid_patches,
+            setup.touch && crate::touch::ready(),
+        );
+        rows = receipt;
+        text
     }) {
         Ok(done) => {
             log::info!(
@@ -171,7 +181,7 @@ fn connect(g: u32, pin: &Pin, setup: &Setup, rx: &Receiver<Vec<u8>>, events: &Se
                 now_us() - t1,
                 (now_us() - t0) / 1000
             );
-            let _ = events.send(Event::LinkUp(g, Box::new(done)));
+            let _ = events.send(Event::LinkUp(g, Box::new(done), rows));
         }
         Err(e) => {
             log::warn!("link: the hub's frame 2 did not verify against the pinned key");

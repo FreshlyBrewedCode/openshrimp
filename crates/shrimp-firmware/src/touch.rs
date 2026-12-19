@@ -7,10 +7,10 @@
 //!   interleave safely. A report is 2 bytes written and 10 read (about 1.3 ms at 100 kHz).
 //! - **The task:** sleeps on the interrupt (a FreeRTOS notification from the pin's ISR), reads
 //!   the report, maps it onto the screen and feeds the core's recogniser
-//!   (`shrimp_core::touch::Recogniser`); only what it says (a contact down, a gesture, a cancel)
-//!   reaches the main loop, as [`Event::Touch`]. Nothing is read per frame. While a finger is on
-//!   the glass and no interrupt comes for [`STALE_MS`], it reads once more (a lift whose report
-//!   was missed must not leave a contact down).
+//!   (`shrimp_core::touch::Recogniser`). [`Event::Touch`] carries its decision and every
+//!   intermediate sample while the contact could still become a tap. Nothing is read per frame.
+//!   While a finger is on the glass and no interrupt comes for [`STALE_MS`], it reads once more
+//!   (a lift whose report was missed must not leave a contact down).
 //! - **Sleep:** the control centre's Sleep tile puts the controller to sleep ([`Cmd::Sleep`]:
 //!   the command mode, then sleep; only a button wakes that screen); [`Cmd::Wake`] resets it.
 //!   A screen that dimmed or went dark by itself keeps touch on, for the wake.
@@ -24,8 +24,9 @@
 //! the acknowledge write after a read is wanted (`tune touch_ack=`).
 
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use esp_idf_svc::hal::delay::{FreeRtos, TickType};
@@ -35,13 +36,26 @@ use esp_idf_svc::sys;
 use shrimp_core::touch::cst92xx::{self, Map, Report, ADDR, REPORT_LEN};
 use shrimp_core::touch::{Recogniser, Sample};
 
+use crate::checklist::{Input, STALE_MS};
 use crate::{now_us, Event};
 
 const I2C: sys::i2c_port_t = 0;
 /// I2C transaction time-out (ticks).
 const BUS_TICKS: u32 = 20;
-/// With a finger down and no interrupt for this long, read once more.
-pub const STALE_MS: u64 = 80;
+// A fast Wi-Fi join can beat the two controller resets. Only the link
+// worker waits for this result, and only if the task was actually started.
+static READY: OnceLock<AtomicBool> = OnceLock::new();
+static INTERRUPT_AT: AtomicU32 = AtomicU32::new(0);
+static MOVES: AtomicU32 = AtomicU32::new(0);
+
+pub fn ready() -> bool {
+    READY.wait().load(Ordering::Acquire)
+}
+
+pub fn took_move() {
+    MOVES.fetch_sub(1, Ordering::Relaxed);
+}
+
 /// At rest the task wakes this often anyway (for commands).
 const IDLE_MS: u64 = 500;
 
@@ -174,6 +188,9 @@ pub fn start(
         .spawn(move || {
             let _mark = crate::stack::register("touch");
             if let Err(e) = run(int, rst, tx, crx) {
+                READY
+                    .get_or_init(|| AtomicBool::new(false))
+                    .store(false, Ordering::Release);
                 log::warn!("touch: stopped ({e})");
             }
         })?;
@@ -195,6 +212,7 @@ fn run(
     // while the pin driver lives).
     unsafe {
         int.subscribe(move || {
+            INTERRUPT_AT.store(now_us() as u32, Ordering::Release);
             notifier.notify_and_yield(NonZeroU32::new(1).unwrap());
         })?;
     }
@@ -213,12 +231,21 @@ fn run(
     );
     int.enable_interrupt()?;
 
+    let _ = READY.set(AtomicBool::new(matches!(
+        chip,
+        Some(cst92xx::CHIP_CST9220 | cst92xx::CHIP_CST9217)
+    )));
     let mut rec = Recogniser::default();
+    let mut reports = Reports::default();
     let mut map = Map::BOARD;
     let (mut ack, mut verbose, mut asleep) = (true, false, false);
     let mut buf = [0u8; REPORT_LEN];
     loop {
-        let wait = if rec.down() { STALE_MS } else { IDLE_MS };
+        let wait = if rec.down() && !reports.recovering {
+            STALE_MS as u64
+        } else {
+            IDLE_MS
+        };
         let woke = notification.wait(ticks(wait)).is_some();
         if woke {
             INTERRUPTS.fetch_add(1, Ordering::Relaxed);
@@ -232,6 +259,9 @@ fn run(
                         write(&cst92xx::CMD_SLEEP)
                     });
                     log::info!("touch: asleep (the Sleep tile; {r:?})");
+                    if rec.down() {
+                        reports.cancel(now_us(), &tx);
+                    }
                     rec = Recogniser::default();
                 }
                 Cmd::Wake if asleep => {
@@ -240,6 +270,7 @@ fn run(
                     log::info!("touch: awake (reset)");
                 }
                 Cmd::Map(m) => {
+                    reports.unreliable |= rec.down();
                     map = m;
                     log::info!("touch: map bits {}", m.bits());
                 }
@@ -248,99 +279,150 @@ fn run(
                 _ => {}
             }
         }
-        let t = now_us();
+        // Stamp down at the interrupt, before a slow bus or a busy main loop.
+        let now = now_us();
+        let age = (now as u32).wrapping_sub(INTERRUPT_AT.load(Ordering::Acquire));
+        let t = if woke { now - i64::from(age) } else { now };
         let ms = t / 1000;
         if asleep {
-            let _ = int.enable_interrupt();
+            int.enable_interrupt()?;
             continue;
         }
         if woke || rec.down() {
             if !woke {
                 STALE.fetch_add(1, Ordering::Relaxed);
             }
-            match read(cst92xx::REG_REPORT, &mut buf) {
+            reports.unreliable |= !woke;
+            let report = match read(cst92xx::REG_REPORT, &mut buf) {
                 Ok(()) => {
-                    if ack {
-                        let _ =
-                            write(&[cst92xx::REG_REPORT[0], cst92xx::REG_REPORT[1], cst92xx::ACK]);
+                    if ack
+                        && write(&[cst92xx::REG_REPORT[0], cst92xx::REG_REPORT[1], cst92xx::ACK])
+                            .is_err()
+                    {
+                        reports.unreliable = true;
                     }
-                    if let Some(r) = cst92xx::parse(&buf) {
-                        REPORTS.fetch_add(1, Ordering::Relaxed);
-                        feed(&mut rec, map, &r, t, ms, verbose, &tx);
-                    } else if verbose {
-                        log::info!("touch: not a report {buf:02x?}");
-                    }
+                    cst92xx::parse(&buf)
                 }
                 Err(e) => {
                     ERRORS.fetch_add(1, Ordering::Relaxed);
                     if verbose {
                         log::warn!("touch: read failed ({e})");
                     }
-                    // Nothing to read while a finger seemed down: count it as lifted.
-                    if !woke && rec.down() {
-                        feed(
-                            &mut rec,
-                            map,
-                            &Report {
-                                contacts: 0,
-                                x: 0,
-                                y: 0,
-                            },
-                            t,
-                            ms,
-                            verbose,
-                            &tx,
-                        );
-                    }
+                    None
+                }
+            };
+            if let Some(r) = report {
+                REPORTS.fetch_add(1, Ordering::Relaxed);
+                reports.feed(&mut rec, map, &r, t, verbose, &tx);
+            } else {
+                // Let go of a held reply once, but never turn a remaining
+                // finger into a new press, even on an ordinary Choice.
+                reports.unreliable = true;
+                if let Some(cancel) = rec.lost_report() {
+                    reports.send(Sample::up(), Some(cancel), t, &tx);
+                }
+                if !reports.recovering {
+                    reports.recovering = true;
+                    let _ = tx.send(Event::TouchLift(t));
                 }
             }
         }
         if let Some(out) = rec.poll(ms) {
-            let _ = tx.send(Event::Touch(out, t));
+            reports.send(Sample::up(), Some(out), t, &tx);
         }
         if !rec.down() {
             // ESP-IDF counts the high-water mark in bytes.
             let left = unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
             STACK_LEFT.store(left, Ordering::Relaxed);
         }
-        let _ = int.enable_interrupt();
+        int.enable_interrupt()?;
     }
 }
 
-fn feed(
-    rec: &mut Recogniser,
-    map: Map,
-    r: &Report,
-    t: i64,
-    ms: i64,
-    verbose: bool,
-    tx: &Sender<Event>,
-) {
-    let s: Sample = map.sample(r);
-    if verbose {
-        log::info!(
-            "touch: report contacts={} raw=({}, {}) at ({:.1}, {:.1})",
-            r.contacts,
-            r.x,
-            r.y,
-            s.x,
-            s.y
-        );
+#[derive(Default)]
+struct Reports {
+    sequence: u32,
+    unreliable: bool,
+    recovering: bool,
+}
+
+impl Reports {
+    fn send(
+        &mut self,
+        sample: Sample,
+        touch: Option<shrimp_core::touch::Touch>,
+        at: i64,
+        tx: &Sender<Event>,
+    ) {
+        self.sequence = self.sequence.wrapping_add(1);
+        // Keep the extra queue space bounded. Even a gap wholly inside a
+        // contact that returns to the same point cancels its edit.
+        if touch.is_none() {
+            if MOVES.load(Ordering::Relaxed) >= 8 {
+                self.unreliable = true;
+                return;
+            }
+            MOVES.fetch_add(1, Ordering::Relaxed);
+        }
+        let _ = tx.send(Event::Touch(Input {
+            sample,
+            touch,
+            at,
+            sequence: self.sequence,
+            reliable: !self.unreliable,
+        }));
     }
-    let was_down = rec.down();
-    if let Some(out) = rec.feed(s, ms) {
-        if let shrimp_core::touch::Touch::Down { x, y } = out {
-            DOWNS.fetch_add(1, Ordering::Relaxed);
+
+    fn cancel(&mut self, at: i64, tx: &Sender<Event>) {
+        self.send(
+            Sample::up(),
+            Some(shrimp_core::touch::Touch::Cancel),
+            at,
+            tx,
+        );
+        let _ = tx.send(Event::TouchLift(at));
+    }
+
+    fn feed(
+        &mut self,
+        rec: &mut Recogniser,
+        map: Map,
+        r: &Report,
+        t: i64,
+        verbose: bool,
+        tx: &Sender<Event>,
+    ) {
+        let s: Sample = map.sample(r);
+        if verbose {
             log::info!(
-                "NUM|touch|down|x={x:.1}|y={y:.1}|raw={},{}|t_us={t}",
+                "touch: report contacts={} raw=({}, {}) at ({:.1}, {:.1})",
+                r.contacts,
                 r.x,
-                r.y
+                r.y,
+                s.x,
+                s.y
             );
         }
-        let _ = tx.send(Event::Touch(out, t));
-    }
-    // The last finger left (after its gesture): a reply it held goes on (design round 8).
-    if was_down && !rec.down() {
-        let _ = tx.send(Event::TouchLift(t));
+        let was_down = rec.down();
+        let decision = rec.feed(s, t / 1000);
+        if decision.is_some() || rec.next_at().is_some() {
+            if let Some(shrimp_core::touch::Touch::Down { x, y }) = decision {
+                DOWNS.fetch_add(1, Ordering::Relaxed);
+                log::info!(
+                    "NUM|touch|down|x={x:.1}|y={y:.1}|raw={},{}|t_us={t}",
+                    r.x,
+                    r.y
+                );
+            }
+            self.send(s, decision, t, tx);
+        }
+        if s.contacts == 0 {
+            self.unreliable = false;
+            self.recovering = false;
+        }
+        // The last finger left (after its gesture): a reply it held goes on (design round 8).
+        if was_down && !rec.down() {
+            let _ = tx.send(Event::TouchLift(t));
+        }
     }
 }

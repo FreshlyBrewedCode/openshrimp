@@ -593,7 +593,7 @@ text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `y
 
 ### Receiving checklist edits (#363)
 
-Firmware still uses the read-only path. The [paired simulator](lab.md#paired-checklists-367)
+The [firmware](firmware.md#shared-checklists-369), [paired simulator](lab.md#paired-checklists-367)
 and core implement the
 [receiver contract](../../packages/protocol/README.md#checklist-edits). The
 [focused layout and touch path](#focused-checklist-in-the-core-365) below wrap steps 3–4.
@@ -639,8 +639,9 @@ nix develop -c cargo test -p shrimp-core --test checklist
 The host uses the protocol recording with synthetic labels and the core rasterizer
 in column strips. The signed hello fields are stand-ins. No connection is opened.
 
-For a future device integration, keep one `touch::rows::RowTouch` beside the
-`Recogniser` and use the same monotonic clock for presentation and input.
+Keep one `touch::rows::RowTouch` per input stream and use the same monotonic clock for
+presentation and input. Firmware sends the recogniser’s samples and decisions together
+from the driver to the main loop.
 
 1. Before input and whenever screen ownership changes, call `Hub::cover_rows` with
    the combined condition. Include `screen::cover(&panel).covered()`, dim or asleep,

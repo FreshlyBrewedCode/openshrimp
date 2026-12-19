@@ -289,8 +289,13 @@ impl Hub {
     }
 
     pub(super) fn end_rows(&mut self) {
-        if self.rows.take().is_some_and(|r| r.pending.is_some()) {
-            self.row_result = Some(RowResult::Unknown);
+        if let Some(rows) = self.rows.take() {
+            if let Some(id) = self.live_scene().and_then(focus) {
+                self.offline_first = rows.drawings.iter().find(|d| d.id == id).map(|d| d.first);
+            }
+            if rows.pending.is_some() {
+                self.row_result = Some(RowResult::Unknown);
+            }
         }
     }
 
@@ -313,6 +318,7 @@ impl Hub {
     /// Calling settled alone cannot enable a new drawing.
     pub fn settled_rows(&mut self, frame: &Frame, render: Option<RowRender>) {
         self.settled(frame);
+        self.visible_slots = None;
         if let Some(r) = &mut self.rows {
             r.settled = !r.covered
                 && !r.talk

@@ -18,6 +18,8 @@
 //! failed dim with the cross, done with the check, at work in the text colour, quiet muted.
 //! The roster's draws are keyed by place (`item3`): a re-sort is a cut, not a move by `id`.
 
+pub mod questions;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -34,6 +36,7 @@ const M: metrics::Entities = metrics::ENTITIES;
 
 /// How an item is drawn: its icon's ink, its badge and the badge's colours.
 struct Ink {
+    kind: WidgetKind,
     body: Color,
     badge: Option<(Badge, Color, Color)>,
 }
@@ -53,6 +56,7 @@ fn ink(ctx: &Ctx, item: &EntityItem) -> Ink {
         _ => ColorRole::Text,
     });
     Ink {
+        kind: item.kind.unwrap_or(ctx.kind),
         body,
         badge: badge.map(|b| {
             let (fill, ink) = match b {
@@ -104,15 +108,14 @@ fn badge_draw(
 #[allow(clippy::too_many_arguments)]
 fn icon(
     ctx: &Ctx,
-    item: &EntityItem,
+    i: Ink,
     x: f32,
     y: f32,
     size: f32,
     badge: f32,
     keys: (super::Key, super::Key),
 ) -> Vec<Keyed> {
-    let i = ink(ctx, item);
-    let g = kind_glyph(item.kind.unwrap_or(ctx.kind), size);
+    let g = kind_glyph(i.kind, size);
     let mut out = alloc::vec![Keyed {
         key: keys.0,
         draw: Draw::Glyph {
@@ -434,7 +437,7 @@ fn hero_byline(ctx: &Ctx, el: u8, item: &EntityItem, y: f32, h: f32, strip: bool
     let iy = y + (h - isz) / 2.0;
     let mut out = icon(
         ctx,
-        item,
+        ink(ctx, item),
         x,
         iy,
         isz,
@@ -562,7 +565,7 @@ fn hero(
 fn roster(
     ctx: &Ctx,
     el: u8,
-    items: &[EntityItem],
+    items: impl ExactSizeIterator<Item = Ink>,
     pointer: Option<usize>,
     places: usize,
     per_row: usize,
@@ -585,7 +588,7 @@ fn roster(
         )
     };
     let mut draws = Vec::new();
-    for (i, item) in items.iter().take(icons).enumerate() {
+    for (i, item) in items.take(icons).enumerate() {
         let (cx, cy) = cell(i);
         draws.extend(icon(
             ctx,
@@ -687,7 +690,7 @@ fn roster_form(
     let r = roster(
         ctx,
         el,
-        items,
+        items.iter().map(|item| ink(ctx, item)),
         Some(pointer),
         places,
         M.per_row as usize,
@@ -779,7 +782,15 @@ fn column_roster(ctx: &Ctx, el: u8, items: &[EntityItem], cols: usize) -> Vec<Ke
     let rows = floor((inner_h - M.icon) / M.column).max(0.0) as usize + 1;
     let inner_w = ctx.size.w - 2.0 * ctx.pad_x;
     let x0 = ctx.pad_x + (inner_w - cols as f32 * M.column) / 2.0;
-    let r = roster(ctx, el, items, None, rows * cols, cols, x0);
+    let r = roster(
+        ctx,
+        el,
+        items.iter().map(|item| ink(ctx, item)),
+        None,
+        rows * cols,
+        cols,
+        x0,
+    );
     place(ctx, alloc::vec![r]).0
 }
 

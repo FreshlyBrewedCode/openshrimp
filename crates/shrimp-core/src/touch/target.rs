@@ -330,9 +330,34 @@ pub fn roster_at(
         p.rect.x + (p.rect.w - size.w) / 2.0,
         p.rect.y + (p.rect.h - size.h) / 2.0,
     );
-    let places = roster_places(&l.draws);
+    roster_in(&l.draws, x - dx, y - dy)
+}
+
+/// Hit-test the actual roster draws in pane coordinates, including a trusted question grid.
+pub fn roster_in(draws: &[Keyed], x: f32, y: f32) -> Roster {
+    let places = roster_places(draws);
     let Some(area) = roster_area(places.clone()) else {
         return Roster::Outside;
     };
-    roster(area, places, x - dx, y - dy)
+    // The underline reaches past the midpoint between two icon rows. A tap
+    // on the bar belongs to the icon directly above it, including the +N cell.
+    let m = crate::tokens::metrics::ENTITIES;
+    for k in draws {
+        if let (
+            Part::Pointer,
+            Draw::Rect {
+                x: left,
+                y: top,
+                w,
+                h,
+                ..
+            },
+        ) = (k.key.part, &k.draw)
+        {
+            if x >= *left && x < left + w && y >= *top && y < top + h {
+                return roster(area, places, x, top - m.pointer_gap - m.icon / 2.0);
+            }
+        }
+    }
+    roster(area, places, x, y)
 }

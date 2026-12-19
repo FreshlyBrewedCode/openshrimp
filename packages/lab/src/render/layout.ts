@@ -1,6 +1,7 @@
 import { PAGE_ROWS, ROW_HEIGHT, ROW_TOP, type Checklist } from "./checklist.ts";
 import { OPENED_NAME, openedSpec } from "../sim/grid.ts";
 import {
+  color,
   glyphs,
   timeShape,
   type ElementType,
@@ -178,6 +179,17 @@ export function widgetSurface(widget: WidgetSpec): SurfaceName {
   return props.surface ?? statusSurface(props.status ?? "calm");
 }
 
+function shiftFor(corners: Corners, size: Size) {
+  const top = corners.tl > 0 || corners.tr > 0;
+  const bottom = corners.bl > 0 || corners.br > 0;
+  // A pane rounded on one side only moves its content away from that edge. A strip moves less
+  // (#94): centred between its divider and the corner's safe line at the content's edge (the
+  // 46 corner is 2.9 deep 30 in), never pressed against the divider.
+  const cornerShift =
+    metric("Pane", stepFor(size) === "strip" ? "stripCornerShift" : "cornerShift") / 2;
+  return top && !bottom ? cornerShift : bottom && !top ? -cornerShift : 0;
+}
+
 export function layoutWidget(
   widget: WidgetSpec & { times?: string[] },
   size: Size,
@@ -198,13 +210,6 @@ export function layoutWidget(
   const times = [...(widget.times ?? [])];
   // A ticking time keeps its widest form in its short form too (`2m 14s` and `2m`).
   if (since && times.includes(since)) times.push(...timeForms(since).slice(1));
-  const top = corners.tl > 0 || corners.tr > 0;
-  const bottom = corners.bl > 0 || corners.br > 0;
-  // A pane rounded on one side only moves its content away from that edge. A strip moves less
-  // (#94): centred between its divider and the corner's safe line at the content's edge (the
-  // 46 corner is 2.9 deep 30 in), never pressed against the divider.
-  const cornerShift =
-    metric("Pane", stepFor(size) === "strip" ? "stripCornerShift" : "cornerShift") / 2;
   const ctx: Ctx = {
     step,
     size,
@@ -214,7 +219,7 @@ export function layoutWidget(
     padX: P.padding.x,
     // Padding follows the pane's real size, also when a catalog page forces a step.
     padY: metric("Pane", "paddingY", stepFor(size)),
-    shift: top && !bottom ? cornerShift : bottom && !top ? -cornerShift : 0,
+    shift: shiftFor(corners, size),
     hits: [],
     times: [...new Set(times)].sort((a, b) => b.length - a.length),
     root: {
@@ -2047,6 +2052,7 @@ function entityInk(ctx: Ctx, item: EntityItem) {
           : c.text;
   const loud = badge === "question" || badge === "cross";
   return {
+    kind: item.kind ?? ctx.root.kind,
     body,
     badge,
     fill: loud ? c.accent : c.text,
@@ -2081,19 +2087,18 @@ function entityBadgeDraw(
 /** An item's kind icon in its ink, the badge at its lower right, keyed as given. */
 function entityIcon(
   ctx: Ctx,
-  item: EntityItem,
+  i: ReturnType<typeof entityInk>,
   x: number,
   y: number,
   size: number,
   badge: number,
   keys: [string, string],
 ): Draw[] {
-  const i = entityInk(ctx, item);
   const out: Draw[] = [
     {
       kind: "glyph",
       key: keys[0],
-      glyph: kindGlyph(item.kind ?? ctx.root.kind, size),
+      glyph: kindGlyph(i.kind, size),
       x,
       y,
       w: size,
@@ -2344,10 +2349,15 @@ function entityByline(
   const w = ctx.size.w - 2 * ctx.padX;
   const isz = metric("Icon", "size");
   const gap = metric("Icon", "gap");
-  const out = entityIcon(ctx, item, x, y + (h - isz) / 2, isz, metric("Badge", "size"), [
-    "byline/icon",
-    "byline/badge",
-  ]);
+  const out = entityIcon(
+    ctx,
+    entityInk(ctx, item),
+    x,
+    y + (h - isz) / 2,
+    isz,
+    metric("Badge", "size"),
+    ["byline/icon", "byline/badge"],
+  );
   const room = w - isz - gap;
   let name = run("label", typeSizes("label", ctx.step)[0] ?? 15, c.text, item.name);
   const nw = width(ctx, name);
@@ -2472,7 +2482,15 @@ function entityRoster(
     const h = E("heroStripHeight");
     head = { h, above: 0, below: 0, render: (y) => entityByline(ctx, key, item, y, h, true) };
   }
-  const roster = entityRosterBlock(ctx, key, items, pointer, places, perRow, ctx.padX);
+  const roster = entityRosterBlock(
+    ctx,
+    key,
+    items.map((item) => entityInk(ctx, item)),
+    pointer,
+    places,
+    perRow,
+    ctx.padX,
+  );
   if (!title) return place(ctx, [head, roster]);
   // The caption stands at the top whatever the count (round 9); hero and roster are centred
   // in the room below it.
@@ -2510,7 +2528,7 @@ function entityCaption(ctx: Ctx, key: string, title: string): Block {
 function entityRosterBlock(
   ctx: Ctx,
   key: string,
-  items: EntityItem[],
+  items: ReturnType<typeof entityInk>[],
   pointer: number | undefined,
   places: number,
   perRow: number,
@@ -2594,7 +2612,17 @@ function entityColumnRoster(ctx: Ctx, key: string, items: EntityItem[], cols: nu
   const rows = Math.max(1, Math.floor(Math.max(0, innerH - E("icon")) / E("column")) + 1);
   const innerW = ctx.size.w - 2 * ctx.padX;
   const x0 = ctx.padX + (innerW - cols * E("column")) / 2;
-  return place(ctx, [entityRosterBlock(ctx, key, items, undefined, rows * cols, cols, x0)]);
+  return place(ctx, [
+    entityRosterBlock(
+      ctx,
+      key,
+      items.map((item) => entityInk(ctx, item)),
+      undefined,
+      rows * cols,
+      cols,
+      x0,
+    ),
+  ]);
 }
 
 /** Below a half: the kind icon, "N agents", a badge with a number per state that matters. */
@@ -2711,5 +2739,222 @@ function entityCount(
     ...textDraw(nx, y + (isz - lh) / 2, width(ctx, name) + 1, lh, [[name]]),
     key: `${key}/count`,
   });
+  return out;
+}
+
+// Round 12 B. A host snapshot, deliberately separate from WidgetSpec and its props.
+export interface GridAgent {
+  /** Attention includes permissions. Only an explicit asking agent counts. */
+  state: "asking" | "deferred" | "failed" | "done" | "working" | "quiet" | "attention";
+  /** Short display line only. */
+  headline: string;
+  since: string;
+}
+
+export interface QuestionGrid {
+  project: string;
+  /** Visible agents in reading order, oldest question first. */
+  agents: readonly GridAgent[];
+  /** Index in this snapshot. Defaults to the first waiting agent. */
+  pointer?: number;
+}
+
+const Q = (key: string) => metric("QuestionGrid", key);
+const QL = (key: string) => metricList("QuestionGrid", key);
+// Round 12 A changes the roster palette only. No sender option.
+const WHOLE_ORANGE = false;
+
+function questionInk(ctx: Ctx, state: GridAgent["state"]): ReturnType<typeof entityInk> {
+  const c = ctx.colors;
+  const badge =
+    state === "asking" || state === "deferred"
+      ? "question"
+      : state === "done"
+        ? "check"
+        : state === "failed"
+          ? "cross"
+          : undefined;
+  const loud = state === "asking" || state === "failed";
+  const body =
+    state === "asking" || state === "attention"
+      ? c.accent
+      : state === "failed"
+        ? c.dim
+        : state === "quiet"
+          ? c.muted
+          : c.text;
+  return {
+    kind: "agent",
+    body,
+    badge,
+    fill: loud ? c.accent : c.text,
+    ink: loud ? c.onAccent : c.background,
+  };
+}
+
+/** The pane surface is the bottom colour. For touch use rosterIn on the returned layout. */
+export function layoutQuestionGrid(
+  grid: QuestionGrid,
+  size: Size,
+  opts: Pick<LayoutOptions, "measure" | "corners">,
+): Layout | undefined {
+  const { agents } = grid;
+  if (!agents.length || agents.length > E("places", "half")) return;
+  const waiting = (a: GridAgent) => a.state === "asking";
+  const count = agents.filter(waiting).length;
+  const pointer = grid.pointer ?? Math.max(0, agents.findIndex(waiting));
+  const agent = agents[pointer];
+  if (!agent) return;
+  const surface = waiting(agent) ? "orange" : "black";
+  const step = stepFor(size);
+  const corners = normalizeCorners(opts.corners);
+  const ctx: Ctx = {
+    step,
+    size,
+    corners,
+    colors: surfaceColors(surface),
+    measure: opts.measure,
+    padX: P.padding.x,
+    padY: metric("Pane", "paddingY", step),
+    shift: shiftFor(corners, size),
+    root: { kind: "agent" },
+    hits: [],
+    times: [],
+  };
+  const tail =
+    waiting(agent) && count > 1
+      ? step === "strip"
+        ? `${count} ask`
+        : `${agents.slice(0, pointer + 1).filter(waiting).length} of ${count}`
+      : agent.since;
+  let base: SurfaceName = surface;
+  let head = size.h;
+  let shift = ctx.shift;
+  const draws: Draw[] = [];
+  const perRow = E("perRow");
+  const wide = size.w >= E("column") * perRow;
+  const fitsRoster = size.w - 2 * ctx.padX >= E("column") * perRow;
+  const open = size.h > Q("openAbove");
+  if (fitsRoster && agents.length > 1 && (step === "full" || step === "half")) {
+    const two = Number(agents.length > perRow);
+    let inset: number;
+    let places: number;
+    if (step === "full") {
+      head = QL("headHeight")[two]!;
+      shift = QL("headInset")[two]! / 2;
+      inset = QL("rosterInset")[two]!;
+      places = 2 * perRow;
+    } else {
+      // Keep space for the question. A crowded half uses the existing +N cell.
+      const height = Q(open ? "openRoster" : "halfRoster");
+      inset = Q(open ? "openInset" : "halfInset");
+      const extra = (E("icon") + E("pointerGap") + E("pointerHeight") + E("rowGap")) * two;
+      const second = size.h - height - extra >= E("heroHeight", "full");
+      head = size.h - height - P.paneGap - (second ? extra : 0);
+      shift = Math.max(shift, 0);
+      places = second ? 2 * perRow : perRow;
+    }
+    base = WHOLE_ORANGE ? surface : "black";
+    const roster = { ...ctx, colors: surfaceColors(base) };
+    if (base !== surface)
+      draws.push({
+        kind: "rect",
+        key: "agents/fill",
+        x: 0,
+        y: 0,
+        w: size.w,
+        h: head,
+        r: 0,
+        fill: ctx.colors.background,
+      });
+    const icons = agents.map(({ state }) => {
+      const i = questionInk(roster, state);
+      if (base === "orange" && state !== "asking") {
+        i.body = i.fill = color(state === "quiet" ? "track" : "orangeHalf");
+      }
+      return i;
+    });
+    draws.push(
+      ...entityRosterBlock(roster, "agents", icons, pointer, places, perRow, ctx.padX).render(
+        head + P.paneGap + inset,
+      ),
+    );
+  }
+  draws.push(...questionHero(ctx, grid.project, agent, tail, head, shift, wide));
+  return {
+    step,
+    arrangement: "entities",
+    badge: questionInk(ctx, agent.state).badge,
+    surface: base,
+    colors: surfaceColors(base),
+    shown: [],
+    draws,
+    hits: [],
+  };
+}
+
+function questionHero(
+  ctx: Ctx,
+  project: string,
+  agent: GridAgent,
+  tail: string,
+  head: number,
+  shift: number,
+  wide: boolean,
+): Draw[] {
+  const { size, step, colors: c } = ctx;
+  const ic = metric("Icon", "size");
+  const bh = metric("Byline", "height");
+  const byline = (x: number, y: number) =>
+    entityIcon(ctx, questionInk(ctx, agent.state), x, y, ic, metric("Badge", "size"), [
+      "byline/icon",
+      "byline/badge",
+    ]);
+  if (!wide) {
+    const overhang = metric("Badge", "right") + (metric("Badge", "size") * 6) / 48;
+    return byline((size.w - ic - overhang) / 2, (size.h - ic) / 2);
+  }
+  const x = ctx.padX;
+  const w = size.w - 2 * x;
+  const large = size.h > Q("openAbove");
+  const gap = metric("Byline", "gapBelow", large ? "half" : "third");
+  let fitted: Fitted | undefined;
+  if (step !== "strip") {
+    const sizes = sized(
+      "headline",
+      large ? "half" : "third",
+      large ? QL("headLines") : metricList("Headline", "lines", "third"),
+    ).filter(({ size: s, lines }) => lineHeight("headline", s) * lines <= head - bh - gap);
+    if (sizes.length && step !== "quarter")
+      fitted = fitText(ctx, "headline", agent.headline, sizes, w);
+    if (!fitted || fitted.cut)
+      fitted = fitText(
+        ctx,
+        "headlineSmall",
+        agent.headline,
+        [{ size: Q("smallSize"), lines: step === "quarter" ? 1 : Q("smallLines") }],
+        w,
+      );
+  }
+  // wrapCut can pad a single clipped word with an empty last line. Centre just the ink.
+  if (fitted?.cut) fitted.lines = fitted.lines.filter((line) => line.some((r) => r.text));
+  const height = bh + (fitted ? gap + fitted.lh * fitted.lines.length : 0);
+  const free = (head - height) / 2;
+  const y = free + Math.max(-free, Math.min(free, shift));
+  const out = byline(x, y);
+  const nx = x + ic + metric("Icon", "gap");
+  let room = x + w - nx;
+  if (tail) {
+    const r = run("time", typeSizes("time", step)[0] ?? 14, c.dim, tail);
+    const tw = width(ctx, r);
+    const tg = metric("Byline", "timeGap");
+    if (tw + tg + ic <= room) {
+      room -= tw + tg;
+      out.push({ ...textDraw(x + w - tw, y, tw, bh, [[r]], "right"), key: "byline/time" });
+    }
+  }
+  const name = fit(ctx, run("label", typeSizes("label", step)[0] ?? 15, c.text, project), room);
+  out.push({ ...textDraw(nx, y, room, bh, [[name]]), key: "agents/name" });
+  if (fitted) out.push({ ...textDraw(x, y + bh + gap, w, fitted.lh, fitted.lines), key: "agents" });
   return out;
 }

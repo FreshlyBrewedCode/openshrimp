@@ -1238,6 +1238,50 @@ and 3), plus the root.
 Gone in version 2: **shrimp** (the agent is `kind: "agent"`; state shrimps wait for the grid) and
 **result** (it is the root's `mark`, with warning and info added).
 
+### A question in the grid (round 12 B, display only)
+
+The [Rust](builds/questions-core.png) and [lab](builds/questions-lab.png) builds use the same
+[invented examples](../../packages/lab/src/pages/question-grid.json). Read each row left to right.
+
+| Row | What to check                                                                                                           |
+| --- | ----------------------------------------------------------------------------------------------------------------------- |
+| 1   | One agent, two including ordinary attention, three with a long project name, twelve with three questions and a failure  |
+| 2   | Seven with the second question selected, a completed agent selected, a deferred question, a calm timer below the roster |
+| 3   | Two asking halves, thirds, quarters, a folded strip above an open pane                                                  |
+
+From the checkout root, after the usual Bun install, run the following to recreate both sheets
+with the core's strip rasterizer and a fresh headless Chromium profile. The lab entry point is
+a local file with bundled fonts. It needs no server, pairing or hardware.
+
+```sh
+nix develop -c crates/shrimp-render/scripts/questions.sh /tmp/question-grid
+```
+
+[ADR 0002 amendment 6](../adr/0002-widget-format.md#amendment-6-2026-12-18-a-waiting-agent-asks-in-its-projects-grid-317-371)
+reserves this form for a trusted host. Call Rust's `layout::questions::layout` or the lab's
+`layoutQuestionGrid` with a `QuestionGrid` snapshot. Supply the project, visible agents in
+reading order (state, short headline, displayed age) and optionally the pointed index.
+An empty snapshot, more than twelve agents or an invalid index yields no layout. The caller
+keeps the shared twelve-place budget across projects. The first asking agent is the default.
+Only `asking` counts. A deferred question keeps its white question badge and an ordinary
+attention notice has no question badge. The widget catalog, wire format and existing grid
+path stay unchanged. Keep batches, options and reply data out of this input.
+
+The returned surface is the bottom colour. Paint the layout over it inside the pane clip.
+An orange head appears only for a pointed waiting question. With one agent or below a half
+the head fills the pane. A third has up to two lines, a quarter one and a strip the project
+and the number asking (age for a single ask). A narrow column shows the pointed icon alone.
+Full screen has two rows from seven agents. A crowded half reserves the last place for
+`+N` until a second row fits under the question. The drawing switch `WHOLE_ORANGE` in each
+renderer keeps direction A local. For a roster tap, pass the painted draws to
+`touch::target::roster_in` or the layout to `rosterIn` with pane-relative coordinates.
+The pointer bar belongs to the item above it even where the next icon is closer.
+
+The examples assign `calm2` explicitly under a black roster. Live OS colour assignment must
+account for that bottom colour. #318 still needs negotiated private delivery, pointer and
+order management, input routing, opening and Later. These examples send no actions. Check
+the dark tones on a panel before judging their contrast in daily use.
+
 ## The shrimp
 
 The hero icon (`kind: "agent"`) and a component of the kit, not the theme (`R2Shrimp.png`): the
@@ -1444,7 +1488,7 @@ The phone ([Phone](#phone)): round 6 (`R6rLight`, `R6rDark`, `R6rOnboarding`, `R
 Decided, mostly not built yet (the round says what the user decided): round 11, the phone app becomes
 useful (`R11Shape`, `R11Talk`, `R11Morph`, `R11TalkEdge`, `R11Sent`, `R11Settings`, `R11Connect`, `R11Apps`, `R11Desktop`, `R11Dark`,
 `R11TrueHome`, `R11TrueTalk`; [round-11-phone.md](rounds/round-11-phone.md)).
-Decided, not built yet: round 12, an agent's question in the grid and answered (`R12Grid`,
+Round 12, [the grid display](#a-question-in-the-grid-round-12-b-display-only) built on synthetic data, opening and answering still to come (`R12Grid`,
 `R12Moments`, `R12Share`, `R12Open`, `R12Answer`, `R12After`, `R12Phone`, `R12True`;
 [round-12-questions.md](rounds/round-12-questions.md)).
 

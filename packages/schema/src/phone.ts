@@ -7,7 +7,17 @@ import { color } from "./tokens.ts";
  * that waits for you (an ask), the same in both. Orange is never text: a surface with black on
  * it, or a dot.
  */
-export const PHONE_ROLES = ["bg", "bg2", "fg", "dim", "off", "inv", "onInv"] as const;
+export const PHONE_ROLES = [
+  "bg",
+  "bg2",
+  "fg",
+  "dim",
+  "off",
+  "inv",
+  "onInv",
+  "inset",
+  "bar",
+] as const;
 export type PhoneRole = (typeof PHONE_ROLES)[number];
 export type PhoneTheme = Record<PhoneRole, string>;
 
@@ -15,6 +25,8 @@ export type PhoneTheme = Record<PhoneRole, string>;
 export const PHONE_THEMES = {
   light: {
     bg: "warmWhite",
+    inset: "pageInset",
+    bar: "pageBar",
     bg2: "warmWhite2",
     fg: "black",
     dim: "dimOnWhite",
@@ -24,6 +36,8 @@ export const PHONE_THEMES = {
   },
   dark: {
     bg: "black",
+    inset: "pageInsetDark",
+    bar: "pageBarDark",
     bg2: "calm2",
     fg: "warmWhite",
     dim: "dim",
@@ -33,6 +47,8 @@ export const PHONE_THEMES = {
   },
   need: {
     bg: "orange",
+    inset: "pageInset",
+    bar: "pageBar",
     bg2: "trackOnOrange",
     fg: "black",
     dim: "black",

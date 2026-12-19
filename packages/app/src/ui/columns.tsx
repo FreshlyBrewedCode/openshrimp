@@ -11,8 +11,8 @@ import { format, type Route } from "../nav/routes.ts";
 
 /**
  * The places a wide window shows side by side (`nav/layout.ts` decides which). Each column
- * scrolls on its own and carries its own strip at its bottom; a phone gets none of this and
- * draws its one place as it always did.
+ * scrolls on its own and carries its own strip at its bottom. A phone
+ * draws its one place. The reader keeps its column mounted at both widths.
  */
 
 /** Whether the window is wide, following its resizes. */
@@ -51,15 +51,17 @@ export const useUnderDrawn = () => useContext(UnderDrawnCtx);
  * a sheet gives the focus back to what opened it (`Sheet`).
  */
 export function Columns({
+  wide,
   route,
   below,
   draw,
 }: {
+  wide: boolean;
   route: Route;
   below: Route | null;
   draw: (r: Route) => ReactNode;
 }) {
-  const plan: Plan = planOf(route, true, below);
+  const plan: Plan = planOf(route, wide, below);
   const cover = plan.sheet !== null;
   const opened = plan.main ? format(plan.main) : "-";
   const cols = useRef<HTMLDivElement>(null);

@@ -11,6 +11,8 @@ export type Route =
   | { name: "pair"; first: boolean }
   | { name: "pair-code"; first: boolean }
   | { name: "paired"; id: string; first: boolean }
+  | { name: "sent" }
+  | { name: "page"; id: string }
   | { name: "apps" }
   | { name: "connections" }
   | { name: "connection"; id: string }
@@ -49,6 +51,8 @@ export function parse(hash: string): Route {
     if (b === "code" && p.length === 2) return { name: "pair-code", first };
     if (b === "done" && c && p.length === 3) return { name: "paired", id: c, first };
   }
+  if (a === "sent" && p.length === 1) return { name: "sent" };
+  if (a === "sent" && b && p.length === 2) return { name: "page", id: b };
   if (a === "apps" && p.length === 1) return { name: "apps" };
   if (a === "connections") {
     if (!b) return { name: "connections" };
@@ -91,6 +95,10 @@ export function format(r: Route): string {
       return `/pair/code${q}`;
     case "paired":
       return `/pair/done/${enc(r.id)}${q}`;
+    case "sent":
+      return "/sent";
+    case "page":
+      return `/sent/${enc(r.id)}`;
     case "apps":
       return "/apps";
     case "connections":
@@ -129,6 +137,8 @@ export function format(r: Route): string {
 /** Where back goes when the history has nothing of ours before this entry. */
 export function parentOf(r: Route): Route {
   switch (r.name) {
+    case "page":
+      return { name: "sent" };
     case "shrimp":
       return { name: "shrimps" };
     case "forget":

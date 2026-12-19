@@ -1,4 +1,10 @@
-import type { HeadlinesState, Scene } from "@openshrimp/protocol";
+import type {
+  HeadlinesState,
+  Scene,
+  PagesState,
+  PageOpenResult,
+  PageUpdateResult,
+} from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import type { PairingAddress } from "../qr/address.ts";
 
@@ -201,6 +207,7 @@ export type IconKind =
   | "app"
   | "calendar"
   | "device"
+  | "page"
   | "files"
   | "home"
   | "list"
@@ -428,6 +435,8 @@ export class HubError extends Error {
   }
 }
 
+export type Inbox = PagesState | "unsupported" | null;
+
 export interface HubClient {
   /** "mock" draws a note where the real hub would leave the app (the provider's page). */
   readonly kind: "mock" | "hub";
@@ -447,6 +456,12 @@ export interface HubClient {
   pair(): Promise<PairingSession>;
   /** The hand-over at the end of a pairing: the hub raises the shrimp on the device. */
   handOver(shrimp: string): Promise<void>;
+
+  /** Newest first. Null until a snapshot, unsupported on older hubs. */
+  readonly pages: Live<Inbox>;
+  openPage(pageId: string): Promise<PageOpenResult>;
+  readPage(pageId: string): Promise<PageUpdateResult>;
+  keepPage(pageId: string, kept: boolean): Promise<PageUpdateResult>;
 
   readonly apps: Live<App[]>;
   setAppOn(app: string, on: boolean): Promise<void>;

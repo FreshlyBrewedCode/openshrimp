@@ -227,16 +227,18 @@ export function Seg<T extends string>({
   options,
   value,
   onChange,
+  disabled,
   label,
 }: {
   options: [{ value: T; label: string }, { value: T; label: string }];
   value: T;
   onChange: (v: T) => void;
+  disabled?: boolean;
   label: string;
 }) {
   const name = useId();
   return (
-    <fieldset className="seg" aria-label={label}>
+    <fieldset disabled={disabled} className="seg" aria-label={label}>
       {options.map((o) => (
         <label key={o.value} className={o.value === value ? "on" : undefined}>
           <input

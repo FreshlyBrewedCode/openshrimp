@@ -15,6 +15,7 @@ import {
   type OwnerRequest,
   type OwnerResults,
   type OwnerWelcome,
+  type PagesState,
   type ScreenState,
   type SettingsState,
   type ShrimpItem,
@@ -35,6 +36,7 @@ import {
   type HubEvent,
   type HubInfo,
   type IconKind,
+  type Inbox,
   type Live,
   type LinkState,
   type Notifications,
@@ -58,7 +60,7 @@ import {
  * two values of a topic (an ask came, one settled, a connection signed out) and the hub's own
  * events (a sign-in ended, a pairing window closed).
  *
- * - **The six topics** are held for as long as the client runs (they are small, and the events
+ * - **List and settings topics** are held for as long as the client runs (they are small, and the events
  *   need asks and connections). **A shrimp's screen** (`screen:<shrimp>`) is asked for only while
  *   something shows it and the app is in front; it is let go when the page is hidden
  *   (`visibilitychange`). Today the hub has one scene for every shrimp (#161).
@@ -72,6 +74,7 @@ import {
 export interface OwnerPort {
   readonly state: OwnerLive<OwnerLinkState>;
   readonly welcome: OwnerWelcome | null;
+  readonly supportsPages: boolean;
   start(): void;
   stop(): void;
   topic<T>(name: Topic): OwnerLive<T | null>;
@@ -323,6 +326,7 @@ export class RealHubClient implements HubClient {
   readonly settings: Live<Settings>;
   readonly notifications: Live<Notifications>;
   readonly updates: Live<Updates | null>;
+  readonly pages: Live<Inbox>;
 
   private readonly link: OwnerPort;
   private readonly push: PushPort;
@@ -370,6 +374,18 @@ export class RealHubClient implements HubClient {
     this.asks = mapped(this.link.topic<AskItem[]>("asks"), (l) => l.map(toAsk), []);
     this.settings = mapped(this.link.topic<SettingsState>("settings"), toSettings, EMPTY_SETTINGS);
     this.updates = mapped(this.link.topic<UpdatesState>("updates"), toUpdates, null);
+    const pages = this.link.topic<PagesState>("pages");
+    this.pages = {
+      get: () => (this.link.welcome && !this.link.supportsPages ? "unsupported" : pages.get()),
+      subscribe: (fn) => {
+        const topic = pages.subscribe(fn);
+        const state = this.link.state.subscribe(fn);
+        return () => {
+          topic();
+          state();
+        };
+      },
+    };
     this.push = o.push ?? browserPush();
     let pushMemo: { key: unknown[]; value: Notifications } | null = null;
     this.notifications = {
@@ -451,7 +467,7 @@ export class RealHubClient implements HubClient {
       }),
     );
     // Held for as long as the client runs: the home stack and the events need them.
-    for (const live of [this.hub, this.apps, this.settings, this.updates])
+    for (const live of [this.hub, this.apps, this.settings, this.updates, this.pages])
       this.offs.push(live.subscribe(noop));
     this.watchAsks();
     this.watchConnections();
@@ -581,6 +597,18 @@ export class RealHubClient implements HubClient {
         throw new HubError(CODES[e.code] ?? "refused", e.fix || "That did not work. Try again.");
       throw new HubError("unreachable", "That did not reach your hub. Try again.");
     }
+  }
+
+  openPage(pageId: string) {
+    return this.req("page-open", { pageId });
+  }
+
+  readPage(pageId: string) {
+    return this.req("page-read", { pageId });
+  }
+
+  keepPage(pageId: string, kept: boolean) {
+    return this.req("page-keep", { pageId, kept });
   }
 
   async forgetShrimp(shrimp: string): Promise<void> {

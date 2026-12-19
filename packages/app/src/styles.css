@@ -7,6 +7,8 @@
 
 :root {
   --bg: var(--light-bg);
+  --inset: var(--light-inset);
+  --bar: var(--light-bar);
   --bg2: var(--light-bg2);
   --fg: var(--light-fg);
   --dim: var(--light-dim);
@@ -24,6 +26,8 @@
 
 :root[data-theme="dark"] {
   --bg: var(--dark-bg);
+  --inset: var(--dark-inset);
+  --bar: var(--dark-bar);
   --bg2: var(--dark-bg2);
   --fg: var(--dark-fg);
   --dim: var(--dark-dim);
@@ -36,6 +40,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: var(--dark-bg);
+    --inset: var(--dark-inset);
+    --bar: var(--dark-bar);
     --bg2: var(--dark-bg2);
     --fg: var(--dark-fg);
     --dim: var(--dark-dim);
@@ -986,4 +992,194 @@ figure {
     left: calc(var(--solo-left) + 16px);
     right: calc(100vw - var(--solo-left) - var(--solo-w) + 16px);
   }
+}
+
+/* ---- Sent to you (round 11) and the letter (round 13, A2) ----------------------------------- */
+.sent-row {
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.sent-row .lab + .n {
+  margin-top: 4px;
+  font-size: 1.375rem;
+  line-height: 1.625rem;
+}
+.sent-row .d {
+  margin-top: 3px;
+}
+.screen:has(.letter, .sent-row) > .strip {
+  pointer-events: auto;
+  background: var(--bg);
+}
+.screen:has(.letter) .by {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.screen:has(.letter) .by b {
+  flex: 1 1 max-content;
+  overflow-wrap: anywhere;
+}
+.screen:has(.letter) .by span {
+  white-space: normal;
+}
+.letter {
+  margin: 0 28px 28px;
+  font-size: 1.0625rem;
+  line-height: 1.5625rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.letter > * + * {
+  margin-top: 12px;
+}
+.letter h2 {
+  font-size: 1.375rem;
+  line-height: 1.625rem;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.letter > * + :is(h2, figure) {
+  margin-top: 30px;
+  position: relative;
+}
+.letter > * + :is(h2, figure)::before {
+  content: "";
+  position: absolute;
+  top: -15px;
+  width: 44px;
+  height: 2px;
+  background: var(--off);
+}
+.letter ul {
+  margin-bottom: 0;
+  padding-left: 1.1em;
+}
+.letter li + li {
+  margin-top: 5px;
+}
+.letter ul:first-child {
+  margin-top: 0;
+}
+.destination {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  border: 2px solid;
+  border-radius: 18px;
+  padding: 12px 14px;
+  color: inherit;
+  text-decoration: none;
+  line-height: 1.375rem;
+  font-weight: 600;
+  scroll-margin-block: 12px calc(110px + var(--safe-bottom));
+}
+.letter > * + .destination {
+  margin-top: 26px;
+}
+.destination .d,
+.letter figcaption {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--dim);
+}
+.letter figcaption {
+  margin-top: 8px;
+}
+.letter .plot {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--inset);
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+.plot i {
+  display: block;
+  background: var(--bar);
+  border-radius: 9px;
+}
+.plot strong {
+  font-size: 1.25rem;
+  letter-spacing: -0.025em;
+}
+.plot.Trend strong {
+  font-size: 1.125rem;
+}
+.plot.columns {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+.plot.columns li {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-direction: column-reverse;
+  gap: 5px;
+  white-space: nowrap;
+}
+.plot.columns strong {
+  order: 1;
+}
+.plot.columns i {
+  width: min(56px, 85%);
+  height: calc(var(--fraction) * 96px);
+  border-radius: 9px 9px 3px 3px;
+}
+.plot.Trend.columns i {
+  width: min(27px, 85%);
+  height: calc(var(--fraction) * 64px);
+  border-radius: 6px 6px 2px 2px;
+}
+.plot:not(.columns) li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plot:not(.columns) li + li {
+  margin-top: 16px;
+}
+.plot:not(.columns) i {
+  width: calc(var(--fraction) * 100%);
+  height: 8px;
+}
+.screen:has(.letter) .seg input,
+button.pane:has(.sent-row) {
+  scroll-margin-block: 12px calc(110px + var(--safe-bottom));
+}
+.seg:disabled {
+  opacity: 0.6;
+}
+.seg:disabled label {
+  cursor: default;
+}
+
+.release-page {
+  margin: auto;
+  width: min(24rem, 90vw);
+  padding: min(1.5rem, 6vw);
+  border: 0;
+  border-radius: 1.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.release-page::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.release-page p {
+  margin-block: 1rem 1.5rem;
+  line-height: 1.45;
+}
+.release-page .row {
+  flex-wrap: wrap;
+  justify-content: space-between;
 }

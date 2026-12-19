@@ -66,6 +66,15 @@ const OWN: Partial<Record<IconKind, Solid>> = {
       <path d="M7 8.2h10M7 12h10M7 15.8h6" stroke={k} strokeWidth={2.2} strokeLinecap="round" />
     </>
   ),
+  page: (k) => (
+    <>
+      <path
+        d="M4 4.4A2.8 2.8 0 0 1 6.8 1.6h7.4L20 7.4v12.2a2.8 2.8 0 0 1-2.8 2.8H6.8A2.8 2.8 0 0 1 4 19.6z"
+        fill="currentColor"
+      />
+      <path d="M8 11.4h8M8 16h5" stroke={k} strokeWidth={2.2} strokeLinecap="round" />
+    </>
+  ),
   files: (k) => (
     <>
       <path

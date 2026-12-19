@@ -5,6 +5,7 @@ import { Icon, KindIcon } from "../ui/icons.tsx";
 import { ago, breakable, Pane, Screen } from "../ui/kit.tsx";
 import { Thumb } from "../ui/device.tsx";
 import { notBack, notBackWords, restarting } from "../hub/restart.ts";
+import { SentHome } from "./sent.tsx";
 import { RESTARTING, settingsLine, UpdateHome, updateTitle } from "./updates.tsx";
 
 /** The byline's right side and the headline while the link is not up. */
@@ -29,7 +30,7 @@ export const shrimpLabel = (s: Shrimp) => `${s.name}'s screen: ${s.showing}`;
 
 /**
  * What the app opens on. The headline is the state ("All calm", "Needs you"); from the top: one
- * orange pane per ask, the newest first, then Shrimps, Apps, Connections and Settings in an
+ * orange pane per ask, the newest first, then Shrimps, Sent to you, Apps, Connections and Settings in an
  * order that never changes. Only the orange panes come and go. A pane that needs you opens the
  * ask; it has no Yes of its own. No strip: nothing to go back to, no action for all of it.
  */
@@ -39,6 +40,9 @@ export function Home() {
   const shrimps = useLive(hub.shrimps);
   const asks = useLive(hub.asks).filter((a) => !a.answered);
   const apps = useLive(hub.apps);
+  const pages = useLive(hub.pages);
+  const unread = Array.isArray(pages) ? pages.filter((p) => p.readAt === null) : [];
+  const sent = pages !== "unsupported" && info.link.kind !== "refused";
   const conns = useLive(hub.connections);
   const settings = useLive(hub.settings);
   const now = useNow();
@@ -68,7 +72,11 @@ export function Home() {
       title={
         updateTitle(updates, info, now) ??
         link.title ??
-        (asks.length || updates?.question ? "Needs you" : "All calm")
+        (asks.length || updates?.question
+          ? "Needs you"
+          : unread.length
+            ? "News for you"
+            : "All calm")
       }
       sub={link.fix}
       strip={false}
@@ -78,14 +86,16 @@ export function Home() {
         <AskPane key={a.id} ask={a} now={now} />
       ))}
       <ShrimpsPane shrimps={shrimps} />
+      {sent && <SentHome pages={pages} unread={unread} now={now} />}
       <Section
+        alt={sent}
         kind="app"
         name="Apps"
         detail={`${on} on · ${apps.length - on} paused`}
         to={{ name: "apps" }}
       />
       <Section
-        alt
+        alt={!sent}
         need={out.length > 0}
         kind="plug"
         name="Connections"
@@ -93,6 +103,7 @@ export function Home() {
         to={{ name: "connections" }}
       />
       <Section
+        alt={sent}
         kind="settings"
         name="Settings"
         detail={

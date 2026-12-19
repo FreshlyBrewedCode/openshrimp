@@ -6,6 +6,7 @@ import { Apps } from "./screens/apps.tsx";
 import { AskScreen } from "./screens/ask.tsx";
 import { HeadlinesPage } from "./screens/headlines.tsx";
 import { Approvals, Connections, Other, SignIn } from "./screens/connections.tsx";
+import { Sent, Reader } from "./screens/sent.tsx";
 import { Home } from "./screens/home.tsx";
 import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pair.tsx";
 import { ForgetPhone, RolePage, Secrets, Settings } from "./screens/settings.tsx";
@@ -33,6 +34,10 @@ export function screenOf(r: Route) {
       return <Code first={r.first} />;
     case "paired":
       return <Paired id={r.id} first={r.first} />;
+    case "sent":
+      return <Sent />;
+    case "page":
+      return <Reader key={r.id} id={r.id} />;
     case "apps":
       return <Apps />;
     case "connections":
@@ -120,7 +125,12 @@ export function App({ greeting }: { greeting?: string } = {}) {
   return (
     <PairingProvider keeper={keeper}>
       <UndoProvider initial={greeting} quiet={r.name === "welcome"}>
-        {wide ? <Columns route={r} below={nav.below} draw={screenOf} /> : screenOf(r)}
+        {/* Keep the same mounted reader when a window crosses the breakpoint, even offline. */}
+        {wide || r.name === "page" ? (
+          <Columns wide={wide} route={r} below={nav.below} draw={screenOf} />
+        ) : (
+          screenOf(r)
+        )}
         <Announcer />
         <NewAppReload />
       </UndoProvider>

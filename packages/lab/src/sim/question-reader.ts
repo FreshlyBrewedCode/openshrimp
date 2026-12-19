@@ -7,7 +7,7 @@ import {
 } from "../render/layout.ts";
 import { metric } from "../render/tokens.ts";
 import { MARK_MS, SIDE_MS } from "./hold.ts";
-import { contains, LIVE_MS, Recogniser } from "./touch.ts";
+import { contains, LIVE_MS, Recogniser, TAP_TRAVEL } from "./touch.ts";
 
 export interface ReaderAgent {
   task: string;
@@ -29,6 +29,7 @@ type Press = {
   ask?: WaitingAsk;
   live: boolean;
   touch?: Recogniser;
+  leftTarget?: boolean;
 };
 
 const minute = 60_000;
@@ -102,7 +103,14 @@ export function questionReader(project: string, agents: readonly ReaderAgent[], 
       press = undefined;
       return;
     }
+    // The idle deadline can fall between paints. Never retarget an input
+    // meant for the previous pointer, open card or roster position.
+    const previous = pointed();
+    const card = open;
+    const slot = typeof control === "string" ? null : control.roster;
+    const target = slot == null ? undefined : order[slot];
     sync();
+    if (previous !== pointed() || card !== open || (slot != null && target !== order[slot])) return;
     const start = now();
     if (start < goneUntil) return;
     idleAt = start + minute;
@@ -121,6 +129,19 @@ export function questionReader(project: string, agents: readonly ReaderAgent[], 
   function move(id: string, point: Point) {
     sync();
     if (press?.id !== id) return;
+    const start = press.control;
+    if (typeof start !== "string") {
+      // Crossing the boundary cancels a tap even if the contact returns.
+      // Keep tracking the recogniser so a deliberate flick still navigates.
+      if (
+        Math.hypot(start.x - point.x, start.y - point.y) >= TAP_TRAVEL ||
+        (open &&
+          Object.values(questionPills).some(
+            (pill) => contains(pill, start.x, start.y) && !contains(pill, point.x, point.y),
+          ))
+      )
+        press.leftTarget = true;
+    }
     const gesture = press.touch?.feed({ ...point, contacts: 1 }, now());
     if (!gesture) return;
     press = undefined;
@@ -134,14 +155,15 @@ export function questionReader(project: string, agents: readonly ReaderAgent[], 
     if (point) move(id, point);
     else sync();
     if (press?.id !== id) return;
-    const { control, start, touch, live } = press;
+    const { control, start, touch, live, leftTarget } = press;
     press = undefined;
     idleAt = now() + minute;
     if (typeof control === "string") {
       if (now() - start < MARK_MS) step(control);
       return;
     }
-    if (!point || touch?.feed({ ...point, contacts: 0 }, now())?.kind !== "tap") return;
+    if (leftTarget || !point || touch?.feed({ ...point, contacts: 0 }, now())?.kind !== "tap")
+      return;
     if (open) {
       const hit = (r: typeof questionPills.later) =>
         contains(r, control.x, control.y) && contains(r, point.x, point.y);
@@ -190,11 +212,17 @@ export function questionReader(project: string, agents: readonly ReaderAgent[], 
     };
   }
 
+  // Establish the initial reading order before the first input.
+  sync();
   return {
     view,
     down,
     move,
     up,
+    // Dragging off a button spends its action, but it is still held until lift.
+    leaveButton(id: string) {
+      if (press?.id === id) press = undefined;
+    },
     cancel(id: string) {
       downIds.delete(id);
       if (press?.id === id) press = undefined;

@@ -82,12 +82,18 @@ function tick() {
 }
 
 function controls(button?: ReaderButton, grid?: Layout) {
-  function point(e: PointerEvent) {
+  function point(e: PointerEvent, sample = e.nativeEvent) {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) * size.w) / rect.width,
-      y: ((e.clientY - rect.top) * size.h) / rect.height,
+      x: ((sample.clientX - rect.left) * size.w) / rect.width,
+      y: ((sample.clientY - rect.top) * size.h) / rect.height,
     };
+  }
+  function track(e: PointerEvent, sample = e.nativeEvent) {
+    const p = point(e, sample);
+    const id = String(e.pointerId);
+    if (!button) reader.move(id, p);
+    else if (p.x < 0 || p.y < 0 || p.x >= size.w || p.y >= size.h) reader.leaveButton(id);
   }
   return {
     onPointerDown(e: PointerEvent) {
@@ -104,13 +110,12 @@ function controls(button?: ReaderButton, grid?: Layout) {
     onPointerMove(e: PointerEvent) {
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
       tick();
-      const p = point(e);
-      const id = String(e.pointerId);
-      if (!button) reader.move(id, p);
-      else if (p.x < 0 || p.y < 0 || p.x >= size.w || p.y >= size.h) reader.cancel(id);
+      for (const sample of e.nativeEvent.getCoalescedEvents?.() ?? []) track(e, sample);
+      track(e);
     },
     onPointerUp(e: PointerEvent) {
       tick();
+      if (button) track(e);
       reader.up(String(e.pointerId), button ? undefined : point(e));
       paint();
     },

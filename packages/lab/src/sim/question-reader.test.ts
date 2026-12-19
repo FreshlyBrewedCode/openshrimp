@@ -250,3 +250,41 @@ test("an early release or lost wait cannot defer, and progress cancels a pending
   expect(a.checks).toHaveLength(0);
   expect(q.status()).toBeUndefined();
 });
+
+test("a press during the idle reset cannot open the new pointer's question", () => {
+  const { r, clock, press } = setup();
+  press("right");
+  expect(r.view()).toMatchObject({ kind: "grid", pointer: 1 });
+  clock.advance(60000);
+  press("middle");
+  expect(r.view()).toMatchObject({ kind: "grid", pointer: 0 });
+  press("middle");
+  expect(r.view()).toMatchObject({ kind: "reading", task: "A" });
+});
+
+test("leaving the Later pill and returning before lift cannot defer", () => {
+  const { r, clock, press, a } = setup();
+  press("middle");
+  clock.advance(400);
+  const edge = { x: 27, y: 20 };
+  r.down("finger", edge);
+  r.move("finger", { x: 24, y: 20 });
+  r.up("finger", edge);
+  expect(a.questions.wantsAttention()).toBe(true);
+  expect(r.view().kind).toBe("reading");
+});
+
+test("dragging off a button does not let a second contact take over", () => {
+  const { r, clock, press, a, tap } = setup();
+  press("middle");
+  clock.advance(400);
+  r.down("button", "left");
+  r.leaveButton("button");
+  tap(later);
+  clock.advance(800);
+  r.up("button");
+  expect(a.questions.wantsAttention()).toBe(true);
+  expect(r.view().kind).toBe("reading");
+  tap(later);
+  expect(a.questions.wantsAttention()).toBe(false);
+});

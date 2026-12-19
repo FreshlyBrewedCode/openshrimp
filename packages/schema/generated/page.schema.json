@@ -1,0 +1,231 @@
+{
+  "$id": "https://openshrimp.dev/schema/page.schema.json",
+  "title": "OpenShrimp page",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "parts": {
+      "minItems": 1,
+      "maxItems": 24,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                "description": "Unique within this page."
+              },
+              "type": {
+                "type": "string",
+                "const": "Text"
+              },
+              "markdown": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "Use up to 32 lines of paragraphs, ## headings, - bullets and **bold**. Put links in a Link part."
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "markdown"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                "description": "Unique within this page."
+              },
+              "type": {
+                "type": "string",
+                "const": "Link"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "Use an absolute HTTPS URL without credentials."
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "label",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                "description": "Unique within this page."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "caption": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "type": {
+                "type": "string",
+                "const": "Comparison"
+              },
+              "samples": {
+                "minItems": 2,
+                "maxItems": 8,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "null for a missing reading, 0 for a measured zero."
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "unit",
+              "caption",
+              "type",
+              "samples"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                "description": "Unique within this page."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "caption": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "type": {
+                "type": "string",
+                "const": "Trend"
+              },
+              "samples": {
+                "minItems": 2,
+                "maxItems": 12,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "null for a missing reading, 0 for a measured zero."
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Oldest first."
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "unit",
+              "caption",
+              "type",
+              "samples"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "title",
+    "parts"
+  ],
+  "additionalProperties": false
+}

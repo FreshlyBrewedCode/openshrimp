@@ -1,7 +1,7 @@
 # @openshrimp/schema
 
-The widget format, shared by every part of OpenShrimp: the design lab, the hub and (later) the
-Rust core. Apache-2.0 ([LICENSE](LICENSE)), so integrations and other firmware can use it freely.
+The widget and [page](pages.md) formats, shared by OpenShrimp. Apache-2.0
+([LICENSE](LICENSE)), so integrations and other firmware can use them freely.
 
 ## Files other languages read
 
@@ -16,7 +16,7 @@ Plain JSON, no comments, no TypeScript-only constructs:
   as arcs, circles, rects and SVG paths (moves, lines and curves: no arcs, the Rust baker draws
   none), each painted with a colour role the renderer maps to the surface.
 - [`scenarios/*.json`](scenarios/): widgets plus a timeline both renderers play.
-- [`generated/`](generated/): JSON Schemas for widgets, app manifests (`app.schema.json`), scenarios, tokens and glyphs, and the LLM prompt
+- [`generated/`](generated/): JSON Schemas for widgets, pages, app manifests (`app.schema.json`), scenarios, tokens and glyphs, and the LLM prompt
   (`prompt.md`). Generated from the Zod schemas by `bun run generate`; a test fails when they are
   stale, so they are always committed and current.
 
@@ -25,6 +25,8 @@ Plain JSON, no comments, no TypeScript-only constructs:
 Everything is exported from `@openshrimp/schema`:
 
 - `validateWidget`, `formatIssues`: check an LLM-written widget; errors say what to change.
+- `PageSchema`, `parsePageMarkdown`, `pageDestination` check a static page and prepare its text
+  and links for a reader. See [Writing a page](pages.md) for examples and limits.
 - `catalog`: the json-render catalog; `catalog.prompt()` is the system prompt.
 - `widgetBrief()` / `widgetGuide()`: what the hub's MCP tools teach, generated from the catalog: the
   brief in `show`'s description (elements, props, text limits, the main rules) and the whole

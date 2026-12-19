@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppManifestSchema } from "./app.ts";
 import { GlyphsSchema } from "./glyphs.ts";
+import { PageSchema } from "./page.ts";
 import { ScenarioSchema } from "./scenario.ts";
 import { TokensSchema } from "./tokens.ts";
 import { WidgetSpecSchema } from "./widget.ts";
@@ -17,6 +18,11 @@ export function jsonSchemas(): Record<string, object> {
       $id: "https://openshrimp.dev/schema/widget.schema.json",
       title: "OpenShrimp widget",
       ...z.toJSONSchema(WidgetSpecSchema, opts),
+    },
+    "page.schema.json": {
+      $id: "https://openshrimp.dev/schema/page.schema.json",
+      title: "OpenShrimp page",
+      ...z.toJSONSchema(PageSchema, opts),
     },
     "scenario.schema.json": {
       $id: "https://openshrimp.dev/schema/scenario.schema.json",

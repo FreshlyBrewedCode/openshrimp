@@ -225,6 +225,7 @@ export class HubLinkSession {
       // `hello`'s `image` and `order` (packages/protocol `lifeline.ts`).
       lifeline: LIFELINE_VERSION,
       gridPatches: true,
+      rowEdits: true,
     };
     let established;
     try {
@@ -271,7 +272,7 @@ export class HubLinkSession {
       ...(s.remote ? { remote: s.remote } : {}),
       ...(s.lan ? { lan: true } : {}),
       ...(s.proxied ? { proxied: true } : {}),
-      secure: { hash },
+      secure: { hash, rowEdits: intro.rowEdits },
     };
     this.handle = this.opts.hub.connect(deviceLink);
   }

@@ -192,6 +192,10 @@
           "type": "string",
           "const": "define"
         },
+        "rowDrawing": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
         "id": {
           "type": "string",
           "minLength": 1,
@@ -1314,6 +1318,10 @@
           "type": "string",
           "const": "patch"
         },
+        "rowDrawing": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
         "id": {
           "type": "string",
           "minLength": 1,
@@ -1732,6 +1740,24 @@
             "panes"
           ],
           "additionalProperties": false
+        },
+        "rowOffer": {
+          "type": "object",
+          "properties": {
+            "drawing": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "offer": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          "required": [
+            "drawing",
+            "offer"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1770,6 +1796,14 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4294967295
+        },
+        "rowResult": {
+          "type": "string",
+          "enum": [
+            "saved",
+            "stale",
+            "unavailable"
+          ]
         }
       },
       "required": [

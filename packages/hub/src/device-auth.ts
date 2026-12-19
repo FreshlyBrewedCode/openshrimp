@@ -45,6 +45,8 @@ export interface Paired {
   name: string;
   key: string;
   fingerprint: string;
+  /** Latest enrolment of this key, when the directory records it. */
+  pairedAt?: string;
   /**
    * Its Yes counts as "a Yes on a shrimp" (loosening a setting): every paired device unless
    * `device trust <name> off` says otherwise (devices.ts `trustOf`). Absent: false (fails closed).

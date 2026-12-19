@@ -2283,9 +2283,11 @@ This rule covers ordinary widgets. The agents API cannot touch a widget it did n
 Try “Show my swim checklist on the shrimp too.” Only the built-in assistant can bind
 one of its own lists or running countdowns through [`live_page`](#live-pages-from-the-assistant).
 **Show shares the whole source on all paired shrimp**, including rows omitted from a page.
-Ask before sharing if the request is ambiguous. The shrimp shows a read-only
+Ask before sharing if the request is ambiguous. The shrimp shows a
 [List](../design/builds/pages-shared-0.png) or a [local countdown](../design/builds/pages-shared-1.png)
-on the same deadline. Use the phone to check and uncheck rows. No alarm is added.
+on the same deadline. No alarm is added. A paired touch screen that negotiates
+[checklist edits](../../packages/protocol/README.md#checklist-edits) can check and
+uncheck any shared row in focus. Earlier receivers still use the phone for edits.
 
 - Use `find` to check the source. Copy its ID, generation and revision. For `show` and
   `stop` also copy `display.displayRevision` into `input.displayRevision`. Omit that field
@@ -2299,7 +2301,8 @@ on the same deadline. Use the phone to check and uncheck rows. No alarm is added
   it ends. `stop` removes the display everywhere, including the shelf. The page and source
   survive. Replacing or expiring a letter leaves its widgets alone. Retirement removes them.
 - [ResourceDisplays](../../packages/hub/src/resource-displays.ts) passes a complete drawing
-  to `Hub.showPrivate` on each committed change. Only the original widget ID can refresh it.
+  to `Hub.showPrivate` on each committed change. For a list it also supplies a writer
+  bound to that reading and its row IDs. Only the original widget ID can refresh it.
   The device receives no row or source IDs. The privacy rules apply on the shelf too.
 
 - The hub owns the drawing. It refuses questions, controls and grids. Only the built-in

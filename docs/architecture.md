@@ -132,8 +132,10 @@ edit under [ADR 0018](adr/0018-pages-and-widgets.md).
 
 Only an explicit `live_page` **show** request binds the whole assistant source to a
 [private widget](agents/hub.md#private-widgets) on every paired encrypted shrimp. The hub
-stores that choice separately and rebuilds the read-only List or countdown from committed
-resource data. **Stop** removes the drawing without changing the source or a page.
+stores that choice separately and rebuilds the List or countdown from committed
+resource data. A [negotiated row offer](../packages/protocol/README.md#checklist-edits)
+lets a paired shrimp set a row on the exact shared checklist it saw in focus. Countdowns
+stay read-only. **Stop** removes the drawing without changing the source or a page.
 
 ## Live data
 

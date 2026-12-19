@@ -802,7 +802,7 @@ export class Hub {
    * Internal producer only. Supply a complete drawing each time. An id refreshes an existing
    * private widget, never creates one or resurrects a dismissal. No values in errors or warnings.
    */
-  showPrivate(input: unknown, id?: string): Result<{ id: string }> {
+  showPrivate(input: unknown, id?: string, beforePublish?: () => void): Result<{ id: string }> {
     const w = id === undefined ? undefined : this.widgets.get(id);
     if (id !== undefined && !w?.privateView) return { ok: false, error: "No such private widget." };
     const checked = this.check(input, undefined);
@@ -833,6 +833,8 @@ export class Hub {
       },
     };
     const view = { spec, state: structuredClone(state) };
+    // Commit the binding after validation and before any receiver can see the drawing.
+    beforePublish?.();
     if (w?.privateView) {
       const renew = shapeOf(spec) !== shapeOf(w.privateView.spec);
       const news = JSON.stringify(spec) !== JSON.stringify(w.privateView.spec);

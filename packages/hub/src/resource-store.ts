@@ -103,6 +103,7 @@ export class ResourceStore {
   private cancel?: () => void;
   private writeFailed = false;
   private listener?: (resource: Resource) => void;
+  private onClose?: () => void;
 
   constructor(
     dir: string,
@@ -114,10 +115,11 @@ export class ResourceStore {
   }
 
   /** After bind, with the listener in place before reconciling downtime. Never replay ended timers. */
-  start(onChange?: (resource: Resource) => void) {
+  start(onChange?: (resource: Resource) => void, onClose?: () => void) {
     if (this.entries !== undefined) return;
     this.entries = null;
     this.listener = onChange;
+    this.onClose = onClose;
     try {
       const raw = this.file.read();
       if (raw === undefined) {
@@ -150,6 +152,8 @@ export class ResourceStore {
     this.cancel = undefined;
     this.entries = null;
     this.listener = undefined;
+    this.onClose?.();
+    this.onClose = undefined;
   }
 
   private current() {

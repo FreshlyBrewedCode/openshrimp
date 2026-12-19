@@ -14,7 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Talk } from "@openshrimp/protocol";
+import { linkSync } from "@openshrimp/link/bun";
+import { OwnerLink } from "@openshrimp/owner-client";
+import { fromBase64url, linkUrl, type Talk } from "@openshrimp/protocol";
+import { DeviceStore } from "./devices.ts";
 import type { Page, Resource } from "@openshrimp/schema";
 import { APPROVAL_TIMEOUT_MS } from "./brain/brain.ts";
 import { FakeBrain, type FakeBrainOptions, type FakeTurn } from "./brain/fake.ts";
@@ -71,7 +74,7 @@ import {
   UNTRUSTED_FILE,
 } from "./talk.ts";
 import { memoryDirectory } from "./device-auth.ts";
-import { mayTalk, TALK_REFUSED } from "./hub.ts";
+import { mayTalk, PATCH_INTERVAL_MS, TALK_REFUSED } from "./hub.ts";
 import {
   deviceKey,
   FakeDevice,
@@ -79,6 +82,7 @@ import {
   ManualClock,
   middayZone,
   signedHelloV3,
+  SecureDevice,
   sentences,
 } from "./test-kit.ts";
 import { TokenStore } from "./tokens.ts";
@@ -1776,6 +1780,8 @@ describe("live_page over MCP", () => {
         create: draft,
         find: {},
         send: delivery,
+        show: version(list),
+        stop: { ...version(list), displayRevision: 1 },
         set: { ...version(list), rowId, done: true },
         cancel: version(list),
         retire: version(list),
@@ -1793,6 +1799,7 @@ describe("live_page over MCP", () => {
       resources: [list],
       next: null,
     });
+    expect((await call(brain, "show", version(foreign))).isError).toBe(true);
     expect((await call(brain, "retire", version(foreign))).isError).toBe(true);
     expect(env.serving.data!.pages.list()).toEqual([]);
   });
@@ -1925,6 +1932,228 @@ describe("live_page over MCP", () => {
       { args: "[private]", result: "ok" },
       { args: "[private]", result: "failed" },
     ]);
+  });
+
+  test("the phone and two encrypted screens follow one checklist and deadline", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "osh-displays-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const devices = new DeviceStore(dir);
+    const a = deviceKey(),
+      b = deviceKey(),
+      phone = deviceKey();
+    devices.add("first", a.key);
+    devices.add("second", b.key);
+    devices.enrol("phone", phone.key, { device: "phone", profile: "phone", firmware: "test" });
+    const deadline = new Date(Date.now() + 60_000).toISOString();
+    const env = await start(
+      [
+        [
+          { tool: "live_page", input: { op: "create", input: draft } },
+          {
+            tool: "live_page",
+            input: { op: "create", input: { kind: "countdown", requestId: "timer", deadline } },
+          },
+          reply("Prepared."),
+        ],
+      ],
+      { devices },
+    );
+    const { hub, linkKey } = env.serving;
+    const screen = async (e: Env, key: typeof a) => {
+      const { device, verdict } = await SecureDevice.connect(
+        `ws://127.0.0.1:${e.port}/device`,
+        e.serving.linkKey.public,
+        key,
+        key === b ? { extra: { catalog: 1 } } : {},
+      );
+      cleanups.push(() => device.close());
+      expect(verdict?.t).toBe("welcome");
+      await device.until((m) => m.t === "scene");
+      return device;
+    };
+    const first = await screen(env, a),
+      second = await screen(env, b);
+    const owner = new OwnerLink({
+      url: linkUrl(env.url),
+      link: linkSync,
+      app: "openshrimp-app/test",
+      identity: { key: fromBase64url(phone.key)!, sign: async (bytes) => phone.sign(bytes) },
+      pin: { hubId: hub.hubId, key: linkKey.public, name: "test" },
+    });
+    owner.start();
+    cleanups.push(() => owner.stop());
+    await until(() => owner.state.get().kind === "connected");
+    await env.api("", { text: "Prepare both." });
+    await until(() => !env.serving.talk.busy);
+    const brain = await mcp(env.url, tokenOf(env));
+    const sources = (await call(brain, "find")).structuredContent!.resources as Resource[];
+    const list = sources.find((r) => r.kind === "list")!;
+    const timer = sources.find((r) => r.kind === "countdown")!;
+    const rowId = list.rows[0]!.rowId;
+    const sent = await call(brain, "send", {
+      requestId: "phone",
+      page,
+      series: "visit",
+      bindings: [
+        { ...ref(list), partId: "kit", kind: "list", rowIds: list.rows.map((r) => r.rowId) },
+        { ...ref(timer), partId: "start", kind: "countdown" },
+      ],
+    });
+    const pageId = sent.structuredContent!.id as string;
+    const watch = await owner.request("page-watch", { pageId });
+    expect(watch.state).toMatchObject({ kind: "live", parts: [{ rows: list.rows }, { deadline }] });
+    expect(hub.ids()).toEqual([]);
+    const show = await call(brain, "show", version(list));
+    const id = (show.structuredContent!.display as { widget: string }).widget;
+    const clock = await call(brain, "show", version(timer));
+    const timerId = (clock.structuredContent!.display as { widget: string }).widget;
+    for (const d of [first, second]) {
+      const definition = await d.until((m) => m.t === "define" && m.id === id);
+      expect(JSON.stringify(definition)).toContain("Private towel");
+      expect(JSON.stringify(definition)).not.toContain(rowId);
+      const time = await d.until((m) => m.t === "define" && m.id === timerId);
+      expect(JSON.stringify(time)).toContain(deadline);
+      d.send({ t: "event", kind: "toggle", widget: id, element: "list", value: true, n: 1 });
+      await d.until((m) => m.t === "ack" && m.n === 1);
+    }
+    await owner.request("page-set-row", {
+      pageId,
+      watchId: watch.watchId,
+      partId: "kit",
+      revision: 1,
+      rowId,
+      done: true,
+    });
+    env.clock.advance(PATCH_INTERVAL_MS);
+    const rows = [
+      { text: "Private towel", state: "done" },
+      { text: "Private cap", state: "current" },
+    ];
+    for (const d of [first, second]) {
+      expect(await d.until((m) => m.t === "patch" && m.id === id)).toMatchObject({
+        set: { list: { rows } },
+      });
+      expect(d.oddities).toEqual([]);
+    }
+    const again = await screen(env, a);
+    expect(again.messages.find((m) => m.t === "define" && m.id === id)).toMatchObject({
+      elements: [{ type: "List", props: { rows } }, { type: "Label" }],
+    });
+    again.send({ t: "event", kind: "dismiss", widget: id, n: 2 });
+    await again.until((m) => m.t === "ack" && m.n === 2);
+    const updated = { ...ref(list), revision: 2 };
+    for (const input of [
+      version(list),
+      { ...updated, generation: timer.generation },
+      { ...updated, widget: id },
+    ]) {
+      const stale = await call(brain, "show", input);
+      expect(stale.isError).toBe(true);
+      expect(JSON.stringify(stale)).not.toMatch(/Private|[0-9a-f]{8}-/);
+    }
+    expect((await call(brain, "show", updated)).structuredContent).toEqual({
+      display: { widget: id, where: "shelf", displayRevision: 1 },
+    });
+    expect(hub.ids()).toHaveLength(2);
+    expect((await brain.callTool({ name: "bring_back", arguments: { id } })).isError).toBeFalsy();
+    expect(hub.fullScreen()).toBe(id);
+    expect(JSON.stringify(await brain.callTool({ name: "list", arguments: {} }))).not.toContain(
+      "Private towel",
+    );
+    const stop = { ...updated, displayRevision: 1 };
+    for (let i = 0; i < 2; i++)
+      expect((await call(brain, "stop", stop)).structuredContent).toEqual({
+        display: { where: "off", displayRevision: 2 },
+      });
+    expect((await call(brain, "show", updated)).isError).toBe(true);
+    expect(hub.ids()).toEqual([timerId]);
+    expect(env.serving.data!.pages.project(pageId, "kit")).toMatchObject({ revision: 2 });
+    expect((await call(brain, "show", { ...updated, displayRevision: 2 })).isError).toBeFalsy();
+    expect((await call(brain, "stop", stop)).isError).toBe(true);
+    expect(
+      (
+        await call(brain, "send", {
+          requestId: "replacement",
+          page,
+          series: "visit",
+          bindings: [{ ...ref(timer), partId: "start", kind: "countdown" }],
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(env.serving.data!.pages.open(pageId)).toBeNull();
+    owner.stop();
+    await env.serving.stop();
+
+    const next = await start([], { devices, dataDir: env.data });
+    const client = await mcp(next.url, tokenOf(next));
+    const restored = await screen(next, a);
+    const other = await screen(next, b);
+    const widgets = next.serving.hub.ids();
+    expect(widgets).toHaveLength(2);
+    expect(widgets).not.toContain(id);
+    const active = (await call(client, "find")).structuredContent!.resources as (Resource & {
+      display: { widget: string };
+    })[];
+    const checklist = active.find((r) => r.kind === "list")!.display.widget;
+    const countdown = active.find((r) => r.kind === "countdown")!.display.widget;
+    for (const d of [restored, other]) {
+      expect(d.messages.find((m) => m.t === "define" && m.id === checklist)).toMatchObject({
+        elements: [{ type: "List", props: { rows } }, { type: "Label" }],
+      });
+      expect(JSON.stringify(d.messages)).toContain(deadline);
+    }
+    restored.send({ t: "event", kind: "dismiss", widget: countdown, n: 3 });
+    await restored.until((m) => m.t === "ack" && m.n === 3);
+    expect(next.serving.hub.where(countdown)).toBe("shelf");
+    next.clock.advance(61_000);
+    expect(next.serving.hub.where(countdown)).toBe("screen");
+    for (const d of [restored, other])
+      expect(
+        await d.until((m) => m.t === "define" && m.id === countdown && m.status === "notice"),
+      ).toBeTruthy();
+    restored.send({ t: "event", kind: "dismiss", widget: countdown });
+    await other.until((m) => m.t === "forget" && m.id === countdown);
+    expect((await call(client, "show", { ...ref(timer), revision: 2 })).isError).toBe(true);
+    expect((await call(client, "retire", updated)).isError).toBeFalsy();
+    for (const d of [restored, other]) await d.until((m) => m.t === "forget" && m.id === checklist);
+    expect(next.serving.hub.ids()).toEqual([]);
+    await next.serving.stop();
+    const final = await start([], { devices, dataDir: env.data });
+    expect(final.serving.hub.ids()).toEqual([]);
+    const publicData = JSON.stringify([
+      env.lines,
+      next.lines,
+      final.lines,
+      env.device.received,
+      next.device.received,
+    ]);
+    for (const secret of [deadline, rowId, list.resourceId, timer.generation, "Private towel"])
+      expect(publicData).not.toContain(secret);
+  });
+
+  test("a failed show publishes nothing and page expiry leaves a successful display intact", async () => {
+    const env = await start([]);
+    const client = await mcp(env.url, tokenOf(env));
+    const list = (await call(client, "create", draft)).structuredContent!.resource as Resource;
+    if (list.kind !== "list") throw new Error("expected list");
+    const { pages } = env.serving.data!;
+    const receipt = await call(client, "send", {
+      requestId: "phone",
+      page,
+      bindings: [{ ...ref(list), partId: "kit", kind: "list", rowIds: [list.rows[0]!.rowId] }],
+    });
+    pages.markRead(receipt.structuredContent!.id as string);
+    const tmp = join(env.data, "resources", "displays.json.tmp");
+    writeFileSync(tmp, "");
+    const failed = await call(client, "show", version(list));
+    expect(failed.isError).toBe(true);
+    expect(failed.structuredContent).toBeUndefined();
+    expect(env.device.of("define")).toEqual([]);
+    rmSync(tmp);
+    expect((await call(client, "show", version(list))).isError).toBeFalsy();
+    env.clock.t += 7 * 86_400_000;
+    expect(pages.list()).toEqual([]);
+    expect(env.serving.hub.ids()).toHaveLength(1);
   });
 
   test("a failed delivery leaves recoverable sources, with a bounded cursor across retirement", async () => {

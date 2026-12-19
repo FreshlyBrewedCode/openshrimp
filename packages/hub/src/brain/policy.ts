@@ -51,8 +51,11 @@ export type CallPolicy = ToolPolicy | "never";
 export const TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   reply: "runs",
   say: "runs",
+  send_page: "runs",
   list: "runs",
   guide: "runs",
+  // Keep the legacy approval policy, but recognise it as a hub tool for logging.
+  app_guide: "asks",
   app_list: "runs",
   show: "runs",
   update: "runs",

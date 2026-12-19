@@ -31,6 +31,28 @@ export const PageDelivery = z.strictObject({
   page: PageSchema,
 });
 
+// This strict schema has only fixed properties and array indices in issue paths. Never
+// quote unknown keys (they can be private too), received values or raw validator errors.
+function deliveryProblem(error: z.ZodError): string {
+  const issue = error.issues[0]!;
+  const path = issue.path.join(".") || "arguments";
+  const hint = () => {
+    if (issue.code === "unrecognized_keys") return "Remove extra fields.";
+    if (path === "requestId" || path === "series")
+      return "Use 1–64 ASCII letters, digits, dots, underscores or dashes. Start with a letter or digit.";
+    if (path.endsWith(".type")) return "Choose Text, Link, Comparison or Trend.";
+    if (path.endsWith(".schemaVersion")) return "Use version 1.";
+    if (issue.code === "custom") return issue.message; // Fixed catalog rules, e.g. Markdown grammar.
+    if (issue.code === "too_big") return `Maximum ${issue.maximum}.`;
+    if (issue.code === "too_small") return `Minimum ${issue.minimum}.`;
+    if (issue.code === "invalid_type") return `Expected ${issue.expected}.`;
+    if (path.endsWith(".id"))
+      return "Start with a lowercase letter. Use up to 24 lowercase letters, digits or dashes.";
+    return "Check the format.";
+  };
+  return `${path}: ${hint()} See guide {"topic":"page"}.`;
+}
+
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const time = z
   .int()
@@ -216,8 +238,7 @@ export class PageInbox {
   ): { id: string; duplicate: boolean } {
     const { scope, sender } = identity(by);
     const parsed = PageDelivery.safeParse(input);
-    if (!parsed.success)
-      throw new InboxError("invalid", "Check the page, requestId and optional series.");
+    if (!parsed.success) throw new InboxError("invalid", deliveryProblem(parsed.error));
     const { requestId, page } = parsed.data;
     const series = parsed.data.series ? hash(scope, parsed.data.series) : null;
     const request = hash(scope, requestId);

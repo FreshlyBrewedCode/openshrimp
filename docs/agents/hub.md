@@ -56,10 +56,10 @@ nix develop -c bun run hub selfcheck
 MCP and the HTTP API need a bearer token; each client gets its own. A token carries **grants**
 ([ADR 0006](../adr/0006-assistant-and-agent-roles.md)); two **roles** name the usual sets:
 
-| Role        | Grants    | May                                                                                                                                                                           |
-| ----------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assistant` | `compose` | compose the screen: the MCP tools `show`, `update`, `ask`, `put_away`, `bring_back`, `list`, the app tools and app actions ([apps.md](apps.md#the-mcp-tools)); the agents API |
-| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                                                                                                      |
+| Role        | Grants    | May                                                                                                                         |
+| ----------- | --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `assistant` | `compose` | compose the screen, [send pages](#asking-for-a-page), use [app tools and actions](apps.md#the-mcp-tools) and the agents API |
+| `watched`   | none      | the agents API (report its own status); over MCP it sees no tools at all                                                    |
 
 ```sh
 nix develop -c bun run hub token create --name my-assistant --role assistant   # printed once, with the claude mcp add line
@@ -207,7 +207,8 @@ phones. Only `serve` writes it. Run one hub per data dir.
   a fresh request ID, and reuse it only to retry the same content and series. A retry returns
   the original ID. A changed request conflicts. For seven days after removal a receipt
   (request digest and expiry only) prevents late retries from restoring the page. After
-  that the hub forgets the ID. No page content goes in the store’s logs.
+  that the hub forgets the ID. **Never automatically replay a stale call.** A replay after
+  those seven days can replace a newer edition. No page content goes in the store’s logs.
 - **Limits.** At most 20 unread after replacement, 80 pages total including kept ones,
   24 KiB per page and 512 live plus retired request IDs combined. The hub refuses a new
   delivery over a limit. It never evicts an unrelated page to make room.
@@ -225,6 +226,35 @@ phones. Only `serve` writes it. Run one hub per data dir.
   an older snapshot loses changes since the backup, including reads and retry records.
   Hubs predating pages ignore this directory. Leave it intact on rollback. Re-upgrade
   with a compatible reader to resume cleanup, including time spent offline.
+
+### Asking for a page
+
+With the [brain](#the-brain-the-assistant-over-acp) configured and a
+[phone enrolled](#phones-enrolment-and-the-owner-role-adr-0014), try saying
+“Compare a 35-minute train ride with a 50-minute drive. Send a page to my phone.”
+Open **Sent to you** on Home, then the comparison. Choose **Keep** to hold on to it.
+Delivery means the hub stored it. The phone can be offline. There is no push alert yet.
+
+The hub offers `send_page` over [MCP](#mcp-tools) with a data dir. The brain sends as
+“Your assistant” and a token with the existing `compose` grant sends as `Client <name>`.
+A watched token can neither discover nor call the tool. There are no inbox reads over MCP.
+Sending only on request is an instruction to the assistant. The hub checks the grant and
+the content, and does not ask a second time.
+
+1. Call `guide` with `{"topic":"page"}` for the [catalog](../../packages/schema/pages.md),
+   limits and examples. Compose for the request. A short passage can stand alone.
+2. Call `send_page` with `{requestId, page, series?}`. Use a fresh ID such as a UUID.
+   Omit `series` for a one-off. Both keys use 1–64 ASCII letters, digits, dots, underscores
+   or dashes, starting with a letter or digit. The hub supplies all other metadata.
+3. Confirm only on success. `structuredContent` holds `{id, duplicate}`. Only
+   `duplicate: false` marks a new delivery. On `isError`, follow the hint. A validation
+   error names the first field to fix. For a lost response follow the
+   [retry rules](#page-inbox), keeping the ID, page and series together.
+
+The hub logs the call and sender. The brain log records only delivered, duplicate or failed
+for this tool, even for an invalid draft. The user's own words, other tool calls, replies
+and daily summaries still follow the [brain log rules](#talking-to-the-brain-the-talk-flow).
+The chosen harness may keep its own transcript.
 
 ### Schedules
 
@@ -1228,10 +1258,10 @@ The interface the talk flow uses (`Brain` in `brain/brain.ts`):
 - Which tools run without asking is one table, `brain/policy.ts` (the connections' tools have a
   setting each, [Connections](#connections-openshrimp-connection)):
 
-  |                     | Runs without asking                                                                                                                                                                                                                                                                    | Asks (the approval: No / Yes)                                                                                                          |
-  | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-  | The hub's tools     | `reply`, `say`, `list`, `guide`, `app_list`, `show`, `update`, `put_away`, `bring_back`, `dismiss` (the old name), `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
-  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                                                                        | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
+  |                     | Runs without asking                                                                                                                                                                                                                                                                                 | Asks (the approval: No / Yes)                                                                                                          |
+  | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+  | The hub's tools     | `reply`, `say`, `send_page`, `list`, `guide`, `app_list`, `show`, `update`, `put_away`, `bring_back`, `dismiss` (the old name), `ask`, `app_call`, the running apps' own actions (`reminders_add`, …), `connection_tools`, `connection_call`, `connection_set` (the hub asks inside them, per tool) | `app_define`, `app_test`, `app_keep`, `app_edit`, `app_pause`, `app_remove`, and any tool not in the table                             |
+  | The harness's tools | `WebSearch`; `WebFetch` until the session has read a connection's content; `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` inside the brain's folder                                                                                                     | `WebFetch` after a connection's content, reading or writing a file outside the folder, `Bash`, and any other tool Claude Code asks for |
 
   The fixed names go to Claude Code as allowed tools (of the harness's only `WebSearch`, when
   the session has it); the apps' actions change with the apps, and `WebFetch` depends on the
@@ -1470,9 +1500,10 @@ true|false, "approval": id}` (the id required for a yes; a yes with the local ke
 - After a dismiss, the brain's `say` and `reply` are refused for the rest of that turn (the
   overlay the user closed is not reopened).
 - **The brain log** (`brain/log.ts`): `<data dir>/brain/log.jsonl`, append-only JSON lines, mode
-  0600: each sentence (and who sent it), every tool call the brain made with its arguments and
+  0600: each sentence (and who sent it), tool calls with their arguments and
   result (cut at 1,000 characters; the harness's own tools with their input and `done` or
-  `failed`), approvals and their answers (`time-out` for none), replies and `say` bubbles (and
+  `failed`, only an outcome for [`send_page`](#asking-for-a-page) or a failed guide request),
+  approvals and their answers (`time-out` for none), replies and `say` bubbles (and
   whether they waited), turns the brain started by itself, the daily rotation with its summary,
   fallbacks and how each turn ended, and the cheap role's jobs (`cheap`: where the text came from
   and its size, never the text, since #209 it may be a whole prompt; `cheap-end`: the result or
@@ -1932,18 +1963,19 @@ action for anything that should keep going) and, with a data dir, the **app tool
 screen tools: `app_list`, `app_call`, `app_define`, `app_test`, `app_keep`,
 `app_edit`, `app_pause`, `app_remove`, and running apps' actions as tools of their own
 (`reminders_add`, …) up to a budget. Those are in [apps.md](apps.md#the-mcp-tools), with their
-sizes. The screen tools:
+sizes. The following tools compose the screen and send pages.
 
-| Tool          | Arguments                                                                                                                                       | Returns                                                                            |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `show`        | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                              |
-| `update`      | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                      |
-| `ask`         | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"        |
-| `put_away`    | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, withdrew, hid and spared, a line each                           |
-| `bring_back`  | `id`                                                                                                                                            | the widget back from the shelf (or from waiting for room), full screen             |
-| `show_agents` | `project?`, `parent?`, `source?` (#307)                                                                                                         | a live grid of the agents the filter names, kept current; or the known projects    |
-| `list`        | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state        |
-| `guide`       | `topic`: `widget`, or `app` with a data dir (`app_guide`, its old name, is still answered)                                                      | the manual: the whole widget catalog with limits and examples, or the app manifest |
+| Tool          | Arguments                                                                                                                                       | Returns                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `show`        | `widget`: a widget spec (a plain object; the description has the brief, below)                                                                  | its id; or the readable validation errors (`isError`)                           |
+| `update`      | `id`, and a new `widget` and/or `state` values (top-level keys replace); `widget` is a plain object here (its schema is `show`'s, not repeated) | ok, or errors                                                                   |
+| `ask`         | `question` (≤ 40), two `options` `{label ≤ 10, value}`, `primary?`, `label?`, `timeout_seconds?` (default 120, max 600)                         | the chosen value (also `structuredContent.answer`), or "no answer within …"     |
+| `put_away`    | `ids`, or `all: true` narrowed by `only` (`finished` or `alive`) and `kind` (the byline's kind: `agent`, `timer`, …)                            | what it dismissed, withdrew, hid and spared, a line each                        |
+| `bring_back`  | `id`                                                                                                                                            | the widget back from the shelf (or from waiting for room), full screen          |
+| `show_agents` | `project?`, `parent?`, `source?` (#307)                                                                                                         | a live grid of the agents the filter names, kept current; or the known projects |
+| `list`        | `id?`                                                                                                                                           | the screen as compact JSON (below); with `id`, that widget's spec and state     |
+| `guide`       | `topic` accepts `widget` and, with a data dir, `app` and `page` (`app_guide` still works)                                                       | the requested manual with limits and examples                                   |
+| `send_page`   | `requestId`, `page`, optional `series` (with a data dir)                                                                                        | a [delivery receipt](#asking-for-a-page) or a hint on what to fix               |
 
 **Putting away** ([ADR 0017](../adr/0017-the-shelf-put-away-and-bring-back.md), design round
 9): one tool, whatever the user called it ("clear the screen", "hide this", "get rid of it").
@@ -2056,7 +2088,8 @@ tokens. A test (`mcp-apps.test.ts`) fails when an assistant's tool list grows pa
 690 bytes more; `update` to `guide` measure 3,435 bytes now, tokens not measured again). After
 #257's review (a withdrawn question, `bring_back` named in `show`) the list is 9,770 bytes.
 `show_agents` (#307, the live views) added 323 bytes (80 tokens): the list is 10,094 bytes, and
-the test's bound is 10,150.
+the test's bound was 10,150. The `send_page` envelope and guide topic (#336) add about
+500 bytes, bringing the bound to 10,650. Only a call to `guide` brings in the page kit.
 
 For a client that wants the whole schema up front, `serve --mcp-full-schema` (or
 `OPENSHRIMP_MCP_FULL_SCHEMA=1`) puts it back into `show` (about 9,200 tokens a session); off by

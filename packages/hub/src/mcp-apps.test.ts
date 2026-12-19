@@ -153,6 +153,16 @@ describe("the tool list", () => {
       }),
     ).toMatchObject({ ok: true });
     expect(names(tools.actionTools(COMPOSE_TOOLS)).filter((n) => n === "app_list")).toEqual([]);
+    expect(
+      await apps.keep({
+        ...appWith("send", 0),
+        actions: { page: { description: "x", code: "return 2;" } },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(tools.isActionTool("send_page")).toBe(false);
+    expect(
+      names(toolList(true, tools, { pages: true })).filter((n) => n === "send_page"),
+    ).toHaveLength(1);
     expect(actionToolName("a".repeat(32), "b".repeat(40))).toBeNull();
     expect(actionToolName("my-app", "go")).toBe("my_app_go");
   });
@@ -174,7 +184,8 @@ describe("the tool list", () => {
     // #250: put_away's selection and bring_back took the place of dismiss (ADR 0017, ~700 B).
     // 9,800 until #307: show_agents, the live views the epic asked the assistant to have (~330 B).
     const { tools } = await setup();
-    expect(bytes(toolList(true, tools))).toBeLessThan(10_150);
+    // #336 adds the send_page envelope. The whole kit stays behind guide.
+    expect(bytes(toolList(true, tools, { pages: true }))).toBeLessThan(10_650);
     expect(toolList(false, tools)).toEqual([]);
     // The full schema stays an opt-in.
     expect(bytes(toolList(true, tools, { fullSchema: true }))).toBeGreaterThan(30000);

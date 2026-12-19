@@ -42,6 +42,12 @@ const notice = (text: string) => ({
 });
 
 describe("grants", () => {
+  test("without an inbox neither send_page nor its guide is available", async () => {
+    const { hub } = setup();
+    expect((await call(hub, "send_page", {}, alice)).isError).toBe(true);
+    expect((await call(hub, "guide", { topic: "page" }, alice)).isError).toBe(true);
+  });
+
   test("without compose there are no tools, and every compose tool is refused", async () => {
     const { hub } = setup();
     expect(toolList(false)).toEqual([]);

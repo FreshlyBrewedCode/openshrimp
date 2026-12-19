@@ -37,8 +37,11 @@ export interface ElementDef {
 
 const text = (max: number) => z.string().min(1).max(max);
 
+export const LIST_ROWS_MAX = 8;
+export const LIST_TEXT_MAX = 20;
+
 const ListRow = z.strictObject({
-  text: text(20),
+  text: text(LIST_TEXT_MAX),
   state: z.enum(["done", "current", "todo"]),
 });
 
@@ -235,7 +238,7 @@ export const ELEMENTS: Record<ElementType, ElementDef> = {
     hint: "Steps has at most 7 segments; for more, use a Bar.",
   },
   List: {
-    props: z.strictObject({ rows: z.array(ListRow).min(1).max(8) }),
+    props: z.strictObject({ rows: z.array(ListRow).min(1).max(LIST_ROWS_MAX) }),
     description:
       "Checklist rows, each done, current or todo; keep each row short (about 14 characters show whole). The List is the widget's content: its rows fill the pane from the first not done (up to four at full; at half two, one beside a caption), the next one below a half. A Headline or Value beside it is a small caption, e.g. '1 of 3 done'.",
     fallback: "Detail",

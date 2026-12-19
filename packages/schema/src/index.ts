@@ -75,6 +75,7 @@ export {
   type PagePart,
   type PageSpan,
 } from "./page.ts";
+export { ResourceSchema, ResourceVersion, ResourceRowId, type Resource } from "./resource.ts";
 export { resolveWidget, type ResolvedWidget } from "./resolve.ts";
 export {
   applyStep,

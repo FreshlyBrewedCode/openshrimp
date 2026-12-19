@@ -80,6 +80,13 @@ test("roster taps follow the painted icons and +N cell", () => {
     }
     expect(rosterIn(l, 45, 120)).toBeNull();
   }
+  for (let i = 0; i < 12; i++) {
+    const grid = draw(Array(12).fill("asking"), i)!;
+    const bar = part(grid, "agents/pointer");
+    if (bar?.kind !== "rect") throw new Error("missing pointer");
+    for (const dy of [0, bar.h / 2, bar.h - 0.1])
+      expect(rosterIn(grid, bar.x + bar.w / 2, bar.y + dy)).toBe(i);
+  }
   const half = draw(Array(12).fill("asking"), 11, 119)!;
   expect(text(half, "agents/more")).toBe("+7");
   expect(rosterIn(half, 195, 94)).toBe(5);

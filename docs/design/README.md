@@ -1275,6 +1275,7 @@ Full screen has two rows from seven agents. A crowded half reserves the last pla
 `+N` until a second row fits under the question. The drawing switch `WHOLE_ORANGE` in each
 renderer keeps direction A local. For a roster tap, pass the painted draws to
 `touch::target::roster_in` or the layout to `rosterIn` with pane-relative coordinates.
+The pointer bar belongs to the item above it even where the next icon is closer.
 
 The examples assign `calm2` explicitly under a black roster. Live OS colour assignment must
 account for that bottom colour. #318 still needs negotiated private delivery, pointer and

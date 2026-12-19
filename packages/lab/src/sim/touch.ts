@@ -299,6 +299,20 @@ export function rosterIn(l: Layout, px: number, py: number): number | null {
     py >= Math.min(...places.map((c) => c.y - above)) &&
     py < Math.max(...places.map((c) => c.y + below));
   if (!inside) return null;
+  // Part of the pointer lies nearer the next icon row. Hit the cell above the bar.
+  for (const bar of l.draws) {
+    if (
+      bar.kind === "rect" &&
+      bar.key?.endsWith("/pointer") &&
+      px >= bar.x &&
+      px < bar.x + bar.w &&
+      py >= bar.y &&
+      py < bar.y + bar.h
+    ) {
+      py = bar.y - E("pointerGap") - E("icon") / 2;
+      break;
+    }
+  }
   const d = (c: { x: number; y: number }) => (c.x - px) ** 2 + (c.y - py) ** 2;
   return places.reduce((a, b) => (d(b) < d(a) ? b : a)).i;
 }

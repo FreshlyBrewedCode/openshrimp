@@ -100,6 +100,15 @@ fn the_drawn_places_are_the_hit_map_including_more() {
         }
         assert_eq!(roster_in(&l.draws, 45., 120.), Roster::Outside);
     }
+    for i in 0..12 {
+        let grid = draw(&[Asking; 12], Some(i), 240., 240.).unwrap();
+        let Some(Draw::Rect { x, y, w, h, .. }) = part(&grid, Part::Pointer) else {
+            panic!()
+        };
+        for dy in [0., h / 2., h - 0.1] {
+            assert_eq!(roster_in(&grid.draws, x + w / 2., y + dy), Roster::Icon(i));
+        }
+    }
     let half = draw(&[Asking; 12], Some(11), 240., 119.).unwrap();
     assert_eq!(text(&half, Part::More), "+7");
     assert_eq!(roster_in(&half.draws, 195., 94.), Roster::Icon(5));

@@ -102,6 +102,7 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   brain/headline-jobs.json  when the agents' headline jobs of the last day ran ({"v":1,"sent":[ms,…]}: times only), for the caps
   brain/say.key           the local key openshrimp say uses (new at every start, removed at stop)
   pages/inbox.json        sent pages, read times, Keep and delivery receipts (mode 0600, [Page inbox](#page-inbox))
+  resources/state.json    shared lists, countdowns and creation receipts (mode 0600, [Shared resources](#shared-resources))
   push.json               the phones' Web Push subscriptions, one each (mode 0600; [Web Push](#web-push-questions-on-the-phone-292))
   firmware.json           what each shrimp runs, as the hub last heard it (its hello, or an update it installed)
   firmware/<board>.bin    the hub's own firmware for a board, with <board>.manifest (signed by a release
@@ -130,8 +131,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   moved entries are over its new budget keeps them all and may then only shrink.
 - **A corrupt file** (invalid JSON or unexpected shape) is logged and renamed to
   `<file>.corrupt-<time>`, kept for a human to look at; the hub starts without it. A corrupt
-  newest manifest version falls back to the one before. The [page inbox](#page-inbox)
-  stays in place for recovery.
+  newest manifest version falls back to the one before. The [page inbox](#page-inbox) and
+  [shared resources](#shared-resources) stay in place for recovery.
 - **Reported agents come back** (#84): every agent the agents API knows is a document in
   `agents/`, written when it changes (a report that changes nothing rewrites it at most once a
   minute, for its "last heard" time). At start the hub puts them back as they were, before a
@@ -171,8 +172,9 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
   skipped with one line in the log (`format.ts`: "… is in format 2 (written by openshrimp …);
   this hub reads format 1: left as it is"), never set aside as corrupt; a new write of that
   same item in the older format replaces it, which the newer hub reads. **What code guards
-  today:** the agents' documents (`format.ts`), the page inbox and `launch.json` (the hub reads
-  a newer one as none and says so). The update files keep a newer hub's fields when they write
+  today:** the agents' documents (`format.ts`), the page inbox, shared resources and
+  `launch.json` (the hub reads a newer one as none and says so). The update files keep
+  a newer hub's fields when they write
   ([Updates](#updates-openshrimp-update)). **For everything else it is a process rule today**,
   not a check: tokens, pairings, the secret store, the scheduler's files, the apps' manifests,
   stores and runtime records, and the settings. A release that changes how one of them is
@@ -257,6 +259,45 @@ The hub logs the call and sender. The brain log records only delivered, duplicat
 for this tool, even for an invalid draft. The user's own words, other tool calls, replies
 and daily summaries still follow the [brain log rules](#talking-to-the-brain-the-talk-flow).
 The chosen harness may keep its own transcript.
+
+### Shared resources
+
+The [resource store](../../packages/hub/src/resource-store.ts) is internal to the hub.
+Run one `serve` per data dir. Pages and widgets have independent lifetimes. No public tool,
+link message or app grant provides access. Before connecting any caller, enforce the
+[authority and binding checks](../adr/0018-pages-and-widgets.md#before-connecting-a-view).
+
+- **Creation and retries.** The hub supplies the verified identity separately. Ownership
+  and request IDs are scoped by the brain or the full credential. Reissuing a token under
+  the same name creates a new scope. The snapshot stores digests. Give each creation a fresh
+  request ID using the [page rules](#asking-for-a-page). Supply 1–8 plain row texts up to
+  20 characters each (initially unchecked), or a future absolute deadline with a zone.
+  A retry with identical texts in order or the identical deadline returns the current
+  resource, including edits and ended timers. Changed input conflicts. After retirement
+  the hub drops the contents and rejects retries for seven days, then forgets the version
+  marker and receipt. Never replay an old creation after this window.
+- **Limits.** Up to 128 resources including ended timers and 512 creation receipts total
+  including retired resources. At capacity creation fails. Existing resources can still
+  change or retire. Only an explicit retirement frees a resource slot.
+- **Countdowns.** After binding its listeners the hub recovers overdue timers. One in-memory
+  wake-up tracks the next deadline or receipt expiry and checks the clock at least once
+  a minute while work is pending. A clock reversal can delay completion. It cannot revive
+  an ended timer. Cancellation can win even after the deadline if completion has yet to
+  commit. Only a committed change reaches the internal listener, at most once. A crash
+  after commit can lose that signal. Restart reads the ended state silently.
+- **Storage.** One compact plaintext JSON snapshot (format 1, at most 512 KiB) includes
+  a SHA-256 checksum of its entries for accidental damage. Writes use the same private
+  temp file, flush and rename sequence as the [inbox](#page-inbox), including flushing
+  the data dir on first write. Directory sync support determines crash durability.
+  Before rename a write failure leaves the prior state in force. The hub retries due work
+  after a minute. A failed flush after rename stops resource reads, writes and timers
+  until restart. Check storage before retrying with the original request ID.
+- **Recovery and rollback.** A damaged, unreadable or newer file disables only resources
+  and stays in place. Stop the hub, save a private copy, check permissions and free space,
+  then restart with a compatible reader. Restore a known good backup only if needed.
+  Restoring old state loses subsequent receipts and edits and may bring back timers that
+  already ended. Older hubs without this feature ignore the directory. Leave it intact
+  on rollback. Upgrading again accounts for time offline.
 
 ### Schedules
 

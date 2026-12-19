@@ -1258,6 +1258,7 @@ export function serve(opts: ServeOptions): Serving {
   // Bound (the loopback port and, with --lan, the LAN one): only now does this hub say that it
   // keeps the update state (a hub whose port was taken never claims it).
   releaseChecks?.claimPid();
+  data?.resources.start();
   log(`link key ${linkKey.fingerprint} (protocol version 3, encrypted; version 2 still served)`);
   const stopWatching =
     opts.devices?.watch?.(() => {
@@ -1291,6 +1292,7 @@ export function serve(opts: ServeOptions): Serving {
     system,
     async stop() {
       stopping = true;
+      data?.resources.close();
       pairing.close("ended");
       phonePairing.close("ended");
       owner.close();

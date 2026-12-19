@@ -593,7 +593,8 @@ text }` (the firmware sends no text), `Talk { answer, approval }` (`dismiss`, `y
 
 ### Receiving checklist edits (#363)
 
-Firmware and the simulator still use the read-only path. The core implements the
+Firmware still uses the read-only path. The [paired simulator](lab.md#paired-checklists-367)
+and core implement the
 [receiver contract](../../packages/protocol/README.md#checklist-edits). The
 [focused layout and touch path](#focused-checklist-in-the-core-365) below wrap steps 3–4.
 

@@ -12,7 +12,7 @@ import { HUB_OPENS, putAwayOf, shelfOpens } from "./hold.ts";
  * recogniser (`shrimp_core::touch`), what a point hits and the rule set for the scene, on the
  * same numbers (`metrics.Touch`) and the same gesture traces
  * (`packages/schema/touch-gestures.json`, played by both sides' tests). The mouse and touch
- * events of the screen feed it (`TouchSurface` in `parts.tsx`).
+ * events of the screen feed it (`useTouchSurface` in `parts.tsx`).
  *
  * Coordinates are design units (the 240 square), times ms.
  */
@@ -126,6 +126,13 @@ export class Recogniser {
         if (n === 0) this.st = { s: "quiet", until: t + PALM_QUIET_MS };
         return null;
     }
+  }
+
+  /** A cancelled pointer or lost capture must never become a tap on lift. */
+  cancel(): Touch | null {
+    if (this.st.s !== "down") return null;
+    this.st = { s: "spent", quiet: 0 };
+    return { kind: "cancel" };
   }
 
   /** The clock alone: a contact that rested `TAP_MS` is a grip. */

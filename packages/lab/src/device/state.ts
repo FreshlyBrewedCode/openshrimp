@@ -1,3 +1,4 @@
+import type { RowLink } from "./rows.ts";
 import { NO_ASK, type UpdateAsk } from "./update.ts";
 import type {
   Define,
@@ -28,8 +29,8 @@ import type { TrustQuestion } from "./trust.ts";
  *   (the hub sends it again after the full state when it is not idle).
  * - A choice shows as chosen at once and stays so (patches keep it) until a new `rev` or a
  *   patch to that Choice.
- * - Events carry a number; they stay `pending` until the hub's `ack` and are re-sent after a
- *   reconnect (the hub ignores numbers it has already seen).
+ * - Events carry a number. Ordinary events stay `pending` until the hub's `ack` and are re-sent
+ *   after a reconnect. Checklist edits (rows.ts) are single-use.
  */
 
 /**
@@ -102,6 +103,8 @@ export interface DeviceState {
   /** Hub clock minus device clock (ms): add it to the device clock for the hub's time. */
   clockOffset: number;
   widgets: Record<string, Held>;
+  /** Only a negotiated connection can supply a checklist page and its single-use offer. */
+  rows: RowLink | null;
   scene: Scene;
   /** The last `error` the hub sent. */
   error: { code: string; message: string } | null;
@@ -144,6 +147,7 @@ export function initial(first: number): DeviceState {
     older: null,
     updateAsk: NO_ASK,
     clockOffset: 0,
+    rows: null,
     widgets: {},
     scene: EMPTY_SCENE,
     error: null,
@@ -176,6 +180,7 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
         attempts: 0,
         hub: m.hub,
         clockOffset: m.now - deviceNow,
+        rows: null,
         widgets: {},
         scene: EMPTY_SCENE,
         error: null,
@@ -246,7 +251,7 @@ function patched(s: DeviceState, m: Patch): DeviceState {
   const elements = held.define.elements.map((el) =>
     m.set[el.key] ? { ...el, props: { ...el.props, ...m.set[el.key] } } : el,
   );
-  const next = hold({ ...held.define, elements });
+  const next = hold({ ...held.define, elements, rowDrawing: m.rowDrawing });
   // A patch to the answered Choice itself (new options) is a new question: it starts unanswered.
   if (held.answered && !m.set[held.answered.element]) next.answered = held.answered;
   return { ...s, widgets: { ...s.widgets, [m.id]: next } };

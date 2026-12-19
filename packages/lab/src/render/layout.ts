@@ -1,3 +1,4 @@
+import { PAGE_ROWS, ROW_HEIGHT, ROW_TOP, type Checklist } from "./checklist.ts";
 import { OPENED_NAME, openedSpec } from "../sim/grid.ts";
 import {
   glyphs,
@@ -66,6 +67,8 @@ export interface LayoutOptions {
    * Device state, never in the spec. Default: the first item.
    */
   pointer?: number;
+  /** Applied only to a negotiated checklist at rest in focus. */
+  checklist?: Checklist;
 }
 
 export type Arrangement =
@@ -260,7 +263,16 @@ export function layoutWidget(
   }
   let result: { arrangement: Arrangement; shown: El[]; draws: Draw[] };
   // The pointer: the option, else the device state the simulator draws with (`sim/grid.ts`).
-  if (grid) result = layoutEntities(ctx, grid, opts.pointer ?? pointerProp(grid));
+  const checklist =
+    opts.checklist && step === "full" && els.find((e) => e.type === "List" && e.key === "list");
+  if (checklist && opts.checklist)
+    result = layoutChecklist(
+      ctx,
+      checklist,
+      els.find((e) => e.type === "Label"),
+      opts.checklist,
+    );
+  else if (grid) result = layoutEntities(ctx, grid, opts.pointer ?? pointerProp(grid));
   else if (narrow) result = layoutNarrow(ctx, els);
   else if (step === "full" && has("Celebrate")) result = layoutCelebrate(ctx, els);
   else if (step === "full" && has("ScanCode")) result = layoutScan(ctx, els);
@@ -1623,30 +1635,96 @@ function listRowDraw(
 ): Draw[] {
   const c = ctx.colors;
   const dot = metric("List", "dot");
-  const ring = metric("List", "ring");
   const lh = lineHeight("listRow", size);
-  const dy = y + (lh - dot) / 2;
   const done = row.state === "done";
   const part = `row${index}`;
-  const out: Draw[] = [
-    done
-      ? { kind: "rect", key: `${part}/dot`, x, y: dy, w: dot, h: dot, r: dot / 2, fill: c.dim }
-      : {
-          kind: "rect",
-          key: `${part}/dot`,
-          x,
-          y: dy,
-          w: dot,
-          h: dot,
-          r: dot / 2,
-          stroke: row.state === "current" ? c.accent : c.muted,
-          strokeWidth: ring,
-        },
-  ];
+  const out = [listDot(ctx, row.state, index, x, y + lh / 2)];
   const tx = x + dot + metric("List", "dotGap");
   const r = fit(ctx, run("listRow", size, done ? c.dim : c.text, row.text), w - (tx - x));
   out.push({ ...textDraw(tx, y, w - (tx - x), lh, [[r]]), key: `${part}/text` });
   return out;
+}
+
+function listDot(ctx: Ctx, state: string, index: number, x: number, cy: number): Draw {
+  const dot = metric("List", "dot");
+  const mark = {
+    kind: "rect" as const,
+    key: `row${index}/dot`,
+    x,
+    y: cy - dot / 2,
+    w: dot,
+    h: dot,
+    r: dot / 2,
+  };
+  return state === "done"
+    ? { ...mark, fill: ctx.colors.dim }
+    : {
+        ...mark,
+        stroke: state === "current" ? ctx.colors.accent : ctx.colors.muted,
+        strokeWidth: metric("List", "ring"),
+      };
+}
+
+/** shrimp-core/layout/checklist.rs. Keep the range and the four slots even on a short page. */
+function layoutChecklist(
+  ctx: Ctx,
+  list: El,
+  label: El | undefined,
+  { first, feedback }: Checklist,
+) {
+  const rows = listRows(list);
+  const end = Math.min(rows.length, first + PAGE_ROWS);
+  const x = ctx.padX;
+  const w = ctx.size.w - 2 * x;
+  const size = typeSizes("time", "full")[0]!;
+  const lh = lineHeight("time", size);
+  const draws: Draw[] = [];
+  ctx.times = [];
+  ctx.root.since = undefined;
+  if (feedback) {
+    const lines = feedback.map((text) => [run("time", size, ctx.colors.text, text)]);
+    draws.push(textDraw(x, ROW_TOP / 2 - lh, w, lh, lines, "center"));
+  } else {
+    const range =
+      first + 1 === end ? `${end}/${rows.length}` : `${first + 1}–${end}/${rows.length}`;
+    const time = run("time", size, ctx.colors.dim, range);
+    const tw = width(ctx, time);
+    const h = metric("Byline", "height");
+    const y = ROW_TOP - h - metric("Byline", "gapBelow", "full");
+    draws.push(...bylineDraws(ctx, label, x, y, w - tw - metric("Byline", "timeGap")), {
+      ...textDraw(x + w - tw - 1, y + (h - lh) / 2, tw + 1, lh, [[time]], "right"),
+      key: "byline/time",
+    });
+  }
+  const tx = x + metric("List", "dot") + metric("List", "dotGap");
+  const room = w - (tx - x);
+  const sizes = [
+    { size: typeSizes("listRow", "full")[0]!, lines: 1 },
+    { size: typeSizes("listRow", "quarter")[0]!, lines: 1 },
+    { size: typeSizes("label", "full")[0]!, lines: 2 },
+  ];
+  for (let i = first; i < end; i++) {
+    const row = rows[i]!;
+    const cy = ROW_TOP + (i - first + 0.5) * ROW_HEIGHT;
+    const f = fitText(ctx, "listRow", row.text, sizes, room);
+    if (f.cut) {
+      const chars = [...row.text];
+      const mid = Math.ceil(chars.length / 2);
+      const halves = [chars.slice(0, mid), chars.slice(mid)].map((a) =>
+        run("listRow", f.size, ctx.colors.text, a.join("")),
+      );
+      if (halves.every((r) => width(ctx, r) <= room)) f.lines = halves.map((r) => [r]);
+    }
+    if (row.state === "done") for (const r of f.lines.flat()) r.color = ctx.colors.dim;
+    const y = cy - (f.lines.length * f.lh) / 2;
+    draws.push(
+      ...own(list.key, [
+        listDot(ctx, row.state, i, x, cy),
+        { ...textDraw(tx, y, room, f.lh, f.lines), key: `row${i}/text` },
+      ]),
+    );
+  }
+  return { arrangement: "column" as const, shown: label ? [list, label] : [list], draws };
 }
 
 function trendDraw(ctx: Ctx, el: El, x: number, y: number, w: number, h: number): Draw[] {

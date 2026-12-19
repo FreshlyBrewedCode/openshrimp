@@ -874,8 +874,8 @@ at the boundary, which belongs to the lower row. Empty slots have no row target.
   and a page at rest for 400 ms can take a tap. The marks always show what the hub
   last sent. On a conflict or failure a short message replaces just the byline.
 - A split, a peek, an ordinary List and an older peer keep the usual read-only
-  layout. A tap on a small pane still opens it. Firmware and simulator activation
-  follow separately.
+  layout. A tap on a small pane still opens it. The [paired simulator](../agents/lab.md#paired-checklists-367)
+  implements the focused layout. Firmware activation follows separately.
 
 Host renders show [rows 1–4](builds/checklist-first.png), [rows 5–8](builds/checklist-second.png),
 [a completed list](builds/checklist-done.png), [a stale edit](builds/checklist-stale.png)
@@ -1089,7 +1089,7 @@ and 3), plus the root.
 | bar          | thins at a third; becomes the pane's bottom edge below that                                  | —                                                                                                           |
 | edge gauge   | the screen border as a gauge; full screen only, an occasional touch                          | —                                                                                                           |
 | steps        | up to seven segments; ends in a check; drops below a third                                   | —                                                                                                           |
-| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     | only a [focused shared checklist](#focused-shared-checklist) in the core                                    |
+| list row     | the content: four at full, two at half (fewer beside a caption), the next one below that     | only a [focused shared checklist](#focused-shared-checklist) in the core and paired simulator               |
 | toggle       | becomes the words on / off below a half                                                      | not yet                                                                                                     |
 | choice       | two buttons, down to a third; long left / right answer it, so does a tap                     | a tap answers at once (hit area ≥ 44: as drawn at 46, into the padding at 40 and 34)                        |
 | trend        | up to twelve bars; full and half only                                                        | —                                                                                                           |

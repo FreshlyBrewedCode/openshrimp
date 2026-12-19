@@ -1,3 +1,4 @@
+import type { Checklist } from "../render/checklist.ts";
 import type { Scene } from "@openshrimp/os";
 import { tokens, type WidgetSpec } from "@openshrimp/schema";
 import { followDots, type DotsClock } from "./dots.ts";
@@ -50,6 +51,7 @@ export interface ContentEntry {
 
 /** What a pane's widget looks like now: its spec and, while it changes, the one before. */
 export interface ContentLayer {
+  checklist?: Checklist;
   spec: WidgetSpec;
   previous?: WidgetSpec;
   /** Cross-fade progress from `previous` to `spec` (eased, 0…1). */
@@ -99,7 +101,12 @@ export function follow(
     dots = followDots(dots, scene, time);
     const from = frameAt(transition, time);
     const to = frameOf(scene);
-    const ms = reducedMotion ? 0 : transitionMs(from, to);
+    // Shelf counts and dots can change without disturbing a settled checklist page.
+    const stillFocused =
+      from.layout === "focus" &&
+      to.layout === "focus" &&
+      JSON.stringify(from.panes) === JSON.stringify(to.panes);
+    const ms = reducedMotion || stillFocused ? 0 : transitionMs(from, to);
     const moving = transition.ms > 0 && time < transition.start + transition.ms;
     transition = { key, from, to, start: time, ms };
     if (moving && ms > 0) {

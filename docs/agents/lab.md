@@ -204,7 +204,8 @@ overrides it. `?bare` shows just the screen.
 
 - **What you can do:** the three buttons and Choice / Toggle touches go to the hub as `event`s,
   numbered and re-sent after a reconnect until acknowledged; the hub decides what follows. There
-  are no playback controls: nothing is played locally.
+  are no playback controls: nothing is played locally. [Shared checklist](#paired-checklists-367)
+  edits are sent once.
 - **Talking (the shrimp overlay, #118):** press the middle button twice (Enter twice, within
   250 ms) and the shrimp rises, listening (`listen-start`); type in the text field (it stands in
   for your voice: the level moves while there is text), then the middle button (or Enter in the
@@ -302,7 +303,7 @@ cargo test -p shrimp-core ask_vectors` writes them after a deliberate change). `
 - **Clock:** time values (`$elapsed`, `$countdown`, `$progress`) tick on the browser's clock,
   corrected by the hub's clock from `welcome`.
 
-How it is built (`src/device/`): `state.ts` is the whole device in pure functions (apply
+How it is built (`src/device/`): `state.ts` and `rows.ts` are the device in pure functions (apply
 `welcome` / `define` / `patch` / `scene` / `forget` / `ack` / `error`; number, keep and re-send
 events), `client.ts` is the thin WebSocket shell (version 3: connect to the pinned hub, or pair
 and show the code, or the `--dev` key; version 2's hello without `secure`; backoff,
@@ -315,6 +316,27 @@ elements in keep-order; no re-validation), `hub-url.ts` the URL and the status t
 on a free port (MCP `show`, `ask` answered from the device, the agents API, a button, reconnect;
 and over version 3: a scene and a talk exchange with no clear text on the wire).
 The client is the reference for the Rust firmware.
+
+### Paired checklists (#367)
+
+Follow the [receiver contract](../../packages/protocol/README.md#checklist-edits) and the
+[focused layout](../design/README.md#focused-shared-checklist). Only a pinned encrypted
+v3 connection that advertised row edits gets the echo. `device/rows.ts` checks the whole
+drawing before the client publishes a patch. The focused page object identifies the
+pixels and offer together. Changing either or turning a page replaces that object.
+The first focus picks the latest unfinished row. Subsequent patches keep the reader’s page.
+
+At rest `HubSimulator` draws that page directly, skips the content morph and waits for
+a paint before starting the 400 ms guard on the real clock. Hiding or waking the tab,
+a local cover or a button cancels the press and restarts the guard on redraw. The
+unused offer survives a local cover. Hub talk needs a new offer. `sim/rows.ts` keeps
+the original index and checks every pointer position, including the lift. A cancelled
+row tap stays consumed even if a different pane appears. Flicks still navigate.
+
+The edit shares the event counter and never enters the retry queue. A missed frame
+or a ten-second timeout reconnects for full state. Only new drawings move the marks.
+The byline reports a conflict or unconfirmed save for up to three seconds while
+the drawing stays on screen. See the [paired Chromium playtest](../design/builds/checklist-simulator.md).
 
 ## Screenshots
 

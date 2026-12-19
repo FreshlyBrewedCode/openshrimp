@@ -1447,3 +1447,13 @@ useful (`R11Shape`, `R11Talk`, `R11Morph`, `R11TalkEdge`, `R11Sent`, `R11Setting
 Decided, not built yet: round 12, an agent's question in the grid and answered (`R12Grid`,
 `R12Moments`, `R12Share`, `R12Open`, `R12Answer`, `R12After`, `R12Phone`, `R12True`;
 [round-12-questions.md](rounds/round-12-questions.md)).
+
+[Round 13, reading a page on the phone](rounds/round-13-page-kit.md). The owner chose
+**A · The letter**. Compose freely within the kit, following the reader’s request. Prefer
+short passages, space and useful figures. The first sentence can give the answer. The
+first kit design uses A’s inset columns and automatically switches to rows for crowded labels
+or values. A2 uses a short divider to mark a change of subject. Pale yellow helps readers
+find figures quickly. In dark mode the bars pick up the colour and the inset stays dark
+([comparison](rounds/png/R13Letter.png), [A2 at phone size](rounds/png/R13TrueLetter.png)).
+Orange stays with asks. The original boards remain for reference
+(`R13Report`, `R13Plan`, `R13Edge`, `R13Later`, `R13TrueA`, `R13TrueB`, `R13TrueC`).

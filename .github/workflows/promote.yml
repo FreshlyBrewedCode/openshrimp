@@ -79,11 +79,11 @@ jobs:
       DRY_RUN_KEY: ${{ inputs.dry-run-key }}
     steps:
       # The full history and the tags: the pre-release's tag and whether its commit is on main.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
 
       # Every release tag of the remote, not only those in this clone; assemble.ts keeps exact
@@ -97,7 +97,7 @@ jobs:
 
       - name: "Dry run: this run's pre-release"
         if: inputs.dry-run-artifact != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.dry-run-artifact }}
           path: ${{ runner.temp }}/from
@@ -189,7 +189,7 @@ jobs:
             sed 's/^firmware-\(.*\)=\(.*\)$/Firmware for \1: \2 manifest./' "$RUNNER_TEMP/promoted" | grep '^Firmware' || true
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stable-${{ steps.promote.outputs.version }}
           path: ${{ runner.temp }}/stable/

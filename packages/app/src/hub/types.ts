@@ -9,6 +9,7 @@ import type {
 } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
 import type { PairingAddress } from "../qr/address.ts";
+import type { NetworkAction, Networks } from "./networks.ts";
 
 /**
  * Everything the app knows and does goes through one `HubClient`: the real one (`real.ts`, the
@@ -93,6 +94,8 @@ export interface Shrimp {
   asks: boolean;
   /** The firmware it runs (its version, and its image's short hash), when the hub knows it. */
   firmware?: { version: string; hash: string | null };
+  /** Its networks can be managed now (#383): it is online, encrypted, and its firmware can. */
+  networks?: true;
 }
 
 /** The hub's own updates and the system update (round 10, moment 8; #270). */
@@ -462,6 +465,13 @@ export interface HubClient {
    */
   screen(shrimp: string): Live<ShrimpScreen | null>;
   forgetShrimp(shrimp: string): Promise<void>;
+  /** The shrimp's networks as its board last answered; null until asked. In memory only. */
+  networks(shrimp: string): Live<Networks | null>;
+  /**
+   * Asks the board (`list`) or changes something on it; `networks` then has its answer. Sent once
+   * and never again by itself: a change with no answer may still have been made.
+   */
+  changeNetworks(shrimp: string, action: NetworkAction): Promise<void>;
 
   /** Opens a pairing window: a shrimp in pairing mode starts showing its code. */
   pair(): Promise<PairingSession>;

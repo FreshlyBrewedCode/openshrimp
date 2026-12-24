@@ -173,6 +173,9 @@ export function receive(s: DeviceState, m: HubMessage, deviceNow: number): Devic
     // on loopback, so the challenge needs no answer. (Version 3 signs the handshake hash.)
     case "challenge":
       return s;
+    // The simulator never offers network management or stores credentials.
+    case "networks":
+      return s;
     case "welcome":
       return {
         ...s,

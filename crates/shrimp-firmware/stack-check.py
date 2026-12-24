@@ -397,7 +397,7 @@ def main():
     target = os.environ.get("CARGO_BUILD_TARGET", "riscv32imac-esp-espidf")
     s3 = target == "xtensa-esp32s3-espidf"
     chip = "esp32s3" if s3 else "esp32c6"
-    objdump = "xtensa-esp-elf-objdump" if s3 else "riscv32-esp-elf-objdump"
+    objdump = "xtensa-esp32s3-elf-objdump" if s3 else "riscv32-esp-elf-objdump"
     elf = args[0] if args else os.path.join(
         HERE, os.environ.get("CARGO_TARGET_DIR", "target"), target, "release/shrimp-firmware"
     )

@@ -4,7 +4,13 @@ import { createRoot } from "react-dom/client";
 import { loadLink } from "@openshrimp/link";
 import { App } from "./App.tsx";
 import { PhoneApp } from "./boot.tsx";
-import { FIXTURES, UPDATE_STATES, type Fixture, type UpdateFixture } from "./hub/fixtures.ts";
+import {
+  FIXTURES,
+  NETWORK_FLAGS,
+  UPDATE_STATES,
+  type Fixture,
+  type UpdateFixture,
+} from "./hub/fixtures.ts";
 import { isSignInReturn } from "./hub/sign-in.ts";
 import { MockHubClient } from "./hub/mock.ts";
 import { browserStore } from "./phone/store.ts";
@@ -21,7 +27,7 @@ import "./styles.css";
  * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`, `pages`,
  * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated), `updates` (an
  * update moment: `current`, `ask`, `hub`, `restarting`, `updating`, `done`, `waiting`,
- * `went-back`, `off`). Both take
+ * `went-back`, `off`), `networks` (with `fixture=networks`: the flags of `NETWORK_FLAGS`). Both take
  * `theme` (light | dark), `inset` (top,bottom px: the safe areas a phone would give) and
  * `freeze` (time values stand still).
  */
@@ -51,6 +57,7 @@ function mockApp() {
     shrimpAnswersAfterMs: secs("shrimp"),
     signOutAfterMs: secs("expire"),
     notifications: notifyFlags(q.get("notify")),
+    networks: NETWORK_FLAGS.filter((f) => q.get("networks")?.split(",").includes(f)),
     ...((UPDATE_STATES as readonly string[]).includes(q.get("updates") ?? "")
       ? { updates: q.get("updates") as UpdateFixture }
       : {}),

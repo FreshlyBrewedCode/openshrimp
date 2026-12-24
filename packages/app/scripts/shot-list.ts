@@ -6,6 +6,8 @@ export interface Shot {
   /** What the board's caption says. */
   caption: string;
   fixture?: string;
+  /** The `networks` fixture's flags (`?networks=`). */
+  networks?: string;
   route: string;
   /** JavaScript run in the page after it loads (awaited). */
   steps?: string;
@@ -21,6 +23,69 @@ const tap = (sel: string, text?: string) =>
 const type = (value: string) =>
   `{ const i = document.querySelector('.code-input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event('input', { bubbles: true })); }`;
 export const sleep = (ms: number) => `await new Promise((r) => setTimeout(r, ${ms}));`;
+
+/** A shrimp's networks (#383). */
+function networkShots(): Shot[] {
+  const at = (name: string, caption: string, networks = "", o: Partial<Shot> = {}): Shot => ({
+    name: `networks${name}`,
+    caption,
+    fixture: "networks",
+    networks,
+    route: "/shrimps/desk/networks",
+    ...o,
+  });
+  const put = (sel: string, value: string) =>
+    `{ const i = document.querySelector(${JSON.stringify(sel)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(value)}); i.dispatchEvent(new Event('input', { bubbles: true })); }`;
+  const filled = put("#wifi-name", "Cabin") + put('input[aria-label="Password"]', "correct horse");
+  const choose = (label: string) => tap("dialog .seg label, .seg label", label);
+  const row = `document.querySelector('button[aria-label^="Workshop"]').click(); ${sleep(200)}`;
+  const bottom = `scrollTo(0, 9999);`;
+  const add = { route: "/shrimps/desk/networks/add" };
+  const remote = (step: string) => ({ route: `/shrimps/desk/networks/remote/${step}` });
+  return [
+    at("-shrimp", "A shrimp's page leads to its networks", "", { route: "/shrimps/desk" }),
+    at("", "Its networks"),
+    at("-full", "Eight are full", "full"),
+    at("-remote-off", "Remote access, off", "one"),
+    at("-hub", "The hub isn't set up for it", "one,hub"),
+    at("-login", "The code waits on the shrimp", "one,login"),
+    at("-connecting", "Signed in", "one,connecting"),
+    at("-lan", "On, at home", "one,lan"),
+    at("-away", "On, in use", "one,away"),
+    at("-error", "Tailscale did not connect", "one,error"),
+    at("-wifi-only", "A board with Wi-Fi only", "", { route: "/shrimps/bedside/networks" }),
+    at("-fail", "The shrimp did not answer", "fail"),
+    at("-offline", "The shrimp is offline", "offline"),
+    at("-lost", "The link is down", "", { steps: "window.__mock.dropLink(60000);" }),
+    at("-add", "Add a network", "", add),
+    at("-add-filled", "Its password, as dots", "", { ...add, steps: filled }),
+    at("-add-open", "Open, as a choice", "", {
+      ...add,
+      steps: put("#wifi-name", "Cafe") + choose("Open"),
+    }),
+    at("-add-current", "The network it is on is refused", "", {
+      ...add,
+      steps: put("#wifi-name", "Home"),
+    }),
+    at("-saved", "A saved network", "", { steps: row }),
+    at("-forget", "Forget it", "", { steps: row + tap("dialog .key", "Forget") }),
+    at("-remote-on", "Turn it on", "", remote("on")),
+    at("-remote-turn-off", "Turn it off while it is in use", "away", remote("off")),
+    at("-remote-remove", "Remove its sign-in", "lan", remote("remove")),
+    ...["", "-add"].map((n) => ({
+      ...at(n, "Narrow, larger text", "login", n ? { ...add, steps: filled } : { steps: bottom }),
+      name: `check-networks${n}`,
+      width: 360,
+      rootFont: 20,
+    })),
+    {
+      ...at("", "Narrow, larger text", "login", { ...remote("on"), steps: bottom }),
+      name: "check-networks-on",
+      width: 360,
+      rootFont: 20,
+    },
+  ];
+}
 
 export const SHOTS_LIST: Shot[] = [
   { name: "home-one", caption: "Home, one shrimp, calm", fixture: "one", route: "/" },
@@ -62,6 +127,7 @@ export const SHOTS_LIST: Shot[] = [
   { name: "shrimps", caption: "Shrimps", fixture: "two-ask", route: "/shrimps" },
   { name: "shrimp", caption: "A shrimp's page", fixture: "two", route: "/shrimps/desk" },
   { name: "forget", caption: "Forget, a sheet", fixture: "two", route: "/shrimps/sim/forget" },
+  ...networkShots(),
   {
     name: "pair-scan",
     caption: "The scan: the camera explained first",

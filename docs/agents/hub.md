@@ -1052,6 +1052,7 @@ nix develop -c bun run hub device remove pixel                    # its link clo
   `Hub.chooseAsOwner`), so the one rule of who may approve decides (`connections/approver.ts`:
   `phone` counts for an outside action and, unless `device trust <name> off`, for the agent's
   loosening).
+- **A shrimp's networks** (`networks`): [below](#a-shrimps-networks-networks).
 - **The app over plain HTTP** away from this machine is refused with a page that says why
   (`/app/` only; `X-Forwarded-Proto: https` or `Forwarded: proto=https` from the proxy, or a
   request from this machine, pass); `serve --app-plain-http` allows it.
@@ -1239,6 +1240,83 @@ touch the firewall. Every `bun test` run preloads `scripts/test-preload.ts` (`bu
 which points `OPENSHRIMP_CONFIG_DIR`, `OPENSHRIMP_DATA_DIR` and the XDG dirs at temp dirs, so a
 test (or a CLI it spawns) that forgets the flags never reaches the real ones; a manual `serve`
 for a check needs both flags too.
+
+## On the tailnet (`--tailnet`)
+
+Off by default. For an S3 shrimp away from home (#383,
+[ADR 0019](../adr/0019-networks.md)): the hub also listens on this machine's own Tailscale IPv4
+address. Code: `tailnet.ts`.
+
+```sh
+nix develop -c bun run hub serve --lan 192.0.2.10 --tailnet "$(tailscale ip -4)"
+OPENSHRIMP_TAILNET=100.64.0.1:7979 nix develop -c bun run hub serve    # or in the service's environment
+```
+
+The switch is the hub's owner's alone. The phone can only turn remote access on or off for one
+shrimp, and the hub fills in this address: the phone never names one.
+
+- **One route:** a WebSocket upgrade on `/device?v=3`. Version 2, phone enrolment (`&join`), a
+  request with an `Origin` and every other path get an empty 404. Inside the encrypted link pair
+  mode gets no answer and the owner role is refused, so a shrimp pairs at home first. It then
+  signs in as on the LAN, with its paired key and the hub key it pinned.
+- **Only nodes tagged `tag:shrimp`.** The hub asks `tailscale whois --json` about the source of
+  every connection. The node must hold that address and exactly that one tag, and not be shared
+  in from another tailnet. No answer within 4 s is a no. Connected peers are asked about again
+  every 30 s, and one that no longer passes is closed.
+- **Only this machine's address.** An address outside Tailscale's range (`0.0.0.0`, a LAN or a
+  loopback address, a name) refuses to start. The range alone proves nothing (carriers use it
+  too), so the hub listens once `tailscale status` lists the address as its own, asks again every
+  30 s, and closes the listener on any doubt. Until then the rest of the hub runs, `remoteAvailable`
+  is false and `enable` is refused. The log says why, once per change (`tailnet: …`).
+- The port defaults to the hub's own. If you also use `--lan`, name a separate LAN address.
+  A wildcard would expose the LAN protocol over the tailnet even on another port, so the hub
+  refuses that combination. A port another program holds is tried again every 30 s.
+- The hub runs the `tailscale` command (from `PATH`, or its usual places) as its own user, without
+  a shell and with only `PATH` and `HOME` in its environment. It never changes Tailscale's settings.
+
+**The tailnet's policy is yours to set.** Tag only shrimps, and let the tag reach this port and
+nothing else (Tailscale's default policy lets every node reach every other):
+
+```jsonc
+"tagOwners": { "tag:shrimp": ["autogroup:admin"] },
+"grants": [{ "src": ["tag:shrimp"], "dst": ["100.64.0.1"], "ip": ["tcp:7970"] }], // beside your own
+```
+
+Replace the example address and port with the listener's. Review _all_ matching ACLs and
+grants, including wildcards. [Grants add access](https://tailscale.com/docs/features/access-control/grants/grants-explained)
+so adding this grant alone cannot narrow a broader one. Check the effective policy before
+scanning the QR. See [the travel test](networks.md).
+
+A lost shrimp: remove it on the phone (or `device remove`) **and** in Tailscale's admin console.
+`logout` from the phone only works while the shrimp is connected.
+
+Agents: tests use `tailnetTest` (a stand-in for Tailscale, bound to 127.0.0.1); never run them
+against a real tailnet. Tests: `tailnet.test.ts`, `networks.test.ts` ("remote access").
+
+## A shrimp's networks (`networks`)
+
+A paired phone lists, saves and forgets the Wi-Fi networks one shrimp remembers, and turns its
+remote access on or off (#383). Messages:
+[packages/protocol/README.md, "Networks"](../../packages/protocol/README.md#networks). Code:
+`networks.ts` (the request on the device's link), `owner/networks.ts` (the phone's side).
+
+- **Which shrimp:** its item in `shrimps` says `networks: true` while it is online on an
+  encrypted link, paired, and its firmware echoed the hub's offer. Any other gets
+  `networks: offline` and nothing is sent. Pairing the key again ends the link's right to it until
+  the shrimp signs in again.
+- **Nothing is kept.** The hub holds a password only while it passes it on: no file, log line,
+  queue or retry. The log names the action and the shrimp, never a network
+  (`owner: phone pixel: networks: save on desk`). A message that does not parse is answered with
+  fixed words, since a diagnostic could quote it. The hub still **sees** the password: both links
+  end there.
+- **One at a time.** A second request meanwhile is `conflict`. A shrimp has 10 s to answer; one
+  that leaves, or signs in again on another route, ends the request at once. In both cases what
+  the shrimp did is unknown: the phone reads the list again, and nobody sends the change twice. At
+  most 20 requests at once per shrimp, then 2 a second, whatever phones or links they come from.
+- **A phone set to not trusted** (`device trust <name> off`) may list, forget, disable and log
+  out, but not save a network or turn remote access on.
+- The shrimp refuses to change or forget the network it is on (`active`) and to save a ninth
+  (`full`). Do that over USB (`openshrimp device setup`, `device wifi`).
 
 ## Connect Claude Code
 
@@ -3167,7 +3245,9 @@ tailscale serve --https=<port> http://127.0.0.1:7970                # the proxy;
   (`localhost`, `127.0.0.1`, `[::1]`), which stops DNS rebinding, and a request a browser sends
   must come from a loopback origin (`Origin` header), which stops drive-by web pages. The
   opt-ins: `--allow-host <name>` adds exact names for a reverse proxy (see above); `--lan` adds a
-  second listener with `/device` alone, for paired devices (see above).
+  second listener with `/device` alone, for paired devices (see above); `--tailnet` adds a third
+  on this machine's Tailscale address, encrypted and for paired shrimps tagged `tag:shrimp` only
+  ([On the tailnet](#on-the-tailnet---tailnet)).
 - **What the hub calls out to by itself** (principle 5: said, and each can be switched off):
   the connections you add (their own servers), the brain (its harness), and **the daily update
   check** ([Updates](#updates-openshrimp-update)): once a day at the time `serve` prints (a

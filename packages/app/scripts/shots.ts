@@ -59,6 +59,7 @@ try {
         const q = new URLSearchParams({
           fixture: s.fixture ?? "one",
           latency: "0",
+          ...(s.networks ? { networks: s.networks } : {}),
           ...(phone ? { inset: "54,34" } : {}),
           freeze: "",
         });

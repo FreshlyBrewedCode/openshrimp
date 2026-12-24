@@ -677,6 +677,19 @@ figure {
 .paste-input::placeholder {
   color: var(--dim);
 }
+/* A network's sheet (#383): a field's name or note, and its control beside it. */
+.field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 28px;
+  min-height: 44px;
+}
+/* A network's name as it is: its spaces count. */
+.ssid {
+  white-space: pre-wrap;
+}
 .cmd {
   margin: 0 28px;
   padding: 14px 18px;

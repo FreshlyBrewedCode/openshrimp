@@ -72,6 +72,7 @@ mod screens;
 mod setup;
 mod stack;
 mod store;
+mod tailnet;
 mod touch;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -292,6 +293,8 @@ pub enum Event {
     /// A setup line from the serial console (`setup`, `setup-status`, `wifi-scan`,
     /// `setup-clear`), or why it was refused.
     Setup(Result<shrimp_core::setup::Command, shrimp_core::setup::ParseError>),
+    /// A serial `tailnet` command, or why it was refused.
+    Tailnet(Result<shrimp_core::setup::NetworkAction, &'static str>),
     /// The Wi-Fi station dropped, or a join failed: ESP-IDF's reason code.
     WifiReason(u16),
     /// A `wifi-scan`'s results are in (or it failed).
@@ -485,6 +488,8 @@ enum Showing {
     Connected,
     /// After pairing: the celebration, then the overlay's shrimp says "Here I am." (#147).
     Handover,
+    /// The tailnet's login code (ADR 0019), until the owner signed in or put it away.
+    Login,
     /// The hub's scene; with the "Reconnecting" strip while the link is down.
     Hub(Option<Why>),
     /// Safe mode's card, for the whole boot (#105); `true`: the owner asked for it.
@@ -502,6 +507,7 @@ impl Showing {
             Showing::Boot
             | Showing::Connected
             | Showing::Handover
+            | Showing::Login
             | Showing::Safe(_)
             | Showing::Updating(_) => true,
             Showing::NoHub(w) => !matches!(
@@ -1131,6 +1137,16 @@ fn main() -> anyhow::Result<()> {
             Err(e) => log::warn!("keys: the hub was not forgotten ({e})"),
         }
     }
+    // The tailnet changed (or its hub is gone): restart once what was said about it is out.
+    let mut tailnet_restart = false;
+    // No hub (forgotten above, or a power cut part way through an earlier forget): no tailnet
+    // identity stays behind. Only with the keys read: without them there may be a hub.
+    if net.is_some() && keys.pin.is_none() {
+        let (on, cleared) = setup::forget_tailnet(net.as_ref());
+        tailnet_restart = on && cleared;
+    }
+    // The login code the person put away: it stays away until there is another one.
+    let mut login_away: Option<Qr> = None;
     log::info!(
         "keys: fingerprint {fingerprint}, hub {}",
         keys.hub
@@ -1452,6 +1468,8 @@ fn main() -> anyhow::Result<()> {
     macro_rules! forget_hub {
         ($how:expr) => {{
             trust_forget!();
+            // First: a power cut in between leaves a hub without the tailnet, not the reverse.
+            tailnet_restart |= setup::forget_tailnet(net.as_ref()).0;
             match keys.forget_hub() {
                 Ok(true) => log::info!(
                     "keys: hub forgotten ({}); version 2, and the next hub that lets us in is ours",
@@ -2637,6 +2655,16 @@ fn main() -> anyhow::Result<()> {
                     setup_acts.extend(set_up.command(cmd, now_us() / 1000));
                     continue;
                 }
+                Event::Tailnet(command) => {
+                    login_away = None;
+                    tailnet_restart |= setup::tailnet(
+                        command,
+                        ota.updating() || ota.restart_due() || tailnet_restart,
+                        keys.pin.is_some(),
+                        net.as_mut(),
+                    );
+                    continue;
+                }
                 Event::WifiReason(code) => {
                     setup_acts.extend(set_up.disconnected(code));
                     continue;
@@ -3113,6 +3141,30 @@ fn main() -> anyhow::Result<()> {
                                 log::warn!("lifeline: outside the encrypted link to the pinned hub; ignored");
                             }
                         }
+                        Effect::Networks(request) => {
+                            // The owner's phone (ADR 0019): only through the pinned hub over the
+                            // encrypted link, and answered on that link.
+                            if g != LOCAL
+                                && link == Link::Live
+                                && n.encrypted()
+                                && n.asks == Attempt::Connect
+                                && keys.pin.is_some()
+                            {
+                                use shrimp_core::setup::NetworkAction;
+                                if matches!(request.action, Ok(NetworkAction::Enable { .. })) {
+                                    login_away = None;
+                                }
+                                tailnet_restart |= setup::answer(
+                                    request,
+                                    ota.updating() || ota.restart_due() || tailnet_restart,
+                                    &mut set_up,
+                                    record.as_mut(),
+                                    n,
+                                );
+                            } else {
+                                log::warn!("hub: a networks request outside the encrypted link to the pinned hub; ignored");
+                            }
+                        }
                         Effect::FirmwareKey(k) => {
                             // Heard from the pinned hub over the encrypted link (`NK`) only; the
                             // rest is `Via::Other`, which the trust question never hears.
@@ -3298,6 +3350,7 @@ fn main() -> anyhow::Result<()> {
                                 // The hub removed this device: forget the pinned hub, pair again.
                                 (Attempt::Connect, "not-paired") => {
                                     trust_forget!();
+                                    tailnet_restart |= setup::forget_tailnet(Some(&*n)).0;
                                     match keys.unpin() {
                                         Ok(_) => log::warn!("hub: this device was removed on the hub; the pinned hub is forgotten"),
                                         Err(e) => log::warn!("keys: forgetting the pinned hub failed: {e}"),
@@ -3416,16 +3469,20 @@ fn main() -> anyhow::Result<()> {
                         println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
                     }
                 },
-                SetupAction::Clear => match record
-                    .as_mut()
-                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.clear())
-                {
-                    Ok(()) => log::info!("NUM|setup|cleared"),
-                    Err(e) => {
-                        log::warn!("setup: not cleared ({e})");
-                        println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
+                SetupAction::Clear => {
+                    // The hub's address goes, so its tailnet address and identity go too.
+                    tailnet_restart |= setup::forget_tailnet(net.as_ref()).0;
+                    match record
+                        .as_mut()
+                        .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.clear())
+                    {
+                        Ok(()) => log::info!("NUM|setup|cleared"),
+                        Err(e) => {
+                            log::warn!("setup: not cleared ({e})");
+                            println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
+                        }
                     }
-                },
+                }
                 SetupAction::Forget(ssid) => {
                     let after = set_up.forget(&ssid, |v, list| {
                         let r = record
@@ -3770,6 +3827,12 @@ fn main() -> anyhow::Result<()> {
                             }
                         }
                         what = "tiles";
+                    } else if showing == Showing::Login && matches!(g, Gesture::Tap { .. }) {
+                        // Before the overlay: the code covers it.
+                        log::info!("input: a tap puts the login code away");
+                        login_away = net.as_ref().and_then(|n| n.tailnet_qr()).cloned();
+                        dirty = true;
+                        what = "login";
                     } else if talk.open() {
                         let before = talk.talk().state;
                         // The contact's start: a question answers only a touch that began
@@ -4238,6 +4301,11 @@ fn main() -> anyhow::Result<()> {
                             cc.tile()
                         );
                         effect!(eff, ms);
+                        dirty = true;
+                    } else if showing == Showing::Login {
+                        // Before the overlay: the code covers it.
+                        log::info!("input: {} puts the login code away", b.name());
+                        login_away = net.as_ref().and_then(|n| n.tailnet_qr()).cloned();
                         dirty = true;
                     } else if talk.open() {
                         // The overlay takes every press while it is open. A question answers
@@ -4766,12 +4834,21 @@ fn main() -> anyhow::Result<()> {
                     Some(shrimp_core::screen::Layer::Question | shrimp_core::screen::Layer::After)
                 )
         });
+        // The tailnet's login code, over whatever the link does: the owner turned it on to sign
+        // in, and away from the hub's network nothing else can show.
+        let login = keys.pin.is_some()
+            && net
+                .as_ref()
+                .and_then(|n| n.tailnet_qr())
+                .is_some_and(|q| login_away.as_ref() != Some(q));
         let want = if let Some(asked) = safe_card {
             Showing::Safe(asked)
         } else if let Some(g) = update_shows {
             Showing::Updating(g)
         } else if handover.is_some() {
             Showing::Handover
+        } else if login {
+            Showing::Login
         } else if live {
             let from_card = matches!(showing, Showing::Boot | Showing::Connected)
                 || (matches!(showing, Showing::NoHub(_)) && showing.splash());
@@ -4800,6 +4877,10 @@ fn main() -> anyhow::Result<()> {
             if want == Showing::Connected {
                 connected_drawn = false;
             }
+            if want == Showing::Login {
+                // The person has to scan it: a dimmed or dark screen wakes.
+                idle.news(News::Attention, now_ms);
+            }
             showing = want;
             dirty = true;
         }
@@ -4825,6 +4906,10 @@ fn main() -> anyhow::Result<()> {
                 Showing::Handover => Some(Moment::Pair(splash::Pair::Paired(
                     pinned_name.clone().unwrap_or_else(|| "your hub".into()),
                 ))),
+                Showing::Login => net
+                    .as_ref()
+                    .and_then(|n| n.tailnet_qr())
+                    .map(|q| Moment::Pair(splash::Pair::Large(q.clone()))),
                 Showing::NoHub(w) => {
                     // Two minutes without the hub: the sleeping card, "No hub since HH:MM" when the
                     // device knows its zone; while a connection is under way, the splash connects.
@@ -5590,6 +5675,16 @@ fn main() -> anyhow::Result<()> {
                 "NUM|ota|restart|closed_clean={clean}|since_boot_ms={}",
                 now_us() / 1000
             );
+            boot::restart();
+        }
+
+        // The tailnet starts and stops with a boot. The answer went out first; the hub's echo of
+        // the close says it arrived.
+        if tailnet_restart {
+            let clean = net
+                .as_mut()
+                .is_some_and(|n| n.close_clean(RESTART_CLOSE_MS));
+            log::info!("NUM|tailnet|restart|closed_clean={clean}");
             boot::restart();
         }
 

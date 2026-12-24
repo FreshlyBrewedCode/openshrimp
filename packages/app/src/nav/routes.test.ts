@@ -6,6 +6,12 @@ const ALL: Route[] = [
   { name: "shrimps" },
   { name: "shrimp", id: "desk" },
   { name: "forget", id: "desk" },
+  { name: "networks", id: "desk" },
+  { name: "network-add", id: "desk" },
+  { name: "network", id: "desk", pick: "0a1b" },
+  { name: "network-forget", id: "desk", pick: "0a1b" },
+  { name: "remote", id: "desk", step: "on" },
+  { name: "remote", id: "desk", step: "remove" },
   { name: "pair", first: false },
   { name: "pair", first: true },
   { name: "pair-code", first: true },
@@ -34,6 +40,7 @@ describe("routes", () => {
 
   test("an unknown path is a place of its own, not the home stack", () => {
     expect(parse("#/nope/1")).toEqual({ name: "missing", path: "/nope/1" });
+    expect(parse("#/shrimps/desk/networks/remote/nope").name).toBe("missing");
     expect(parse("")).toEqual({ name: "home" });
     expect(parse("#/")).toEqual({ name: "home" });
   });

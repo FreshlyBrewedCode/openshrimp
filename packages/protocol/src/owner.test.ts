@@ -131,6 +131,7 @@ describe("owner messages", () => {
       { op: "set-approval", connection: "mail", tool: "send", mode: "runs" },
       { op: "set-app", app: "reminders", on: false },
       { op: "forget-shrimp", shrimp: "desk" },
+      { op: "networks", shrimp: "desk", action: { kind: "enable" } },
       { op: "pair-open" },
       { op: "pair-submit", session: "pair-1", proof: { kind: "code", code: "481516" } },
       {

@@ -48,6 +48,8 @@ export interface SecureSocket {
   remote?: string;
   lan?: boolean;
   proxied?: boolean;
+  /** It came in on the tailnet listener (tailnet.ts). */
+  tailnet?: boolean;
   /**
    * It asked for `/device?v=3&join`: a pair-mode link for the phone's enrolment window (ADR
    * 0014), not a shrimp's. Only routes; proves nothing.
@@ -117,7 +119,7 @@ export class HubLinkSession {
 
   private where(): string {
     const s = this.opts.socket;
-    return `${s.lan ? "LAN" : s.proxied ? "through --allow-host" : "loopback"}, from ${s.remote ?? "?"}`;
+    return `${s.tailnet ? "tailnet" : s.lan ? "LAN" : s.proxied ? "through --allow-host" : "loopback"}, from ${s.remote ?? "?"}`;
   }
 
   /** Close without a word (no Noise reply, no clear-text error): the device learns nothing. */
@@ -226,6 +228,7 @@ export class HubLinkSession {
       lifeline: LIFELINE_VERSION,
       gridPatches: true,
       rowEdits: true,
+      networks: true,
     };
     let established;
     try {
@@ -272,7 +275,8 @@ export class HubLinkSession {
       ...(s.remote ? { remote: s.remote } : {}),
       ...(s.lan ? { lan: true } : {}),
       ...(s.proxied ? { proxied: true } : {}),
-      secure: { hash, rowEdits: intro.rowEdits },
+      ...(s.tailnet ? { tailnet: true } : {}),
+      secure: { hash, rowEdits: intro.rowEdits, networks: intro.networks },
     };
     this.handle = this.opts.hub.connect(deviceLink);
   }

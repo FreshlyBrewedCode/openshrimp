@@ -667,6 +667,11 @@ pub enum HubMessage<'a> {
     /// The hub does not serve this core's protocol version fully: the lifeline
     /// (`crate::update::lifeline`). Images whose hash does not read are left out.
     Lifeline(crate::update::lifeline::Lifeline),
+    /// The owner's phone asks about the networks (ADR 0019, [`crate::setup::NetworkRequest`]):
+    /// heard only on the encrypted link to the pinned hub. One without a usable id reads as
+    /// [`HubMessage::Unknown`].
+    #[cfg(feature = "link")]
+    Networks(crate::setup::NetworkRequest),
     /// A message type this core does not know (a newer hub): ignore it.
     Unknown,
 }
@@ -737,6 +742,12 @@ impl<'a> HubMessage<'a> {
             "patch" => {
                 let RawPatch { id, rev, set } = serde_json::from_str(json).map_err(json_error)?;
                 return Ok(HubMessage::Patch { id, rev, set });
+            }
+            // Its errors never carry the frame's words: it may hold a password.
+            #[cfg(feature = "link")]
+            "networks" => {
+                return Ok(crate::setup::NetworkRequest::parse(json)
+                    .map_or(HubMessage::Unknown, HubMessage::Networks));
             }
             _ => {}
         }
@@ -856,6 +867,9 @@ pub struct Hello<'a> {
     rows_offered: bool,
     #[serde(rename = "rowEdits", skip_serializing_if = "Option::is_none")]
     row_edits: Option<bool>,
+    /// The device takes `networks` requests (ADR 0019). Echoed only to a hub offering them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub networks: Option<bool>,
     pub touch: bool,
     pub audio: bool,
     pub buttons: u8,
@@ -887,6 +901,7 @@ impl<'a> Hello<'a> {
             grid_patches: None,
             rows_offered: false,
             row_edits: None,
+            networks: None,
             touch: true,
             audio: false,
             buttons: 3,
@@ -911,6 +926,8 @@ impl<'a> Hello<'a> {
             hello.v = hello_version(hub.v);
             hello.rows_offered = hub.v >= 3 && hub.row_edits;
             hello.grid_patches = (grid_patches && hub.grid_patches).then_some(true);
+            // An intro comes only from the pinned hub's handshake.
+            hello.networks = (cfg!(feature = "link") && hub.v >= 3 && hub.networks).then_some(true);
         }
         hello
     }
@@ -1166,6 +1183,9 @@ pub struct HubIntro {
     pub grid_patches: bool,
     #[serde(default, rename = "rowEdits")]
     pub row_edits: bool,
+    /// This hub can ask about the device's networks and reads `hello.networks`.
+    #[serde(default)]
+    pub networks: bool,
 }
 
 impl HubIntro {
@@ -1741,6 +1761,26 @@ mod tests {
         assert!(!hello(None).contains("gridPatches"));
         assert!(!hello(Some(&old)).contains("gridPatches"));
         assert!(hello(Some(&new)).contains(r#""gridPatches":true"#));
+    }
+
+    #[test]
+    fn only_a_hub_that_offers_networks_gets_the_echo() {
+        let hello = |v: u32, more: &str| {
+            let json = alloc::format!(r#"{{"t":"hub","v":{v},"hubId":"test","name":"Hub"{more}}}"#);
+            let intro = HubIntro::parse(json.as_bytes()).unwrap();
+            Hello::for_link("device", "test", Some(&intro), true).to_json()
+        };
+        let offer = r#","networks":true"#;
+        assert_eq!(
+            hello(3, offer).contains(r#""networks":true"#),
+            cfg!(feature = "link")
+        );
+        assert!(!hello(3, "").contains("networks"));
+        assert!(!hello(3, r#","networks":false"#).contains("networks"));
+        assert!(!hello(2, offer).contains("networks"));
+        // The clear-text link has no intro.
+        let plain = Hello::for_link("device", "test", None, true).to_json();
+        assert!(!plain.contains("networks"));
     }
 
     #[test]

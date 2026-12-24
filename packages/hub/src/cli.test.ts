@@ -176,6 +176,7 @@ test("serve --lan: says where, that only paired devices get in, and what is encr
   const dir = tempDir();
   expect(run("serve", "--lan-allow-unsigned", "--config-dir", dir).err).toContain("needs --lan");
   expect(run("serve", "--lan", "lan.example", "--config-dir", dir).err).toContain("not <address>");
+  expect(run("serve", "--tailnet", "192.0.2.1", "--config-dir", dir).err).toContain("--tailnet:");
   const p = Bun.spawn(
     [
       ...["bun", cli, "serve", "--port", "0", "--lan", "127.0.0.1:0", "--lan-allow-unsigned"],

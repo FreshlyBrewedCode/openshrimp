@@ -31,7 +31,9 @@
         patches = (old.patches or [ ]) ++ [ ./patches/esp-idf-4412b59933-verify-split-mmap.patch ];
       });
       xtensa = pkgs.callPackage ./xtensa.nix { };
-      firmwareShell = { compiler, idf, libclang, target, mcu }: pkgs.mkShell {
+      # The S3's Tailscale client (ADR 0019): pinned, patched, built as extra ESP-IDF components.
+      tailnet = pkgs.callPackage ./tailnet/microlink.nix { };
+      firmwareShell = { compiler, idf, libclang, target, mcu, components ? null }: pkgs.mkShell {
         packages = [
           compiler
           (espIdf idf)
@@ -48,6 +50,14 @@
         ESP_IDF_TOOLS_INSTALL_DIR = "fromenv";
         shellHook = ''
           export ESP_IDF_VERSION="$(cat $IDF_PATH/version.txt)"
+          # Always set or unset, so neither board's build sees the other's (or an outer shell's).
+          ${if components == null
+            then "unset ESP_IDF_SYS_EXTRA_COMPONENTS_FILE SHRIMP_NOTICES"
+            else ''
+              export ESP_IDF_SYS_EXTRA_COMPONENTS_FILE=${components}/components.toml
+              # Its licences' notices, for CI to put next to the image.
+              export SHRIMP_NOTICES=${components}/shrimp_tailnet/LICENSES.txt
+            ''}
         '';
       };
     in {
@@ -66,6 +76,7 @@
           libclang = xtensa;
           target = "xtensa-esp32s3-espidf";
           mcu = "esp32s3";
+          components = tailnet;
         };
       };
     };

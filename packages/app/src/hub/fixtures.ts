@@ -1,5 +1,6 @@
 import type { Scene } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
+import type { Networks } from "./networks.ts";
 import type {
   App,
   Ask,
@@ -27,6 +28,7 @@ export const FIXTURES = [
   "busy",
   "sent",
   "live",
+  "networks",
   "first-run",
 ] as const;
 export type Fixture = (typeof FIXTURES)[number];
@@ -619,3 +621,53 @@ export function updatesFixture(f: UpdateFixture, now: number): Updates {
       };
   }
 }
+
+// ---- networks (#383) --------------------------------------------------------------------------------
+
+/** What `?networks=` takes, comma-separated: what Desk has saved, and how its remote access is. */
+export const NETWORK_FLAGS = [
+  "one",
+  "full",
+  "fail",
+  "offline",
+  "hub",
+  "waiting",
+  "login",
+  "connecting",
+  "lan",
+  "away",
+  "error",
+] as const;
+export type NetworkFlag = (typeof NETWORK_FLAGS)[number];
+
+const saved = (ssid: string, secured = true) => ({ ssid, current: false, secured });
+
+/** Desk: a board that can sign in to Tailscale. */
+export function networksFixture(flags: readonly NetworkFlag[]): Networks {
+  const has = (f: NetworkFlag) => flags.includes(f);
+  const state =
+    (["waiting", "login", "connecting", "error"] as const).find(has) ??
+    (has("lan") || has("away") ? "connected" : "off");
+  const others = [saved("Workshop"), saved("Library guest", false)];
+  if (has("full"))
+    others.push(
+      ...["Studio", "Garden shed", "Phone hotspot", "Upstairs", "Allotment"].map((n) => saved(n)),
+    );
+  return {
+    wifi: [{ ssid: "Home", current: true, secured: true }, ...(has("one") ? [] : others)],
+    tailnet: {
+      supported: true,
+      enabled: state !== "off",
+      state,
+      route: has("away") ? "tailnet" : "lan",
+    },
+    remoteAvailable: !has("hub"),
+  };
+}
+
+/** Bedside: a board with Wi-Fi only. */
+export const wifiOnly = (): Networks => ({
+  wifi: [{ ssid: "Home", current: true, secured: true }, saved("Workshop")],
+  tailnet: { supported: false, enabled: false, state: "off", route: "lan" },
+  remoteAvailable: true,
+});

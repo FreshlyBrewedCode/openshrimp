@@ -10,6 +10,13 @@ import { Sent, Reader } from "./screens/sent.tsx";
 import { Home } from "./screens/home.tsx";
 import { Code, Paired, PairingKeeper, PairingProvider, Scan } from "./screens/pair.tsx";
 import { ForgetPhone, RolePage, Secrets, Settings } from "./screens/settings.tsx";
+import {
+  AddNetwork,
+  ForgetNetwork,
+  NetworksPage,
+  RemoteSheet,
+  SavedNetwork,
+} from "./screens/networks.tsx";
 import { NotificationsPage } from "./screens/notifications.tsx";
 import { NewAppReload, UpdateScreen, UpdatesPage } from "./screens/updates.tsx";
 import { Forget, ShrimpPage, Shrimps } from "./screens/shrimps.tsx";
@@ -28,6 +35,16 @@ export function screenOf(r: Route) {
       return <ShrimpPage id={r.id} />;
     case "forget":
       return <Forget id={r.id} />;
+    case "networks":
+      return <NetworksPage id={r.id} />;
+    case "network-add":
+      return <AddNetwork id={r.id} />;
+    case "network":
+      return <SavedNetwork id={r.id} pick={r.pick} />;
+    case "network-forget":
+      return <ForgetNetwork id={r.id} pick={r.pick} />;
+    case "remote":
+      return <RemoteSheet key={r.step} id={r.id} step={r.step} />;
     case "pair":
       return <Scan first={r.first} />;
     case "pair-code":

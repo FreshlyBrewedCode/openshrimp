@@ -10,10 +10,14 @@
 //! touched.
 
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
+use esp_idf_svc::sys;
 use shrimp_core::link::store::NAMESPACE;
-use shrimp_core::setup::{self, Boot, List, Net, Wifi};
+use shrimp_core::setup::{
+    self, Boot, List, Net, NetworkAction, NetworkRequest, TailnetState, Wifi,
+};
 
 use crate::keys::Nvs;
+use crate::{net, tailnet};
 
 /// This build's own values, if it was built with any (the migration build).
 const BUILD_SSID: Option<&str> = option_env!("OPENSHRIMP_WIFI_SSID");
@@ -102,6 +106,15 @@ impl Record {
         Ok(())
     }
 
+    /// The saved networks alone, after an edit from the phone. True once they are stored.
+    fn save_list(&mut self, list: &[Wifi]) -> bool {
+        let r = setup::save_list(&mut Nvs(&self.nvs), list);
+        if let Err(e) = &r {
+            log::warn!("setup: the saved networks were not written ({e})");
+        }
+        r.is_ok()
+    }
+
     /// What is left after a network was forgotten.
     pub fn save_forgotten(&mut self, n: Option<&Net>, list: &[Wifi]) -> anyhow::Result<()> {
         setup::save_forgotten(&mut Nvs(&self.nvs), n, list)?;
@@ -124,4 +137,100 @@ fn baked() -> Option<Net> {
             None
         }
     }
+}
+
+/// Answers the phone's request on the link it came over (ADR 0019). The caller checked that it is
+/// the pinned hub's encrypted link. `busy`: an update runs, or a restart is due. True: restart
+/// once the answer is out. Not inlined, like the rest here: `main`'s frame stays small (#283).
+#[inline(never)]
+pub fn answer(
+    request: NetworkRequest,
+    busy: bool,
+    set_up: &mut setup::Setup,
+    record: Option<&mut Record>,
+    net: &mut net::Net,
+) -> bool {
+    let name = request.action.as_ref().map_or("unread", |a| a.name());
+    let result = request.action.and_then(|a| match &a {
+        NetworkAction::List => Ok(false),
+        _ if busy => Err("busy"),
+        NetworkAction::Save { ssid, password } => {
+            let r = record.ok_or("storage")?;
+            set_up.stage(ssid, password, |l| r.save_list(l))?;
+            Ok(false)
+        }
+        NetworkAction::Forget { ssid } => {
+            let r = record.ok_or("storage")?;
+            set_up.unstage(ssid, |l| r.save_list(l))?;
+            Ok(false)
+        }
+        _ if unproven() => Err("busy"),
+        _ => net.tailnet_set(&a),
+    });
+    let reply = set_up.networks_reply(&request.id, result.map(|_| ()), net.tailnet_state());
+    let sent = net.send(&reply);
+    log::info!(
+        "NUM|networks|{name}|{}|sent={sent}",
+        result.err().unwrap_or("ok")
+    );
+    result == Ok(true)
+}
+
+/// The serial `tailnet` commands: the way in away from the hub's network, and the way out. True:
+/// restart. `TAILNET|…` lines on stdout answer the host, never the address or the login link.
+#[inline(never)]
+pub fn tailnet(
+    command: Result<NetworkAction, &'static str>,
+    busy: bool,
+    paired: bool,
+    net: Option<&mut net::Net>,
+) -> bool {
+    let name = command.as_ref().map_or("unread", |a| a.name());
+    let mut state = net
+        .as_ref()
+        .map_or(TailnetState::UNSUPPORTED, |n| n.tailnet_state());
+    let result = command.and_then(|a| match (&a, net) {
+        (NetworkAction::List, _) => Ok(false),
+        _ if busy || unproven() => Err("busy"),
+        (NetworkAction::Enable { .. }, _) if !paired => Err("unpaired"),
+        (_, Some(n)) => {
+            let r = n.tailnet_set(&a);
+            state = n.tailnet_state();
+            r
+        }
+        // Safe mode without the network: the identity can still go.
+        (NetworkAction::Logout, None) => tailnet::forget().map(|()| false),
+        _ => Err("offline"),
+    });
+    match result {
+        Ok(restart) => println!(
+            "TAILNET|ok|{name}|supported={}|enabled={}|state={}|route={}|restart={restart}",
+            state.supported, state.enabled, state.state, state.route
+        ),
+        Err(e) => println!("TAILNET|error|{e}"),
+    }
+    result == Ok(true)
+}
+
+/// The hub is gone (forgotten, removed there, or the setup cleared): the tailnet settings and
+/// identity go too. Returns whether it was on (only a restart ends what runs) and whether the
+/// stored part is gone.
+#[inline(never)]
+pub fn forget_tailnet(net: Option<&net::Net>) -> (bool, bool) {
+    let on = net.is_some_and(|n| n.tailnet_state().enabled);
+    let r = tailnet::forget();
+    match r {
+        Ok(()) if on => log::info!("NUM|tailnet|forgotten"),
+        Ok(()) => {}
+        Err(e) => log::warn!("tailnet: not forgotten ({e}); tried again at the next boot"),
+    }
+    (on, r.is_ok())
+}
+
+/// A new image that has not proven itself: a restart now would go back to the one before it.
+fn unproven() -> bool {
+    let mut st: sys::esp_ota_img_states_t = 0;
+    let r =
+        unsafe { sys::esp_ota_get_state_partition(sys::esp_ota_get_running_partition(), &mut st) };
+    r == sys::ESP_OK && st == sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY
 }

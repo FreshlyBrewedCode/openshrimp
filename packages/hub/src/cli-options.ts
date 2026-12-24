@@ -16,6 +16,7 @@ export const CLI_OPTIONS = {
   "allow-host": { type: "string", multiple: true },
   "mcp-full-schema": { type: "boolean", default: false },
   lan: { type: "string" },
+  tailnet: { type: "string" },
   "agents-done-after": { type: "string" },
   "agents-order": { type: "string" },
   "agents-view": { type: "string" },

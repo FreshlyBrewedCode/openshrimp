@@ -28,6 +28,7 @@ import {
   lifelineFromDevice,
   OLDEST_FULL_VERSION,
   MAX_DEVICE_MESSAGE,
+  MAX_NETWORKS_RESULT,
   parseBinaryFrame,
   parseDeviceMessage,
   PLAIN_PROTOCOL_VERSION,
@@ -39,6 +40,7 @@ import {
   type Event,
   type Hello,
   type HubMessage,
+  type NetworkAction,
   type RowOffer,
   type SetRowEvent,
   type StopMessage,
@@ -80,6 +82,7 @@ import {
 } from "./device-auth.ts";
 import { catalog1Support, COMPAT_CATALOG, toCatalog1 } from "./catalog1.ts";
 import { AttentionOrder, DEFAULT_ORDER, type OrderSettings } from "./order.ts";
+import { LinkNetworks, NetworksRate, type NetworksReply } from "./networks.ts";
 import { RefusalLog } from "./refusal-log.ts";
 import { isSimulator } from "./devices.ts";
 import type { VoiceInput } from "./voice/voice.ts";
@@ -220,7 +223,9 @@ export interface DeviceLink {
    * `hash` is its handshake hash, which the `hello` signs instead of a challenge's nonce. Absent:
    * the clear-text version 2 link (today's released firmware), which starts with a challenge.
    */
-  secure?: { hash: Uint8Array; rowEdits?: true };
+  secure?: { hash: Uint8Array; rowEdits?: true; networks?: true };
+  /** It came in on the tailnet listener (tailnet.ts; `lan` is set too, with all its rules). */
+  tailnet?: boolean;
   /**
    * A tool on this machine that showed the hub's local key on the loopback listener (the say
    * key, `openshrimp voice say`): an unsigned device that gets in without `--dev`.
@@ -461,6 +466,8 @@ interface Session {
     { rev: number; compiled: CompiledWidget; privateView: boolean; rowDrawing?: string }
   >;
   rowEdits?: { pairedAt?: string; covered: boolean; offer?: RowOffer };
+  /** Its networks can be managed on this link (networks.ts). */
+  networks?: LinkNetworks;
   lastScene: string;
   cancelHello: (() => void) | null;
   /** What the sign-in binds to: the challenge's nonce (version 2) or the handshake hash (3). */
@@ -581,6 +588,7 @@ export class Hub {
   private voiceListener: ((input: VoiceInput) => void) | null = null;
   /** Firmware updates over the air (ADR 0015): who may get one, and what devices answer. */
   private updateHooks: UpdateHooks | null = null;
+  private readonly networksRate = new NetworksRate();
   private os: OsState = createState({ profile: "square-240" });
   /**
    * The shelf's widget (`SHELF_WIDGET`, #252) while the shelf is open, as the devices have it:
@@ -1808,6 +1816,7 @@ export class Hub {
   /** A connection is over (false: it already was). The last device takes the shelf's timer along. */
   private leave(d: Session): boolean {
     const was = this.devices.delete(d);
+    d.networks?.end({ ok: false, why: "dropped" });
     if (this.shelfLive?.timer && !this.anyHello()) {
       this.shelfLive.timer();
       this.shelfLive.timer = null;
@@ -1831,6 +1840,7 @@ export class Hub {
     protocol: number;
     lifeline: boolean;
     image?: string;
+    networks?: true;
   })[] {
     return [...this.devices]
       .filter((d) => (d.hello || d.lifeline) && d.who)
@@ -1843,8 +1853,30 @@ export class Hub {
           protocol: h.v,
           lifeline: d.lifeline !== null,
           ...(h.image ? { image: h.image } : {}),
+          ...(this.managesNetworks(d) ? { networks: true as const } : {}),
         };
       });
+  }
+
+  /** This link may carry `networks` now: negotiated, and still the pairing it signed in with. */
+  private managesNetworks(d: Session): boolean {
+    if (!d.networks || d.refusing || !d.hello || !d.who?.key) return false;
+    const record = this.signIn.directory.lookup(d.who.key);
+    return !!record && !record.phone && record.pairedAt === d.networks.pairedAt;
+  }
+
+  /**
+   * One request about the networks of the shrimp paired as `name`, on the link it has now. Never
+   * kept for a later one: a shrimp that is away is `offline`, and one that leaves is `dropped`.
+   */
+  async networks(name: string, action: NetworkAction): Promise<NetworksReply> {
+    const d = [...this.devices].find(
+      (x) => this.managesNetworks(x) && this.signIn.directory.lookup(x.who!.key!)?.name === name,
+    );
+    if (!d) return { ok: false, why: "offline" };
+    if (d.networks!.busy) return { ok: false, why: "in-use" };
+    if (!this.networksRate.take(d.who!.key!, this.clock.now())) return { ok: false, why: "rate" };
+    return d.networks!.ask(action, this.clock, (m) => this.send(d, m));
   }
 
   private stillPaired(key: string): boolean {
@@ -1892,7 +1924,7 @@ export class Hub {
     d.cancelHello = null;
     d.refusing = true;
     this.refusals.line(
-      `sign-in refused (${d.link.lan ? "LAN" : "loopback"}, from ${d.link.remote ?? "?"}): ${log}`,
+      `sign-in refused (${d.link.tailnet ? "tailnet" : d.link.lan ? "LAN" : "loopback"}, from ${d.link.remote ?? "?"}): ${log}`,
     );
     this.clock.later(this.signIn.failDelayMs, () => {
       if (!this.devices.has(d)) return;
@@ -1904,7 +1936,11 @@ export class Hub {
 
   private receive(d: Session, text: string) {
     if (!this.devices.has(d) || d.refusing) return;
-    if (text.length > MAX_DEVICE_MESSAGE) return this.error(d, "invalid", "message too large");
+    if (
+      text.length > MAX_DEVICE_MESSAGE &&
+      !(d.networks && text.length <= MAX_NETWORKS_RESULT && peekType(text) === "networks-result")
+    )
+      return this.error(d, "invalid", "message too large");
     // The lifeline (ADR 0015, section 5): on the encrypted link a `hello` is read by its frozen
     // head first, whatever else it carries; a version this hub does not serve fully goes on the
     // lifeline instead of being refused.
@@ -1920,11 +1956,16 @@ export class Hub {
       if (isPairingType(peekType(text)))
         return this.fatal(d, "invalid", "a pairing message on a link that is not pairing");
       if (!d.hello) return this.fatal(d, "hello-first", `expected a hello: ${parsed.error}`);
+      if (type === "networks-result") d.networks?.end({ ok: false, why: "unreadable" });
       return this.error(d, "invalid", parsed.error);
     }
     const m = parsed.message;
     if (m.t === "hello") return this.hello(d, m);
     if (!d.hello) return this.fatal(d, "hello-first", "say hello first");
+    if (m.t === "networks-result") {
+      if (!d.networks) return this.error(d, "invalid", "networks unavailable");
+      return d.networks.answer(m);
+    }
     if (m.t === "update-state") return this.updateState(d, m);
     if (m.t === "firmware-trust") return this.firmwareTrust(d, m);
     // The owner's Yes to going back exists only on the lifeline ("Your hub is older", ADR 0015,
@@ -2131,9 +2172,15 @@ export class Hub {
       if (paired && !paired.phone)
         d.rowEdits = { pairedAt: paired.pairedAt, covered: this.talkFor(d).state !== "idle" };
     }
+    d.networks?.end({ ok: false, why: "dropped" }); // a second hello: the shrimp starts over
+    d.networks = undefined;
+    if (m.networks && m.v === PROTOCOL_VERSION && d.link.secure?.networks && d.who.key) {
+      const paired = this.signIn.directory.lookup(d.who.key);
+      if (paired && !paired.phone) d.networks = new LinkNetworks(paired.pairedAt);
+    }
     if (!again) {
       this.log(
-        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${printable(m.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
+        `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${printable(m.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.tailnet ? ", tailnet" : d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
       );
       if (d.catalog1)
         this.log(
@@ -2721,6 +2768,7 @@ export class Hub {
     for (const d of this.devices) {
       d.cancelHello?.();
       d.grids?.clear();
+      d.networks?.end({ ok: false, why: "dropped" });
       d.link.close(1001, "hub stopping");
     }
     this.devices.clear();

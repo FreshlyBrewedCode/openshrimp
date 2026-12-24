@@ -11,6 +11,8 @@ import {
   offersPageRow,
   parseLivePageResult,
   type PageView,
+  OwnerNetworkState,
+  OwnerRequest,
   MAX_INBOX_PAGES,
   PagesState,
   PagesChange,
@@ -25,7 +27,6 @@ import {
   type OwnerEvent,
   type OwnerHubMessage,
   type OwnerOp,
-  type OwnerRequest,
   type OwnerResults,
   type OwnerWelcome,
   type Topic,
@@ -123,8 +124,9 @@ interface TopicStore {
  *   hub, the last one leaving unsubscribes it; after a reconnect every topic still listened to
  *   is subscribed again and arrives as a fresh snapshot.
  * - **Requests:** `request(op, args)` resolves with the hub's result or rejects with an
- *   `OwnerRequestError`. Most wait for a connection up to the timeout. Page requests never
- *   wait for a later connection or run against a hub that did not offer pages.
+ *   `OwnerRequestError`. Most wait for a connection up to the timeout. Page requests and
+ *   `networks` (it can carry a password) never wait for a later connection or run against a hub
+ *   that did not offer them.
  * - **Events:** `on(listener)` hears sign-ins and pairing sessions moving on.
  */
 export class OwnerLink {
@@ -179,6 +181,19 @@ export class OwnerLink {
 
   get supportsLivePages(): boolean {
     return this.supportsPages && LIVE_PAGE_OPS.every((op) => this.welcome!.ops.includes(op));
+  }
+
+  /** This hub can manage networks now (which shrimps: their items' `networks`). */
+  get supportsNetworks(): boolean {
+    const w = this.welcome;
+    return (
+      this.running &&
+      this.socket !== null &&
+      this.sealed !== null &&
+      w?.owner === OWNER_VERSION &&
+      Array.isArray(w.ops) &&
+      w.ops.includes("networks")
+    );
   }
 
   private view: PageView | null = null;
@@ -291,6 +306,27 @@ export class OwnerLink {
   ): Promise<OwnerResults[Op]> {
     const id = this.nextId++;
     const message = { ...args, t: "req", id, op } as unknown as OwnerRequest;
+    if (op === "networks") {
+      if (!this.supportsNetworks)
+        return Promise.reject(
+          this.running && this.welcome
+            ? new OwnerRequestError("unknown", "no networks", "Update the hub to manage networks.")
+            : new OwnerRequestError(
+                "unavailable",
+                "not connected",
+                "Reconnect to the hub and try again.",
+              ),
+        );
+      // Refused here, so that no diagnostic about a password has to come back.
+      if (!OwnerRequest.safeParse(message).success)
+        return Promise.reject(
+          new OwnerRequestError(
+            "invalid",
+            "invalid networks request",
+            "This name or password can't be used.",
+          ),
+        );
+    }
     if (
       (isLivePageOp(op) && !this.supportsLivePages) ||
       (!this.supportsPages &&
@@ -547,6 +583,26 @@ export class OwnerLink {
           if (!result) return discard();
           if ("state" in result) this.showView(result);
           return p.resolve(result);
+        }
+        if (req.op === "networks") {
+          // Only what the schema knows reaches the app: a field too many could be a password.
+          const response = LivePageResponse.safeParse(m);
+          const result =
+            response.success && response.data.ok
+              ? OwnerNetworkState.safeParse(response.data.result)
+              : null;
+          if (result?.success) return p.resolve(result.data);
+          if (response.success && !response.data.ok) {
+            const { code, message, fix } = response.data.error;
+            return p.reject(new OwnerRequestError(code, message, fix));
+          }
+          return p.reject(
+            new OwnerRequestError(
+              "invalid",
+              "invalid networks response",
+              "The answer couldn't be read. Look at the list before you try again.",
+            ),
+          );
         }
         if (m.ok && (req.op === "page-open" || req.op === "page-read" || req.op === "page-keep")) {
           const result = parsePageResult(req, m.result);

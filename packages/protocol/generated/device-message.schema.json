@@ -37,6 +37,10 @@
           "type": "boolean",
           "const": true
         },
+        "networks": {
+          "type": "boolean",
+          "const": true
+        },
         "elements": {
           "maxItems": 20,
           "type": "array",
@@ -620,6 +624,100 @@
         "image"
       ],
       "additionalProperties": {}
+    },
+    {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "string",
+          "const": "networks-result"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "state": {
+          "type": "object",
+          "properties": {
+            "wifi": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ssid": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "current": {
+                    "type": "boolean"
+                  },
+                  "secured": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "ssid",
+                  "current",
+                  "secured"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "tailnet": {
+              "type": "object",
+              "properties": {
+                "supported": {
+                  "type": "boolean"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "waiting",
+                    "login",
+                    "connecting",
+                    "connected",
+                    "error"
+                  ]
+                },
+                "route": {
+                  "type": "string",
+                  "enum": [
+                    "lan",
+                    "tailnet"
+                  ]
+                }
+              },
+              "required": [
+                "supported",
+                "enabled",
+                "state",
+                "route"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "wifi",
+            "tailnet"
+          ],
+          "additionalProperties": false
+        },
+        "error": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]{0,31}$"
+        }
+      },
+      "required": [
+        "t",
+        "id"
+      ],
+      "additionalProperties": false
     }
   ]
 }

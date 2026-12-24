@@ -1,11 +1,12 @@
 import { unregisterDom, wideWindow } from "./test-dom.ts";
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "./App.tsx";
-import { NEXT_CODE, type Fixture } from "./hub/fixtures.ts";
+import { NEXT_CODE, type Fixture, type NetworkFlag } from "./hub/fixtures.ts";
+import type { NetworkAction } from "./hub/networks.ts";
 import { MockHubClient, type MockOptions } from "./hub/mock.ts";
-import type { RowEdit } from "./hub/types.ts";
+import { HubError, type RowEdit } from "./hub/types.ts";
 import { HubProvider } from "./hub/react.tsx";
 import { Router } from "./nav/router.tsx";
 import { encodeJoinCode, joinLink, type JoinInput } from "@openshrimp/protocol";
@@ -1537,5 +1538,322 @@ describe("a wide window", () => {
     await boot();
     expect(h1()).toBe("Add this browser");
     expect(text()).toContain("Open its link in this browser, or type its code.");
+  });
+});
+
+// A shrimp's networks (#383): what is asked of the board, when, and that a password goes nowhere
+// else.
+describe("a shrimp's networks", () => {
+  const spies: { mockRestore(): void }[] = [];
+  afterEach(() => spies.splice(0).forEach((s) => s.mockRestore()));
+  /** The app on the networks fixture, and every action that goes to a board. */
+  async function openNetworks(hash: string, networks: NetworkFlag[] = [], o: MockOptions = {}) {
+    // The change is watched from the client's first request on.
+    const sent: NetworkAction[] = [];
+    const change = MockHubClient.prototype.changeNetworks;
+    const spy = spyOn(MockHubClient.prototype, "changeNetworks").mockImplementation(function (
+      this: MockHubClient,
+      id,
+      action,
+    ) {
+      sent.push(action);
+      return change.call(this, id, action);
+    });
+    spies.push(spy);
+    const m = await open("networks", hash, { networks, enrolStepMs: 60_000, ...o });
+    await settle(5);
+    return { m, sent, changes: () => sent.filter((a) => a.kind !== "list") };
+  }
+  const find = (name: string | RegExp) =>
+    [...top().querySelectorAll("button")].find((b) =>
+      typeof name === "string" ? nameOf(b) === name : name.test(nameOf(b)),
+    );
+  const pick = async (group: string, choice: string) => {
+    const l = [...top().querySelectorAll(`fieldset[aria-label="${group}"] label`)].find(
+      (x) => x.textContent === choice,
+    )!;
+    await act(async () => l.querySelector("input")!.click());
+    await settle(5);
+  };
+  const nameField = () => top().querySelector<HTMLInputElement>("#wifi-name")!;
+  const passwordField = () => top().querySelector<HTMLInputElement>('input[aria-label="Password"]');
+  const PASSWORD = "correct horse battery";
+
+  describe("the way in", () => {
+    test("a shrimp's page opens its networks; back returns", async () => {
+      await openNetworks("/shrimps/desk");
+      await click(/^Networks/);
+      expect(location.hash).toBe("#/shrimps/desk/networks");
+      expect(h1()).toBe("Networks");
+      expect(text()).toContain("3 of 8 saved");
+      expect(text()).toContain("Connected now");
+      await click("Back");
+      await until(() => h1() === "Desk", "the shrimp's page");
+    });
+
+    test("nothing is offered for a shrimp that can't, or by a hub that can't", async () => {
+      await openNetworks("/shrimps/desk", [], { fixture: "one" });
+      expect(find(/^Networks/)).toBeUndefined();
+      await act(async () => root!.unmount());
+      const { m } = await openNetworks("/shrimps");
+      (m as { can?: (op: string) => boolean }).can = (op) => op !== "networks";
+      await click(/^Desk/);
+      expect(find(/^Networks/)).toBeUndefined();
+    });
+
+    test("an offline shrimp is not asked, and nothing can be pressed", async () => {
+      const { sent } = await openNetworks("/shrimps/desk/networks", ["offline"]);
+      expect(text()).toContain("Desk is offline");
+      expect(button("Add").disabled).toBe(true);
+      expect(find("Refresh")).toBeUndefined();
+      expect(sent).toEqual([]);
+    });
+
+    test("a board that doesn't answer says so, and Refresh asks again", async () => {
+      const { sent } = await openNetworks("/shrimps/desk/networks", ["fail"]);
+      expect(document.querySelector('[role="alert"]')!.textContent).toContain("did not answer");
+      const before = sent.length;
+      await click("Refresh");
+      expect(sent.length).toBe(before + 1);
+    });
+
+    test("the last list stays through a dropped link, still; it is asked for again after", async () => {
+      const { m, sent } = await openNetworks("/shrimps/desk/networks");
+      const before = sent.length;
+      await act(async () => m.dropLink(30));
+      expect(text()).toContain("Workshop");
+      expect(find(/^Workshop/)).toBeUndefined();
+      expect(button("Add").disabled).toBe(true);
+      await until(() => sent.length > before, "a fresh list");
+      await settle(5);
+      expect(find(/^Workshop/)).toBeDefined();
+    });
+  });
+
+  describe("saving a network", () => {
+    test("a password is asked for by default; it goes to the board and nowhere else", async () => {
+      const { m, changes } = await openNetworks("/shrimps/desk/networks");
+      await click("Add");
+      expect(passwordField()!.value).toBe("");
+      await typeInto("#wifi-name", "Cabin");
+      // No password typed is not an open network.
+      expect(button("Save").disabled).toBe(true);
+      await typeInto('input[aria-label="Password"]', "short");
+      expect(button("Save").disabled).toBe(true);
+      expect(text()).toContain("at least 8");
+      await typeInto('input[aria-label="Password"]', PASSWORD);
+      // Hidden until Show, hidden again after; no form a browser could submit or keep.
+      expect(passwordField()!.type).toBe("password");
+      expect(passwordField()!.autocomplete).toBe("off");
+      expect(passwordField()!.closest("form")).toBeNull();
+      await click("Show");
+      expect(passwordField()!.type).toBe("text");
+      expect(passwordField()!.value).toBe(PASSWORD);
+      await click("Show");
+      expect(passwordField()!.type).toBe("password");
+      await click("Save");
+      await until(() => h1() === "Networks", "the page");
+      expect(changes()).toEqual([{ kind: "save", ssid: "Cabin", password: PASSWORD }]);
+      expect(text()).toContain("4 of 8 saved");
+      // Saved is not joined.
+      expect(
+        m
+          .networks("desk")
+          .get()!
+          .wifi.find((w) => w.current)!.ssid,
+      ).toBe("Home");
+      for (const kept of [
+        JSON.stringify(m.networks("desk").get()),
+        JSON.stringify(history.state),
+        location.href,
+        JSON.stringify({ ...localStorage }),
+        JSON.stringify({ ...sessionStorage }),
+        document.body.innerHTML,
+      ])
+        expect(kept).not.toContain(PASSWORD);
+      // The sheet opens empty the next time.
+      await click("Add");
+      expect(nameField().value).toBe("");
+      expect(passwordField()!.value).toBe("");
+    });
+
+    test("open is a choice of its own, says what it means and drops what was typed", async () => {
+      const { changes } = await openNetworks("/shrimps/desk/networks/add");
+      await typeInto("#wifi-name", "Cafe");
+      await typeInto('input[aria-label="Password"]', PASSWORD);
+      await pick("Does this network have a password?", "Open");
+      expect(passwordField()).toBeNull();
+      expect(text()).toContain("Anyone nearby");
+      await pick("Does this network have a password?", "Has one");
+      expect(passwordField()!.value).toBe("");
+      await pick("Does this network have a password?", "Open");
+      await click("Save");
+      expect(changes()).toEqual([{ kind: "save", ssid: "Cafe", password: "" }]);
+    });
+
+    test("the network it is on is refused before anything goes out; a stray space is pointed out", async () => {
+      const { changes } = await openNetworks("/shrimps/desk/networks/add");
+      await typeInto('input[aria-label="Password"]', PASSWORD);
+      await typeInto("#wifi-name", "Home");
+      expect(text()).toContain("is on this network now");
+      expect(button("Save").disabled).toBe(true);
+      await typeInto("#wifi-name", "Home ");
+      expect(text()).toContain("ends with a space");
+      await typeInto("#wifi-name", "Workshop");
+      expect(text()).toContain("Already saved");
+      expect(button("Save").disabled).toBe(false);
+      expect(changes()).toEqual([]);
+    });
+
+    test("eight are full: nothing makes room by itself, a saved one can still change", async () => {
+      await openNetworks("/shrimps/desk/networks", ["full"]);
+      expect(text()).toContain("All 8 places are taken");
+      expect(button("Add").disabled).toBe(true);
+      await act(async () => {
+        location.hash = "#/shrimps/desk/networks/add";
+        // The browser says so a moment later.
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      await until(() => h1() === "Add a network", "the sheet");
+      await typeInto('input[aria-label="Password"]', PASSWORD);
+      await typeInto("#wifi-name", "Ninth");
+      expect(button("Save").disabled).toBe(true);
+      await typeInto("#wifi-name", "Studio");
+      expect(button("Save").disabled).toBe(false);
+    });
+
+    test("no answer: the sheet stays, says it may have worked, and sends nothing again", async () => {
+      const { m, changes } = await openNetworks("/shrimps/desk/networks/add");
+      const list = m.changeNetworks;
+      let saves = 0;
+      m.changeNetworks = async (id, a) => {
+        if (a.kind === "list") return list(id, a);
+        saves++;
+        throw new HubError("timeout", "The hub did not answer in time.");
+      };
+      await typeInto("#wifi-name", "Cabin");
+      await typeInto('input[aria-label="Password"]', PASSWORD);
+      await click("Save");
+      expect(h1()).toBe("Add a network");
+      expect(top().querySelector('[role="alert"]')!.textContent).toContain("may have been made");
+      await act(async () => m.dropLink(10));
+      await settle(40);
+      expect(saves).toBe(1);
+      expect(changes()).toEqual([]);
+    });
+  });
+
+  describe("a saved network", () => {
+    test("its name stays out of the address, its password is replaced, never shown", async () => {
+      const { changes } = await openNetworks("/shrimps/desk/networks");
+      await click(/^Workshop/);
+      expect(h1()).toBe("Workshop");
+      expect(location.hash).toMatch(/^#\/shrimps\/desk\/networks\/saved\/[0-9a-f]{12}$/);
+      expect(passwordField()!.value).toBe("");
+      expect(button("Save").disabled).toBe(true);
+      await typeInto('input[aria-label="Password"]', PASSWORD);
+      await click("Save");
+      expect(changes()).toEqual([{ kind: "save", ssid: "Workshop", password: PASSWORD }]);
+    });
+
+    test("forgetting asks first; back from the question changes nothing", async () => {
+      const { changes } = await openNetworks("/shrimps/desk/networks");
+      await click(/^Workshop/);
+      await click("Forget");
+      expect(h1()).toBe("Forget Workshop?");
+      await click("Back");
+      await until(() => h1() === "Networks", "the page");
+      expect(changes()).toEqual([]);
+      await click(/^Workshop/);
+      await click("Forget");
+      await click("Forget");
+      await until(() => h1() === "Networks", "the page");
+      expect(changes()).toEqual([{ kind: "forget", ssid: "Workshop" }]);
+      expect(find(/^Workshop/)).toBeUndefined();
+    });
+
+    test("the network it is on has no way to change or forget it; a stale address picks none", async () => {
+      await openNetworks("/shrimps/desk/networks");
+      expect(find(/^Home/)).toBeUndefined();
+      await act(async () => {
+        location.hash = "#/shrimps/desk/networks/forget/000000000000";
+        // The browser says so a moment later.
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      await until(() => h1() === "Not here", "the refusal");
+      expect(find("Forget")).toBeUndefined();
+    });
+  });
+
+  describe("remote access", () => {
+    test("a board with Wi-Fi only says so and offers no switch", async () => {
+      await openNetworks("/shrimps/bedside/networks");
+      expect(text()).toContain("can't use Tailscale");
+      expect(document.querySelector(".seg")).toBeNull();
+      expect(find(/Tailscale sign-in/)).toBeUndefined();
+    });
+
+    test("a hub that isn't set up: the switch waits", async () => {
+      await openNetworks("/shrimps/desk/networks", ["hub"]);
+      expect(text()).toContain("isn't ready for this");
+      expect(document.querySelector<HTMLFieldSetElement>(".seg")!.disabled).toBe(true);
+    });
+
+    test("on is off until confirmed, then waits for the code in orange and follows it", async () => {
+      const { m, sent, changes } = await openNetworks("/shrimps/desk/networks", [], {
+        enrolStepMs: 40,
+      });
+      await pick("Remote access", "On");
+      expect(h1()).toBe("Turn on remote access?");
+      expect(text()).toContain("tag:shrimp");
+      expect(changes()).toEqual([]);
+      await click("Turn on");
+      await until(() => h1() === "Networks", "the page");
+      expect(changes()).toEqual([{ kind: "enable" }]);
+      await settle(45);
+      // Refresh works while signing in is under way.
+      const before = sent.length;
+      await click("Refresh");
+      expect(sent.length).toBeGreaterThan(before);
+      await until(() => m.networks("desk").get()!.tailnet.state !== "waiting", "the code");
+      // The page asks by itself meanwhile (ENROL_POLL_MS).
+      await until(() => text().includes("Ready"), "connected");
+    });
+
+    test("the code's moment is orange and never shows a link", async () => {
+      await openNetworks("/shrimps/desk/networks", ["login"]);
+      const pane = document.querySelector("main .pane.need")!;
+      expect(pane.textContent).toContain("Scan the code on Desk");
+      expect(document.querySelector("a")).toBeNull();
+    });
+
+    test("off while it is used: the shrimp goes offline, said first", async () => {
+      const { m, changes } = await openNetworks("/shrimps/desk/networks", ["away"]);
+      await pick("Remote access", "Off");
+      expect(top().textContent).toContain("goes offline at once");
+      expect(changes()).toEqual([]);
+      await click("Turn off");
+      await until(() => h1() === "Networks", "the page");
+      expect(changes()).toEqual([{ kind: "disable" }]);
+      expect(m.networks("desk").get()!.tailnet.enabled).toBe(false);
+    });
+
+    test("removing the sign-in is a separate question, also when it is off", async () => {
+      const { changes } = await openNetworks("/shrimps/desk/networks");
+      await click(/Tailscale sign-in/);
+      expect(h1()).toBe("Remove its Tailscale sign-in?");
+      expect(top().textContent).toContain("admin console");
+      await click("Remove");
+      expect(changes()).toEqual([{ kind: "logout" }]);
+    });
+  });
+
+  test("on a wide window the shrimp stands beside its networks", async () => {
+    wideWindow(1280);
+    await openNetworks("/shrimps/desk/networks");
+    expect([...document.querySelectorAll("h1")].map((h) => h.textContent)).toEqual([
+      "Desk",
+      "Networks",
+    ]);
   });
 });

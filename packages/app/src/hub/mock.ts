@@ -5,6 +5,14 @@ import {
   type PageUpdateResult,
   type PageView,
 } from "@openshrimp/protocol";
+import {
+  NetworkBook,
+  passwordProblem,
+  ssidProblem,
+  WIFI_MAX,
+  type NetworkAction,
+  type Networks,
+} from "./networks.ts";
 import { liveFixture, sentFixture } from "./sent-fixture.ts";
 import {
   APPS,
@@ -26,6 +34,9 @@ import {
   timerSpec,
   TOOLS_OF,
   updateLink,
+  networksFixture,
+  wifiOnly,
+  type NetworkFlag,
   type Fixture,
 } from "./fixtures.ts";
 import {
@@ -95,6 +106,10 @@ export interface MockOptions {
    * versions of that moment. Unset: up to date, the fixture's shrimps.
    */
   updates?: UpdateFixture;
+  /** The `networks` fixture's Desk (#383, `?networks=`): what it has saved, how remote access is. */
+  networks?: NetworkFlag[];
+  /** Each step of signing in to Tailscale takes this long (ms). Default 2500. */
+  enrolStepMs?: number;
   /** A simulated update's steps take this long each (ms). Default 1500. */
   updateStepMs?: number;
 }
@@ -138,6 +153,10 @@ export class MockHubClient implements HubClient {
   private readonly now: () => number;
   private readonly o: MockOptions;
   private paired = 0;
+  private readonly boards = new Map<string, Networks>();
+  /** Raised by every change to remote access: a sign-in under way then stops. */
+  private enrolment = 0;
+  private readonly book = new NetworkBook((shrimp, action) => this.askBoard(shrimp, action));
 
   constructor(o: MockOptions = {}) {
     this.o = o;
@@ -152,7 +171,18 @@ export class MockHubClient implements HubClient {
     });
     const two = fixture === "two" || fixture === "two-ask" || fixture === "busy";
     const list = fixture === "first-run" ? [] : two ? [DESK, SIMULATOR] : [DESK];
-    if (o.updates && list.length) list.push(BEDSIDE);
+    if ((o.updates && list.length) || fixture === "networks") list.push(BEDSIDE);
+    if (fixture === "networks") {
+      const flags = o.networks ?? [];
+      list.splice(
+        0,
+        2,
+        flags.includes("offline") ? { ...DESK, online: false } : { ...DESK, networks: true },
+        { ...BEDSIDE, networks: true },
+      );
+      this.boards.set("desk", networksFixture(flags));
+      this.boards.set("bedside", wifiOnly());
+    }
     const moment = o.updates ?? "current";
     const versions = updateVersions(moment);
     this.shrimps = new Value(
@@ -334,6 +364,83 @@ export class MockHubClient implements HubClient {
     if (!this.shrimps.get().some((s) => s.id === id))
       throw new HubError("not-found", "That shrimp is not paired any more.");
     this.shrimps.set(this.shrimps.get().filter((s) => s.id !== id));
+  }
+
+  networks(shrimp: string): Live<Networks | null> {
+    return this.book.live(shrimp);
+  }
+
+  changeNetworks(shrimp: string, action: NetworkAction): Promise<void> {
+    return this.book.run(shrimp, action);
+  }
+
+  /** What the hub and the board check, in the same order. */
+  private async askBoard(id: string, action: NetworkAction): Promise<Networks> {
+    const { name, link } = this.hub.get();
+    if (link.kind !== "connected")
+      throw new HubError(
+        "not-connected",
+        `Not connected to ${name}. This works again once the link is back.`,
+      );
+    await this.wait();
+    const s = this.shrimps.get().find((x) => x.id === id);
+    const b = this.boards.get(id);
+    if (!s || !b) throw new HubError("not-found", "That shrimp is not paired any more.");
+    if (!s.networks || this.o.networks?.includes("fail"))
+      throw new HubError("unreachable", `${s.name} did not answer. Try again.`);
+    const refuse = (fix: string) => {
+      throw new HubError("refused", fix);
+    };
+    switch (action.kind) {
+      case "list":
+        break;
+      case "save": {
+        const { ssid, password } = action;
+        const bad = ssidProblem(ssid) ?? (password ? passwordProblem(password) : null);
+        if (bad) throw new HubError("invalid", bad);
+        const was = b.wifi.find((w) => w.ssid === ssid);
+        if (was?.current) refuse(`${s.name} is on ${ssid} now.`);
+        if (!was && b.wifi.length >= WIFI_MAX) refuse("All 8 places are taken.");
+        const saved = { ssid, current: false, secured: password !== "" };
+        this.setBoard(id, {
+          wifi: was ? b.wifi.map((w) => (w === was ? saved : w)) : [...b.wifi, saved],
+        });
+        break;
+      }
+      case "forget": {
+        const was = b.wifi.find((w) => w.ssid === action.ssid);
+        if (!was) throw new HubError("not-found", `${s.name} doesn't have this network any more.`);
+        if (was.current) refuse(`${s.name} is on ${was.ssid} now.`);
+        this.setBoard(id, { wifi: b.wifi.filter((w) => w !== was) });
+        break;
+      }
+      case "enable": {
+        if (!b.tailnet.supported) refuse(`${s.name} has Wi-Fi only.`);
+        if (!b.remoteAvailable) refuse(`${name} isn't set up for remote access.`);
+        const run = ++this.enrolment;
+        this.setRemote(id, { enabled: true, state: "waiting" });
+        const step = this.o.enrolStepMs ?? 2500;
+        (["login", "connecting", "connected"] as const).forEach((state, i) =>
+          this.later(step * (i + 1), () => {
+            if (run === this.enrolment) this.setRemote(id, { state });
+          }),
+        );
+        break;
+      }
+      case "disable":
+      case "logout":
+        this.enrolment++;
+        this.setRemote(id, { enabled: false, state: "off", route: "lan" });
+    }
+    return structuredClone(this.boards.get(id)!);
+  }
+
+  private setBoard(id: string, patch: Partial<Networks>): void {
+    this.boards.set(id, { ...this.boards.get(id)!, ...patch });
+  }
+
+  private setRemote(id: string, patch: Partial<Networks["tailnet"]>): void {
+    this.setBoard(id, { tailnet: { ...this.boards.get(id)!.tailnet, ...patch } });
   }
 
   async pair(): Promise<PairingSession> {

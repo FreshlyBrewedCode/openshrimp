@@ -18,6 +18,7 @@ import {
 } from "@openshrimp/schema";
 import { z } from "zod";
 import { AUDIO_FORMATS, AUDIO_RATE } from "./audio.ts";
+import { Networks, NetworksResult } from "./networks.ts";
 import { Scene, WidgetId } from "./scene.ts";
 import {
   FirmwareKeyOffer,
@@ -105,6 +106,8 @@ export const Hello = z.strictObject({
   gridPatches: z.literal(true).optional(),
   /** Echo only after the encrypted hub intro advertised checklist edits. */
   rowEdits: z.literal(true).optional(),
+  /** Echo only after the pinned hub's encrypted intro offered `networks` (networks.ts). */
+  networks: z.literal(true).optional(),
   /**
    * The elements the device draws, when it lacks some; omitted = the whole catalog. The hub
    * replaces the missing ones by their fallbacks (Steps → Bar, …) before sending.
@@ -336,6 +339,7 @@ export const DeviceMessage = z.discriminatedUnion("t", [
   UpdateState,
   FirmwareTrust,
   UpdateRequest,
+  NetworksResult,
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;
 
@@ -520,6 +524,8 @@ export const HubIntro = z.looseObject({
   gridPatches: z.literal(true).optional(),
   /** This hub reads hello.rowEdits and can offer a focused checklist. */
   rowEdits: z.literal(true).optional(),
+  /** This hub reads hello.networks and can manage the device's networks (networks.ts). */
+  networks: z.literal(true).optional(),
 });
 export type HubIntro = z.infer<typeof HubIntro>;
 
@@ -747,8 +753,10 @@ export const HubMessage = z.discriminatedUnion("t", [
   UpdateCancel,
   FirmwareKeyOffer,
   Lifeline,
+  Networks,
 ]);
 export type HubMessage =
+  | Networks
   | Lifeline
   | UpdateOffer
   | UpdateCancel
@@ -783,6 +791,9 @@ function parse<T>(schema: z.ZodType<T>, text: string): Parsed<T> {
   // Strict-object diagnostics can quote arbitrary extra keys from a malformed press.
   if (typeof json === "object" && json && "kind" in json && json.kind === "set-row")
     return { ok: false, error: "invalid checklist edit" };
+  // Neither may a password or a network's name.
+  if (typeof json === "object" && json && "t" in json && /^networks/.test(String(json.t)))
+    return { ok: false, error: "invalid networks message" };
   const first = r.error.issues[0]!;
   const at = first.path.length ? first.path.join(".") : "message";
   return { ok: false, error: `${at}: ${first.message}`.slice(0, 200) };

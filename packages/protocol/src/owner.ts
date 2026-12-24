@@ -7,6 +7,7 @@ import {
 } from "./pages.ts";
 import { PageRow, PageUnwatch, type PageView, type PageViewPush } from "./live-page.ts";
 import type { Parsed } from "./messages.ts";
+import { OwnerNetworkAction, type OwnerNetworkState } from "./networks.ts";
 import { RELEASE_CHANNELS, type ReleaseChannel } from "./release.ts";
 import type { Scene } from "./scene.ts";
 import { Base64url, fromBase64url, HUB_ID_BYTES, KEY_BYTES, SIGNATURE_BYTES } from "./sign-in.ts";
@@ -287,6 +288,11 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   req("set-app", { app: Name, on: z.boolean() }),
   /** Unpair a shrimp: it is removed from `devices.json` and its link is closed. */
   req("forget-shrimp", { shrimp: Name }),
+  /**
+   * A shrimp's saved Wi-Fi networks and its tailnet route (networks.ts), only for a shrimp whose
+   * item says `networks`. Handled now or refused: never kept for a shrimp that is away.
+   */
+  req("networks", { shrimp: Name, action: OwnerNetworkAction }),
   /** Open a pairing window for a shrimp (ADR 0010's PWA flow): `{session, until}`. */
   req("pair-open", {}),
   /** The proof for the shrimp asking now: the QR code's address, or the typed six digits. */
@@ -433,6 +439,8 @@ export interface ShrimpItem {
    * its image (`5c25cc2`) when it said one. Absent: a hub before this field, or never said.
    */
   firmware?: { version: string; hash: string | null };
+  /** Its networks can be managed now (`networks`): online, encrypted, and its firmware can. */
+  networks?: true;
 }
 
 export interface AppItem {
@@ -835,6 +843,7 @@ export interface OwnerResults {
   "set-approval": { before: "runs" | "asks"; after: "runs" | "asks" };
   "set-app": { on: boolean };
   "forget-shrimp": Record<string, never>;
+  networks: OwnerNetworkState;
   "pair-open": { session: string; until: number };
   "pair-submit":
     | { ok: true; shrimp: string }
@@ -929,6 +938,9 @@ function parse<T>(schema: z.ZodType<T>, text: string): Parsed<T> {
   }
   const r = schema.safeParse(json);
   if (r.success) return { ok: true, message: r.data };
+  // A diagnostic can quote what was sent: never a password or a network's name.
+  if ((json as { op?: unknown } | null)?.op === "networks")
+    return { ok: false, error: "invalid networks request" };
   const first = r.error.issues[0]!;
   const at = first.path.length ? first.path.join(".") : "message";
   return { ok: false, error: `${at}: ${first.message}`.slice(0, 200) };

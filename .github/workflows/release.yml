@@ -82,13 +82,13 @@ jobs:
       previous-prerelease: ${{ steps.previous.outputs.prerelease }}
     steps:
       # The full history and the tags: version.ts refuses a shallow clone.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
       # Plain Nix from cache.nixos.org, as the firmware's release build; no cache action.
-      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
 
       # No lifecycle script of a dependency runs (these jobs need none).
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
@@ -152,10 +152,10 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       ORDER: ${{ needs.plan.outputs.order }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       # From the lockfile and npm, into an empty Bun cache (a fresh runner; no cache action).
       - run: nix develop -c bun install --frozen-lockfile
       - run: nix develop -c bun run lab:build && nix develop -c bun run app:build
@@ -163,7 +163,7 @@ jobs:
         run: nix develop -c bun scripts/release/pack-hub.ts --version "$VERSION" --order "$ORDER" --out "$RUNNER_TEMP/hub"
       - name: Install it as a target would (frozen lockfile, production), selfcheck, serve
         run: nix develop -c bun scripts/release/install-test.ts "$RUNNER_TEMP/hub/openshrimp-hub-$VERSION.tar.gz"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hub-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/hub/
@@ -186,21 +186,21 @@ jobs:
       C6_SHA256: ${{ needs.firmware.outputs.sha256_c6 }}
       S3_SHA256: ${{ needs.firmware.outputs.sha256_s3 }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hub-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/hub
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firmware-c6-amoled-2.16
           path: ${{ runner.temp }}/c6
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firmware-s3-amoled-2.16
           path: ${{ runner.temp }}/s3
@@ -303,7 +303,7 @@ jobs:
           nix develop -c bun scripts/release/assemble.ts publishable "$RUNNER_TEMP/release" \
             --remote-tags "$RUNNER_TEMP/remote-tags" --commit "$GITHUB_SHA" --trusted "$@"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release/
@@ -360,12 +360,12 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       DRY_RUN_PUBLIC: ${{ needs.assemble.outputs.dry-run-public }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release
@@ -432,12 +432,12 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: nixbuild/nix-quick-install-action@2c9db80fb984ceb1bcaa77cdda3fdf8cfba92035 # v34
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - run: nix develop -c bun install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ needs.plan.outputs.version }}
           path: ${{ runner.temp }}/release

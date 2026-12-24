@@ -1,0 +1,197 @@
+diff --git a/crates/shrimp-firmware/src/console.rs b/crates/shrimp-firmware/src/console.rs
+index b455a3af..5cf104d7 100644
+--- a/crates/shrimp-firmware/src/console.rs
++++ b/crates/shrimp-firmware/src/console.rs
+@@ -242,6 +242,7 @@ fn parse(cmd: &str) -> Option<Event> {
+         "forget-hub" => Event::ForgetHub,
+         "pair-code" => Event::PairCode,
+         "key" => Event::PrintKey,
++        "tailnet" => Event::Tailnet(words.next()?.parse().ok()?),
+         "status" => Event::Status,
+         "bench" => Event::Bench,
+         "tune" => return Some(Event::Tune(words.collect::<Vec<_>>().join(" "))),
+diff --git a/crates/shrimp-firmware/src/main.rs b/crates/shrimp-firmware/src/main.rs
+index 6b64ae07..b9829278 100644
+--- a/crates/shrimp-firmware/src/main.rs
++++ b/crates/shrimp-firmware/src/main.rs
+@@ -289,6 +289,7 @@ pub enum Event {
+     Press(Button, u32),
+     /// Serial command `wifi-drop <seconds>`.
+     WifiDrop(u32),
++    Tailnet(std::net::SocketAddrV4),
+     /// A setup line from the serial console (`setup`, `setup-status`, `wifi-scan`,
+     /// `setup-clear`), or why it was refused.
+     Setup(Result<shrimp_core::setup::Command, shrimp_core::setup::ParseError>),
+@@ -2619,6 +2620,19 @@ fn main() -> anyhow::Result<()> {
+                 }
+                 // Taken out above.
+                 Event::Level(..) | Event::CaptureEnded(_) => continue,
++                Event::Tailnet(dest) => {
++                    let Some(n) = net.as_mut() else { continue };
++                    if !ota.updating() && keys.pin.is_some() && n.start_probe(dest) {
++                        n.abandon(now_us(), "tailnet-test");
++                        if link != Link::Down || handshake.is_some() {
++                            link_ended!(n, now_us(), Ending::Lost);
++                        }
++                        n.set_next(plan.next(), Some(0));
++                    } else {
++                        log::warn!("NUM|probe|refused");
++                    }
++                    continue;
++                }
+                 Event::WifiDrop(s) => {
+                     match net.as_mut() {
+                         Some(n) if n.configured() => n.drop_wifi(s),
+@@ -4766,10 +4780,13 @@ fn main() -> anyhow::Result<()> {
+                     Some(shrimp_core::screen::Layer::Question | shrimp_core::screen::Layer::After)
+                 )
+         });
++        let login = net.as_ref().and_then(|n| n.login.as_ref());
+         let want = if let Some(asked) = safe_card {
+             Showing::Safe(asked)
+         } else if let Some(g) = update_shows {
+             Showing::Updating(g)
++        } else if login.is_some() {
++            Showing::NoHub(Why::Hub)
+         } else if handover.is_some() {
+             Showing::Handover
+         } else if live {
+@@ -4843,7 +4860,11 @@ fn main() -> anyhow::Result<()> {
+                         large: qr_large,
+                         asleep,
+                     };
+-                    Some(screens::moment(w, &ctx)).filter(|m| !matches!(m, Moment::Plain(_)))
++                    if let Some(qr) = login {
++                        Some(Moment::Pair(splash::Pair::Large(qr.clone())))
++                    } else {
++                        Some(screens::moment(w, &ctx)).filter(|m| !matches!(m, Moment::Plain(_)))
++                    }
+                 }
+                 Showing::Hub(_) => None,
+             }
+diff --git a/crates/shrimp-firmware/src/net.rs b/crates/shrimp-firmware/src/net.rs
+index 38c94e3a..951a9a04 100644
+--- a/crates/shrimp-firmware/src/net.rs
++++ b/crates/shrimp-firmware/src/net.rs
+@@ -416,7 +416,17 @@ impl Drop for Client {
+     }
+ }
+
++extern "C" {
++    fn probe_start(ip: u32) -> i32;
++    fn probe_rebind() -> i32;
++    fn probe_poll(url: *mut u8, cap: usize) -> i32;
++}
++
+ pub struct Net {
++    probe: Option<String>,
++    probe_state: i32,
++    probe_next: i64,
++    pub login: Option<crate::Qr>,
+     wifi: EspWifi<'static>,
+     /// The hub's device URL (None: nothing to connect to).
+     url: Option<String>,
+@@ -479,6 +489,10 @@ impl Net {
+         let mut net = Self {
+             wifi,
+             url: None,
++            probe: None,
++            probe_state: 0,
++            probe_next: 0,
++            login: None,
+             awaiting_down: None,
+             scan_at: None,
+             next: Some(Attempt::Plain),
+@@ -623,6 +637,48 @@ impl Net {
+         keyed.into_iter().map(|(_, s)| s).collect()
+     }
+
++    pub fn start_probe(&mut self, dest: std::net::SocketAddrV4) -> bool {
++        let ip = u32::from(*dest.ip());
++        // Only the tailnet IPv4 range (100.64.0.0/10) on a paired device.
++        if !self.wifi_up || self.probe.is_some() || ip >> 22 != 0x191 || dest.port() == 0 {
++            return false;
++        }
++        crate::log_heap("probe_before");
++        let err = unsafe { probe_start(ip) };
++        log::info!("NUM|probe|start={err}");
++        crate::log_heap("probe_after");
++        if err != 0 {
++            return false;
++        }
++        self.probe = Some(format!("ws://{dest}/device"));
++        true
++    }
++
++    #[inline(never)]
++    fn probe_tick(&mut self) {
++        let mut buf = [0u8; 256];
++        let state = unsafe { probe_poll(buf.as_mut_ptr(), buf.len()) };
++        if state != self.probe_state {
++            log::info!("NUM|probe|state={state}");
++            crate::log_heap("probe_change");
++            self.probe_state = state;
++        }
++        let url = std::ffi::CStr::from_bytes_until_nul(&buf)
++            .ok()
++            .and_then(|u| u.to_str().ok());
++        self.login = if state == 1 {
++            let code = url
++                .filter(|u| u.starts_with("https://login.tailscale.com/"))
++                .and_then(crate::Qr::encode);
++            if code.is_none() {
++                log::warn!("NUM|probe|cannot_display_login");
++            }
++            code
++        } else {
++            None
++        };
++    }
++
+     pub fn wifi_up(&self) -> bool {
+         self.wifi_up
+     }
+@@ -699,6 +755,13 @@ impl Net {
+         }
+         if up != self.wifi_up {
+             self.wifi_up = up;
++            if self.probe.is_some() {
++                self.login = None;
++                self.probe_state = 0;
++                if up {
++                    log::info!("NUM|probe|rebind={}", unsafe { probe_rebind() });
++                }
++            }
+             let _ = self.tx.send(Event::Wifi(up, now));
+             if up {
+                 self.retry_at = Some(now); // connect at once
+@@ -718,6 +781,18 @@ impl Net {
+                 (a, b) => a.or(b),
+             };
+         }
++        if self.probe.is_some() {
++            if now >= self.probe_next {
++                self.probe_tick();
++                self.probe_next = now + 500_000;
++            }
++            if self.next != Some(Attempt::Connect)
++                || self.probe_state != 2
++                || self.retry_at.is_none()
++            {
++                return Some(self.probe_next);
++            }
++        }
+         // Nothing to try (pairing stopped until a press).
+         self.next?;
+         let at = self.retry_at?;
+@@ -739,7 +814,9 @@ impl Net {
+     }
+
+     fn connect(&mut self) {
+-        let Some(url) = self.url.clone() else { return };
++        let Some(url) = self.probe.clone().or_else(|| self.url.clone()) else {
++            return;
++        };
+         let url = url.as_str();
+         let Some(attempt) = self.next else { return };
+         self.asks = attempt;

@@ -22,6 +22,13 @@ main loop keeps rendering. It then uses the existing ESP WebSocket client on the
 lwIP route. Relay certificate checks and packet filtering stay on. ShrimpOS alone
 decides whether to confirm an update.
 
+The four tunnel tasks need 42 KiB of internal stack space plus task metadata.
+Keep the standard dynamic Wi-Fi transmit buffers. On the S3, enabling
+`SPIRAM_TRY_ALLOCATE_WIFI_LWIP` also selected larger static Wi-Fi buffer pools
+and left only 36,535 bytes of internal memory before tunnel startup. The probe
+uses external RAM for TLS and prefers it for ordinary allocations above 512
+bytes. Check the internal heap again after joining Wi-Fi and before enrollment.
+
 ## Trial
 
 1. Check the S3 chip, device identity and pairing against the installation record.
@@ -30,7 +37,12 @@ decides whether to confirm an update.
    frame timing, internal heap, largest free block and stack margins. Try a second
    saved network and a return to the first.
 2. Use an isolated test tailnet or a restricted device policy. Before approval,
-   check the effective grants allow access only to the hub device port. Provide
+   check the effective grants limit `tag:shrimp` to the intended device port.
+   The build requests this tag during registration and map updates.
+   The control plane decides whether to
+   grant it. Verify the node has exactly that tag with `tailscale whois` before
+   opening the forward and again after each reconnect. If the device is owned
+   by a user or the tag is missing, reboot it and revoke the node. Provide
    a device-only listener at the hub's tailnet IPv4, or a temporary source-limited
    TCP forward from that address to the device listener. Keep administration and
    owner endpoints private. Do not enable the microphone.

@@ -13,6 +13,7 @@ if [[ ! -f $archive ]]; then
 fi
 echo "d120dc5a1d03e790c1eea3ecd8eed7ae259f209c7f7180098a1564ba62150913  $archive" | sha256sum -c -
 tar -xf "$archive" -C "$work" microlink-2.3.0/components/microlink
+python3 "$here/request-tag.py" "$work/microlink-2.3.0/components/microlink/src/ml_coord.c"
 cat >"$work/components.toml" <<CONFIG
 [[extra_components]]
 remote_component = { name = "espressif/esp_websocket_client", version = "^1.4" }

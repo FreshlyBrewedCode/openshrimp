@@ -20,5 +20,6 @@
 | [0016](0016-hub-releases-and-self-update.md)            | The hub as a release: one tarball, a pinned runtime, a launcher that goes back                | accepted                         |
 | [0017](0017-the-shelf-put-away-and-bring-back.md)       | The shelf: put away dismisses what is finished and hides what is alive; state in the hub's OS | accepted                         |
 | [0018](0018-pages-and-widgets.md)                       | Reading pages and glanceable widgets share typed data and have separate lifetimes             | accepted                         |
+| [0019](0019-networks.md)                                | Saved Wi-Fi and opt-in S3 remote access from a paired phone                                   | proposed                         |
 
 New ADR: next number, `NNNN-short-title.md`, sections Context / Decision / Consequences.

@@ -10,7 +10,13 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
                [--hub <address>:<port>] [--keep-wifi] [--no-pair] [--status]
                                  Set up a shrimp on the USB cable: its Wi-Fi (from the networks
                                  it sees; the password is asked hidden) and the hub's address
-                                 (the running hub's --lan by default), then pair it
+                                 (the running hub's --lan by default), then pair it. Run it
+                                 again to save another network (up to 8)
+  device wifi [list] [--serial <port>]
+                                 The Wi-Fi networks a shrimp on the USB cable has saved (it
+                                 moves to the next when one is gone); never their passwords
+  device wifi forget [<name>] [--serial <port>]
+                                 Forget one of them (asked from the list without a name)
   device pair [--name <name>] [--keep-open]
                                  Pair a shrimp (or the simulator) by the six digits it shows:
                                  opens the running hub's pairing window for 5 minutes
@@ -40,7 +46,7 @@ export const DEVICE_HELP = `  device setup [--serial <port>] [--wifi-ssid <name>
   device remove <name>           Unpair a device or a phone; a running hub closes its connection
 `;
 export const DEVICE_USAGE =
-  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | pair [--name <name>] [--keep-open] | invite [--url https://<name>] [--name <name>] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--ask] [--no-wait] | update --cancel <name> | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
+  "usage: openshrimp device setup [--serial <port>] [--hub <address>:<port>] [--no-pair] | wifi [list | forget [<name>]] [--serial <port>] | pair [--name <name>] [--keep-open] | invite [--url https://<name>] [--name <name>] | update <name> <image.bin> [--manifest <file>] [--allow-downgrade] [--release <version>] [--ask] [--no-wait] | update --cancel <name> | trust-firmware <name> | add <name> <public key> | list | trust <name> on|off | remove <name>";
 
 /** Runs a device command; null when the arguments don't make one (print the usage). */
 export function deviceCommand(

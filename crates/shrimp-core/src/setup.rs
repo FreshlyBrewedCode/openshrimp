@@ -5,7 +5,7 @@
 //!
 //! - **The record** ([`KEY`] in the namespace `shrimp`): one blob holding all three values, so a
 //!   write is atomic (NVS replaces a key whole) and a power cut leaves the old record or the new
-//!   one, never half of each. Only this key is ever written or removed by setup: the device key,
+//!   one, never half of each. Setup writes and removes this key and [`LIST_KEY`] only: the device key,
 //!   the version 2 binding, the pinned hub and the settings stay as they are
 //!   ([`crate::link::store`]).
 //! - **The migration** ([`boot`]): a firmware built with the values (`OPENSHRIMP_WIFI_SSID`,
@@ -23,6 +23,14 @@
 //!   network that is not there, or no join within [`TRIAL_MS`] puts the old values back (or "Set
 //!   me up over USB" if there were none). A change of the hub's address alone is saved at once:
 //!   there is nothing to try that the device could tell apart from a hub that is down.
+//! - **The saved networks** ([`LIST_KEY`], [`Setup::roam`]): up to [`NETS_MAX`] networks that have
+//!   joined once, with their passwords, in a second key. The record above stays what it was (the
+//!   network joined last, and the hub), so firmware from before the list still finds a network
+//!   that worked. When the network in use does not answer or refuses the password, the next saved
+//!   one is tried, round and round. There is one hub for all of them: a hub that is down never
+//!   changes the network, and a change of network never changes the hub. A full list refuses a
+//!   new network; nothing is ever dropped to make room. `wifi-list` and `wifi-forget
+//!   ssid=<hex> crc=<crc32>` show and forget them.
 
 use alloc::format;
 use alloc::string::String;
@@ -34,7 +42,9 @@ use crate::time::Ms;
 /// The NVS key of the setup record (namespace `shrimp`, next to the keys of
 /// [`crate::link::store`]).
 pub const KEY: &str = crate::link::store::SETUP;
-/// The record's format.
+/// The NVS key of the saved networks (the same namespace).
+pub const LIST_KEY: &str = crate::link::store::WIFI;
+/// The record's format (the list's too).
 const VERSION: u8 = 1;
 
 /// An SSID is at most 32 bytes (802.11).
@@ -46,6 +56,13 @@ pub const PASS_MAX: usize = 64;
 pub const HUB_MAX: usize = 128;
 /// The largest record (the version byte, three lengths, three values).
 pub const RECORD_MAX: usize = 4 + SSID_MAX + PASS_MAX + HUB_MAX;
+/// Networks kept at most: a new one past this is refused until one is forgotten.
+pub const NETS_MAX: usize = 8;
+/// Networks a stored list may hold. More than [`NETS_MAX`], because firmware from before the
+/// list, after a rollback, puts a network into the record that is not in the list.
+const NETS_ROOM: usize = 2 * NETS_MAX;
+/// The largest list (the version byte, the count, two lengths and two values per network).
+const LIST_BYTES: usize = 2 + NETS_ROOM * (2 + SSID_MAX + PASS_MAX);
 /// The longest command line the console takes (`setup` with the three values hex encoded).
 pub const LINE_MAX: usize = 512;
 
@@ -55,6 +72,30 @@ pub const TRIAL_MS: Ms = 30_000;
 /// trial gives up early.
 pub const AUTH_FAILS: u8 = 3;
 pub const NOT_FOUND: u8 = 3;
+
+/// A saved network that does not answer this often makes way for the next one (sooner than a
+/// trial gives up: the round comes back to it).
+pub const ROAM_NOT_FOUND: u8 = 2;
+
+/// A saved network.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Wifi {
+    pub ssid: String,
+    /// Empty for an open network.
+    pub pass: String,
+}
+
+/// Never the password, and not the network's name either.
+impl core::fmt::Debug for Wifi {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "Wifi {{ ssid: <{} bytes>, pass: <{}> }}",
+            self.ssid.len(),
+            if self.pass.is_empty() { "none" } else { "set" }
+        )
+    }
+}
 
 /// What the device joins and connects to.
 #[derive(Clone, PartialEq, Eq)]
@@ -145,6 +186,14 @@ impl Net {
         })
     }
 
+    /// The network without the hub.
+    fn wifi(&self) -> Wifi {
+        Wifi {
+            ssid: self.ssid.clone(),
+            pass: self.pass.clone(),
+        }
+    }
+
     /// The values a firmware was built with (`option_env!`), if it was built with any: the
     /// network and the hub both given and not empty. `Some(Err)`: given but not usable.
     pub fn from_build(
@@ -175,22 +224,53 @@ impl Net {
         if v != VERSION {
             return None;
         }
-        let mut field = || -> Option<&str> {
-            let (&n, r) = rest.split_first()?;
-            let n = n as usize;
-            if r.len() < n {
-                return None;
-            }
-            let (value, r) = r.split_at(n);
-            rest = r;
-            core::str::from_utf8(value).ok()
-        };
-        let (ssid, pass, hub) = (field()?, field()?, field()?);
+        let (ssid, pass, hub) = (field(&mut rest)?, field(&mut rest)?, field(&mut rest)?);
         if !rest.is_empty() {
             return None;
         }
         Net::new(ssid, pass, hub).ok()
     }
+}
+
+/// The next length-prefixed value.
+fn field<'a>(rest: &mut &'a [u8]) -> Option<&'a str> {
+    let (&n, r) = rest.split_first()?;
+    let (value, r) = r.split_at_checked(n as usize)?;
+    *rest = r;
+    core::str::from_utf8(value).ok()
+}
+
+/// The saved networks' bytes.
+fn encode_list(nets: &[Wifi]) -> Vec<u8> {
+    let mut out = alloc::vec![VERSION, nets.len() as u8];
+    for v in nets.iter().flat_map(|w| [&w.ssid, &w.pass]) {
+        out.push(v.len() as u8);
+        out.extend_from_slice(v.as_bytes());
+    }
+    out
+}
+
+/// A list read back: None unless it is exactly one well-formed list of this version, each
+/// network once, whose values pass a command's checks.
+fn decode_list(b: &[u8]) -> Option<Vec<Wifi>> {
+    let (&[v, n], mut rest) = b.split_first_chunk::<2>()?;
+    if v != VERSION || n as usize > NETS_ROOM {
+        return None;
+    }
+    let mut nets: Vec<Wifi> = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let (ssid, pass) = (field(&mut rest)?, field(&mut rest)?);
+        check_ssid(ssid).ok()?;
+        check_pass(pass).ok()?;
+        if nets.iter().any(|w| w.ssid == ssid) {
+            return None;
+        }
+        nets.push(Wifi {
+            ssid: ssid.into(),
+            pass: pass.into(),
+        });
+    }
+    rest.is_empty().then_some(nets)
 }
 
 /// What NVS holds under [`KEY`].
@@ -216,13 +296,76 @@ pub fn load<S: Store>(s: &S) -> Loaded {
     }
 }
 
+/// What NVS holds under [`LIST_KEY`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum List {
+    /// None: firmware from before the list wrote the record, or nothing is set up.
+    None,
+    Some(Vec<Wifi>),
+    /// A list of this version that does not read: the next save replaces it.
+    Malformed,
+    /// Nothing is known (as [`Loaded::Unreadable`]): the list is left alone, and the device
+    /// keeps to the record's one network as firmware from before the list did.
+    Unreadable,
+}
+
+pub fn load_list<S: Store>(s: &S) -> List {
+    let mut buf = alloc::vec![0u8; LIST_BYTES];
+    match s.get(LIST_KEY, &mut buf) {
+        Ok(None) => List::None,
+        Ok(Some(n)) if n > 0 && buf[0] != VERSION => List::Unreadable,
+        Ok(Some(n)) => decode_list(&buf[..n]).map_or(List::Malformed, List::Some),
+        Err(_) => List::Unreadable,
+    }
+}
+
+/// The saved networks that go with a record. No record: the list left behind (firmware from
+/// before the list cleared the record alone) is removed, so what the owner cleared stays
+/// cleared. An unreadable record: the list is not used, so nothing is written over the record.
+pub fn load_list_for<S: Store>(s: &mut S, record: &Loaded) -> Result<List, S::Error> {
+    match (record, load_list(s)) {
+        (_, List::None) => Ok(List::None),
+        (Loaded::None, _) => s.remove(LIST_KEY).map(|()| List::None),
+        (Loaded::Unreadable, _) => Ok(List::Unreadable),
+        (_, list) => Ok(list),
+    }
+}
+
+/// Writes the saved networks, then the record. The order matters: a power cut in between leaves
+/// the old record and a list that has both networks, so none is lost.
+pub fn save_all<S: Store>(s: &mut S, net: &Net, list: Option<&[Wifi]>) -> Result<(), S::Error> {
+    if let Some(l) = list {
+        s.set(LIST_KEY, &encode_list(l))?;
+    }
+    save(s, net)
+}
+
+/// Writes what is left after a network was forgotten (nothing: both keys go). The record first:
+/// it may hold the forgotten network, and boot puts the record's network back into the list. A
+/// power cut in between leaves the network in the list, to be forgotten again.
+pub fn save_forgotten<S: Store>(
+    s: &mut S,
+    net: Option<&Net>,
+    list: &[Wifi],
+) -> Result<(), S::Error> {
+    match net {
+        None => clear(s),
+        Some(n) => {
+            save(s, n)?;
+            s.set(LIST_KEY, &encode_list(list))
+        }
+    }
+}
+
 /// Writes the record (one key: atomic). Nothing else in the namespace changes.
 pub fn save<S: Store>(s: &mut S, net: &Net) -> Result<(), S::Error> {
     s.set(KEY, &net.encode())
 }
 
-/// Removes the record (`setup-clear`). Nothing else in the namespace changes.
+/// Removes the saved networks and the record (`setup-clear`). Nothing else in the namespace
+/// changes.
 pub fn clear<S: Store>(s: &mut S) -> Result<(), S::Error> {
+    s.remove(LIST_KEY)?;
     s.remove(KEY)
 }
 
@@ -307,6 +450,10 @@ pub enum Command {
     Status,
     Scan,
     Clear,
+    /// The saved networks.
+    List,
+    /// Forget the saved network of this name.
+    Forget(String),
 }
 
 impl core::fmt::Debug for Command {
@@ -317,6 +464,8 @@ impl core::fmt::Debug for Command {
             Command::Status => f.write_str("Status"),
             Command::Scan => f.write_str("Scan"),
             Command::Clear => f.write_str("Clear"),
+            Command::List => f.write_str("List"),
+            Command::Forget(_) => f.write_str("Forget(..)"),
         }
     }
 }
@@ -357,7 +506,7 @@ pub fn is_setup(line: &[u8]) -> bool {
         .map_or(line, |i| &line[..i]);
     matches!(
         first,
-        b"setup" | b"setup-status" | b"wifi-scan" | b"setup-clear"
+        b"setup" | b"setup-status" | b"wifi-scan" | b"setup-clear" | b"wifi-list" | b"wifi-forget"
     )
 }
 
@@ -405,6 +554,8 @@ pub fn parse(line: &str) -> Option<Result<Command, ParseError>> {
         "setup-status" => bare(Command::Status, words),
         "wifi-scan" => bare(Command::Scan, words),
         "setup-clear" => bare(Command::Clear, words),
+        "wifi-list" => bare(Command::List, words),
+        "wifi-forget" => parse_forget(line.trim()),
         "setup" => parse_setup(line.trim()),
         _ => return None,
     })
@@ -424,11 +575,21 @@ pub fn line(ssid_pass: Option<(&str, &str)>, hub: Option<&str>) -> String {
     if let Some(h) = hub {
         body.push_str(&format!(" hub={}", hex(h.as_bytes())));
     }
+    with_crc(&body)
+}
+
+/// The `wifi-forget` line a host sends.
+pub fn forget_line(ssid: &str) -> String {
+    with_crc(&format!("wifi-forget ssid={}", hex(ssid.as_bytes())))
+}
+
+fn with_crc(body: &str) -> String {
     let crc = crate::preview::crc32(body.as_bytes());
     format!("{body} crc={crc:08x}")
 }
 
-fn parse_setup(line: &str) -> Result<Command, ParseError> {
+/// The line without its ` crc=…`, which must match.
+fn check_crc(line: &str) -> Result<&str, ParseError> {
     let (body, crc) = line.rsplit_once(" crc=").ok_or(ParseError::BadLine)?;
     if crc.len() != 8 || !crc.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(ParseError::BadLine);
@@ -437,6 +598,20 @@ fn parse_setup(line: &str) -> Result<Command, ParseError> {
     if crate::preview::crc32(body.as_bytes()) != crc {
         return Err(ParseError::BadCrc);
     }
+    Ok(body)
+}
+
+fn parse_forget(line: &str) -> Result<Command, ParseError> {
+    let ssid = check_crc(line)?
+        .strip_prefix("wifi-forget ssid=")
+        .ok_or(ParseError::BadLine)?;
+    let ssid = unhex(ssid).ok_or(ParseError::BadHex)?;
+    check_ssid(&ssid).map_err(ParseError::Invalid)?;
+    Ok(Command::Forget(ssid))
+}
+
+fn parse_setup(line: &str) -> Result<Command, ParseError> {
+    let body = check_crc(line)?;
     let mut words = body.split_ascii_whitespace();
     if words.next() != Some("setup") {
         return Err(ParseError::BadLine);
@@ -530,14 +705,25 @@ struct Trial {
     last: Option<u16>,
 }
 
+/// How joining the saved network in turn goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Turn {
+    /// Set by the first [`Setup::roam`].
+    since: Option<Ms>,
+    auth: u8,
+    not_found: u8,
+}
+
 /// What the firmware does next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Join with these values (the station reconfigured; the hub's link starts over).
     Join(Net),
-    /// Write the record.
-    Save(Net),
-    /// Remove the record.
+    /// Write the saved networks (None: leave the list alone) and the record ([`save_all`]).
+    Save(Net, Option<Vec<Wifi>>),
+    /// Forget this network ([`Setup::forget`], which writes and says what follows).
+    Forget(String),
+    /// Remove the record and the saved networks.
     Clear,
     /// Leave the network: nothing to join ("Set me up over USB").
     Leave,
@@ -559,11 +745,20 @@ pub struct Live {
     pub paired: bool,
 }
 
-/// The setup's state: the values in use, where they came from, a trial under way and how the
-/// last one ended.
+/// The setup's state: the values in use, where they came from, the saved networks and whose
+/// turn it is, a trial under way and how the last one ended.
 #[derive(Clone, Debug)]
 pub struct Setup {
+    /// The record: the network joined last, and the hub.
     net: Option<Net>,
+    /// The saved networks; `net`'s is always one of them (empty: nothing set up).
+    saved: Vec<Wifi>,
+    /// The saved network joined, or in turn.
+    at: usize,
+    /// How its turn goes; None once it has joined, and while a trial runs.
+    turn: Option<Turn>,
+    /// The stored list is not ours to write ([`List::Unreadable`]): one network, as before it.
+    locked: bool,
     source: Source,
     /// This build carries values of its own (the migration build).
     baked: bool,
@@ -585,6 +780,10 @@ impl Setup {
     pub fn new(boot: &Boot, baked: bool) -> Setup {
         Setup {
             net: boot.net.clone(),
+            saved: boot.net.iter().map(Net::wifi).collect(),
+            at: 0,
+            turn: boot.net.as_ref().map(|_| Turn::default()),
+            locked: false,
             source: boot.source,
             baked,
             trial: None,
@@ -592,9 +791,76 @@ impl Setup {
         }
     }
 
-    /// The values in use (the trial's while one runs): what the station joins.
-    pub fn joining(&self) -> Option<&Net> {
-        self.trial.as_ref().map(|t| &t.net).or(self.net.as_ref())
+    /// The saved networks as read at boot ([`load_list_for`]). The record's network is added, or
+    /// its password corrected: firmware from before the list may have set it since.
+    pub fn with_saved(mut self, list: List) -> Setup {
+        match list {
+            List::None | List::Malformed => {}
+            List::Unreadable => self.locked = true,
+            List::Some(nets) => {
+                let Some(net) = &self.net else { return self };
+                let known = nets.iter().any(|w| w.ssid == net.ssid);
+                if !known && nets.len() >= NETS_ROOM {
+                    // No room to write it back whole: better one network than one dropped.
+                    self.locked = true;
+                } else {
+                    let own = net.wifi();
+                    self.saved = nets;
+                    self.keep(own);
+                }
+            }
+        }
+        self
+    }
+
+    /// Adds a network to the saved ones, or replaces its password; it is the one in turn.
+    fn keep(&mut self, w: Wifi) {
+        if self.locked {
+            self.saved.clear();
+        }
+        match self.saved.iter().position(|s| s.ssid == w.ssid) {
+            Some(i) => {
+                self.saved[i] = w;
+                self.at = i;
+            }
+            None => {
+                self.at = self.saved.len();
+                self.saved.push(w);
+            }
+        }
+    }
+
+    /// The values in use (the trial's while one runs, else the saved network in turn): what the
+    /// station joins.
+    pub fn joining(&self) -> Option<Net> {
+        if let Some(t) = &self.trial {
+            return Some(t.net.clone());
+        }
+        let (w, net) = (self.saved.get(self.at)?, self.net.as_ref()?);
+        Some(Net {
+            ssid: w.ssid.clone(),
+            pass: w.pass.clone(),
+            hub: net.hub.clone(),
+        })
+    }
+
+    /// Joins the saved network in turn, from the start of its turn (none saved: leaves).
+    fn join_saved(&mut self) -> Action {
+        match self.joining() {
+            Some(net) => {
+                self.turn = Some(Turn::default());
+                Action::Join(net)
+            }
+            None => {
+                self.turn = None;
+                Action::Leave
+            }
+        }
+    }
+
+    /// The write that keeps what is in use.
+    fn save(&self, net: Net) -> Action {
+        Action::Save(net, (!self.locked).then(|| self.saved.clone()))
     }
 
     /// The values kept.
@@ -608,12 +874,16 @@ impl Setup {
 
     /// Nothing to join: "Set me up over USB".
     pub fn not_set_up(&self) -> bool {
-        self.joining().is_none()
+        self.trial.is_none() && self.net.is_none()
     }
 
-    /// When the trial gives up (ms), if one runs.
+    /// When the trial gives up, or the saved network's turn ends (ms), if one does.
     pub fn deadline(&self) -> Option<Ms> {
-        self.trial.as_ref().map(|t| t.since + TRIAL_MS)
+        match &self.trial {
+            Some(t) => Some(t.since + TRIAL_MS),
+            None if self.saved.len() > 1 => Some(self.turn?.since? + TRIAL_MS),
+            None => None,
+        }
     }
 
     /// A command from the console.
@@ -623,6 +893,10 @@ impl Setup {
             Command::Scan => alloc::vec![Action::Scan],
             Command::Clear => {
                 self.net = None;
+                self.saved.clear();
+                self.at = 0;
+                self.turn = None;
+                self.locked = false;
                 self.trial = None;
                 self.source = Source::None;
                 self.last = None;
@@ -632,38 +906,41 @@ impl Setup {
                     Action::Reply(reply(&["cleared"]))
                 ]
             }
+            Command::List => self.list(),
+            Command::Forget(ssid) => alloc::vec![Action::Forget(ssid)],
             Command::Hub(hub) => {
-                let Some(mut net) = self.joining().cloned() else {
+                // Trying new Wi-Fi: the hub goes with it (kept when it joins).
+                if let Some(t) = &mut self.trial {
+                    t.net.hub = hub;
+                    return alloc::vec![
+                        Action::Join(t.net.clone()),
+                        Action::Reply(reply(&["accepted", "trying"]))
+                    ];
+                }
+                let Some(net) = &mut self.net else {
                     return alloc::vec![Action::Reply(reply(&["error", "no-wifi"]))];
                 };
                 net.hub = hub;
-                match &mut self.trial {
-                    // Trying new Wi-Fi: the hub goes with it (kept when it joins).
-                    Some(t) => {
-                        t.net = net.clone();
-                        alloc::vec![
-                            Action::Join(net),
-                            Action::Reply(reply(&["accepted", "trying"]))
-                        ]
-                    }
-                    None => {
-                        self.net = Some(net.clone());
-                        self.source = Source::Nvs;
-                        alloc::vec![
-                            Action::Save(net.clone()),
-                            Action::Join(net),
-                            Action::WatchHub,
-                            Action::Reply(reply(&["saved", "hub"]))
-                        ]
-                    }
-                }
+                let net = net.clone();
+                self.source = Source::Nvs;
+                alloc::vec![
+                    self.save(net),
+                    self.join_saved(),
+                    Action::WatchHub,
+                    Action::Reply(reply(&["saved", "hub"]))
+                ]
             }
             Command::Wifi { ssid, pass, hub } => {
-                let Some(hub) = hub.or_else(|| self.joining().map(|n| n.hub.clone())) else {
+                let Some(hub) = hub.or_else(|| self.joining().map(|n| n.hub)) else {
                     return alloc::vec![Action::Reply(reply(&["error", "no-hub"]))];
                 };
+                let known = self.saved.iter().any(|w| w.ssid == ssid);
+                if !known && !self.locked && self.saved.len() >= NETS_MAX {
+                    return alloc::vec![Action::Reply(reply(&["error", "full"]))];
+                }
                 let net = Net { ssid, pass, hub };
                 self.last = None;
+                self.turn = None;
                 self.trial = Some(Trial {
                     net: net.clone(),
                     since: now,
@@ -679,25 +956,99 @@ impl Setup {
         }
     }
 
-    /// The station joined (it has an address).
-    pub fn wifi_up(&mut self) -> Vec<Action> {
-        let Some(t) = self.trial.take() else {
+    /// The station joined (it has an address), on the network of this name if the driver said
+    /// which. A join is asynchronous: an old one may still come through after the station was
+    /// given new values, and must not pass for theirs.
+    pub fn wifi_up(&mut self, ssid: Option<&[u8]>) -> Vec<Action> {
+        if let Some(t) = self.trial.take() {
+            if ssid.is_some_and(|s| s != t.net.ssid.as_bytes()) {
+                self.trial = Some(t);
+                return Vec::new();
+            }
+            self.keep(t.net.wifi());
+            self.turn = None;
+            self.net = Some(t.net.clone());
+            self.source = Source::Nvs;
+            self.last = Some(Outcome::Joined);
+            return alloc::vec![
+                self.save(t.net),
+                Action::WatchHub,
+                Action::Reply(reply(&["joined"]))
+            ];
+        }
+        if let Some(s) = ssid {
+            match self.saved.iter().position(|w| w.ssid.as_bytes() == s) {
+                Some(i) => self.at = i,
+                None => return Vec::new(),
+            }
+        }
+        self.turn = None;
+        let Some(net) = self.joining() else {
             return Vec::new();
         };
-        self.net = Some(t.net.clone());
+        if self.net.as_ref() == Some(&net) {
+            return Vec::new();
+        }
+        // Another saved network than last time: the next boot starts with this one.
+        self.net = Some(net.clone());
         self.source = Source::Nvs;
-        self.last = Some(Outcome::Joined);
-        alloc::vec![
-            Action::Save(t.net),
-            Action::WatchHub,
-            Action::Reply(reply(&["joined"]))
-        ]
+        alloc::vec![self.save(net)]
+    }
+
+    /// The station lost its network: that one is tried again first, then the others.
+    pub fn wifi_down(&mut self) {
+        if self.trial.is_none() && self.net.is_some() && self.turn.is_none() {
+            self.turn = Some(Turn::default());
+        }
+    }
+
+    /// Time passes: a saved network that has not joined within [`TRIAL_MS`] makes way for the
+    /// next. `held`: the station is off or kept from joining (`wifi-drop`, a scan), so the
+    /// network's turn has not begun.
+    pub fn roam(&mut self, now: Ms, held: bool) -> Vec<Action> {
+        let Some(t) = self.turn.as_mut() else {
+            return Vec::new();
+        };
+        if held {
+            *t = Turn {
+                since: Some(now),
+                ..Turn::default()
+            };
+        }
+        let since = *t.since.get_or_insert(now);
+        if now >= since + TRIAL_MS {
+            self.next_saved()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The next saved network's turn. With only one there is nothing to change: the station
+    /// keeps asking for it by itself.
+    fn next_saved(&mut self) -> Vec<Action> {
+        if self.saved.len() < 2 {
+            return Vec::new();
+        }
+        self.at = (self.at + 1) % self.saved.len();
+        alloc::vec![self.join_saved()]
     }
 
     /// The station dropped or a join failed, with ESP-IDF's reason code.
     pub fn disconnected(&mut self, code: u16) -> Vec<Action> {
         let Some(t) = self.trial.as_mut() else {
-            return Vec::new();
+            let Some(t) = self.turn.as_mut() else {
+                return Vec::new();
+            };
+            match classify(code) {
+                Reason::Auth => t.auth += 1,
+                Reason::NotFound => t.not_found += 1,
+                Reason::Other => {}
+            }
+            if t.auth < AUTH_FAILS && t.not_found < ROAM_NOT_FOUND {
+                return Vec::new();
+            }
+            *t = Turn::default();
+            return self.next_saved();
         };
         t.last = Some(code);
         match classify(code) {
@@ -716,8 +1067,8 @@ impl Setup {
 
     /// Time passes: a trial that has not joined within [`TRIAL_MS`] gives up.
     pub fn tick(&mut self, now: Ms) -> Vec<Action> {
-        match self.deadline() {
-            Some(d) if now >= d => self.give_up(Outcome::Timeout),
+        match &self.trial {
+            Some(t) if now >= t.since + TRIAL_MS => self.give_up(Outcome::Timeout),
             _ => Vec::new(),
         }
     }
@@ -733,10 +1084,12 @@ impl Setup {
         if let Some(r) = &reason {
             parts.push(r);
         }
-        let back = match &self.net {
-            Some(old) => Action::Join(old.clone()),
-            None => Action::Leave,
-        };
+        // The network joined last goes first again.
+        if let Some(net) = &self.net {
+            let i = self.saved.iter().position(|w| w.ssid == net.ssid);
+            self.at = i.unwrap_or(0);
+        }
+        let back = self.join_saved();
         alloc::vec![
             Action::Reply(reply(&parts)),
             back,
@@ -745,6 +1098,83 @@ impl Setup {
                 if self.net.is_some() { "old" } else { "none" }
             ]))
         ]
+    }
+
+    /// `wifi-list`: a line per saved network (the name in hex, never the password; `current`: the
+    /// one joined last), then the count.
+    fn list(&self) -> Vec<Action> {
+        if self.locked {
+            return alloc::vec![Action::Reply(reply(&["error", "list-unreadable"]))];
+        }
+        let mut out: Vec<Action> = Vec::with_capacity(self.saved.len() + 1);
+        for w in &self.saved {
+            let current = self.net.as_ref().is_some_and(|n| n.ssid == w.ssid);
+            out.push(Action::Reply(reply(&[
+                "net",
+                &format!("ssid={}", hex(w.ssid.as_bytes())),
+                &format!("pass={}", if w.pass.is_empty() { "open" } else { "set" }),
+                &format!("current={}", if current { "yes" } else { "no" }),
+            ])));
+        }
+        out.push(Action::Reply(reply(&[
+            "nets",
+            &format!("n={}", self.saved.len()),
+            &format!("max={NETS_MAX}"),
+        ])));
+        out
+    }
+
+    /// Carries out [`Action::Forget`]. `write` stores what is left ([`save_forgotten`]) and says
+    /// whether it did: only then is the network forgotten here too, and only then is that said.
+    /// The network in use: the next saved one is joined. The last one: "Set me up over USB".
+    pub fn forget(
+        &mut self,
+        ssid: &str,
+        write: impl FnOnce(Option<&Net>, &[Wifi]) -> bool,
+    ) -> Vec<Action> {
+        let error = |code: &str| alloc::vec![Action::Reply(reply(&["error", code]))];
+        if self.locked {
+            return error("list-unreadable");
+        }
+        if self.trial.is_some() {
+            return error("busy");
+        }
+        let Some(i) = self.saved.iter().position(|w| w.ssid == ssid) else {
+            return error("unknown-network");
+        };
+        let mut saved = self.saved.clone();
+        saved.remove(i);
+        let at = match self.at {
+            a if a > i => a - 1,
+            a if a >= saved.len() => 0,
+            a => a,
+        };
+        let net = match (&self.net, saved.get(at)) {
+            (Some(n), Some(w)) if n.ssid == ssid => Some(Net {
+                ssid: w.ssid.clone(),
+                pass: w.pass.clone(),
+                hub: n.hub.clone(),
+            }),
+            (n, Some(_)) => n.clone(),
+            (_, None) => None,
+        };
+        if !write(net.as_ref(), &saved) {
+            return error("not-saved");
+        }
+        let in_use = self.at == i;
+        self.source = if net.is_some() {
+            Source::Nvs
+        } else {
+            Source::None
+        };
+        (self.net, self.saved, self.at) = (net, saved, at);
+        let mut out = Vec::new();
+        if in_use {
+            out.push(self.join_saved());
+        }
+        let left = format!("left={}", self.saved.len());
+        out.push(Action::Reply(reply(&["forgot", &left])));
+        out
     }
 
     /// The `setup-status` line: what is set (the network's name in hex; whether a password is
@@ -791,6 +1221,7 @@ impl Setup {
             &link,
             &paired,
             &last,
+            &format!("saved={}", self.saved.len()),
         ])
     }
 }

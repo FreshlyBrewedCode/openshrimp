@@ -5,7 +5,8 @@
   Noise channel, section 3) is **measured on the board** (spike
   [#110](https://github.com/FreshlyBrewedCode/openshrimp/issues/110), 2026-12-10) and kept; the
   attempt limits were accepted by the driver. **Amended 2026-12-10** where the build (#121, #125)
-  deviated: see [Amendments](#amendments-2026-12-10); setup over USB as built is amendment 34.
+  deviated: see [Amendments](#amendments-2026-12-10); setup over USB as built is amendment 34, several
+  saved Wi-Fi networks amendment 35 (2026-12-24).
   Builds on [ADR 0009](0009-device-identity-and-pairing.md) (step 1 is built). The link numbers are
   measured on the board in spike [#83](https://github.com/FreshlyBrewedCode/openshrimp/issues/83)
   (2026-12-08), not estimated.
@@ -292,6 +293,45 @@ pass=<hex> hub=<hex> crc=<crc32>` (not `wifi …` then `hub …`), so the networ
       Web Serial from the phone app; a network set up before it is in reach (the trial needs it
       in reach).
 
+**Several saved Wi-Fi networks (2026-12-24, the user's request).**
+
+35. **A shrimp keeps up to 8 networks** and moves to the next when the one it is on is gone or
+    refuses the password, on the C6 and the S3 alike. Rules and tests: `shrimp_core::setup`.
+    - **Two keys.** `setup` stays byte for byte what amendment 34 made it: the network joined last,
+      and the hub. The new key `wifi` (a version byte, a count, then name and password of each)
+      holds all saved networks. Not a second version of `setup`: older firmware would not read
+      that, and an update that rolls back would leave the shrimp offline. As it is, older firmware
+      finds the network that worked last. What it sets meanwhile joins the list when the newer
+      firmware is back; if it cleared `setup`, the list goes too. (If it cleared and then set up
+      again before the newer firmware ran, the old list is still there and counts again.)
+    - **Writes that lose nothing.** Adding writes the list, then `setup`; forgetting writes `setup`,
+      then the list. A power cut in between leaves every network, or the forgotten one to be
+      forgotten again. "Forgot" is said only after both writes.
+    - **The order.** At boot, and after a loss, the network joined last goes first, then the others
+      in turn, round and round: on after two "no network answered", three "the key exchange
+      failed", or 30 s without an address. A network that refuses its password stays saved (a
+      router may refuse for other reasons). While joined, nothing looks for a better or an earlier
+      network. With one network saved, nothing changes from amendment 34.
+    - **One hub for all networks.** The network is chosen by joining alone: a hub that is down or
+      out of reach never changes the network, and a change of network never changes the hub's
+      address or the pairing. A shrimp in a network from which that address cannot be reached is
+      on Wi-Fi without a hub. How a hub is reached from elsewhere is a separate question.
+    - **A full list refuses** (`SETUP|error|full`) before it tries the new network. Nothing is
+      dropped to make room: the shrimp cannot know which network its owner still needs.
+    - **Adding is `device setup` again:** the trial and its rules stay; a network that joined is
+      added, or gets its new password. **`openshrimp device wifi`** lists the saved networks over
+      the cable (`wifi-list`: names, never passwords) and `device wifi forget [<name>]` forgets one
+      (`wifi-forget`, with the CRC of the setup line). Forgetting the network in use moves on to
+      the next; forgetting the last one also forgets the hub's address ("Set me up over USB"), the
+      pairing stays.
+    - **A list that does not read:** a damaged one is replaced by the next save. One of a later
+      version, or one the memory did not give, is never written over: the shrimp keeps to the one
+      network in `setup`, and only `setup-clear` removes the list.
+    - **Known limits:** the passwords are readable by whoever holds the board, as before, now for
+      several networks; a forgotten one is out of use at once, but its bytes stay in flash until
+      NVS reuses the page. No hidden preference, no choosing by signal, no screen for it. **Not yet
+      verified on a board:** the time a change takes, and both drivers' reason codes.
+
 _For someone who has never heard of Noise or a PAKE._
 
 **Setting up a new shrimp.** Plug it into your computer with the USB cable and run
@@ -300,7 +340,8 @@ shrimp over the cable. Then it opens pairing on your hub for five minutes and wa
 later the shrimp shows a QR code and six digits, `481 516`. The terminal asks "Type the six digits
 your shrimp shows". You type them, give the shrimp a name, and it celebrates: it is paired. Unplug
 it. It comes back by itself after every restart, every Wi-Fi drop, and after the hub moves to
-another address.
+another address. Run `openshrimp device setup` again in another place to save its Wi-Fi too: the
+shrimp then uses whichever of its networks is there.
 
 A shrimp that already knows your Wi-Fi (a second shrimp, or after you forgot the hub) needs only
 `openshrimp device pair` and the six digits. Later the PWA on your phone scans the QR code

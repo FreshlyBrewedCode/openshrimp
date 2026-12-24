@@ -5,12 +5,15 @@ import { join } from "node:path";
 import {
   checkPassword,
   crc32,
+  forgetLine,
   hubUrl,
   parseStatus,
   reply,
   setupCommand,
   setupLine,
+  wifiCommand,
   type SetupOptions,
+  type WifiOptions,
 } from "./device-setup.ts";
 import { FakeShrimp } from "./fake-shrimp.ts";
 import { findPorts, holders, openSerial, SerialError } from "./serial.ts";
@@ -85,6 +88,11 @@ describe("the line format", () => {
       "setup ssid=436166c3a920e29895203d7c pass=7061737320776f7264203d78 hub=77733a2f2f3139322e302e322e31303a373937392f646576696365 crc=27503fc2",
     );
     expect(setupLine({ hub: "ws://h" })).toMatch(/^setup hub=77733a2f2f68 crc=[0-9a-f]{8}$/);
+  });
+
+  test("the forget line is the firmware's reference (shrimp_core::setup::forget_line)", () => {
+    // The same vector as crates/shrimp-core/src/setup/tests.rs `the_forget_line_parses`.
+    expect(forgetLine("Café ☕")).toBe("wifi-forget ssid=436166c3a920e29895 crc=94d38622");
   });
 
   test("replies are found inside log lines; the status reads back", () => {
@@ -300,6 +308,135 @@ describe.skipIf(!linux)("device setup against a fake shrimp on a pty", () => {
     expect(out).toContain("Next: openshrimp device pair");
     expect(out + err).not.toContain(PASSWORD);
     expect(dev.kept).toEqual({ ssid: "Home 5G", pass: PASSWORD, hub: HUB });
+  });
+});
+
+describe.skipIf(!linux)("the saved networks, against a fake shrimp on a pty", () => {
+  const kept = { ssid: "Home 5G", pass: PASSWORD, hub: HUB };
+  const saved = () => {
+    const dev = shrimp({ "New net": { pass: PASSWORD, rssi: -40 } }, { ...kept });
+    dev.others = [
+      { ssid: "Office", pass: "office password" },
+      { ssid: "Café ☕", pass: "" },
+    ];
+    return dev;
+  };
+  async function wifi(dev: FakeShrimp, o: Partial<WifiOptions> = {}) {
+    const lines: string[] = [];
+    const code = await wifiCommand({
+      serial: dev.path,
+      ask: async () => null,
+      out: (l) => lines.push(l),
+      err: (l) => lines.push(`ERR ${l}`),
+      waits: { status: 500, accept: 2000 },
+      ...o,
+    });
+    const text = lines.join("\n");
+    for (const p of [PASSWORD, "office password"]) expect(text).not.toContain(p);
+    return { code, text };
+  }
+
+  test("listed with the one in use; nothing sent that changes anything", async () => {
+    const dev = saved();
+    const r = await wifi(dev);
+    expect(r).toEqual({
+      code: 0,
+      text: [
+        "Saved Wi-Fi networks (3 of 8):",
+        "  1  Office  (password set)",
+        "  2  Café ☕  (open network)",
+        "  3  Home 5G  (password set, joined)",
+      ].join("\n"),
+    });
+    expect(dev.received).toEqual(["setup-status", "wifi-list"]);
+    expect((await wifi(shrimp({}))).text).toContain("No saved Wi-Fi networks");
+  });
+
+  test("forgotten by name or from the list; the last one leaves it to be set up", async () => {
+    const dev = saved();
+    expect(await wifi(dev, { forget: "Café ☕" })).toEqual({ code: 0, text: 'Forgot "Café ☕".' });
+    expect(dev.others).toEqual([{ ssid: "Office", pass: "office password" }]);
+    const picked = await wifi(dev, { forget: null, ask: async () => "2" });
+    expect(picked.text).toContain('Forgot "Home 5G".');
+    expect(dev.kept?.ssid).toBe("Office");
+    const last = await wifi(dev, { forget: "Office" });
+    expect(last.text).toContain("waits to be set up again");
+    expect(dev.kept).toBeNull();
+  });
+
+  test("an unknown name, no choice, a refused write and old firmware forget nothing", async () => {
+    const dev = saved();
+    const unknown = await wifi(dev, { forget: "office" });
+    expect(unknown.code).toBe(1);
+    expect(unknown.text).toContain('ERR The shrimp has no saved network "office".');
+    for (const a of [null, "", "0", "4", "x"])
+      expect((await wifi(dev, { forget: null, ask: async () => a })).code).toBe(1);
+    expect(dev.received.some((l) => l.startsWith("wifi-forget"))).toBe(false);
+    dev.readOnly = true;
+    const refused = await wifi(dev, { forget: "Office" });
+    expect(refused.code).toBe(1);
+    expect(refused.text).toContain("could not save");
+    dev.others = null;
+    const old = await wifi(dev);
+    expect(old.code).toBe(1);
+    expect(old.text).toContain("keeps one Wi-Fi network only");
+  });
+
+  test("setup adds a network to the saved ones; a full shrimp says which command makes room", async () => {
+    const dev = saved();
+    const add = { ssid: "New net", hub: HUB, noPair: true, askSecret: async () => PASSWORD };
+    const r = await run(dev, [], [], add);
+    expect(r.code).toBe(0);
+    expect(r.text).toContain('"Home 5G" (password set), joined, 2 more saved');
+    expect(dev.others?.map((n) => n.ssid)).toEqual(["Office", "Café ☕", "Home 5G"]);
+
+    dev.kept = { ...kept };
+    dev.others = Array.from({ length: 7 }, (_, i) => ({ ssid: `net ${i}`, pass: "" }));
+    const full = await run(dev, [], [], add);
+    expect(full.code).toBe(1);
+    expect(full.text).toContain("openshrimp device wifi forget");
+    expect(dev.kept).toEqual(kept);
+  });
+
+  test("a network that joined but could not be saved is an error", async () => {
+    const dev = shrimp({ "Home 5G": { pass: PASSWORD, rssi: -48 } });
+    dev.readOnly = true;
+    const r = await run(dev, ["1", ""], [PASSWORD]);
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("could not save");
+  });
+
+  test("the whole CLI: device wifi, and forget with a path as --port", async () => {
+    const dev = saved();
+    const dir = tempDir();
+    const cli = async (...args: string[]) => {
+      const p = Bun.spawn(["bun", join(import.meta.dir, "cli.ts"), "device", "wifi", ...args], {
+        env: {
+          ...process.env,
+          OPENSHRIMP_CONFIG_DIR: join(dir, "c"),
+          OPENSHRIMP_DATA_DIR: join(dir, "d"),
+          OPENSHRIMP_STATE_DIR: join(dir, "s"),
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([
+        new Response(p.stdout).text(),
+        new Response(p.stderr).text(),
+        p.exited,
+      ]);
+      return { out, err, code };
+    };
+    const list = await cli("--serial", dev.path);
+    expect(list).toMatchObject({ code: 0, err: "" });
+    expect(list.out).toContain("3  Home 5G  (password set, joined)");
+    const forgot = await cli("forget", "Office", "--port", dev.path);
+    expect(forgot).toEqual({ code: 0, err: "", out: 'Forgot "Office".\n' });
+    const wrong = await cli("forget", "Home", "5G", "--serial", dev.path);
+    expect(wrong.code).not.toBe(0);
+    expect(wrong.err).toContain("usage: openshrimp device");
+    expect(dev.kept?.ssid).toBe("Home 5G");
   });
 });
 

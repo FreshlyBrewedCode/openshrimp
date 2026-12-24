@@ -389,6 +389,8 @@ fn fuzz_odd_lines_never_panic_and_only_valid_values_get_in() {
         "setup-status",
         "wifi-scan",
         "setup-clear",
+        "wifi-list",
+        "wifi-forget",
         "\r",
         "crc=00000000",
         "6869",
@@ -451,6 +453,7 @@ fn check_parsed(l: &str) {
             assert!(hub.as_deref().is_none_or(|h| check_hub(h).is_ok()));
         }
         Some(Ok(Command::Hub(h))) => assert!(check_hub(&h).is_ok()),
+        Some(Ok(Command::Forget(s))) => assert!(check_ssid(&s).is_ok()),
         _ => {}
     }
 }
@@ -529,11 +532,11 @@ fn new_values_are_kept_only_once_they_join() {
     assert_eq!(s.kept(), None, "nothing kept while trying");
     // A disconnect that says nothing about the password does not end it.
     assert!(s.disconnected(8).is_empty());
-    let a = s.wifi_up();
+    let a = s.wifi_up(None);
     assert_eq!(
         a,
         vec![
-            Action::Save(net()),
+            Action::Save(net(), Some(vec![net().wifi()])),
             Action::WatchHub,
             Action::Reply("SETUP|joined".into())
         ]
@@ -542,7 +545,7 @@ fn new_values_are_kept_only_once_they_join() {
     assert!(!s.trying());
     // Later drops are not a trial's business.
     assert!(s.disconnected(15).is_empty());
-    assert!(s.wifi_up().is_empty());
+    assert!(s.wifi_up(None).is_empty());
 }
 
 #[test]
@@ -577,7 +580,7 @@ fn a_wrong_password_on_a_new_device_goes_back_to_set_me_up() {
     assert!(s.not_set_up());
     // And it is still recoverable over USB: the next try joins.
     s.command(wifi("Home 5G", "correct horse"), 10_000);
-    s.wifi_up();
+    s.wifi_up(None);
     assert_eq!(s.kept(), Some(&net()));
 }
 
@@ -595,7 +598,7 @@ fn a_network_that_is_not_there_and_a_join_that_never_comes() {
     s.disconnected(8);
     let a = s.tick(5_000 + TRIAL_MS);
     assert_eq!(replies(&a)[0], "SETUP|fail|timeout|reason=8");
-    assert_eq!(s.joining(), Some(&net()));
+    assert_eq!(s.joining(), Some(net()));
 }
 
 #[test]
@@ -607,7 +610,7 @@ fn a_new_command_replaces_a_trial_under_way() {
     s.command(wifi("Home 5G", "correct horse"), 100);
     // The counts start over with the new values.
     assert!(s.disconnected(15).is_empty());
-    s.wifi_up();
+    s.wifi_up(None);
     assert_eq!(s.kept(), Some(&net()));
 }
 
@@ -625,7 +628,7 @@ fn the_hub_alone_is_kept_at_once_and_needs_wifi() {
         hub: moved.into(),
         ..net()
     };
-    assert_eq!(a[0], Action::Save(want.clone()));
+    assert_eq!(a[0], Action::Save(want.clone(), Some(vec![want.wifi()])));
     assert_eq!(a[1], Action::Join(want.clone()));
     assert_eq!(s.kept(), Some(&want));
     // Wi-Fi without a hub keeps the hub it has; none at all is refused.
@@ -664,7 +667,7 @@ fn the_status_line_says_what_is_set_never_the_password() {
     let s = set_up(None);
     assert_eq!(
         s.status(Live::default()),
-        "SETUP|status|state=not-set-up|ssid=|pass=none|hub=|source=none|baked=no|wifi=down|link=down|paired=no|last=none"
+        "SETUP|status|state=not-set-up|ssid=|pass=none|hub=|source=none|baked=no|wifi=down|link=down|paired=no|last=none|saved=0"
     );
     let b = boot(Loaded::None, Some(net()));
     let s = Setup::new(&b, true);
@@ -676,7 +679,7 @@ fn the_status_line_says_what_is_set_never_the_password() {
     assert_eq!(
         line,
         format!(
-            "SETUP|status|state=joined|ssid={}|pass=set|hub={HUB}|source=build|baked=yes|wifi=up|link=open|paired=yes|last=none",
+            "SETUP|status|state=joined|ssid={}|pass=set|hub={HUB}|source=build|baked=yes|wifi=up|link=open|paired=yes|last=none|saved=1",
             hex(b"Home 5G")
         )
     );
@@ -700,4 +703,408 @@ fn scanned_networks_are_lines_with_the_name_in_hex() {
     );
     assert_eq!(unhex("617c62").unwrap(), "a|b");
     assert_eq!(hex("é".as_bytes()), "c3a9");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The saved networks
+
+fn w(ssid: &str, pass: &str) -> Wifi {
+    Wifi {
+        ssid: ssid.into(),
+        pass: pass.into(),
+    }
+}
+
+/// A board with these networks saved, the first one joined last.
+fn board(names: &[&str]) -> crate::link::store::tests::Map {
+    let mut m = desk_board();
+    let nets: Vec<Wifi> = names.iter().map(|n| w(n, "password")).collect();
+    save_all(
+        &mut m,
+        &Net::new(names[0], "password", HUB).unwrap(),
+        Some(&nets),
+    )
+    .unwrap();
+    m
+}
+
+fn start(m: &mut crate::link::store::tests::Map) -> Setup {
+    let loaded = load(m);
+    let list = load_list_for(m, &loaded).unwrap();
+    Setup::new(&boot(loaded, None), false).with_saved(list)
+}
+
+/// Carries out the writes, as the firmware does.
+fn apply(m: &mut crate::link::store::tests::Map, acts: &[Action]) {
+    for a in acts {
+        match a {
+            Action::Save(n, l) => save_all(m, n, l.as_deref()).unwrap(),
+            Action::Clear => clear(m).unwrap(),
+            _ => {}
+        }
+    }
+}
+
+fn joins(a: &[Action]) -> Vec<String> {
+    a.iter()
+        .filter_map(|a| match a {
+            Action::Join(n) => {
+                assert_eq!(n.hub, HUB, "one hub for every network");
+                Some(n.ssid.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn names(s: &Setup) -> Vec<&str> {
+    s.saved.iter().map(|w| w.ssid.as_str()).collect()
+}
+
+#[test]
+fn lists_round_trip_and_damaged_ones_do_not_read() {
+    let full: Vec<Wifi> = (0..NETS_ROOM)
+        .map(|i| w(&format!("{i:032}"), &"a".repeat(PASS_MAX)))
+        .collect();
+    for l in [vec![], vec![w("Café ☕", ""), w("b", "password")], full] {
+        let b = encode_list(&l);
+        assert!(b.len() <= LIST_BYTES);
+        assert_eq!(decode_list(&b), Some(l));
+        for cut in 0..b.len() {
+            assert_eq!(decode_list(&b[..cut]), None);
+        }
+        assert_eq!(decode_list(&[&b[..], &[0]].concat()), None);
+    }
+    for bad in [
+        vec![w("a", "password"), w("a", "")],
+        vec![w("a", "short")],
+        vec![w("", "")],
+        vec![w("a", ""); NETS_ROOM + 1],
+    ] {
+        assert_eq!(decode_list(&encode_list(&bad)), None);
+    }
+}
+
+#[test]
+fn an_old_record_is_the_first_saved_network_and_stays_readable() {
+    let mut m = desk_board();
+    save(&mut m, &net()).unwrap();
+    let mut s = start(&mut m);
+    assert_eq!(names(&s), ["Home 5G"]);
+    let a = s.command(
+        Command::Wifi {
+            ssid: "Office".into(),
+            pass: "password".into(),
+            hub: None,
+        },
+        0,
+    );
+    assert_eq!(joins(&a), ["Office"]);
+    let a = s.wifi_up(Some(b"Office"));
+    apply(&mut m, &a);
+    // Firmware from before the list reads the record alone: the network that joined last.
+    let office = Net::new("Office", "password", HUB).unwrap();
+    assert_eq!(load(&m), Loaded::Some(office.clone()));
+    assert_eq!(names(&start(&mut m)), ["Home 5G", "Office"]);
+    // It sets another network (and a new password for a known one): neither is lost here.
+    save(&mut m, &Net::new("Cafe", "", HUB).unwrap()).unwrap();
+    let s = start(&mut m);
+    assert_eq!(names(&s), ["Home 5G", "Office", "Cafe"]);
+    assert_eq!(s.joining().unwrap().ssid, "Cafe");
+    save(&mut m, &Net::new("Office", "new password", HUB).unwrap()).unwrap();
+    let s = start(&mut m);
+    assert_eq!(s.joining().unwrap().pass, "new password");
+    assert_eq!(s.saved[1], w("Office", "new password"));
+    // It clears the record: the list goes too.
+    m.remove(KEY).unwrap();
+    assert!(start(&mut m).not_set_up());
+    assert_eq!(load_list(&m), List::None);
+}
+
+#[test]
+fn a_power_cut_while_adding_loses_no_network() {
+    for cut in 0..3 {
+        let mut m = desk_board();
+        save(&mut m, &net()).unwrap();
+        let office = Net::new("Office", "password", HUB).unwrap();
+        m.fail_after = Some(m.writes + cut);
+        let r = save_all(&mut m, &office, Some(&[net().wifi(), office.wifi()]));
+        assert_eq!(r.is_err(), cut < 2);
+        m.fail_after = None;
+        let s = start(&mut m);
+        assert!(names(&s).contains(&"Home 5G"), "cut after {cut}");
+        assert_eq!(names(&s).len(), if cut == 0 { 1 } else { 2 });
+    }
+}
+
+#[test]
+fn a_network_that_is_gone_or_refuses_makes_way_for_the_next_and_round_again() {
+    let mut m = board(&["A", "B", "C"]);
+    let mut s = start(&mut m);
+    assert_eq!(s.joining().unwrap().ssid, "A");
+    // Not there.
+    assert!(s.disconnected(201).is_empty());
+    assert_eq!(joins(&s.disconnected(201)), ["B"]);
+    // The wrong password.
+    assert!(s.disconnected(15).is_empty());
+    assert!(s.disconnected(15).is_empty());
+    assert_eq!(joins(&s.disconnected(202)), ["C"]);
+    // No join in time (counted from the first look at the clock).
+    assert!(s.roam(1_000, false).is_empty());
+    assert_eq!(s.deadline(), Some(1_000 + TRIAL_MS));
+    assert!(s.disconnected(8).is_empty());
+    assert!(s.roam(1_000 + TRIAL_MS - 1, false).is_empty());
+    assert_eq!(joins(&s.roam(1_000 + TRIAL_MS, false)), ["A"]);
+    s.disconnected(201);
+    assert_eq!(joins(&s.disconnected(201)), ["B"]);
+    // It joins: kept as the one to start with; the list is as it was.
+    let a = s.wifi_up(Some(b"B"));
+    assert_eq!(replies(&a), Vec::<String>::new());
+    apply(&mut m, &a);
+    assert_eq!(s.deadline(), None);
+    assert!(s.roam(1_000_000, false).is_empty(), "joined: nothing moves");
+    let mut s = start(&mut m);
+    assert_eq!(names(&s), ["A", "B", "C"]);
+    assert_eq!(s.joining().unwrap().ssid, "B");
+    assert!(s.wifi_up(Some(b"B")).is_empty(), "nothing to write again");
+    // Lost: the same one first, then the next.
+    assert!(s.disconnected(200).is_empty());
+    s.wifi_down();
+    assert!(s.disconnected(201).is_empty());
+    assert_eq!(joins(&s.disconnected(201)), ["C"]);
+}
+
+#[test]
+fn one_saved_network_is_asked_for_ever() {
+    let mut s = start(&mut board(&["A"]));
+    for i in 0..100 {
+        assert!(s.disconnected(201).is_empty());
+        assert!(s.disconnected(15).is_empty());
+        assert!(s.roam(i * TRIAL_MS, false).is_empty());
+        assert_eq!(s.deadline(), None);
+    }
+}
+
+#[test]
+fn a_station_held_off_does_not_use_up_a_networks_turn() {
+    let mut s = start(&mut board(&["A", "B"]));
+    s.wifi_up(None);
+    s.wifi_down();
+    for t in 0..20 {
+        assert!(s.roam(t * TRIAL_MS, true).is_empty());
+    }
+    assert!(s.roam(20 * TRIAL_MS - 1, false).is_empty());
+    assert_eq!(joins(&s.roam(20 * TRIAL_MS, false)), ["B"]);
+}
+
+#[test]
+fn a_late_join_of_the_old_network_does_not_pass_for_the_new_one() {
+    let mut s = start(&mut board(&["A", "B"]));
+    s.command(wifi("New", "password"), 0);
+    assert!(s.wifi_up(Some(b"A")).is_empty());
+    assert!(s.trying());
+    assert_eq!(names(&s), ["A", "B"]);
+    s.tick(TRIAL_MS);
+    // The same for a saved one: what joined is what is kept.
+    s.disconnected(201);
+    assert_eq!(joins(&s.disconnected(201)), ["B"]);
+    assert!(s.wifi_up(Some(b"A")).is_empty());
+    assert_eq!(s.joining().unwrap().ssid, "A");
+}
+
+#[test]
+fn a_failed_trial_goes_back_to_the_network_joined_last() {
+    let mut s = start(&mut board(&["A", "B", "C"]));
+    s.disconnected(201);
+    s.disconnected(201);
+    assert_eq!(s.joining().unwrap().ssid, "B");
+    // A wrong new password for a saved network leaves its old one.
+    s.command(wifi("A", "wrong password"), 0);
+    s.disconnected(15);
+    s.disconnected(15);
+    let a = s.disconnected(15);
+    assert_eq!(joins(&a), ["A"]);
+    assert_eq!(s.joining().unwrap().pass, "password");
+    assert_eq!(names(&s), ["A", "B", "C"]);
+}
+
+#[test]
+fn a_full_list_refuses_a_new_network_and_drops_none() {
+    let all = ["1", "2", "3", "4", "5", "6", "7", "8"];
+    assert_eq!(all.len(), NETS_MAX);
+    let mut s = start(&mut board(&all));
+    let a = s.command(wifi("New", "password"), 0);
+    assert_eq!(a, vec![Action::Reply("SETUP|error|full".into())]);
+    assert!(!s.trying());
+    // A new password for a saved one still goes in.
+    s.command(wifi("3", "other password"), 0);
+    s.wifi_up(None);
+    assert_eq!(names(&s), all);
+    assert_eq!(s.saved[2].pass, "other password");
+    // With one forgotten there is room.
+    s.forget("1", |_, _| true);
+    s.command(wifi("New", "password"), 0);
+    s.wifi_up(None);
+    assert_eq!(s.saved.len(), NETS_MAX);
+    // One more than the limit (a rollback set it) is kept too.
+    let mut m = board(&all);
+    save(&mut m, &net()).unwrap();
+    assert_eq!(start(&mut m).saved.len(), NETS_MAX + 1);
+}
+
+#[test]
+fn the_list_names_networks_never_passwords() {
+    let mut m = board(&["A|b", "B"]);
+    let mut s = start(&mut m);
+    s.command(
+        Command::Wifi {
+            ssid: "C".into(),
+            pass: String::new(),
+            hub: None,
+        },
+        0,
+    );
+    s.wifi_up(None);
+    let a = s.command(Command::List, 0);
+    assert_eq!(
+        replies(&a),
+        [
+            "SETUP|net|ssid=417c62|pass=set|current=no",
+            "SETUP|net|ssid=42|pass=set|current=no",
+            "SETUP|net|ssid=43|pass=open|current=yes",
+            "SETUP|nets|n=3|max=8",
+        ]
+    );
+    let d = format!("{s:?} {:?}", s.save(net()));
+    assert!(!d.contains("password\""), "{d}");
+    assert!(!d.contains("A|b"), "{d}");
+}
+
+#[test]
+fn forgetting_the_network_in_use_moves_to_the_next() {
+    let mut m = board(&["A", "B", "C"]);
+    let mut s = start(&mut m);
+    s.wifi_up(None);
+    assert_eq!(
+        s.command(Command::Forget("A".into()), 0),
+        vec![Action::Forget("A".into())]
+    );
+    let a = s.forget("A", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(joins(&a), ["B"]);
+    assert_eq!(replies(&a), ["SETUP|forgot|left=2"]);
+    // Gone from both keys.
+    for v in m.blobs.values() {
+        assert!(!v.windows(2).any(|p| p == [1, b'A']));
+    }
+    assert_eq!(names(&start(&mut m)), ["B", "C"]);
+    // Another one: the station stays where it is.
+    s.wifi_up(None);
+    let a = s.forget("C", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(a, vec![Action::Reply("SETUP|forgot|left=1".into())]);
+    assert_eq!(s.joining().unwrap().ssid, "B");
+    // The last one: set up again, and nothing left; the pairing's keys stay.
+    let a = s.forget("B", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(a[0], Action::Leave);
+    assert!(s.not_set_up());
+    assert_eq!(m.blobs, desk_board().blobs);
+}
+
+#[test]
+fn forgetting_keeps_the_turn_and_the_record_in_step() {
+    // B's turn while the record still says A: forgetting A leaves B in turn and in the record.
+    let mut m = board(&["A", "B", "C"]);
+    let mut s = start(&mut m);
+    s.disconnected(201);
+    s.disconnected(201);
+    let a = s.forget("A", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(joins(&a), Vec::<String>::new());
+    assert_eq!(s.joining().unwrap().ssid, "B");
+    assert_eq!(s.kept().unwrap().ssid, "B");
+    // The last in the list, in turn: round to the first.
+    s.disconnected(201);
+    s.disconnected(201);
+    assert_eq!(s.joining().unwrap().ssid, "C");
+    let a = s.forget("C", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(joins(&a), ["B"]);
+}
+
+#[test]
+fn forgetting_is_said_only_when_it_was_written() {
+    let mut m = board(&["A", "B"]);
+    let mut s = start(&mut m);
+    // Cut after the record: the network is still in the list, and can be forgotten again.
+    m.fail_after = Some(m.writes + 1);
+    let a = s.forget("A", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(replies(&a), ["SETUP|error|not-saved"]);
+    assert_eq!(names(&s), ["A", "B"]);
+    m.fail_after = None;
+    let mut s = start(&mut m);
+    assert_eq!(names(&s), ["A", "B"]);
+    s.forget("A", |n, l| save_forgotten(&mut m, n, l).is_ok());
+    assert_eq!(names(&start(&mut m)), ["B"]);
+
+    let never = |_: Option<&Net>, _: &[Wifi]| panic!("nothing to write");
+    assert_eq!(
+        replies(&s.forget("Z", never)),
+        ["SETUP|error|unknown-network"]
+    );
+    s.command(wifi("New", "password"), 0);
+    assert_eq!(replies(&s.forget("B", never)), ["SETUP|error|busy"]);
+}
+
+#[test]
+fn a_list_from_a_later_firmware_is_left_alone() {
+    let mut m = desk_board();
+    save(&mut m, &net()).unwrap();
+    let later = vec![2, 9, 9];
+    m.blobs.insert(LIST_KEY.into(), later.clone());
+    let mut s = start(&mut m);
+    // One network, as before the list; setup changes the record alone.
+    assert_eq!(names(&s), ["Home 5G"]);
+    s.command(wifi("Office", "password"), 0);
+    let a = s.wifi_up(None);
+    apply(&mut m, &a);
+    assert_eq!(names(&s), ["Office"]);
+    assert_eq!(m.blobs[LIST_KEY], later);
+    let error = ["SETUP|error|list-unreadable"];
+    assert_eq!(replies(&s.command(Command::List, 0)), error);
+    assert_eq!(replies(&s.forget("Office", |_, _| true)), error);
+    // Clearing is the way out.
+    let a = s.command(Command::Clear, 0);
+    apply(&mut m, &a);
+    assert_eq!(m.blobs, desk_board().blobs);
+    // A damaged list of this version is replaced by the next save.
+    save(&mut m, &net()).unwrap();
+    m.blobs.insert(LIST_KEY.into(), vec![1, 4, 9]);
+    let mut s = start(&mut m);
+    s.command(wifi("Office", "password"), 0);
+    let a = s.wifi_up(None);
+    apply(&mut m, &a);
+    assert_eq!(names(&start(&mut m)), ["Home 5G", "Office"]);
+    // An unreadable record: the list is not used, so nothing is written over the record.
+    m.blobs.insert(KEY.into(), vec![9, 9]);
+    let loaded = load(&m);
+    assert_eq!(load_list_for(&mut m, &loaded), Ok(List::Unreadable));
+}
+
+/// The same vector as the CLI's test (`packages/hub/src/device-setup.test.ts`).
+#[test]
+fn the_forget_line_parses() {
+    let l = forget_line("Café ☕");
+    assert_eq!(l, "wifi-forget ssid=436166c3a920e29895 crc=94d38622");
+    assert_eq!(parse(&l), Some(Ok(Command::Forget("Café ☕".into()))));
+    assert_eq!(parse("wifi-list"), Some(Ok(Command::List)));
+    assert!(is_setup(b"wifi-list") && is_setup(l.as_bytes()));
+    for cut in 11..l.len() {
+        assert!(matches!(parse(&l[..cut]), Some(Err(_))), "cut at {cut}");
+    }
+    assert_eq!(
+        parse(&with_crc("wifi-forget ssid=")),
+        Some(Err(ParseError::Invalid(Invalid::Ssid)))
+    );
+    assert_eq!(
+        parse(&with_crc("wifi-forget ssid=61 ssid=62")),
+        Some(Err(ParseError::BadHex))
+    );
+    assert!(!format!("{:?}", Command::Forget("Home".into())).contains("Home"));
 }

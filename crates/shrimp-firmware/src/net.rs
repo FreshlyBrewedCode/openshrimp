@@ -501,7 +501,8 @@ impl Net {
         Ok(net)
     }
 
-    /// Joins with these values (the serial `setup`, or the values at boot): the station is
+    /// Joins with these values (the serial `setup`, the values at boot, the next saved network):
+    /// the station is
     /// reconfigured and asked to join, and the hub's link starts over with the new URL. The
     /// caller has ended the current connection (`link_ended`).
     pub fn join(&mut self, v: &Values) -> anyhow::Result<()> {
@@ -626,14 +627,30 @@ impl Net {
         self.wifi_up
     }
 
+    /// `wifi-drop` or a scan keeps the station from joining.
+    pub fn held(&self) -> bool {
+        self.holding
+    }
+
     /// The signal of the access point we are on (dBm), if joined.
     pub fn rssi(&self) -> Option<i8> {
+        self.access_point().map(|info| info.rssi)
+    }
+
+    /// The name of the network we are on (never logged), if joined.
+    pub fn ssid(&self) -> Option<Vec<u8>> {
+        let ssid = self.access_point()?.ssid;
+        let end = ssid.iter().position(|&b| b == 0).unwrap_or(ssid.len());
+        Some(ssid[..end].to_vec())
+    }
+
+    fn access_point(&self) -> Option<sys::wifi_ap_record_t> {
         if !self.wifi_up {
             return None;
         }
         let mut info = sys::wifi_ap_record_t::default();
         let ok = unsafe { sys::esp_wifi_sta_get_ap_info(&mut info) } == sys::ESP_OK;
-        ok.then_some(info.rssi)
+        ok.then_some(info)
     }
 
     /// Disconnects the station and keeps it off for `secs`, then lets it rejoin (the serial

@@ -795,7 +795,9 @@ task reads the ES7210's MIC1 over I2S (16 kHz, gain 37.5 dB) and streams 20 ms f
 and the overlay's level follows the microphone (#123). The Wi-Fi network, its password and the
 hub's URL live in NVS (setup over USB, ADR 0010 amendment 34, #168): the default build carries
 none, and `openshrimp device setup` writes them over the cable; a build with them (from `.local/`)
-writes them there once, the migration. CI builds the secret-free image. It comes up in
+writes them there once, the migration. It keeps up to 8 networks and moves to the next when one is
+gone (amendment 35), with one hub address for all of them; `openshrimp device wifi` lists and
+forgets them. CI builds the secret-free image. It comes up in
 stages (power, panel, the splash, storage, the network, touch, audio) and keeps the stage in
 progress in RTC memory: three boots in a row that die before they are healthy (a frame drawn and
 a minute up, the hub not needed) bring up **safe mode** (the panel, a calm card, the console and,

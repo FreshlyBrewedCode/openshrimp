@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src 'self' data:"
+    />
+    <title>OpenShrimp · Reading questions</title>
+    <style>
+      body {
+        margin: 0;
+        background: #ebe9e6;
+        color: #191817;
+        font:
+          500 16px/1.45 "Space Grotesk",
+          sans-serif;
+      }
+      main {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 64px;
+        padding: 56px 24px;
+      }
+      section {
+        max-width: 400px;
+      }
+      h1 {
+        margin: 6px 0 16px;
+        font-size: 36px;
+        line-height: 1.05;
+        letter-spacing: -0.03em;
+      }
+      strong {
+        font-size: 13px;
+        letter-spacing: 0.1em;
+        color: #a53810;
+        text-transform: uppercase;
+      }
+      nav,
+      header,
+      footer,
+      article {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      nav {
+        justify-content: space-evenly;
+        margin-bottom: 40px;
+      }
+      button {
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+        padding: 9px 14px;
+        border: 1px solid #b9b4ae;
+        border-radius: 30px;
+        background: transparent;
+        color: inherit;
+      }
+      button:hover {
+        background: #fff;
+      }
+      button:active,
+      button.wait {
+        background: #191817;
+        color: white;
+      }
+      article {
+        padding: 14px 0;
+        border-top: 1px solid #c9c4be;
+      }
+      article div {
+        margin-right: auto;
+      }
+      small {
+        display: block;
+        color: #605c57;
+        font-size: 14px;
+      }
+      header {
+        margin: 22px 0 10px;
+      }
+      footer {
+        margin-top: 8px;
+      }
+      header,
+      footer {
+        justify-content: space-between;
+      }
+      #glass,
+      nav button {
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      #glass {
+        cursor: pointer;
+      }
+      nav button {
+        width: 28%;
+        font-weight: 700;
+        border-color: #191817;
+        font-size: 16px;
+      }
+      @media (max-width: 560px) {
+        main {
+          padding: 24px 12px;
+          gap: 40px;
+        }
+        article {
+          flex-wrap: wrap;
+        }
+        article div {
+          width: 100%;
+        }
+        nav button {
+          padding: 9px 4px;
+          font-size: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main></main>
+    <script src="questions.js"></script>
+  </body>
+</html>

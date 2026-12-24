@@ -74,6 +74,18 @@ const IDF_TASKS: [(&str, &core::ffi::CStr); 6] = [
     ("esp_timer", c"esp_timer"),
 ];
 
+/// The tailnet client's tasks, while it runs (their sizes are MicroLink's; `stack-check.py` does
+/// not see them).
+#[cfg(esp32s3)]
+const TAILNET_TASKS: [(&str, &core::ffi::CStr); 4] = [
+    ("ml_net_io", c"ml_net_io"),
+    ("ml_derp_tx", c"ml_derp_tx"),
+    ("ml_coord", c"ml_coord"),
+    ("ml_wg_mgr", c"ml_wg_mgr"),
+];
+#[cfg(not(esp32s3))]
+const TAILNET_TASKS: [(&str, &core::ffi::CStr); 0] = [];
+
 /// Our own threads that live as long as the device (their std name is not their FreeRTOS
 /// name: each says who it is with [`register`] when it starts).
 const OURS: &[&str] = &[
@@ -116,7 +128,11 @@ pub const LOW: u32 = 512;
 /// The least stack left (bytes) of every long-lived task since boot, by name.
 fn all() -> Vec<(&'static str, u32)> {
     let mut out = Vec::new();
-    for (name, task) in IDF_TASKS {
+    // Not while they are created or deleted.
+    let tailnet = TAILNET_TASKS
+        .into_iter()
+        .filter(|_| !crate::tailnet::busy());
+    for (name, task) in IDF_TASKS.into_iter().chain(tailnet) {
         let h = unsafe { sys::xTaskGetHandle(task.as_ptr()) };
         if !h.is_null() {
             out.push((name, unsafe { sys::uxTaskGetStackHighWaterMark(h) }));

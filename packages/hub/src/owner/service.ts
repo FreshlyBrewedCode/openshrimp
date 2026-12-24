@@ -43,6 +43,7 @@ import type { TalkFlow } from "../talk.ts";
 import { SettingsError, type ReleaseChecks } from "../update/checks.ts";
 import type { SystemUpdate } from "../update/system.ts";
 import { OwnerAsks } from "./asks.ts";
+import { askNetworks } from "./networks.ts";
 import { OwnerPairFlow } from "./pair-flow.ts";
 import { setHeadlines } from "./headlines.ts";
 import { setRole } from "./roles.ts";
@@ -110,6 +111,8 @@ export interface OwnerServiceOptions {
   push?: () => PushService | null;
   /** How much of its image a shrimp being updated has (percent), for the phone's "Updating". */
   progress?: (shrimp: string) => number | null;
+  /** The hub's tailnet listener as `address:port` while it is ready (tailnet.ts); else null. */
+  tailnetEndpoint?: () => string | null;
   clock: Clock;
   log: Log;
   /** How long a failed sign-in waits before its answer (the hub's `signInFailDelayMs`). */
@@ -563,13 +566,19 @@ class OwnerSession {
     } catch (e) {
       r = fail(
         "unavailable",
-        isLivePageOp(m.op) ? "page unavailable" : (e as Error).message,
+        // Never an exception's words where they could quote a page or a password.
+        isLivePageOp(m.op)
+          ? "page unavailable"
+          : m.op === "networks"
+            ? "networks unavailable"
+            : (e as Error).message,
         "Something went wrong at the hub. Try again.",
       );
     } finally {
       this.inflight--;
     }
-    if (!this.ended && (isPageOp(m.op) || isLivePageOp(m.op))) this.recheck();
+    if (!this.ended && (isPageOp(m.op) || isLivePageOp(m.op) || m.op === "networks"))
+      this.recheck();
     if (this.ended) return;
     if (!r.ok)
       this.o.log(`owner: phone ${this.phone!.name}: ${m.op} refused (${r.code}: ${r.message})`);
@@ -735,6 +744,18 @@ class OwnerSession {
         this.say(`forgot the shrimp ${rec.name} (${rec.fingerprint})`);
         o.hub.recheckDevices();
         return ok();
+      }
+      case "networks": {
+        const r = await askNetworks(
+          { hub: o.hub, endpoint: o.tailnetEndpoint?.() ?? null },
+          m.shrimp,
+          m.action,
+          this.trusted,
+        );
+        if (!r.ok) return fail(r.code, r.message, r.fix);
+        // The kind and the shrimp only: a network's name says where someone lives.
+        if (m.action.kind !== "list") this.say(`networks: ${m.action.kind} on ${m.shrimp}`);
+        return ok({ ...r.state, remoteAvailable: (o.tailnetEndpoint?.() ?? null) !== null });
       }
       case "pair-open": {
         const store = o.devices;

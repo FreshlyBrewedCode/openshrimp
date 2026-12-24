@@ -1,0 +1,181 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -93,5 +93,5 @@
+-# CONFIG_ML_LOG_LEVEL_*: compile MicroLink's logs at their own level. A -D is
+-# seen before any esp_log.h include, unlike a #define in the sources.
+-if(CONFIG_ML_LOG_LEVEL AND NOT CONFIG_ML_LOG_LEVEL_DEFAULT)
+-    target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=${CONFIG_ML_LOG_LEVEL})
+-endif()
++# ShrimpOS: no log lines at all. Even warnings carry names, addresses and
++# parts of control plane responses. The shim reports states as numbers.
++target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=0)
++# ShrimpOS: no path of the build machine in assertions.
++target_compile_options(${COMPONENT_LIB} PRIVATE "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=")
+--- a/include/microlink_internal.h
++++ b/include/microlink_internal.h
+@@ -490,0 +491,4 @@
++#define ML_TAG_UNKNOWN 0
++#define ML_TAG_OK      1
++#define ML_TAG_WRONG   2
++
+@@ -508,0 +513,3 @@
++    /* ShrimpOS: derp_tx and coord have their stacks in PSRAM. They suspend
++     * at exit and are deleted, with their stacks, once all are joined. */
++    TaskHandle_t ext_tasks[2];
+@@ -607,0 +615,4 @@
++
++    /* ShrimpOS: whether the control plane gave this node exactly the
++     * requested tag (ML_TAG_*). Written by coord, read by the shim. */
++    volatile uint8_t tag_state;
+--- a/src/microlink.c
++++ b/src/microlink.c
+@@ -18,0 +19 @@
++#include "freertos/idf_additions.h"
+@@ -61,5 +62,2 @@
+-        ESP_LOGW(TAG, "NVS open failed (%d), generating ephemeral keys", err);
+-        generate_keypair(ml->machine_private_key, ml->machine_public_key);
+-        generate_keypair(ml->wg_private_key, ml->wg_public_key);
+-        generate_keypair(ml->disco_private_key, ml->disco_public_key);
+-        return ESP_OK;
++        /* ShrimpOS: never enroll an identity that is not kept. */
++        return err;
+@@ -104,7 +102,12 @@
+-        nvs_set_blob(nvs, NVS_KEY_MACHINE_PRI, ml->machine_private_key, 32);
+-        nvs_set_blob(nvs, NVS_KEY_MACHINE_PUB, ml->machine_public_key, 32);
+-        nvs_set_blob(nvs, NVS_KEY_WG_PRI, ml->wg_private_key, 32);
+-        nvs_set_blob(nvs, NVS_KEY_WG_PUB, ml->wg_public_key, 32);
+-        nvs_set_blob(nvs, NVS_KEY_DISCO_PRI, ml->disco_private_key, 32);
+-        nvs_set_blob(nvs, NVS_KEY_DISCO_PUB, ml->disco_public_key, 32);
+-        nvs_commit(nvs);
++        /* ShrimpOS: the public halves first. A private key is what a later
++         * boot looks for, so it is only there once its public half is. */
++        if ((err = nvs_set_blob(nvs, NVS_KEY_MACHINE_PUB, ml->machine_public_key, 32)) != ESP_OK ||
++            (err = nvs_set_blob(nvs, NVS_KEY_MACHINE_PRI, ml->machine_private_key, 32)) != ESP_OK ||
++            (err = nvs_set_blob(nvs, NVS_KEY_WG_PUB, ml->wg_public_key, 32)) != ESP_OK ||
++            (err = nvs_set_blob(nvs, NVS_KEY_WG_PRI, ml->wg_private_key, 32)) != ESP_OK ||
++            (err = nvs_set_blob(nvs, NVS_KEY_DISCO_PUB, ml->disco_public_key, 32)) != ESP_OK ||
++            (err = nvs_set_blob(nvs, NVS_KEY_DISCO_PRI, ml->disco_private_key, 32)) != ESP_OK ||
++            (err = nvs_commit(nvs)) != ESP_OK) {
++            nvs_close(nvs);
++            return err;
++        }
+@@ -221,0 +225,3 @@
++        if (task_bit & (ML_TASK_BIT_DERP_TX | ML_TASK_BIT_COORD)) {
++            for (;;) vTaskSuspend(NULL);  /* ml_release_run_resources() deletes it */
++        }
+@@ -281,0 +288,6 @@
++    for (int i = 0; i < 2; i++) {
++        if (ml->ext_tasks[i]) vTaskDeleteWithCaps(ml->ext_tasks[i]);
++        ml->ext_tasks[i] = NULL;
++    }
++    ml->tag_state = ML_TAG_UNKNOWN;
++    ml->auth_url[0] = '\0';
+@@ -535,0 +548 @@
++        memset(ml, 0, sizeof(*ml));
+@@ -545,2 +558,2 @@
+-    /* Initialize peer NVS cache */
+-    ml_peer_nvs_init();
++    /* ShrimpOS: no peer cache. Its blob would share the small partition with
++     * the pairing, and a revoked peer would be back at the next boot. */
+@@ -750,2 +763,11 @@
+-        if (xTaskCreatePinnedToCore(tasks[i].fn, tasks[i].name, tasks[i].stack, ml,
+-                                    tasks[i].prio, handles[i], tasks[i].core) != pdPASS) {
++        /* coord and derp_tx never touch flash: 26 KiB less internal RAM. */
++        bool ext = (tasks[i].bit & (ML_TASK_BIT_DERP_TX | ML_TASK_BIT_COORD)) != 0;
++        TaskHandle_t *kept = &ml->ext_tasks[tasks[i].bit == ML_TASK_BIT_COORD];
++        BaseType_t made = ext
++            ? xTaskCreatePinnedToCoreWithCaps(tasks[i].fn, tasks[i].name, tasks[i].stack, ml,
++                                              tasks[i].prio, kept, tasks[i].core,
++                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
++            : xTaskCreatePinnedToCore(tasks[i].fn, tasks[i].name, tasks[i].stack, ml,
++                                      tasks[i].prio, handles[i], tasks[i].core);
++        if (ext && made == pdPASS) *handles[i] = *kept;
++        if (made != pdPASS) {
+--- a/src/ml_coord.c
++++ b/src/ml_coord.c
+@@ -1046 +1046,10 @@
+-static void add_hostinfo(microlink_t *ml, cJSON *root) {
++/* ShrimpOS: exactly the requested tag. A personal node, another tag or a second
++ * one would have access this device must not have. */
++static bool node_tag_ok(const cJSON *node) {
++    const cJSON *tags = cJSON_GetObjectItem(node, "Tags");
++    const cJSON *tag = cJSON_GetArrayItem(tags, 0);
++    return cJSON_IsArray(tags) && cJSON_GetArraySize(tags) == 1 && cJSON_IsString(tag) &&
++           strcmp(tag->valuestring, "tag:shrimp") == 0;
++}
++
++static bool add_hostinfo(microlink_t *ml, cJSON *root) {
+@@ -1048 +1057,11 @@
+-    if (!hostinfo) return;
++    if (!hostinfo) return false;
++    /* ShrimpOS: a failed allocation must not turn a tagged login into a
++     * personal one. */
++    const char *requested[] = { "tag:shrimp" };
++    cJSON *tags = cJSON_CreateStringArray(requested, 1);
++    if (!tags || !cJSON_IsString(cJSON_GetArrayItem(tags, 0)) ||
++        !cJSON_AddItemToObject(hostinfo, "RequestTags", tags)) {
++        cJSON_Delete(tags);
++        cJSON_Delete(hostinfo);
++        return false;
++    }
+@@ -1089 +1108,5 @@
+-    cJSON_AddItemToObject(root, "Hostinfo", hostinfo);
++    if (!cJSON_AddItemToObject(root, "Hostinfo", hostinfo)) {
++        cJSON_Delete(hostinfo);
++        return false;
++    }
++    return true;
+@@ -1121 +1144,4 @@
+-    add_hostinfo(ml, root);
++    if (!add_hostinfo(ml, root)) {
++        cJSON_Delete(root);
++        return -1;
++    }
+@@ -1856 +1882 @@
+-static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
++static bool parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -1858 +1884,4 @@
+-    if (!node) return;
++    if (!node) return false;
++    /* ShrimpOS: checked before any peer, policy or relay is taken over. */
++    ml->tag_state = node_tag_ok(node) ? ML_TAG_OK : ML_TAG_WRONG;
++    if (ml->tag_state != ML_TAG_OK) return false;
+@@ -1944,0 +1974 @@
++    return true;
+@@ -2074 +2104,4 @@
+-    add_hostinfo(ml, root);
++    if (!add_hostinfo(ml, root)) {
++        cJSON_Delete(root);
++        return -1;
++    }
+@@ -2341 +2374,4 @@
+-    parse_self_node_from_map(ml, map_json);
++    if (!parse_self_node_from_map(ml, map_json)) {
++        cJSON_Delete(map_json);
++        return -1;
++    }
+@@ -2390 +2426,4 @@
+-    add_hostinfo(ml, root);
++    if (!add_hostinfo(ml, root)) {
++        cJSON_Delete(root);
++        return -1;
++    }
+@@ -2507,0 +2547,5 @@
++    if (node && !node_tag_ok(node)) {
++        ml->tag_state = ML_TAG_WRONG;  /* the shim stops the client */
++        cJSON_Delete(update_json);
++        return;
++    }
+@@ -2839 +2883,5 @@
+-    parse_self_node_from_map(ml, map_json);
++    if (!parse_self_node_from_map(ml, map_json)) {
++        cJSON_Delete(map_json);
++        lp_reset(ml);
++        return -1;
++    }
+@@ -2899 +2947,4 @@
+-    add_hostinfo(ml, root);
++    if (!add_hostinfo(ml, root)) {
++        cJSON_Delete(root);
++        return -1;
++    }

@@ -30,7 +30,8 @@
 //!   one is tried, round and round. There is one hub for all of them: a hub that is down never
 //!   changes the network, and a change of network never changes the hub. A full list refuses a
 //!   new network; nothing is ever dropped to make room. `wifi-list` and `wifi-forget
-//!   ssid=<hex> crc=<crc32>` show and forget them.
+//!   ssid=<hex> crc=<crc32>` show and forget them. The owner's phone adds and forgets the ones not
+//!   in use, through the hub ([`networks`]).
 
 use alloc::format;
 use alloc::string::String;
@@ -38,6 +39,9 @@ use alloc::vec::Vec;
 
 use crate::link::store::Store;
 use crate::time::Ms;
+
+mod networks;
+pub use networks::*;
 
 /// The NVS key of the setup record (namespace `shrimp`, next to the keys of
 /// [`crate::link::store`]).
@@ -1237,5 +1241,7 @@ pub fn ap_line(ssid: &str, rssi: i8, open: bool) -> String {
     ])
 }
 
+#[cfg(test)]
+mod networks_tests;
 #[cfg(test)]
 mod tests;

@@ -10,6 +10,7 @@ import {
   DEFAULT_LAB_DIR,
   DEFAULT_PORT,
   lanListen,
+  tailnetListen,
   agentsDoneAfter,
   agentsOrder,
   agentsView,
@@ -99,6 +100,10 @@ Options:
   --lan <addr>[:port] serve: also listen on this address for devices (env OPENSHRIMP_LAN): /device
                       only, paired devices with a valid signature only. Off by default; the port
                       defaults to --port. Encrypted on protocol version 3; version 2 (released firmware) is not
+  --tailnet <addr>[:port]
+                      serve: also listen on this machine's own Tailscale IPv4 address for shrimps
+                      away from home (env OPENSHRIMP_TAILNET): the encrypted /device only, paired
+                      shrimps only, from tailnet nodes tagged tag:shrimp only. Off by default
   --remote-talk       serve: every device may talk to the brain, answer its approvals and send its
                       voice (default: devices on this machine, and paired devices on the
                       encrypted link, protocol version 3)
@@ -679,6 +684,7 @@ async function main(argv: string[]): Promise<number> {
     const data = dataDir(values["data-dir"]);
     const lan = lanListen(values.lan);
     if (values["lan-allow-unsigned"] && !lan) throw new Error("--lan-allow-unsigned needs --lan");
+    const tailnet = tailnetListen(values.tailnet);
     const order = agentsOrder(values["agents-order"], process.env, (line) =>
       console.error(`openshrimp: ${line}`),
     );
@@ -722,6 +728,7 @@ async function main(argv: string[]): Promise<number> {
       devices,
       linkKey,
       lan,
+      tailnet,
       lanAllowUnsigned: values["lan-allow-unsigned"],
       remoteTalk: values["remote-talk"],
       dev: values.dev,
@@ -789,6 +796,10 @@ async function main(argv: string[]): Promise<number> {
     if (serving.lanUrl)
       console.log(
         `  LAN     ${serving.lanUrl}  (paired devices only; encrypted on protocol version 3, NOT ENCRYPTED on version 2${values["lan-allow-unsigned"] ? "; UNSIGNED version 2 devices allowed" : ""})`,
+      );
+    if (tailnet)
+      console.log(
+        `  tailnet ${tailnet.hostname}:${tailnet.port ?? serving.port}  (once Tailscale confirms the address; paired shrimps tagged tag:shrimp only, encrypted)`,
       );
     console.log(`  MCP     ${serving.url}/mcp  (bearer token)`);
     console.log(`  agents  ${serving.url}/api/agents/<id>  (bearer token)`);

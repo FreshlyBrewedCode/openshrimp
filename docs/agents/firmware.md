@@ -211,6 +211,91 @@ router, the trial's join time, free heap after a scan. With two saved networks: 
 losing one to an address on the other, on the C6 and the S3; a wrong saved password passed over;
 the way back after a restart; a list and a forget over the cable while joined and while not.
 
+## The tailnet on the S3 (#383)
+
+An S3 can reach its hub over the owner's tailnet when it is away from the hub's network
+([ADR 0019](../adr/0019-networks.md)). Off until the owner turns it on; the C6 has none of it and
+answers `unsupported`. The hub's half: [hub.md](hub.md#on-the-tailnet---tailnet). Trying it:
+[networks.md](networks.md).
+
+**Setup, once:**
+
+1. In the tailnet's policy, add `tag:shrimp` to `tagOwners` and let that tag reach the hub's device
+   port and nothing else ([an example](hub.md#on-the-tailnet---tailnet)). Broader grants add up:
+   check the effective access.
+2. Start the hub with `--tailnet`.
+3. Turn remote access on for the shrimp in the phone app, at home, or over USB:
+   `tailnet <the hub's 100.x.y.z>:<port>`. The shrimp must be paired already.
+4. Scan the code on the shrimp and sign in, within 10 minutes. The page is a credential until
+   used: it is on the screen only, never in the log. The shrimp keeps its own identity after that;
+   no auth key exists.
+5. Check that the new machine has exactly `tag:shrimp`. With another tag, or none, the shrimp stops
+   by itself: log out (phone or `tailnet logout`), remove the machine from the tailnet, fix the
+   policy and enable it again.
+
+**Code:** `src/tailnet.rs` (the setting, the identity's removal, the code) and
+`src/tailnet/policy.rs` (when the client runs and which way a connection goes: plain Rust, with
+its tests), `tailnet/` (the client). Run the tests from the repo root:
+
+```sh
+nix develop -c rustc --edition 2021 -D warnings --test crates/shrimp-firmware/src/tailnet/policy.rs -o /tmp/policy && /tmp/policy
+```
+
+**The client** is [MicroLink](https://github.com/CamM2325/microlink) 2.3.0, built into every S3
+image. `tailnet/microlink.nix` fetches the release (pinned by SHA-256), applies
+`tailnet/microlink.patch` and adds a C shim whose calls never block. Nix does it on
+`nix develop .#s3`; there is nothing to install. The patch:
+
+- asks for `tag:shrimp` in every request and takes nothing from the control plane (peers, policy,
+  relays) unless this node has **exactly** that tag;
+- refuses to run with keys it could not store;
+- compiles out every log line of the client, and its peer cache;
+- moves two of its four stacks (26 KB) to PSRAM.
+
+The shim does not compile without the relays' certificate checks and the policy filter, or with
+the client's settings page, routing or its own confirmation of updates. To take a new version:
+change version and hash, apply the patch by hand to the new source (its hunks have no context and
+must be read against it), and review what changed upstream. The licences' notices come from the
+source at build time: they are in the image, and next to it in CI's artifact.
+
+**Which way a connection goes:** the LAN first. After three tries there without the hub's
+welcome, and with the tunnel up, two over the tailnet, then the LAN once, and so on. After a
+session one try over the LAN is enough. Only `welcome` counts as success: any network may have
+something at the hub's LAN address. The tailnet carries the same encrypted link to the pinned
+key, and only that: never version 2, never pairing. A session over the tailnet stays there until
+it ends or the Wi-Fi changes.
+
+**States** (`tailnet` over USB, and the phone):
+
+| State        | Means                                                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `off`        | Not enabled                                                                                                                                           |
+| `waiting`    | No Wi-Fi, or about to start                                                                                                                           |
+| `login`      | The code is on the screen                                                                                                                             |
+| `connecting` | Joining the tailnet, or the hub has not answered there yet (its listener, the policy)                                                                 |
+| `connected`  | The hub answered over the tunnel since the client started                                                                                             |
+| `error`      | No sign-in in time, another tag, refused, too little memory, two crashes in a row, or storage. Enable it again for a new code; the log says the state |
+
+- **`disable`** keeps the identity, **`logout`** removes it; both restart the board when the client
+  runs. Losing the hub (`forget-hub`, removed on the hub, `setup-clear`) is a logout too. A removal
+  writes a marker first and is finished at the next boot before the network starts, and no enable
+  works until it is. The machine stays in the tailnet's list: remove it there as well.
+- NVS is not encrypted, and erased entries can stay readable in flash until their page is reused.
+  A lost board: remove it on the hub **and** in the tailnet.
+- Not in safe mode. Below 48 KB of free internal RAM it does not start (tried again every
+  minute); below 8 KB while it runs it stops for 5 minutes.
+- The control plane is reached over port 80, inside Tailscale's Noise protocol with the server key
+  compiled in; relays over TLS. The client also asks `stun.l.google.com` and Tailscale's STUN server
+  for its public address, and prefers one fixed relay region (9).
+
+The log: `NUM|tailnet|state=…|route=…|do=…|internal=…|largest=…` on every change, and
+`ml_net_io`, `ml_derp_tx`, `ml_coord` and `ml_wg_mgr` in the stack lines while it runs.
+
+To measure on the board before relying on it: free internal RAM and the largest block with the
+tunnel up, during a sign-in and during an update; the four stacks and `link`; a session through a
+relay only; two Wi-Fi networks back and forth; `disable`, `logout` and a power cut during a logout;
+idle current.
+
 ## Safe mode (#105)
 
 The device review's finding 11 (#159): any boot step that failed (the PMIC, the panel, NVS, Wi-Fi)
@@ -1746,7 +1831,10 @@ Gotchas:
   WebSocket client needs on ESP-IDF 5) go in `[[package.metadata.esp-idf-sys.extra_components]]`
   in `Cargo.toml`; the component manager downloads them and writes `components_<chip>.lock`
   (committed). Changing that metadata does **not** rerun esp-idf-sys's build: run
-  `cargo clean -p esp-idf-sys --release` first, or the Rust module stays missing.
+  `cargo clean -p esp-idf-sys --release` first, or the Rust module stays missing. The S3's list
+  is not that one: its dev shell points `ESP_IDF_SYS_EXTRA_COMPONENTS_FILE` at the file
+  `tailnet/microlink.nix` makes, which replaces it ([below](#the-tailnet-on-the-s3-383)). A new
+  WebSocket client version goes in both.
 - The flake must be tracked by git (`git add`) before `nix develop` sees a change to it.
 - The first build compiles all of ESP-IDF and std: expect several minutes (plus the nix download
   the first time); later builds are quick unless the toolchain, `sdkconfig.defaults` or the
@@ -1873,7 +1961,7 @@ keys' elliptic-curve arithmetic, about 4 s into the first boot).
 - **No stable sort in what draws.** `sort`/`sort_by` take a 4 KB scratch on the stack for more
   than 20 items; the core's drawing code sorts unstably on (key, place) instead (same order).
 
-The S3 has a 20 KiB main stack, 16 KiB for the link and 6 KiB each for touch and the console.
+The S3 has a 20 KiB main stack, 20 KiB for the link and 6 KiB each for touch and the console.
 Its checker reads Xtensa `entry` frames, direct calls and calls through a register loaded
 from a known literal. Indirect calls can still escape it. Check the runtime stack minima too.
 

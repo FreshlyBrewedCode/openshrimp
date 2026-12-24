@@ -54,18 +54,19 @@ Served by a hub (after `bun run app:build`, or `bun run demo`, which builds the 
 
 The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 
-| Flag                   | What it does                                                                                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `sent` (three pages), `live` (swim plan), `first-run` (no shrimp, onboarding)      |
-| `latency=<ms>`         | every request waits this long (default 350); the link connects after it                                                                                            |
-| `arrive=<s>`           | an ask ("Send mail to Robin?") arrives after this long                                                                                                             |
-| `shrimp=<s>`           | the shrimp answers every open ask this long after it came (the race)                                                                                               |
-| `expire=<s>`           | Calendar's sign-in runs out: it needs signing in again                                                                                                             |
-| `theme=light\|dark`    | pins the theme (otherwise the phone's setting)                                                                                                                     |
-| `inset=<top>,<bottom>` | the safe areas a phone would give (screenshots: `54,34`)                                                                                                           |
-| `freeze`               | time values stand still                                                                                                                                            |
-| `notify=`              | Notifications (#292), comma-separated: `on` (questions), `pages`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub`       |
-| `updates=`             | an update moment (#270; adds Bedside, on a battery): `current`, `ask`, `later`, `hub`, `restarting`, `not-back`, `updating`, `done`, `waiting`, `went-back`, `off` |
+| Flag                   | What it does                                                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fixture=`             | `one` (default), `two`, `ask`, `two-ask`, `busy` (two asks, a sign-in to redo), `sent` (three pages), `live` (swim plan), `networks` (Desk with Tailscale, Bedside with Wi-Fi only), `first-run` (no shrimp, onboarding) |
+| `latency=<ms>`         | every request waits this long (default 350); the link connects after it                                                                                                                                                  |
+| `arrive=<s>`           | an ask ("Send mail to Robin?") arrives after this long                                                                                                                                                                   |
+| `shrimp=<s>`           | the shrimp answers every open ask this long after it came (the race)                                                                                                                                                     |
+| `expire=<s>`           | Calendar's sign-in runs out: it needs signing in again                                                                                                                                                                   |
+| `theme=light\|dark`    | pins the theme (otherwise the phone's setting)                                                                                                                                                                           |
+| `inset=<top>,<bottom>` | the safe areas a phone would give (screenshots: `54,34`)                                                                                                                                                                 |
+| `freeze`               | time values stand still                                                                                                                                                                                                  |
+| `notify=`              | Notifications (#292), comma-separated: `on` (questions), `pages`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub`                                                             |
+| `updates=`             | an update moment (#270; adds Bedside, on a battery): `current`, `ask`, `later`, `hub`, `restarting`, `not-back`, `updating`, `done`, `waiting`, `went-back`, `off`                                                       |
+| `networks=`            | with `fixture=networks`: see [Networks](#networks-383)                                                                                                                                                                   |
 
 The mock's shrimp shows **482 916** first; a wrong code makes it show **250 731**, then
 **613 058**; the third wrong code pauses pairing (round 7: three tries). Any address of the
@@ -151,6 +152,7 @@ once; failures are `HubError`s whose `fix` is the sentence the screen shows.
 - `hub` (name, version, the link's state), `shrimps`, `screen(id)` (a scene and its widgets),
   `forgetShrimp`, `pair()` (a pairing window: `submit({kind: "qr", address} | {kind: "code",
 code})` → paired, wrong code with tries left, paused, no shrimp), `handOver(id)`.
+- `networks(id)` (the board's last answer, null until asked), `changeNetworks(id, action)`: [Networks](#networks-383).
 - `apps`, `setAppOn`; `connections` (with their tools and approval modes), `signIn(id)` (the
   provider's address and a promise for the hub's word), `setApproval(connection, tool, mode)`
   (both directions apply at once; the undo is the same call back).
@@ -287,6 +289,43 @@ starts only in front. Delay the updated view to race two presses, then disconnec
 reader, edit on the other and delay the returning reader’s watch. Check the last list
 stays disabled. Keep a copy across replacement, let the other expire and remove a reader.
 To exercise an older hub, omit a live operation from the welcome as in the owner tests.
+
+## Networks (#383)
+
+A shrimp's page › **Networks** (`screens/networks.tsx`, `#/shrimps/<id>/networks`;
+[ADR 0019](../adr/0019-networks.md), the hub's side in
+[hub.md](hub.md#a-shrimps-networks-networks)). The pane shows only while the shrimp's item says
+`networks` and the hub knows the request.
+
+- **Wi-Fi:** up to eight saved networks, the one it is on marked "Connected now". That one can't
+  be changed or forgotten here (USB does). The others open a sheet: a new password, or Forget,
+  which asks first. **Add** takes a name as typed, spaces included (one at either end is pointed
+  out), and it need not be in reach. At eight Add waits, and nothing is dropped to make room.
+- **Open is a choice** (Has one | Open), never what an empty password field means.
+- **Remote access** (a board that can use Tailscale): On and Off each open a sheet that says what
+  follows, above all that switching it off while the shrimp uses it takes it offline. Orange only
+  while the shrimp shows its QR code; the app never gets the code or its link. **Remove its
+  sign-in** is there when it is off too: `disable` keeps the key, and the state can't say whether
+  there is one.
+- **Asking the board** (`hub/networks.ts`, `NetworkBook`, shared by the real client and the mock):
+  one request at a time per shrimp. The page asks when it opens, when it comes back to the front
+  and every 3 s while signing in is under way; Refresh asks at any time. Under a sheet it rests. The
+  last answer stays readable through a drop, without its actions.
+- **A change is sent once.** One waiting behind a list when the link drops is refused, never kept
+  for the next link. Without an answer the sheet says it may have been made.
+- **Passwords** live in the open sheet and the one request; the app stores none. The field is a
+  real password field (screen readers don't read it out, keyboards don't learn it) with
+  `autocomplete="off"`, outside any form, and the marks some password managers take as "not
+  yours". A browser or a password manager may still offer to keep what is typed, or to fill one
+  in: that is the person's setting, and the app can't rule it out. **Show** makes it plain text
+  until pressed again.
+- **Names** stay out of the address and the history:
+  a sheet's route has a word made up for this run (`pickOf`).
+
+On the mock: `?fixture=networks&networks=<flags>#/shrimps/desk/networks`, comma-separated `one`,
+`full`, `fail`, `offline`, `hub` (the hub isn't ready), `waiting`, `login`, `connecting`, `lan`,
+`away`, `error`. Without a state flag, Turn on walks through the sign-in. The pictures:
+`app:shots <dir> networks`.
 
 ## Headlines (#213)
 

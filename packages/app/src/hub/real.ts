@@ -24,6 +24,7 @@ import {
   type UpdatesState,
 } from "@openshrimp/protocol";
 import { browserPush, PushRefused, withPushLock, type PushPort } from "../phone/push.ts";
+import { NetworkBook, type NetworkAction, type Networks } from "./networks.ts";
 import { matchesRedirect, SIGN_IN_CHANNEL } from "./sign-in.ts";
 import {
   HubError,
@@ -168,6 +169,7 @@ export const toShrimp = (s: ShrimpItem): Shrimp => ({
   brief: s.brief || "Nothing yet",
   asks: s.asks,
   ...(s.firmware ? { firmware: s.firmware } : {}),
+  ...(s.networks ? { networks: true as const } : {}),
 });
 
 /** The `updates` topic as the screens take it; null for a hub that does not check at all. */
@@ -353,6 +355,9 @@ export class RealHubClient implements HubClient {
   private readonly screens = new Map<string, Live<ShrimpScreen | null>>();
   private readonly visibilityHooks = new Set<() => void>();
   private readonly events = new Set<(e: HubEvent) => void>();
+  private readonly book = new NetworkBook((shrimp, action) =>
+    this.req("networks", { shrimp, action }),
+  );
   private readonly offs: (() => void)[] = [];
   private readonly signIns = new Map<string, { redirect: string; finish: (a: string) => void }>();
   private channel: RealOptions["signInChannel"];
@@ -640,6 +645,14 @@ export class RealHubClient implements HubClient {
 
   async forgetShrimp(shrimp: string): Promise<void> {
     await this.req("forget-shrimp", { shrimp });
+  }
+
+  networks(shrimp: string): Live<Networks | null> {
+    return this.book.live(shrimp);
+  }
+
+  changeNetworks(shrimp: string, action: NetworkAction): Promise<void> {
+    return this.book.run(shrimp, action);
   }
 
   async pair(): Promise<PairingSession> {

@@ -3,6 +3,7 @@ import { useHub, useLive } from "../hub/react.tsx";
 import { HubError } from "../hub/types.ts";
 import { useNav } from "../nav/router.tsx";
 import { Thumb } from "../ui/device.tsx";
+import { Icon } from "../ui/icons.tsx";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { shrimpLabel } from "./home.tsx";
 
@@ -66,6 +67,8 @@ export function ShrimpPage({ id }: { id: string }) {
   const nav = useNav();
   const s = useLive(hub.shrimps).find((x) => x.id === id);
   if (!s) return <Gone />;
+  // A board or a hub from before #383 can't: nothing is offered then.
+  const networks = s.networks && (hub.can?.("networks") ?? true);
   const facts: [string, string][] = [
     ["Where", s.where],
     // One name, one number (round 10): the hash only where builds are told apart.
@@ -94,8 +97,22 @@ export function ShrimpPage({ id }: { id: string }) {
       <Pane alt={!s.asks} need={s.asks} style={{ justifyContent: "center", padding: "24px 28px" }}>
         <Thumb shrimp={s.id} px={240} label={shrimpLabel(s)} />
       </Pane>
+      {networks && (
+        <Pane
+          minHeight={92}
+          to={{ name: "networks", id }}
+          label="Networks: Wi-Fi and remote access"
+        >
+          <Icon name="wifi" size={32} stroke={2.4} />
+          <div className="col" style={{ padding: "14px 0" }}>
+            <div className="n">Networks</div>
+            <div className="d">Wi-Fi and remote access</div>
+          </div>
+          <Icon name="chev" />
+        </Pane>
+      )}
       {facts.map(([label, value], i) => (
-        <Pane key={label} alt={i % 2 === 1} minHeight={78}>
+        <Pane key={label} alt={i % 2 === (networks ? 0 : 1)} minHeight={78}>
           <div className="col" style={{ padding: "12px 0" }}>
             <div className="lab">{label}</div>
             <div className="t" style={{ marginTop: 4 }}>

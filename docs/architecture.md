@@ -733,7 +733,15 @@ agents domain is the first built-in one.
   87 ms): one guess per attempt for an active attacker, a fresh code per attempt,
   nothing to test offline for a passive one. The QR path carries the device's key and a 128-bit
   secret and ends in the same stored keys. One pairing core with pluggable flows (CLI code, PWA
-  QR) and transports (WebSocket now, Bluetooth later); Wi-Fi setup over USB now.
+  QR) and transports (WebSocket now, Bluetooth later). Use USB to join the first Wi-Fi network.
+- **Networks** ([ADR 0019](adr/0019-networks.md)). Once the shrimp is online, a paired phone
+  can list its networks, prepare a second one or forget one it isn't using. Both encrypted
+  links end at the hub. It forwards each edit once to that shrimp and never stores the
+  password. Only a trusted phone can add a network or turn on remote access.
+  On an S3 the owner can also sign the board into Tailscale by scanning a code on its screen.
+  The hub supplies its own tailnet address and checks the peer's tag. Its optional
+  `--tailnet` listener accepts only the encrypted device protocol from paired shrimps.
+  The phone still reaches the hub through the owner's usual HTTPS address.
 - **Firmware updates** ([ADR 0015](adr/0015-firmware-updates-over-the-air.md), accepted, not yet
   built): two 7 MB app slots, a signed manifest checked before a byte is written, and a new image
   that proves itself within 2 minutes or rolls back. A shrimp trusts the project's release keys
@@ -766,8 +774,8 @@ The C6 is the first desk device: native rendering starts there, and the S3 is a 
 headroom ([ADR 0005, amendment 1](adr/0005-hardware-and-firmware-base.md)).
 
 **Firmware** (`crates/shrimp-firmware`, Rust std on ESP-IDF via `esp-idf-svc`, its own flake and
-pinned compilers, outside the root workspace): joins Wi-Fi, connects to the hub's LAN listener
-(`--lan`) as a device, and draws the hub's scenes with the core in 48-column strips, right to
+pinned compilers, outside the root workspace): joins Wi-Fi, connects to the hub as a device
+(LAN first, with optional tailnet fallback on the S3), and draws the hub's scenes with the core in 48-column strips, right to
 left, skipping strips whose commands did not change. One loop on the main task takes the
 network's, the buttons' and the serial port's events from a channel; at rest it redraws at most
 once per batch and when a time value ticks, and between two scenes it draws the core's
@@ -797,7 +805,8 @@ hub's URL live in NVS (setup over USB, ADR 0010 amendment 34, #168): the default
 none, and `openshrimp device setup` writes them over the cable; a build with them (from `.local/`)
 writes them there once, the migration. It keeps up to 8 networks and moves to the next when one is
 gone (amendment 35), with one hub address for all of them; `openshrimp device wifi` lists and
-forgets them. CI builds the secret-free image. It comes up in
+forgets them. A separate setting on the S3 remembers the hub's tailnet address. CI builds
+the secret-free image. It comes up in
 stages (power, panel, the splash, storage, the network, touch, audio) and keeps the stage in
 progress in RTC memory: three boots in a row that die before they are healthy (a frame drawn and
 a minute up, the hub not needed) bring up **safe mode** (the panel, a calm card, the console and,

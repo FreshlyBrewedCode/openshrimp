@@ -146,6 +146,12 @@ pub fn soft(what: &'static str) {
     }
 }
 
+/// Anything but a normal boot: what is optional stays off.
+#[cfg(esp32s3)]
+pub fn safe() -> bool {
+    lock(&RECORD).is_none_or(|r| r.mode != core_boot::Mode::Normal)
+}
+
 /// `reset=panic|mode=safe|…|soft=touch` for `status`.
 pub fn fields() -> String {
     let reset = lock(&RESET).map_or("?", |r| r.name());

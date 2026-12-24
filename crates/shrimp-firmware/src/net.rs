@@ -7,7 +7,13 @@
 //! not there is anything to join (the serial `wifi-scan` needs it, and the RNG wants the radio);
 //! [`Net::join`] (re)configures it and starts the hub's link over, [`Net::leave`] stops joining.
 //! Every disconnect's reason code goes to the main loop ([`Event::WifiReason`]): a setup that
-//! tries new values tells a wrong password from a network that is not there by them.
+//! tries new values tells a wrong password from a network that is not there by them. Only
+//! [`Net::poll`] asks the station to join: the event callback used to, between a new network's
+//! disconnect and its configuration, and the station then stayed with neither (#380).
+//!
+//! **The tailnet** (ADR 0019, the S3): with it on, a connection to the pinned hub that fails over
+//! the LAN goes to the hub's address there instead (`crate::tailnet` says when). It is the same
+//! encrypted link to the same key; version 2 and pairing never take that way.
 //!
 //! **Version 3** (#132, ADR 0010): the same URL with `?v=3` ([`Net::set_next`] says which the
 //! next client asks for). The socket's handle, its generation and, once `NK` is done, the
@@ -62,7 +68,8 @@ use shrimp_core::link::Attempt;
 
 use crate::{now_us, Event};
 
-use shrimp_core::setup::Net as Values;
+use crate::tailnet::Tailnet;
+use shrimp_core::setup::{Net as Values, NetworkAction, TailnetState};
 
 /// Reconnect backoff after the link drops or a connect fails: doubles from the first to the last.
 /// It stops at 2 s: with the 2 s connect timeout below, a hub that comes back is found within
@@ -193,6 +200,17 @@ static HOLD_UNTIL_S: AtomicU32 = AtomicU32::new(0);
 static JOINING: AtomicBool = AtomicBool::new(false);
 /// Disconnects seen, so a join can tell the old association's end from the new one's start.
 static DISCONNECTS: AtomicU32 = AtomicU32::new(0);
+/// The station is off its network: [`Net::poll`] asks it to join again.
+static REJOIN: AtomicBool = AtomicBool::new(false);
+/// A change of network waits for the old one's end, whose reason says nothing about the new one.
+static SWITCHING: AtomicBool = AtomicBool::new(false);
+
+/// How long a change of network waits for the station to be off the old one (an idle station says
+/// nothing), and how long until a refused configuration or join is tried again (µs).
+const SWITCH_US: i64 = 300_000;
+const WIFI_RETRY_US: i64 = 1_000_000;
+/// While a change of network waits, how often it is looked at (µs).
+const SWITCH_POLL_US: i64 = 20_000;
 
 /// Disarm immediately, even while the main loop still drains an older batch.
 static LOST: AtomicU32 = AtomicU32::new(0);
@@ -416,8 +434,26 @@ impl Drop for Client {
     }
 }
 
+/// A network waiting to be joined: the disconnect count when the old one was left, and until
+/// when to wait for its end (µs).
+struct Switch {
+    to: Box<ClientConfiguration>,
+    seen: u32,
+    by: i64,
+}
+
 pub struct Net {
     wifi: EspWifi<'static>,
+    switch: Option<Switch>,
+    /// Nothing was asked of the station yet: it can be configured at once.
+    fresh: bool,
+    /// Not before this does the station ask to join again (µs).
+    rejoin_at: i64,
+    tailnet: Tailnet,
+    /// The current client goes over the tailnet.
+    over: bool,
+    /// The hub let us in on the current client.
+    live: bool,
     /// The hub's device URL (None: nothing to connect to).
     url: Option<String>,
     /// After a join that replaced a live association: the old one must be seen gone (a
@@ -468,9 +504,10 @@ impl Net {
                     d.reason(),
                     d.rssi()
                 );
-                drop(events.send(Event::WifiReason(d.reason())));
-                if JOINING.load(Ordering::Relaxed) && !held(now_us()) {
-                    unsafe { sys::esp_wifi_connect() };
+                REJOIN.store(true, Ordering::Relaxed);
+                // Any event also wakes the main loop, which polls.
+                if !SWITCHING.load(Ordering::Relaxed) {
+                    drop(events.send(Event::WifiReason(d.reason())));
                 }
             }
             WifiEvent::ScanDone(_) => drop(events.send(Event::ScanDone)),
@@ -478,6 +515,13 @@ impl Net {
         })?;
         let mut net = Self {
             wifi,
+            switch: None,
+            fresh: true,
+            rejoin_at: 0,
+            // Before the station starts: an identity to forget is never used again.
+            tailnet: Tailnet::boot(),
+            over: false,
+            live: false,
             url: None,
             awaiting_down: None,
             scan_at: None,
@@ -527,17 +571,25 @@ impl Net {
             },
             ..Default::default()
         };
+        let seen = DISCONNECTS.load(Ordering::Relaxed);
         if self.wifi_up {
-            self.awaiting_down = Some(DISCONNECTS.load(Ordering::Relaxed));
+            self.awaiting_down = Some(seen);
         }
         self.drop_client(now);
         self.url = Some(v.hub.clone());
         JOINING.store(true, Ordering::Relaxed);
-        // Disconnect first (a join under way or an association with the old values); the
-        // disconnect handler may ask to join again at once, which now uses the new values.
-        let _ = self.wifi.disconnect();
-        self.wifi.set_configuration(&Configuration::Client(cc))?;
-        self.wifi.connect()?;
+        if self.fresh {
+            self.apply(&cc)?;
+        } else {
+            // Off the old network first (or out of a join under way); `poll` does the rest.
+            SWITCHING.store(true, Ordering::Relaxed);
+            let _ = self.wifi.disconnect();
+            self.switch = Some(Switch {
+                to: Box::new(cc),
+                seen,
+                by: now + SWITCH_US,
+            });
+        }
         self.attempt = 0;
         self.retry_at = Some(now);
         log::info!(
@@ -549,9 +601,70 @@ impl Net {
         Ok(())
     }
 
+    /// Configures the station, which must not be joining, and asks it to join.
+    fn apply(&mut self, cc: &ClientConfiguration) -> anyhow::Result<()> {
+        self.wifi
+            .set_configuration(&Configuration::Client(cc.clone()))?;
+        self.fresh = false;
+        REJOIN.store(false, Ordering::Relaxed);
+        SWITCHING.store(false, Ordering::Relaxed);
+        self.wifi.connect()?;
+        Ok(())
+    }
+
+    /// Follows a change of network, then keeps the station joining. Returns when it next needs
+    /// to run (µs).
+    #[inline(never)]
+    fn poll_station(&mut self, now: i64) -> Option<i64> {
+        if self.holding && !held(now) {
+            self.holding = false;
+            REJOIN.store(true, Ordering::Relaxed);
+            log::info!("wifi: the drop is over");
+        }
+        if let Some(s) = self.switch.take() {
+            if DISCONNECTS.load(Ordering::Relaxed) == s.seen && now < s.by {
+                self.switch = Some(s);
+                return Some(now + SWITCH_POLL_US);
+            }
+            if let Err(e) = self.apply(&s.to) {
+                log::warn!("NUM|wifi|switch|refused|{e}");
+                if SWITCHING.load(Ordering::Relaxed) {
+                    // Not configured: the whole step again.
+                    self.switch = Some(Switch {
+                        seen: DISCONNECTS.load(Ordering::Relaxed),
+                        by: now + WIFI_RETRY_US,
+                        ..s
+                    });
+                    return Some(now + SWITCH_POLL_US);
+                }
+                REJOIN.store(true, Ordering::Relaxed);
+                self.rejoin_at = now + WIFI_RETRY_US;
+            }
+        }
+        if !JOINING.load(Ordering::Relaxed) || held(now) || !REJOIN.load(Ordering::Relaxed) {
+            return None;
+        }
+        if now < self.rejoin_at {
+            return Some(self.rejoin_at);
+        }
+        REJOIN.store(false, Ordering::Relaxed);
+        let mut info = sys::wifi_ap_record_t::default();
+        if unsafe { sys::esp_wifi_sta_get_ap_info(&mut info) } == sys::ESP_OK {
+            return None; // it is on its network after all
+        }
+        if unsafe { sys::esp_wifi_connect() } != sys::ESP_OK {
+            REJOIN.store(true, Ordering::Relaxed);
+            self.rejoin_at = now + WIFI_RETRY_US;
+            return Some(self.rejoin_at);
+        }
+        None
+    }
+
     /// Stops joining (nothing set up any more): the station leaves and the hub's link ends.
     pub fn leave(&mut self) {
         JOINING.store(false, Ordering::Relaxed);
+        SWITCHING.store(false, Ordering::Relaxed);
+        self.switch = None;
         self.url = None;
         self.drop_client(now_us());
         self.retry_at = None;
@@ -668,6 +781,17 @@ impl Net {
     /// Call every loop: follows Wi-Fi and (re)creates the WebSocket client when it is time.
     /// Returns when it next needs to run (µs), if sooner than the main loop's own tick.
     pub fn poll(&mut self) -> Option<i64> {
+        let station = self.poll_station(now_us());
+        let link = self.poll_link();
+        let tailnet = self.tailnet.poll(self.wifi_up, self.live, self.over);
+        if tailnet.cut && self.over && self.ws.is_some() {
+            // As a lost connection: the main loop ends the link.
+            let _ = self.tx.send(Event::Closed(self.generation, now_us()));
+        }
+        [station, link, tailnet.wake].into_iter().flatten().min()
+    }
+
+    fn poll_link(&mut self) -> Option<i64> {
         let now = now_us();
         if let Some(at) = self.scan_at {
             if now >= at {
@@ -682,14 +806,7 @@ impl Net {
                 }
             }
         }
-        if self.holding && !held(now) {
-            self.holding = false;
-            if JOINING.load(Ordering::Relaxed) {
-                log::info!("wifi: the drop is over, rejoining");
-                unsafe { sys::esp_wifi_connect() };
-            }
-        }
-        let mut up = self.wifi.is_up().unwrap_or(false);
+        let mut up = self.switch.is_none() && self.wifi.is_up().unwrap_or(false);
         if let Some(at) = self.awaiting_down {
             if !up || DISCONNECTS.load(Ordering::Relaxed) != at {
                 self.awaiting_down = None;
@@ -701,6 +818,7 @@ impl Net {
             self.wifi_up = up;
             let _ = self.tx.send(Event::Wifi(up, now));
             if up {
+                self.tailnet.rejoined();
                 self.retry_at = Some(now); // connect at once
                 self.attempt = 0;
             } else {
@@ -740,9 +858,15 @@ impl Net {
 
     fn connect(&mut self) {
         let Some(url) = self.url.clone() else { return };
-        let url = url.as_str();
         let Some(attempt) = self.next else { return };
         self.asks = attempt;
+        // Only to the pinned hub: its key is what says who answers there.
+        let there = (attempt == Attempt::Connect)
+            .then(|| self.tailnet.pick())
+            .flatten();
+        self.over = there.is_some();
+        let url = there.map_or(url, |a| format!("ws://{a}/device"));
+        let url = url.as_str();
         // Version 3 asks for itself in the URL; plain `/device` stays version 2 byte for byte.
         let v3;
         let url = if attempt == Attempt::Plain {
@@ -875,6 +999,7 @@ impl Net {
 
     fn drop_client(&mut self, now: i64) {
         self.open = false;
+        self.live = false;
         if self.ws.take().is_some() {
             self.schedule_retry(now);
         }
@@ -940,6 +1065,25 @@ impl Net {
     /// The hub let us in: the next drop starts the backoff from the beginning.
     pub fn welcomed(&mut self) {
         self.attempt = 0;
+        self.live = true;
+        self.tailnet.welcomed();
+    }
+
+    /// How the tailnet stands, and which way the current session goes.
+    pub fn tailnet_state(&self) -> TailnetState {
+        self.tailnet.state(self.live, self.over)
+    }
+
+    /// Enable, disable or log out of the tailnet. True: it takes a restart, once the answer is
+    /// out.
+    pub fn tailnet_set(&mut self, action: &NetworkAction) -> Result<bool, &'static str> {
+        let pinned = self.next == Some(Attempt::Connect);
+        self.tailnet.set(action, pinned, self.live && self.over)
+    }
+
+    /// The code of the tailnet's login page, while the owner is to sign in.
+    pub fn tailnet_qr(&self) -> Option<&crate::Qr> {
+        self.tailnet.qr()
     }
 
     /// The socket of client `g` closed (or never opened): drop the client, try again after the

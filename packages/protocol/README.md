@@ -158,6 +158,49 @@ The hub resolves the index against the captured stable row IDs and compares the
 binding, generation and revision synchronously with the write. Event numbers only
 correlate results. They grant no authority and cannot identify a drawing.
 
+## Networks
+
+A shrimp's saved Wi-Fi networks and its optional route over the owner's tailnet (`src/networks.ts`,
+[ADR 0019](../../docs/adr/0019-networks.md)). Only on version 3, in connect mode (the hub's key
+pinned). The `hub` intro offers `networks: true`; a shrimp that implements all of this echoes it
+in `hello`, as with `rowEdits`. An older hub's strict `hello` refuses the field, so never send it
+without the offer. The hub serves it to a paired key only.
+
+| Message           | Direction    | Fields                                                             |
+| ----------------- | ------------ | ------------------------------------------------------------------ |
+| `networks`        | hub → device | `id` (16 lowercase hex characters, random, used once), `action`    |
+| `networks-result` | device → hub | the same `id`, and either `state` or `error` (a code), exactly one |
+
+| `action`                         | What the shrimp does                                                               |
+| -------------------------------- | ---------------------------------------------------------------------------------- |
+| `{kind: "list"}`                 | Nothing but answer                                                                 |
+| `{kind: "save", ssid, password}` | Store a network or its new password. Never switch to it, and never check its range |
+| `{kind: "forget", ssid}`         | Drop a saved network                                                               |
+| `{kind: "enable", endpoint}`     | Use the tailnet when the LAN does not reach the hub, at `endpoint`                 |
+| `{kind: "disable"}`              | Stop using it, keep the tailnet sign-in                                            |
+| `{kind: "logout"}`               | Stop using it and delete the tailnet sign-in                                       |
+
+`state` is `{wifi: [{ssid, current, secured}], tailnet: {supported, enabled, state, route}}` after
+the action: at most eight networks (`NETWORKS_MAX`), each name once, at most one `current`.
+`tailnet.state` is `off`, `waiting`, `login` (the shrimp shows a QR code), `connecting`,
+`connected` or `error`; `route` is `lan` or `tailnet`, the way this link came. A board without a
+tailnet says `supported: false`, `enabled: false`, `off`, `lan`.
+
+- `ssid`: 1 to 32 bytes of UTF-8, no NUL, compared and stored as sent (no trimming). `password`:
+  empty for a network the person said is open, else 8 to 63 printable ASCII characters
+  (0x20 to 0x7e). `endpoint`: `<IPv4>:<port>` in 100.64.0.0/10 without the ranges Tailscale
+  reserves (`isTailnetIPv4`), port 1 to 65535.
+- `error`: `busy`, `full` (eight are saved; none is dropped to make room), `active` (the network in
+  use can't be changed or forgotten), `invalid`, `storage`, `unsupported`, `missing`. A code is up
+  to 32 lowercase letters and dashes; an unknown one is an ordinary failure.
+- **A password travels one way.** No answer, error or log carries one.
+- **No replay.** Handle a request once, on the link it came on, and answer on that link. After a
+  disconnect or a change of route both sides drop it. The hub waits 10 s and never sends a
+  request again; it ignores an answer whose `id` it is not waiting for.
+- A `networks-result` may be up to `MAX_NETWORKS_RESULT` (3,072 characters), more than any other
+  message from a device: eight names of characters JSON escapes do not fit 1,024. `networks`
+  itself stays below 1,024.
+
 ## Built for a small device on a slow link
 
 - **Compiled widgets.** A `define` holds no expressions: `$state` is resolved on the hub,
@@ -1235,6 +1278,10 @@ credential, an address beyond its host, or the brain log.
 **Requests:** `answer {ask, value, rev?}` (the first answer counts: `{counted: false, by, value,
 label}` when another came first), `set-approval {connection, tool, mode}` (`{before, after}`:
 the undo is the same request with `before`), `set-app {app, on}`, `forget-shrimp {shrimp}`,
+`networks {shrimp, action}` → the shrimp's `state` with `remoteAvailable` (the [actions](#networks)
+above, but `enable` carries no `endpoint`: the hub adds its own tailnet listener's, and
+`remoteAvailable` says whether it has one ready; only for a shrimp whose item says `networks: true`;
+the error's `message` is `networks: <code>` when the shrimp refused),
 `pair-open` → `{session, until}`, `pair-submit {session, proof: {kind: "qr", address} |
 {kind: "code", code}}` → `{ok: true, shrimp}` or `{ok: false, reason: "wrong-code", triesLeft}`
 / `"paused"` / `"no-shrimp"` / `"closed"`, `pair-close {session}`, `hand-over {shrimp}`,

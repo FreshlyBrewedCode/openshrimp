@@ -25,6 +25,7 @@ pub fn pins(p: gpio::Pins) -> Pins {
 }
 
 // Stack budgets in bytes. Checked against the ELF by stack-check.py.
-pub const LINK_STACK: usize = 16 * 1024;
+// With the tailnet client running one login left 516 bytes of 16 KB (spike #381).
+pub const LINK_STACK: usize = 20 * 1024;
 pub const CONSOLE_STACK: usize = 6 * 1024;
 pub const TOUCH_STACK: usize = 6 * 1024;

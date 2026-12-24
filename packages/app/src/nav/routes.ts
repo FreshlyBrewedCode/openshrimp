@@ -8,6 +8,13 @@ export type Route =
   | { name: "shrimps" }
   | { name: "shrimp"; id: string }
   | { name: "forget"; id: string }
+  /** A shrimp's Wi-Fi networks and its remote access (#383), and the sheets over them. */
+  | { name: "networks"; id: string }
+  | { name: "network-add"; id: string }
+  /** `pick` stands for a saved network in this run of the app: its name stays out of the history. */
+  | { name: "network"; id: string; pick: string }
+  | { name: "network-forget"; id: string; pick: string }
+  | { name: "remote"; id: string; step: RemoteStep }
   | { name: "pair"; first: boolean }
   | { name: "pair-code"; first: boolean }
   | { name: "paired"; id: string; first: boolean }
@@ -32,6 +39,9 @@ export type Route =
   | { name: "welcome"; step: 1 | 2 | 3 }
   | { name: "missing"; path: string };
 
+export const REMOTE_STEPS = ["on", "off", "remove"] as const;
+export type RemoteStep = (typeof REMOTE_STEPS)[number];
+
 export const HOME: Route = { name: "home" };
 
 export function parse(hash: string): Route {
@@ -39,11 +49,19 @@ export function parse(hash: string): Route {
   const [path = "/", query = ""] = raw.split("?");
   const first = new URLSearchParams(query).has("first");
   const p = path.split("/").filter(Boolean).map(decodeURIComponent);
-  const [a, b, c] = p;
+  const [a, b, c, d, e] = p;
   if (p.length === 0) return HOME;
   if (a === "shrimps") {
     if (!b) return { name: "shrimps" };
     if (c === "forget" && p.length === 3) return { name: "forget", id: b };
+    if (c === "networks") {
+      if (p.length === 3) return { name: "networks", id: b };
+      if (d === "add" && p.length === 4) return { name: "network-add", id: b };
+      if (d === "saved" && e && p.length === 5) return { name: "network", id: b, pick: e };
+      if (d === "forget" && e && p.length === 5) return { name: "network-forget", id: b, pick: e };
+      const step = REMOTE_STEPS.find((x) => x === e);
+      if (d === "remote" && step && p.length === 5) return { name: "remote", id: b, step };
+    }
     if (p.length === 2) return { name: "shrimp", id: b };
   }
   if (a === "pair") {
@@ -89,6 +107,16 @@ export function format(r: Route): string {
       return `/shrimps/${enc(r.id)}`;
     case "forget":
       return `/shrimps/${enc(r.id)}/forget`;
+    case "networks":
+      return `/shrimps/${enc(r.id)}/networks`;
+    case "network-add":
+      return `/shrimps/${enc(r.id)}/networks/add`;
+    case "network":
+      return `/shrimps/${enc(r.id)}/networks/saved/${enc(r.pick)}`;
+    case "network-forget":
+      return `/shrimps/${enc(r.id)}/networks/forget/${enc(r.pick)}`;
+    case "remote":
+      return `/shrimps/${enc(r.id)}/networks/remote/${r.step}`;
     case "pair":
       return `/pair${q}`;
     case "pair-code":
@@ -142,7 +170,13 @@ export function parentOf(r: Route): Route {
     case "shrimp":
       return { name: "shrimps" };
     case "forget":
+    case "networks":
       return { name: "shrimp", id: r.id };
+    case "network-add":
+    case "network":
+    case "network-forget":
+    case "remote":
+      return { name: "networks", id: r.id };
     case "headlines":
       return { name: "role", id: "cheap" };
     case "pair":
@@ -174,6 +208,11 @@ export function under(r: Route): Route | null {
       return { name: "connections" };
     case "forget":
       return { name: "shrimp", id: r.id };
+    case "network-add":
+    case "network":
+    case "network-forget":
+    case "remote":
+      return { name: "networks", id: r.id };
     case "this-phone":
       return { name: "settings" };
     default:

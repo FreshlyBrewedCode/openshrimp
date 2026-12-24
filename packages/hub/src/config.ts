@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isTailnetIPv4 } from "@openshrimp/protocol";
 import { AGENTS_VIEWS, type AgentsView } from "./agents.ts";
 import { WIDGET_ORDERS, type WidgetOrder } from "./order.ts";
 
@@ -47,6 +48,30 @@ export function lanListen(
 }
 
 /** `0.0.0.0` and `::` (every address): such a listener can't share the loopback listener's port. */
+
+/** Where the tailnet listener binds: this machine's Tailscale IPv4 address (tailnet.ts). */
+export type TailnetListen = LanListen;
+
+/**
+ * `--tailnet <address>[:port]` (env `OPENSHRIMP_TAILNET`): also listen on this machine's own
+ * Tailscale IPv4 address, for shrimps away from home (tailnet.ts). The port defaults to the
+ * hub's own. Off (null) when unset. Anything but an address in Tailscale's range refuses to
+ * start; that it is this machine's is asked of Tailscale before the hub listens there.
+ */
+export function tailnetListen(
+  flag?: string,
+  env: Record<string, string | undefined> = process.env,
+): TailnetListen | null {
+  const raw = (flag ?? env.OPENSHRIMP_TAILNET ?? "").trim();
+  if (raw === "" && flag === undefined) return null;
+  const m = /^([\d.]+)(?::([1-9]\d{0,4}))?$/.exec(raw);
+  const port = m?.[2] === undefined ? undefined : Number(m[2]);
+  if (!m || !isTailnetIPv4(m[1]!) || (port !== undefined && port > 65535))
+    throw new Error(
+      `--tailnet: "${raw}" is not <address>[:port] with this machine's Tailscale IPv4 address (tailscale ip -4)`,
+    );
+  return { hostname: m[1]!, ...(port !== undefined ? { port } : {}) };
+}
 
 /** `--agents-done-after <minutes>` (or the env) in ms; undefined: the hub's default. */
 export function agentsDoneAfter(

@@ -8,7 +8,7 @@ import { watchRequests } from "./apps/admin.ts";
 import { BRAIN_OWNER, BrainLog, brainFolder, Brains, type BrainsOptions } from "./brain/index.ts";
 import { BUILTIN_APPS, installBuiltins } from "./apps/builtins.ts";
 import { AppRuntime } from "./apps/runtime.ts";
-import { HOST, stateDir, type LanListen } from "./config.ts";
+import { HOST, stateDir, type LanListen, type TailnetListen } from "./config.ts";
 import { redactSecrets, type SecretStore } from "./secrets/index.ts";
 import { openData, type Data } from "./data.ts";
 import type { WidgetOrder } from "./order.ts";
@@ -33,6 +33,7 @@ import { OUTSIDE_YES_ONLY, SHRIMP_YES_ONLY, type AnswerSource } from "./connecti
 import { CONNECTIONS_API, handleCallback, handleConnectionsApi } from "./connections/oauth/api.ts";
 import { CALLBACK_PATH, STATE_WORDS } from "./connections/oauth/index.ts";
 import { listenLan, wantsV3, type DeviceSocketData } from "./lan.ts";
+import { checkTailnetLan, TailnetListener, type Tailscale } from "./tailnet.ts";
 import { type LinkKey, memoryLinkKey } from "./link-key.ts";
 import { HubLinkSession } from "./secure-link.ts";
 import { memoryDirectory } from "./device-auth.ts";
@@ -192,6 +193,10 @@ export interface ServeOptions {
   devices?: DeviceDirectory & { watch?(onChange: () => void): () => void };
   /** Also listen here for devices (`--lan`): `/device` only, paired devices only. */
   lan?: LanListen | null;
+  /** Also listen here for shrimps away from home (`--tailnet`, tailnet.ts). */
+  tailnet?: TailnetListen | null;
+  /** Tests: a stand-in for Tailscale, and where to really bind. */
+  tailnetTest?: { tailscale: Tailscale; hostname: string; source: () => string };
   /** The hub's link key (`hub-link.key`, link-key.ts); default: a new one in memory. */
   linkKey?: LinkKey;
   /** The hub's name in the handshake's `hub` message (default "OpenShrimp hub"). */
@@ -274,6 +279,8 @@ export interface Serving {
   ready: Promise<void>;
   /** The LAN listener's device URL, when `lan` was given. */
   lanUrl: string | null;
+  /** The tailnet listener, when `tailnet` was given. */
+  tailnet: TailnetListener | null;
   /** The hub's link key (its public half and fingerprint are public). */
   linkKey: LinkKey;
   /** The pairing core (its window, for tests and the CLI flow). */
@@ -305,6 +312,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   Response.json(body, { status, headers });
 
 export function serve(opts: ServeOptions): Serving {
+  if (opts.tailnet) checkTailnetLan(opts.tailnet, opts.lan ?? null);
   const baseLog =
     opts.log ?? ((line: string) => console.log(`${new Date().toISOString()} ${line}`));
   const log: Log = (line) => baseLog(redactSecrets(line)); // never a secret's value
@@ -577,6 +585,7 @@ export function serve(opts: ServeOptions): Serving {
     ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}),
     ...(opts.push?.delayMs !== undefined ? { delayMs: opts.push.delayMs } : {}),
   });
+  let tailnet: TailnetListener | null = null;
   // The owner role (ADR 0014): the phone's link, its state and its requests.
   const owner = new OwnerService({
     hub,
@@ -596,6 +605,7 @@ export function serve(opts: ServeOptions): Serving {
     push: () => push,
     pages: data?.pages ?? null,
     progress: (shrimp) => updates.progress(shrimp),
+    tailnetEndpoint: () => tailnet?.endpoint ?? null,
     clock,
     log,
     ...(opts.signInFailDelayMs !== undefined ? { failDelayMs: opts.signInFailDelayMs } : {}),
@@ -846,15 +856,15 @@ export function serve(opts: ServeOptions): Serving {
           name: hubName,
           clock,
           refusal: (line) => hub.logRefusal(line),
-          pairing,
-          phonePairing,
-          owner,
+          // On the tailnet: a paired shrimp's link and nothing else.
+          ...(ws.data.tailnet ? {} : { pairing, phonePairing, owner }),
           pairRefusal: (line) => pairRefusals.line(line),
           socket: {
             sendBinary: (bytes) => void ws.sendBinary(bytes),
             close: (code, reason) => ws.close(code, reason),
             remote: ws.data.remote,
             lan: ws.data.lan,
+            ...(ws.data.tailnet ? { tailnet: true } : {}),
             ...(ws.data.proxied ? { proxied: true } : {}),
             ...(ws.data.join ? { join: true } : {}),
           },
@@ -1268,6 +1278,21 @@ export function serve(opts: ServeOptions): Serving {
         "WARNING: --lan-allow-unsigned: ANY device on the network can connect unsigned, see the screen and answer asks. A development switch for the firmware's first link check; it goes away with the pairing task (D4, to be filed)",
       );
   }
+  if (opts.tailnet) {
+    tailnet = new TailnetListener({
+      listen: opts.tailnet,
+      port,
+      path: DEVICE_PATH,
+      websocket,
+      clock,
+      log,
+      logRefusal: (l) => hub.logRefusal(l),
+      ...(opts.tailnetTest
+        ? { tailscale: opts.tailnetTest.tailscale, test: opts.tailnetTest }
+        : {}),
+    });
+    void tailnet.start();
+  }
   // Bound (the loopback port and, with --lan, the LAN one): only now does this hub say that it
   // keeps the update state (a hub whose port was taken never claims it).
   releaseChecks?.claimPid();
@@ -1292,6 +1317,7 @@ export function serve(opts: ServeOptions): Serving {
     apps,
     ready,
     lanUrl: lanDeviceUrl,
+    tailnet,
     linkKey,
     pairing,
     phonePairing,
@@ -1329,7 +1355,7 @@ export function serve(opts: ServeOptions): Serving {
       agents.close();
       headlines.close();
       hub.close();
-      await Promise.all([server.stop(true), lan?.stop(true)]);
+      await Promise.all([server.stop(true), lan?.stop(true), tailnet?.stop()]);
     },
   };
 }

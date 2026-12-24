@@ -165,6 +165,7 @@ describe("version 3: the encrypted link", () => {
       lifeline: 1,
       gridPatches: true,
       rowEdits: true,
+      networks: true,
     });
     expect(verdict).toMatchObject({ t: "welcome", v: 3 });
     await device.until((m) => m.t === "scene");

@@ -25,6 +25,11 @@
 //!   hub's address), `setup-status`, `wifi-scan`, `setup-clear`, `wifi-list` (the saved
 //!   networks) and `wifi-forget ssid=<hex> crc=<crc32>`. Their replies are `SETUP|…`
 //!   lines on stdout; the line itself is never logged or echoed (it carries the password).
+//! - `tailnet <ip>:<port>`: reach the hub over its tailnet at this IPv4 address (100.64.0.0/10,
+//!   the hub's device listener; ADR 0019), for a paired S3 away from the hub's network. The
+//!   shrimp shows the login code. `tailnet disable` turns it off, `tailnet logout` also removes
+//!   the identity (in safe mode without the network too), `tailnet` alone says how it stands.
+//!   Replies are `TAILNET|…` lines on stdout; a change restarts the board after its reply.
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
 //!   battery), then `NUM|status_touch|…`, `NUM|status_boot|…` and `NUM|status_stack|…` (the
 //!   least stack each long-lived task has had left, `stack::log_marks`, #283).
@@ -173,6 +178,12 @@ pub fn start(tx: Sender<Event>) -> anyhow::Result<()> {
                                 if let Some(r) = shrimp_core::setup::parse(&cmd) {
                                     drop(cmd);
                                     if tx.send(Event::Setup(r)).is_err() {
+                                        return;
+                                    }
+                                    continue;
+                                }
+                                if let Some(r) = shrimp_core::setup::tailnet_command(&cmd) {
+                                    if tx.send(Event::Tailnet(r)).is_err() {
                                         return;
                                     }
                                     continue;

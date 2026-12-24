@@ -49,6 +49,7 @@ type Connected = DeviceIdentity & {
   profile: string;
   firmware: string;
   lifeline: boolean;
+  networks?: true;
 };
 
 /**
@@ -133,6 +134,7 @@ export class OwnerState {
           asks: on !== undefined && asks,
           ...(!on && Number.isFinite(seen) ? { lastSeen: seen } : {}),
           ...(fw ? { firmware: fw } : {}),
+          ...(on?.networks ? { networks: true as const } : {}),
         };
       })
       .sort((a, b) => a.name.localeCompare(b.name));

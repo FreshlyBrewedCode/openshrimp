@@ -987,6 +987,71 @@ describe("the client without a hub", () => {
     c.stop();
   });
 
+  test("a shrimp's networks: one request each, answered into the Live, never sent on a later link", async () => {
+    const port = fakePort();
+    const sent: unknown[] = [];
+    const state = {
+      wifi: [{ ssid: "Home", current: true, secured: true }],
+      tailnet: { supported: false, enabled: false, state: "off", route: "lan" },
+      remoteAvailable: false,
+    };
+    let drop: () => void = () => {};
+    let answers = true;
+    port.request = ((op: string, args: unknown) => {
+      sent.push({ op, ...(args as object) });
+      return answers
+        ? Promise.resolve(state)
+        : new Promise((_, no) => (drop = () => no(new Error())));
+    }) as never;
+    const c = new RealHubClient({ link: port, hubName: "Home hub", signInChannel: null });
+    const welcome = (ops: string[]) => ({
+      kind: "connected",
+      welcome: { owner: 1, hub: { name: "Home hub", version: "1" }, now: 0, ops },
+    });
+    const item = {
+      id: "desk",
+      name: "desk",
+      where: "",
+      online: true,
+      showing: "",
+      brief: "",
+      asks: false,
+    };
+    port.setState(welcome(["networks"]));
+    port.set("shrimps", [
+      { ...item, networks: true },
+      { ...item, id: "old" },
+    ]);
+    expect(c.shrimps.get().map((s) => s.networks)).toEqual([true, undefined]);
+    expect(c.networks("desk").get()).toBeNull();
+    await c.changeNetworks("desk", { kind: "list" });
+    expect(sent).toEqual([{ op: "networks", shrimp: "desk", action: { kind: "list" } }]);
+    expect(c.networks("desk").get()).toEqual(state as never);
+
+    // A change waiting behind a list when the link drops is refused, not kept for the next link.
+    answers = false;
+    const list = c.changeNetworks("desk", { kind: "list" }).catch((e: unknown) => e);
+    const save = c
+      .changeNetworks("desk", { kind: "save", ssid: "New", password: "12345678" })
+      .catch((e: unknown) => e);
+    port.setState({ kind: "lost", retryInMs: 500 });
+    drop();
+    expect(await list).toMatchObject({ code: "unreachable" });
+    expect(await save).toMatchObject({ code: "not-connected" });
+    answers = true;
+    port.setState(welcome(["answer"]));
+    port.set("shrimps", [item]);
+    expect(sent).toHaveLength(2);
+    // An older hub is never asked.
+    expect(await c.changeNetworks("desk", { kind: "list" }).catch((e: unknown) => e)).toMatchObject(
+      {
+        code: "unknown",
+      },
+    );
+    expect(sent).toHaveLength(2);
+    c.stop();
+  });
+
   test("an older hub gets the original question request and offers no page switch", async () => {
     const port = fakePort();
     const sent: unknown[] = [];

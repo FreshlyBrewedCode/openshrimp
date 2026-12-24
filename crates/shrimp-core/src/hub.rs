@@ -88,6 +88,10 @@ pub enum Effect {
     /// The hub keeps this shrimp on the lifeline (ADR 0015, section 5): updates only, and the
     /// firmware it can offer. The main loop shows "Your hub is older …".
     Lifeline(crate::update::lifeline::Lifeline),
+    /// The owner's phone asks about the networks (ADR 0019): answered on the pinned hub's
+    /// encrypted link only.
+    #[cfg(feature = "link")]
+    Networks(crate::setup::NetworkRequest),
     /// The hub turned the owner's Yes to going back to its firmware down (a non-fatal `error`
     /// `update`, after `update-request`): its words, for "Your hub is older …".
     UpdateRefused(String),
@@ -529,6 +533,8 @@ impl Hub {
             HubMessage::Update(o) => Effect::Update(o),
             HubMessage::UpdateCancel { id } => Effect::UpdateCancel(id),
             HubMessage::FirmwareKey(k) => Effect::FirmwareKey(k),
+            #[cfg(feature = "link")]
+            HubMessage::Networks(r) => Effect::Networks(r),
             HubMessage::Lifeline(l) => {
                 self.end_rows();
                 Effect::Lifeline(l)

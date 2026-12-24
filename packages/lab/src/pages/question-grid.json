@@ -1,0 +1,88 @@
+{
+  "agents": {
+    "db": { "state": "asking", "headline": "Which database for the orders?", "since": "2m" },
+    "build": { "state": "asking", "headline": "Delete the old build folder?", "since": "6m" },
+    "search": { "state": "asking", "headline": "How fresh must the results be?", "since": "4m" },
+    "books": { "state": "asking", "headline": "Doppelte Buchungen zusammenführen?", "since": "1m" },
+    "photos": { "state": "asking", "headline": "Keep last year's photos?", "since": "3m" },
+    "later": { "state": "deferred", "headline": "Which database for the orders?", "since": "2m" },
+    "login": { "state": "done", "headline": "Flaky login test fixed", "since": "12m" },
+    "ship": { "state": "failed", "headline": "Label printing broke", "since": "3m" },
+    "notes": { "state": "working", "headline": "Writing the release notes", "since": "9m" },
+    "logs": { "state": "quiet", "headline": "Looking at the logs", "since": "1h" },
+    "terminal": { "state": "attention", "headline": "Check the terminal", "since": "1m" }
+  },
+  "screens": [
+    [{ "h": 240, "project": "webshop", "agents": ["db"] }],
+    [{ "h": 240, "project": "webshop", "agents": ["db", "terminal"] }],
+    [{ "h": 240, "project": "haushaltsbuch-import", "agents": ["books", "login", "notes"] }],
+    [
+      {
+        "h": 240,
+        "project": "webshop",
+        "agents": [
+          "build",
+          "search",
+          "db",
+          "ship",
+          "login",
+          "login",
+          "notes",
+          "notes",
+          "notes",
+          "notes",
+          "logs",
+          "logs"
+        ]
+      }
+    ],
+    [
+      {
+        "h": 240,
+        "project": "webshop",
+        "agents": ["build", "search", "db", "login", "notes", "notes", "logs"],
+        "pointer": 1
+      }
+    ],
+    [
+      {
+        "h": 240,
+        "project": "webshop",
+        "agents": ["build", "search", "db", "login", "notes"],
+        "pointer": 3
+      }
+    ],
+    [
+      {
+        "h": 240,
+        "project": "webshop",
+        "agents": ["login", "later", "notes", "notes", "logs"],
+        "pointer": 1
+      }
+    ],
+    [
+      { "h": 119, "project": "webshop", "agents": ["build", "search", "db", "login", "notes"] },
+      { "h": 119, "timer": "calm2" }
+    ],
+    [
+      { "h": 119, "project": "webshop", "agents": ["build", "search", "db", "login", "notes"] },
+      { "h": 119, "project": "haushaltsbuch-import", "agents": ["books", "login", "notes"] }
+    ],
+    [
+      { "h": 79, "project": "webshop", "agents": ["build", "search", "db", "login", "notes"] },
+      { "h": 78, "project": "haushaltsbuch-import", "agents": ["books", "login", "notes"] },
+      { "h": 79, "project": "garden-notes", "agents": ["photos", "notes"] }
+    ],
+    [
+      { "h": 59, "project": "webshop", "agents": ["build", "search", "db", "login", "notes"] },
+      { "h": 58, "project": "garden-notes", "agents": ["photos", "notes"] },
+      { "h": 59, "project": "haushaltsbuch-import", "agents": ["books", "login", "notes"] },
+      { "h": 58, "timer": "black" }
+    ],
+    [
+      { "h": 34, "project": "webshop", "agents": ["build", "search", "db", "login", "notes"] },
+      { "h": 168, "project": "haushaltsbuch-import", "agents": ["books", "login", "notes"] },
+      { "h": 34, "timer": "calm2" }
+    ]
+  ]
+}

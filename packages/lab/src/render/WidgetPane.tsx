@@ -9,7 +9,14 @@ import { useMemo, type CSSProperties } from "react";
 import type { Draw, TextDraw } from "./draw.ts";
 import { FONT_FAMILY } from "./fonts.ts";
 import { Glyph } from "./Glyph.tsx";
-import { layoutWidget, normalizeCorners, type Corners, type Hit, type Size } from "./layout.ts";
+import {
+  layoutWidget,
+  normalizeCorners,
+  type Corners,
+  type Hit,
+  type Layout,
+  type Size,
+} from "./layout.ts";
 import { canvasMeasure, type Measure } from "./measure.ts";
 import { Qr, qrModules } from "./Qr.tsx";
 
@@ -51,6 +58,17 @@ export function WidgetPane({
 }: WidgetPaneProps) {
   const resolved = useMemo(() => resolveWidget(widget, now), [widget, now]);
   const layout = layoutWidget(resolved, size, { measure, corners, surface, step, checklist });
+  return <LayoutPane {...{ layout, size, corners, className, onInput }} />;
+}
+
+/** Paint an already laid out pane, including host-only display inputs. */
+export function LayoutPane({
+  layout,
+  size,
+  corners,
+  className,
+  onInput,
+}: Pick<WidgetPaneProps, "size" | "corners" | "className" | "onInput"> & { layout: Layout }) {
   const c = normalizeCorners(corners);
   const style: CSSProperties = {
     position: "relative",

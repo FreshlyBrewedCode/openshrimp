@@ -5,12 +5,13 @@
 //! `OPENSHRIMP_WIFI_PASS` and `OPENSHRIMP_WS_URL` (`with-env.sh`, today's private builds) writes
 //! them into the record on the first boot that finds none, and from then on the record wins. A
 //! firmware built without them (the default: CI, shared images) reads the record, or shows "Set
-//! me up over USB" when there is none. Only the key `setup` is written; the device key, the
-//! version 2 binding, the pinned hub and the settings are never touched.
+//! me up over USB" when there is none. Only the keys `setup` and `wifi` (the saved networks) are
+//! written; the device key, the version 2 binding, the pinned hub and the settings are never
+//! touched.
 
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use shrimp_core::link::store::NAMESPACE;
-use shrimp_core::setup::{self, Boot, Net};
+use shrimp_core::setup::{self, Boot, List, Net, Wifi};
 
 use crate::keys::Nvs;
 
@@ -41,8 +42,9 @@ impl Record {
     }
 
     /// The values to start with, after the migration rule (and its write). Also whether this
-    /// build carries values of its own. Nothing here logs a value: only where it came from.
-    pub fn boot(&mut self) -> (Boot, bool) {
+    /// build carries values of its own, and the saved networks. Nothing here logs a value: only
+    /// where it came from.
+    pub fn boot(&mut self) -> (Boot, bool, List) {
         // Keeps the marker in the image (the linker drops what nothing reads).
         core::hint::black_box(&BUILD_SETUP_MARK);
         let baked = baked();
@@ -54,26 +56,36 @@ impl Record {
             setup::Loaded::Malformed => "a damaged record",
             setup::Loaded::Unreadable => "nothing readable",
         };
+        let list = setup::load_list_for(&mut Nvs(&self.nvs), &loaded).unwrap_or_else(|e| {
+            log::warn!("setup: the saved networks were not cleared ({e})");
+            List::Unreadable
+        });
+        let saved = match &list {
+            List::None => "none".into(),
+            List::Some(l) => l.len().to_string(),
+            List::Malformed => "damaged".into(),
+            List::Unreadable => "unreadable".into(),
+        };
         let b = setup::boot(loaded, baked);
         if b.write {
             if let Some(n) = &b.net {
-                match self.save(n) {
+                match setup::save(&mut Nvs(&self.nvs), n) {
                     Ok(()) => log::info!("setup: this build's Wi-Fi and hub written to NVS (the migration); NVS wins from now on"),
                     Err(e) => log::warn!("setup: writing this build's values failed ({e}); used for this boot only"),
                 }
             }
         }
         log::info!(
-            "NUM|setup|boot|nvs={what}|source={}|baked={has_baked}|set_up={}",
+            "NUM|setup|boot|nvs={what}|source={}|baked={has_baked}|set_up={}|list={saved}",
             b.source.name(),
             b.net.is_some()
         );
-        (b, has_baked)
+        (b, has_baked, list)
     }
 
     /// The values to start with when there is no record to read (storage is off in safe mode,
     /// or the namespace did not open): this build's own, for this boot only, never written.
-    pub fn boot_without() -> (Boot, bool) {
+    pub fn boot_without() -> (Boot, bool, List) {
         let baked = baked();
         let has_baked = baked.is_some();
         let b = setup::boot(setup::Loaded::Unreadable, baked);
@@ -82,11 +94,17 @@ impl Record {
             b.source.name(),
             b.net.is_some()
         );
-        (b, has_baked)
+        (b, has_baked, List::Unreadable)
     }
 
-    pub fn save(&mut self, n: &Net) -> anyhow::Result<()> {
-        setup::save(&mut Nvs(&self.nvs), n)?;
+    pub fn save(&mut self, n: &Net, list: Option<&[Wifi]>) -> anyhow::Result<()> {
+        setup::save_all(&mut Nvs(&self.nvs), n, list)?;
+        Ok(())
+    }
+
+    /// What is left after a network was forgotten.
+    pub fn save_forgotten(&mut self, n: Option<&Net>, list: &[Wifi]) -> anyhow::Result<()> {
+        setup::save_forgotten(&mut Nvs(&self.nvs), n, list)?;
         Ok(())
     }
 

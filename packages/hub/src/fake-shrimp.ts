@@ -5,7 +5,8 @@ import { crc32 } from "./device-setup.ts";
 /**
  * A fake shrimp on a pseudo-terminal, for testing `device setup` end to end (tests only): the
  * CLI opens the pty's other end as it would `/dev/ttyACM0`, with `stty` and plain file I/O; this
- * side answers like the firmware (`shrimp_core::setup`): `setup-status`, `wifi-scan`, `setup`
+ * side answers like the firmware (`shrimp_core::setup`): `setup-status`, `wifi-scan`, `setup`,
+ * `wifi-list`, `wifi-forget`
  * (the CRC and the hex checked), its log lines in between. Linux only (`posix_openpt` from libc
  * through `bun:ffi`).
  */
@@ -61,6 +62,10 @@ export class FakeShrimp {
   /** Every line the device received (the tests look for what crossed the cable). */
   readonly received: string[] = [];
   kept: Kept | null;
+  /** The saved networks besides the kept one; null: firmware from before them. */
+  others: Omit<Kept, "hub">[] | null = [];
+  /** Its memory refuses writes. */
+  readOnly = false;
   paired = false;
   /** Whether the hub at the kept address answers. */
   hubReachable = true;
@@ -118,7 +123,24 @@ export class FakeShrimp {
       `link=${k && this.hubReachable ? "open" : "down"}`,
       `paired=${this.paired ? "yes" : "no"}`,
       "last=none",
+      ...(this.others ? [`saved=${this.nets().length}`] : []),
     ].join("|");
+  }
+
+  private nets(): Omit<Kept, "hub">[] {
+    return [...(this.others ?? []), ...(this.kept ? [this.kept] : [])];
+  }
+
+  private forget(l: string) {
+    const m = /^(wifi-forget ssid=([0-9a-f]+)) crc=([0-9a-f]{8})$/.exec(l);
+    if (!m || crc32(Buffer.from(m[1]!)) !== parseInt(m[3]!, 16))
+      return this.say("SETUP|error|bad-crc");
+    if (this.readOnly) return this.say("SETUP|error|not-saved");
+    const left = this.nets().filter((n) => n.ssid !== unhex(m[2]!));
+    const last = left.at(-1);
+    this.kept = last ? { ...last, hub: this.kept!.hub } : null;
+    this.others = left.slice(0, -1);
+    this.say(`SETUP|forgot|left=${left.length}`);
   }
 
   private line(l: string) {
@@ -136,6 +158,15 @@ export class FakeShrimp {
       }, 20);
       return;
     }
+    if (this.others && l === "wifi-list") {
+      const nets = this.nets();
+      for (const n of nets)
+        this.say(
+          `SETUP|net|ssid=${hex(n.ssid)}|pass=${n.pass ? "set" : "open"}|current=${n.ssid === this.kept?.ssid ? "yes" : "no"}`,
+        );
+      return this.say(`SETUP|nets|n=${nets.length}|max=8`);
+    }
+    if (this.others && l.startsWith("wifi-forget ")) return this.forget(l);
     if (!l.startsWith("setup ")) return;
     const at = l.lastIndexOf(" crc=");
     const body = l.slice(0, at);
@@ -158,6 +189,8 @@ export class FakeShrimp {
     }
     const hub = f.hub ?? this.kept?.hub;
     if (!hub) return this.say("SETUP|error|no-hub");
+    if (this.nets().length >= 8 && !this.nets().some((n) => n.ssid === f.ssid))
+      return this.say("SETUP|error|full");
     this.say("SETUP|accepted|trying");
     const net = this.networks[f.ssid];
     setTimeout(() => {
@@ -169,7 +202,9 @@ export class FakeShrimp {
         this.say("SETUP|fail|wrong-password|reason=15");
         return this.say(`SETUP|kept|${this.kept ? "old" : "none"}`);
       }
+      if (this.others) this.others = this.nets().filter((n) => n.ssid !== f.ssid);
       this.kept = { ssid: f.ssid!, pass: f.pass!, hub };
+      if (this.readOnly) this.say("SETUP|error|not-saved");
       this.say("SETUP|joined");
       if (this.hubReachable) setTimeout(() => this.say("SETUP|hub|reached"), 30);
     }, 40);

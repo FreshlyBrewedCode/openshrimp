@@ -19,6 +19,8 @@ import { findPorts, openSerial, SerialError, type LinePort, type PortCandidate }
  *                                        the hub answers
  *   setup hub=<hex> crc=…              → SETUP|saved|hub (the hub's address alone, kept at once)
  *   setup-clear                        → SETUP|cleared
+ *   wifi-list                          → SETUP|net|ssid=<hex>|pass=set|open|current=yes|no …, SETUP|nets|n=<k>|max=<k>
+ *   wifi-forget ssid=<hex> crc=…       → SETUP|forgot|left=<k>
  *   anything refused                   → SETUP|error|<code>
  *
  * **The password** goes from a hidden prompt (or `--wifi-password-file`) into one write to the
@@ -40,6 +42,8 @@ export interface Status {
   link: string;
   paired: boolean;
   last: string;
+  /** How many networks it keeps; null: firmware that keeps one only. */
+  saved: number | null;
 }
 
 export interface Network {
@@ -113,9 +117,14 @@ export function setupLine(o: { wifi?: { ssid: string; pass: string }; hub?: stri
   let body = "setup";
   if (o.wifi) body += ` ssid=${hex(o.wifi.ssid)} pass=${hex(o.wifi.pass)}`;
   if (o.hub !== undefined) body += ` hub=${hex(o.hub)}`;
-  const crc = crc32(Buffer.from(body, "utf8")).toString(16).padStart(8, "0");
-  return `${body} crc=${crc}`;
+  return withCrc(body);
 }
+
+/** The `wifi-forget` line. */
+export const forgetLine = (ssid: string): string => withCrc(`wifi-forget ssid=${hex(ssid)}`);
+
+const withCrc = (body: string): string =>
+  `${body} crc=${crc32(Buffer.from(body, "utf8")).toString(16).padStart(8, "0")}`;
 
 /** A device reply in a line (a log line may run into it): its fields after `SETUP`. */
 export function reply(line: string): string[] | null {
@@ -143,6 +152,7 @@ export function parseStatus(parts: string[]): Status {
     link: f.link ?? "?",
     paired: f.paired === "yes",
     last: f.last ?? "none",
+    saved: f.saved === undefined ? null : Number(f.saved),
   };
 }
 
@@ -237,14 +247,27 @@ export async function runningHubLan(
 // ---------------------------------------------------------------------------------------------
 // The command
 
-export async function setupCommand(o: SetupOptions): Promise<number> {
+type CableOptions = Pick<
+  SetupOptions,
+  "serial" | "ask" | "out" | "err" | "findPorts" | "open" | "waits"
+>;
+
+interface Cable {
+  path: string;
+  port: LinePort;
+  command: (line: string) => void;
+  /** A reply of one of these kinds (`SETUP|<kind>|…`), the parts after `SETUP`. */
+  awaitReply: (kinds: string[], ms: number) => Promise<string[] | null>;
+  /** What the shrimp has; null (said why) when nothing on the port answers. */
+  status: () => Promise<Status | null>;
+}
+
+/** Finds and opens the shrimp's serial port; null (said why) without one. */
+async function openCable(o: CableOptions): Promise<Cable | null> {
   const out = o.out ?? console.log;
   const err = o.err ?? console.error;
   const waits = { ...WAITS, ...o.waits };
-  // The chosen network is open (the scan said so): no password to ask.
-  let networkOpen = false;
 
-  // 1. The port.
   let path = o.serial;
   if (!path) {
     const all = (o.findPorts ?? (() => findPorts()))();
@@ -259,19 +282,19 @@ export async function setupCommand(o: SetupOptions): Promise<number> {
       const i = Number(a?.trim() || "1");
       if (!Number.isInteger(i) || i < 1 || i > esp.length) {
         err("No port chosen: name it with --serial <port>.");
-        return 1;
+        return null;
       }
       path = esp[i - 1]!.path;
     } else if (all.length) {
       err("No Espressif board on USB. Serial ports found:");
       for (const p of all) err(`  ${describe(p)}`);
-      err("If one of them is the shrimp: openshrimp device setup --serial <port>");
-      return 1;
+      err("If one of them is the shrimp, name it: --serial <port>");
+      return null;
     } else {
       err(
         "No shrimp found on USB. Plug it in with a data cable (some cables only charge), or name the port: --serial /dev/ttyACM0",
       );
-      return 1;
+      return null;
     }
   }
 
@@ -281,15 +304,10 @@ export async function setupCommand(o: SetupOptions): Promise<number> {
   } catch (e) {
     if (!(e instanceof SerialError)) throw e;
     err(portMessage(e, path));
-    return 1;
+    return null;
   }
 
-  const ask = async (q: string, fallback = ""): Promise<string> => {
-    const a = await o.ask(q);
-    return a === null ? fallback : a.trim() || fallback;
-  };
-  // A reply of one of these kinds (`SETUP|<kind>|…`), the parts after `SETUP`.
-  const awaitReply = async (kinds: string[], ms: number): Promise<string[] | null> => {
+  const awaitReply: Cable["awaitReply"] = async (kinds, ms) => {
     const l = await port.next((line) => {
       const r = reply(line);
       return r !== null && kinds.includes(r[0]!);
@@ -309,20 +327,140 @@ export async function setupCommand(o: SetupOptions): Promise<number> {
       const r = await awaitReply(["status"], waits.status);
       if (r) return parseStatus(r);
     }
+    err(
+      port.gone
+        ? `The device on ${path} went away (${port.gone}).`
+        : `No answer from the device on ${path}. Is it a shrimp? Firmware from before device setup does not answer: flash a newer one (docs/agents/firmware.md).`,
+    );
     return null;
+  };
+  return { path, port, command, awaitReply, status };
+}
+
+export interface WifiOptions extends CableOptions {
+  /** Forget a network (its name, or null: asked from the list) instead of listing them. */
+  forget?: string | null;
+}
+
+/** `openshrimp device wifi`: the networks a shrimp on the USB cable has saved, and forgetting one. */
+export async function wifiCommand(o: WifiOptions): Promise<number> {
+  const out = o.out ?? console.log;
+  const err = o.err ?? console.error;
+  const waits = { ...WAITS, ...o.waits };
+  const cable = await openCable(o);
+  if (!cable) return 1;
+  const { port, command, awaitReply } = cable;
+  try {
+    const now = await cable.status();
+    if (!now) return 1;
+    if (now.saved === null) {
+      err("This shrimp's firmware keeps one Wi-Fi network only: update it to save several.");
+      return 1;
+    }
+
+    command("wifi-list");
+    const nets: { ssid: string; open: boolean; current: boolean }[] = [];
+    let max = "?";
+    for (;;) {
+      const r = await awaitReply(["net", "nets", "error"], waits.accept);
+      if (!r) {
+        err(`The shrimp did not list its networks (${port.gone ?? "no reply"}). Try again.`);
+        return 1;
+      }
+      const f = fieldsOf(r);
+      if (r[0] === "error") {
+        err(refusal(r[1] ?? "?"));
+        return 1;
+      }
+      if (r[0] === "nets") {
+        if (Number(f.n) !== nets.length) {
+          err("The list arrived incomplete. Try again.");
+          return 1;
+        }
+        max = f.max ?? max;
+        break;
+      }
+      nets.push({
+        ssid: unhex(f.ssid ?? ""),
+        open: f.pass === "open",
+        current: f.current === "yes",
+      });
+    }
+    const show = () => {
+      out(`Saved Wi-Fi networks (${nets.length} of ${max}):`);
+      nets.forEach((n, i) => {
+        const notes = [
+          n.open ? "open network" : "password set",
+          ...(n.current ? [now.wifi === "up" ? "joined" : "joined last"] : []),
+        ];
+        out(`  ${i + 1}  ${n.ssid}  (${notes.join(", ")})`);
+      });
+    };
+    if (!nets.length) {
+      out("No saved Wi-Fi networks: openshrimp device setup");
+      return o.forget === undefined ? 0 : 1;
+    }
+    if (o.forget === undefined) {
+      show();
+      return 0;
+    }
+
+    let name = o.forget;
+    if (name === null) {
+      show();
+      const a = await o.ask(`Which one to forget? [1-${nets.length}]: `);
+      name = /^\d+$/.test(a?.trim() ?? "") ? (nets[Number(a) - 1]?.ssid ?? null) : null;
+      if (name === null) {
+        err("No network chosen: nothing was forgotten.");
+        return 1;
+      }
+    }
+    if (!nets.some((n) => n.ssid === name)) {
+      err(`The shrimp has no saved network ${quote(name)}.`);
+      show();
+      return 1;
+    }
+    command(forgetLine(name));
+    const r = await awaitReply(["forgot", "error"], waits.accept);
+    if (r?.[0] !== "forgot") {
+      err(
+        r
+          ? refusal(r[1] ?? "?")
+          : `The shrimp did not say whether it forgot ${quote(name)} (${port.gone ?? "no reply"}): look with openshrimp device wifi.`,
+      );
+      return 1;
+    }
+    out(`Forgot ${quote(name)}.`);
+    if (fieldsOf(r).left === "0")
+      out(
+        "It was the last one: the shrimp waits to be set up again (openshrimp device setup). It stays paired.",
+      );
+    return 0;
+  } finally {
+    port.close();
+  }
+}
+
+export async function setupCommand(o: SetupOptions): Promise<number> {
+  const out = o.out ?? console.log;
+  const err = o.err ?? console.error;
+  const waits = { ...WAITS, ...o.waits };
+  // The chosen network is open (the scan said so): no password to ask.
+  let networkOpen = false;
+
+  // 1. The port.
+  const cable = await openCable(o);
+  if (!cable) return 1;
+  const { path, port, command, awaitReply, status } = cable;
+  const ask = async (q: string, fallback = ""): Promise<string> => {
+    const a = await o.ask(q);
+    return a === null ? fallback : a.trim() || fallback;
   };
 
   try {
     // 2. Is it a shrimp that knows setup?
     const now = await status();
-    if (!now) {
-      err(
-        port.gone
-          ? `The device on ${path} went away (${port.gone}).`
-          : `No answer from the device on ${path}. Is it a shrimp? Firmware from before device setup does not answer: flash a newer one (docs/agents/firmware.md).`,
-      );
-      return 1;
-    }
+    if (!now) return 1;
     showStatus(now, path, out);
     if (o.statusOnly) return 0;
 
@@ -369,7 +507,11 @@ export async function setupCommand(o: SetupOptions): Promise<number> {
         break;
       }
       out(`Joining ${quote(wifi.ssid)}…`);
-      const r = await awaitReply(["joined", "fail"], waits.join);
+      const r = await awaitReply(["joined", "fail", "error"], waits.join);
+      if (r?.[0] === "error") {
+        err(refusal(r[1] ?? "?"));
+        return 1;
+      }
       if (r?.[0] === "joined") {
         out(`Joined ${quote(wifi.ssid)}.`);
         break;
@@ -525,7 +667,10 @@ function showStatus(s: Status, path: string, out: Out) {
   }
   const pass =
     s.pass === "open" ? "open network" : s.pass === "set" ? "password set" : "no password";
-  out(`  Wi-Fi  ${quote(s.ssid)} (${pass}), ${s.wifi === "up" ? "joined" : "not joined now"}`);
+  const others = (s.saved ?? 1) - 1;
+  out(
+    `  Wi-Fi  ${quote(s.ssid)} (${pass}), ${s.wifi === "up" ? "joined" : "not joined now"}${others > 0 ? `, ${others} more saved` : ""}`,
+  );
   out(
     `  hub    ${s.hub ? shortHub(s.hub) : "none"}${s.link === "open" ? ", connected" : ""}${s.paired ? ", paired" : ""}`,
   );
@@ -536,11 +681,11 @@ function showStatus(s: Status, path: string, out: Out) {
 function portMessage(e: SerialError, path: string): string {
   switch (e.kind) {
     case "no-device":
-      return `Nothing at ${path}: is the shrimp plugged in (with a data cable)? Without --serial, device setup looks for it.`;
+      return `Nothing at ${path}: is the shrimp plugged in (with a data cable)? Without --serial, openshrimp looks for it.`;
     case "permission":
       return `No permission to open ${path}. On Linux, join the dialout group (sudo usermod -aG dialout $USER, then log in again; NixOS: users.users.<you>.extraGroups = [ "dialout" ]).`;
     case "busy":
-      return `${e.message}: close it (a serial monitor, espflash, flash.sh) and run device setup again.`;
+      return `${e.message}: close it (a serial monitor, espflash, flash.sh) and try again.`;
     case "not-a-port":
       return `${path} is not a serial port.`;
     default:
@@ -567,6 +712,14 @@ function refusal(code: string): string {
       return `The setup line arrived damaged (${code}): run device setup again.`;
     case "not-saved":
       return "The shrimp could not save the values (its memory refused the write).";
+    case "full":
+      return "The shrimp keeps no more networks. Forget one first: openshrimp device wifi forget";
+    case "busy":
+      return "The shrimp is trying a new network: wait half a minute, then try again.";
+    case "unknown-network":
+      return "The shrimp has no saved network of that name.";
+    case "list-unreadable":
+      return "The shrimp cannot read its saved networks (newer firmware wrote them, or its memory is off this start).";
     default:
       return `The shrimp refused the setup (${code}).`;
   }

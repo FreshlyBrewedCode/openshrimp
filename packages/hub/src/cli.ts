@@ -54,7 +54,7 @@ import {
 import { deviceCommand, DEVICE_HELP, DEVICE_USAGE } from "./device-cli.ts";
 import { pairCommand } from "./cli-pair.ts";
 import { phoneCommand } from "./cli-phone.ts";
-import { runningHubLan, setupCommand } from "./device-setup.ts";
+import { runningHubLan, setupCommand, wifiCommand } from "./device-setup.ts";
 import { DeviceStore } from "./devices.ts";
 import { loadLinkKey } from "./link-key.ts";
 import { openSecretStore, redactSecrets, secretsLine, type SecretStore } from "./secrets/index.ts";
@@ -110,7 +110,7 @@ Options:
   --app-plain-http    serve: also serve the phone app on plain HTTP away from this computer (its
                       code then travels in clear). Off: HTTPS (a proxy's X-Forwarded-Proto) or loopback
   --url <address>     device invite: the address the phone should use (default: the hub's --public-url)
-  --serial <port>     device setup: the shrimp's serial port (else found on USB; --port <path> too)
+  --serial <port>     device setup, device wifi: the shrimp's serial port (else found on USB; --port <path> too)
   --wifi-ssid <name>  device setup: the Wi-Fi network (else asked, from the networks the shrimp sees)
   --wifi-password-file <file>
                       device setup: the Wi-Fi password from a file (else asked, not shown)
@@ -213,9 +213,12 @@ async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const tokens = new TokenStore(configDir(values["config-dir"]));
-  // `device setup --port /dev/ttyACM0`: a path is the shrimp's serial port, not the hub's port.
+  // `device setup --port /dev/ttyACM0` (and `device wifi`): a path is the shrimp's serial port, not the hub's port.
   const serialPort =
-    command === "device" && action === "setup" && values.port && !/^\d+$/.test(values.port)
+    command === "device" &&
+    (action === "setup" || action === "wifi") &&
+    values.port &&
+    !/^\d+$/.test(values.port)
       ? values.port
       : undefined;
   const port = resolvePort(serialPort ? undefined : values.port);
@@ -301,6 +304,19 @@ async function main(argv: string[]): Promise<number> {
         });
       },
     });
+  }
+
+  if (command === "device" && action === "wifi") {
+    const rest = positionals.slice(3);
+    const list = (arg === undefined || arg === "list") && rest.length === 0;
+    if (list || (arg === "forget" && rest.length <= 1)) {
+      const serial = values.serial ?? serialPort;
+      return wifiCommand({
+        ...(serial ? { serial } : {}),
+        ...(list ? {} : { forget: rest[0] ?? null }),
+        ask: askLine,
+      });
+    }
   }
 
   if (command === "device" && action === "pair" && !arg) {

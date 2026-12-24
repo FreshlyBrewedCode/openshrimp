@@ -22,7 +22,8 @@
 //!   rejoin: for testing link loss without touching the network.
 //! - Setup over USB (`shrimp_core::setup`, ADR 0010 section 4): `setup ssid=<hex> pass=<hex>
 //!   hub=<hex> crc=<crc32>` (new Wi-Fi, tried and kept once it joins; `hub=` alone changes the
-//!   hub's address), `setup-status`, `wifi-scan`, `setup-clear`. Their replies are `SETUP|…`
+//!   hub's address), `setup-status`, `wifi-scan`, `setup-clear`, `wifi-list` (the saved
+//!   networks) and `wifi-forget ssid=<hex> crc=<crc32>`. Their replies are `SETUP|…`
 //!   lines on stdout; the line itself is never logged or echoed (it carries the password).
 //! - `status`: one `NUM|status|…` line (link, screen, clock, events waiting, idle state,
 //!   battery), then `NUM|status_touch|…`, `NUM|status_boot|…` and `NUM|status_stack|…` (the

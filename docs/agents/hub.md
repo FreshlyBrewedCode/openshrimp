@@ -479,6 +479,19 @@ nix develop -c bun run hub device setup --keep-wifi --hub 192.0.2.20:7979       
 nix develop -c bun run hub device setup --wifi-ssid Home --wifi-password-file pw --hub 192.0.2.10:7979 --no-pair
 ```
 
+**Several Wi-Fi networks:** `device setup` again, in reach of the other network, saves that one too
+(up to 8; the same name replaces its password). When its network is gone or refuses the password,
+the shrimp tries the others by itself. The hub's address is one for all of them, the one given last:
+it must be reachable from each network.
+
+```sh
+nix develop -c bun run hub device wifi                       # the saved networks (never their passwords)
+nix develop -c bun run hub device wifi forget "Old office"   # forget one (without a name: asked from the list)
+```
+
+A full shrimp refuses a new network until one is forgotten; it never drops one by itself.
+Forgetting the last one also forgets the hub's address, not the pairing.
+
 **Serial access** is plain file I/O on the tty with `stty` (coreutils) setting raw mode, no echo
 and no hang-up on close (`serial.ts`; no native module, nothing added to `package.json`). Opening
 the port does not reset the board. **Linux:** your user in the `dialout` group. **macOS (not

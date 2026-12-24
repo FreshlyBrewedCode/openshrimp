@@ -74,7 +74,7 @@ mod stack;
 mod store;
 mod touch;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -1059,11 +1059,11 @@ fn main() -> anyhow::Result<()> {
         }
         None => None,
     };
-    let (boot_values, baked) = match record.as_mut() {
+    let (boot_values, baked, saved) = match record.as_mut() {
         Some(r) => r.boot(),
         None => setup::Record::boot_without(),
     };
-    let mut set_up = shrimp_core::setup::Setup::new(&boot_values, baked);
+    let mut set_up = shrimp_core::setup::Setup::new(&boot_values, baked).with_saved(saved);
     // The station starts whenever the network is on, set up or not (`wifi-scan` needs it, and
     // the key's RNG the radio).
     let mut handshakes = net_on.then(|| link::Worker::new(tx.clone()));
@@ -2082,7 +2082,7 @@ fn main() -> anyhow::Result<()> {
         if let Some(t) = net.as_mut().and_then(|n| n.poll()) {
             wake = wake.min(t);
         }
-        // A setup trial gives up at its deadline.
+        // A setup trial gives up at its deadline, a saved network's turn ends at its own.
         if let Some(d) = set_up.deadline() {
             wake = wake.min(d * 1000);
         }
@@ -2881,11 +2881,13 @@ fn main() -> anyhow::Result<()> {
                         t_wifi_up = Some(t);
                         log_heap("wifi_up");
                         why = Why::Hub;
-                        // New values being tried have joined: they are kept now.
-                        setup_acts.extend(set_up.wifi_up());
+                        // New values being tried have joined: they are kept now. Another saved
+                        // network than last time: the next boot starts with it.
+                        setup_acts.extend(set_up.wifi_up(n.ssid().as_deref()));
                         clock.start_sntp();
                     } else {
                         log::warn!("wifi: link down");
+                        set_up.wifi_down();
                         if link != Link::Down || handshake.is_some() {
                             // Wi-Fi is down already: the screen says so (or the plan's own).
                             link_ended!(n, t, Ending::Lost);
@@ -3385,10 +3387,13 @@ fn main() -> anyhow::Result<()> {
             }
         } }
 
-        // Setup over USB: a trial that has not joined in time gives up; then what the setup
-        // asked for (`shrimp_core::setup::Action`).
+        // Setup over USB: a trial that has not joined in time gives up, a saved network makes way
+        // for the next; then what the setup asked for (`shrimp_core::setup::Action`).
         setup_acts.extend(set_up.tick(now_us() / 1000));
-        for a in std::mem::take(&mut setup_acts) {
+        let held = net.as_ref().is_none_or(|n| n.held());
+        setup_acts.extend(set_up.roam(now_us() / 1000, held));
+        let mut todo = VecDeque::from(std::mem::take(&mut setup_acts));
+        handler! { while let Some(a) = todo.pop_front() {
             use shrimp_core::setup::Action as SetupAction;
             match a {
                 SetupAction::Reply(r) => println!("{r}"),
@@ -3400,10 +3405,11 @@ fn main() -> anyhow::Result<()> {
                     };
                     println!("{}", set_up.status(live));
                 }
-                SetupAction::Save(v) => match record
+                SetupAction::Save(v, list) => match record
                     .as_mut()
-                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.save(&v))
-                {
+                    .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| {
+                        r.save(&v, list.as_deref())
+                    }) {
                     Ok(()) => log::info!("NUM|setup|saved"),
                     Err(e) => {
                         log::warn!("setup: not saved ({e})");
@@ -3415,8 +3421,26 @@ fn main() -> anyhow::Result<()> {
                     .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| r.clear())
                 {
                     Ok(()) => log::info!("NUM|setup|cleared"),
-                    Err(e) => log::warn!("setup: not cleared ({e})"),
+                    Err(e) => {
+                        log::warn!("setup: not cleared ({e})");
+                        println!("{}", shrimp_core::setup::reply(&["error", "not-saved"]));
+                    }
                 },
+                SetupAction::Forget(ssid) => {
+                    let after = set_up.forget(&ssid, |v, list| {
+                        let r = record
+                            .as_mut()
+                            .map_or(Err(anyhow::anyhow!("no storage this boot")), |r| {
+                                r.save_forgotten(v, list)
+                            });
+                        match &r {
+                            Ok(()) => log::info!("NUM|setup|forgot|left={}", list.len()),
+                            Err(e) => log::warn!("setup: not forgotten ({e})"),
+                        }
+                        r.is_ok()
+                    });
+                    todo.extend(after);
+                }
                 SetupAction::WatchHub => watch_hub = true,
                 SetupAction::Scan => {
                     let started = net.as_mut().is_some_and(|n| n.scan());
@@ -3453,7 +3477,7 @@ fn main() -> anyhow::Result<()> {
                     why = Why::NotSetUp;
                 }
             }
-        }
+        } }
 
         let now = now_us();
         let now_ms = now / 1000;

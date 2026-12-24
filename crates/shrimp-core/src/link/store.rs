@@ -28,6 +28,9 @@ pub const PIN_NAME: &str = "h0_name";
 /// The Wi-Fi network and the hub's address, set over USB (`crate::setup`).
 pub const SETUP: &str = "setup";
 
+/// The saved Wi-Fi networks (`crate::setup`). Firmware from before them does not read the key.
+pub const WIFI: &str = "wifi";
+
 /// The pinned hub's **firmware key** (ADR 0015, section 2): the Ed25519 key the hub signs its
 /// owner's builds with, trusted after a Yes on the panel and kept with the hub binding. 48
 /// bytes: the hub's id (16) and the key (32). It counts only while the hub with that id is the
@@ -40,8 +43,8 @@ pub const PIN_FW_KEY: &str = "h0_fwkey";
 
 /// Every key this firmware writes or reads in the namespace (NVS keys are at most 15 bytes).
 /// The update keys are `crate::update`'s (`NVS_*`).
-pub const KEYS: [&str; 8] = [
-    SEED, HUB_ID, SETTINGS, PIN_ID, PIN_KEY, PIN_NAME, SETUP, PIN_FW_KEY,
+pub const KEYS: [&str; 9] = [
+    SEED, HUB_ID, SETTINGS, PIN_ID, PIN_KEY, PIN_NAME, SETUP, WIFI, PIN_FW_KEY,
 ];
 
 /// The hub's name is kept to this many bytes (the protocol allows 64).

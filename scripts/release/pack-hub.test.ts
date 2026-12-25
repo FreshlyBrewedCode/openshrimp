@@ -183,6 +183,7 @@ describe("the import walk", () => {
     expect(r.problems).toEqual([]);
     expect(r.reached.has("packages/hub/src/cli.ts")).toBe(true);
     expect(r.reached.has("packages/hub/src/voice/worker.ts")).toBe(true);
+    expect(r.reached.has("packages/hub/src/voice/tts-worker.ts")).toBe(true);
     expect([...r.reached].filter((p) => /test|fixtures/.test(p))).toEqual([]);
   });
 });
@@ -475,6 +476,7 @@ describe("pack, on a checkout", () => {
     pkg("packages/hub", { name: "@openshrimp/hub", dependencies: { "@openshrimp/os": "*" } });
     put(root, "packages/hub/src/cli.ts", 'import { os } from "@openshrimp/os";\nexport { os };\n');
     put(root, "packages/hub/src/voice/worker.ts", "export {};\n");
+    put(root, "packages/hub/src/voice/tts-worker.ts", "export {};\n");
     pkg("packages/os", { name: "@openshrimp/os", exports: { ".": "./src/index.ts" } });
     put(root, "packages/os/src/index.ts", "export const os = 1;\n");
     for (const p of ["protocol", "schema", "link"])

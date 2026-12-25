@@ -119,6 +119,8 @@ writes something. Agents: tests and manual checks always pass a temp `--data-dir
     fastconformer-de-int8/      the German one (CC-BY-4.0; de, de,en; 137 MB), whisper-tiny-int8/ the
     language detector (MIT; de,en; 104 MB), silero_vad.onnx the voice detector (MIT),
     ready.json                  the parts set up, written once every file matched its checksum
+    playback/<voice>/           a voice for spoken replies (openshrimp voice playback-setup, never by the hub
+                                itself): the Piper model, tokens.txt, MODEL_CARD (its source and licence)
 ```
 
 - **Writes are atomic** (temp file, fsync, rename): a crash leaves the old document or the new
@@ -2186,6 +2188,31 @@ language`, read by the hub at start; a bad file is logged and counts as `auto`; 
   `OPENSHRIMP_VOICE_TEST_LANGUAGE=de,en` for another setting than `auto`)
   `bun test packages/hub/src/voice/speech.test.ts`. The language comparison's scripts (test set,
   scoring, the table): `packages/hub/eval/voice/` (by hand, never in the gate).
+
+### Spoken replies: the local voices
+
+Code: `packages/hub/src/voice/tts*.ts`. `LocalTts` (`tts.ts`) turns text into raw 16-bit mono PCM at
+16 kHz on this machine: German `thorsten` and `kerstin`, English `ljspeech` and `norman` (Piper
+voices, 79 MB each unpacked with their espeak-ng data, 63 MB as kept here).
+
+- **Setup:** `voice playback-setup` fetches all four (~270 MB) from sherpa-onnx's releases into
+  `<data dir>/voice/playback/`. An archive's size and SHA-256 are checked before it is unpacked
+  (with the programs `tar` and `bzip2`); a voice's folder appears only when it is complete. The hub
+  never fetches one. `voice status` lists them.
+- **espeak-ng is needed too, as a program** on the hub's PATH or named in `OPENSHRIMP_ESPEAK`.
+  sherpa-onnx 2.x has no espeak-ng inside any more and ignores a voice's `dataDir`: plain text
+  handed to a Piper voice crashes the process. So `tts-phonemes.ts` runs espeak-ng for each clause
+  (text on stdin) and the worker gets phonemes. `ready()` is false without it. The hub neither
+  ships nor links espeak-ng (GPL-3.0).
+- **The worker** (`tts-worker.ts`): a Bun process of its own, as for speech to text, with at most
+  two voices loaded (a third starts it anew), one call at a time, stopped after 10 idle minutes.
+- **Limits:** 2,000 characters and four minutes of audio per call, four calls waiting, 30 s for a
+  load, 60 s for a synthesis. A call over a limit is rejected, never cut short.
+- **Privacy:** nothing is logged and no error carries the text. The worker's stderr is thrown away
+  unread, because the native code can print its input. Text and audio stay in memory.
+- **Tests:** `tts.test.ts` runs against stand-ins. The real voices, by hand:
+  `OPENSHRIMP_TTS_TEST_DATA=<a data dir after voice playback-setup> bun test
+packages/hub/src/voice/tts.test.ts` with espeak-ng on the PATH.
 
 **Try it without a board** (temp dirs and a free port; never the real config or data dir):
 

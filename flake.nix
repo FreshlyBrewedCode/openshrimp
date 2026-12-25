@@ -74,6 +74,7 @@
           packages = [
             (mkBun pkgs)
             pkgs.nodejs_24 # Astro CLI
+            pkgs.espeak-ng # Spoken replies use the phonemizer as a separate program.
             # Channel, components and targets come from rust-toolchain.toml, so
             # the shell and anything else reading that file stay in step.
             (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)

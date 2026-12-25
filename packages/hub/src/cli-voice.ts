@@ -37,6 +37,14 @@ import {
   voiceDir,
 } from "./voice/model.ts";
 import { WorkerSpeech } from "./voice/speech.ts";
+import {
+  PLAYBACK_VOICES,
+  playbackBytes,
+  playbackDir,
+  setupPlayback,
+  voiceReady,
+} from "./voice/tts-model.ts";
+import { findEspeak } from "./voice/tts-phonemes.ts";
 import { BUBBLES } from "./talk.ts";
 import { readWav } from "./voice/wav.ts";
 
@@ -45,6 +53,8 @@ import { readWav } from "./voice/wav.ts";
  *
  *   voice setup                 fetch the language setting's models into <data dir>/voice/
  *                               (checksummed; ~670 MB for auto)
+ *   voice playback-setup        fetch the four voices for spoken replies into
+ *                               <data dir>/voice/playback/ (checksummed; ~270 MB)
  *   voice status                the language setting, is it set up; the running hub's state
  *   voice language [<l>]        show or set the language: auto, de, en, de,en (voice.json in
  *                               the config dir; a running hub uses it after its next start)
@@ -56,6 +66,9 @@ import { readWav } from "./voice/wav.ts";
 
 export const VOICE_HELP = `  voice setup                    Fetch speech to text for the language setting (checksummed) into
                                  the data dir: auto or en ~670 MB, de ~137 MB, de,en ~910 MB
+  voice playback-setup           Fetch the voices for spoken replies (German thorsten and kerstin,
+                                 English ljspeech and norman; checksummed, ~270 MB) into the data
+                                 dir. Speaking also needs the program espeak-ng
   voice status                   The language setting, whether it is set up, the running hub's state
   voice language [auto|de|en|de,en]
                                  Show or set which language you speak to the device: auto
@@ -82,6 +95,9 @@ export interface VoiceCommandOptions {
   out?: Out;
   err?: Out;
 }
+
+const ESPEAK_MISSING =
+  "  espeak-ng is missing: install it (on the PATH, or name it in OPENSHRIMP_ESPEAK), nothing can be spoken without it";
 
 const FRAME_MS = 20;
 const FRAME_SAMPLES = (AUDIO_RATE * FRAME_MS) / 1000;
@@ -142,6 +158,20 @@ export async function voiceCommand(
     out("Voice is set up. A running hub picks it up at its next start.");
     return 0;
   }
+  if (action === "playback-setup" && !file) {
+    out(
+      `Voices for spoken replies: ${PLAYBACK_VOICES.join(", ")}; ${mb(playbackBytes())} to fetch, into ${playbackDir(o.dataDir)}. Each voice's source and licence: MODEL_CARD in its folder.`,
+    );
+    try {
+      await setupPlayback(o.dataDir, { say: out });
+    } catch (e) {
+      err(`voice playback-setup failed: ${(e as Error).message}`);
+      return 1;
+    }
+    out("The voices are set up.");
+    if (!findEspeak()) out(ESPEAK_MISSING);
+    return 0;
+  }
   if (action === "status" && !file) {
     out(
       `language: ${formatLanguage(config.language)}, ${describeLanguage(config.language)} (${config.ok && config.exists ? config.file : "the default"})`,
@@ -152,6 +182,11 @@ export async function voiceCommand(
       out(
         `  ${describePart(p)}: ${mb(totalBytes(PART_FILES[p]))}${partsFor(config.language).includes(p) ? "" : " (not used by this setting)"}`,
       );
+    const voices = PLAYBACK_VOICES.filter((v) => voiceReady(o.dataDir, v));
+    out(
+      `voices for spoken replies: ${voices.join(", ") || "none (openshrimp voice playback-setup)"}`,
+    );
+    if (voices.length && !findEspeak()) out(ESPEAK_MISSING);
     try {
       const res = await fetch(`http://127.0.0.1:${o.port}/health`);
       const h = (await res.json()) as { voice?: string; voiceLanguage?: string };

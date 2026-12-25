@@ -516,7 +516,7 @@ async function main(argv: string[]): Promise<number> {
     });
     if (code !== null) return code;
     console.error(
-      "usage: openshrimp voice setup | status | language [auto|de|en|de,en] | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
+      "usage: openshrimp voice setup | playback-setup | status | language [auto|de|en|de,en] | transcribe <file.wav> | say <file.wav> [--format ima-adpcm]",
     );
     return 1;
   }

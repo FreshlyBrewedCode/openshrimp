@@ -34,6 +34,9 @@
 //! frames sent, sequence numbers, gaps, overruns, failed sends, the read and send times, the level,
 //! the task's stack and the lowest free heap) and `NUM|capture|close|…`.
 
+#[cfg(esp32s3)]
+pub mod speaker;
+
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -115,6 +118,9 @@ enum Cmd {
     Stop(&'static str),
     /// Close at once if nothing is captured (an update needs the room): no linger.
     Close,
+    /// Play the hub's speech ([`speaker`]).
+    #[cfg(esp32s3)]
+    Play,
 }
 
 /// The main loop's handle on the audio task.
@@ -177,26 +183,56 @@ impl Capture {
         }
         self.id = self.id.wrapping_add(1);
         let id = self.id;
-        if !self.send(Cmd::Start { id, sink, secs }) {
-            let (tx, rx) = mpsc::channel();
-            let events = self.events.clone();
-            *ALIVE.lock().unwrap() = true;
-            let r = std::thread::Builder::new()
-                .name("audio".into())
-                .stack_size(STACK)
-                .spawn(move || task(rx, events));
-            if let Err(e) = r {
-                *ALIVE.lock().unwrap() = false;
-                log::warn!("capture: no audio task ({e})");
-                return false;
-            }
-            self.tx = Some(tx);
-            if !self.send(Cmd::Start { id, sink, secs }) {
-                return false;
-            }
+        if !self.send(Cmd::Start { id, sink, secs })
+            && !(self.spawn() && self.send(Cmd::Start { id, sink, secs }))
+        {
+            return false;
         }
         self.sink = Some((sink, id));
         true
+    }
+
+    /// Starts the audio task (none is alive).
+    fn spawn(&mut self) -> bool {
+        let (tx, rx) = mpsc::channel();
+        let events = self.events.clone();
+        *ALIVE.lock().unwrap() = true;
+        let r = std::thread::Builder::new()
+            .name("audio".into())
+            .stack_size(STACK)
+            .spawn(move || task(rx, events));
+        if let Err(e) = r {
+            *ALIVE.lock().unwrap() = false;
+            log::warn!("capture: no audio task ({e})");
+            return false;
+        }
+        self.tx = Some(tx);
+        true
+    }
+
+    /// The hub's speech, every loop: it ends with the link (`live`), for a listen and for an
+    /// update; else what waits plays, once nothing is captured (microphones that linger close
+    /// first). Returns whether it plays. Out of line: `main` is as large as Xtensa's compiler
+    /// takes.
+    #[cfg(esp32s3)]
+    #[inline(never)]
+    pub fn speak(&mut self, live: bool, updating: bool) -> bool {
+        if !live {
+            speaker::cancel("link");
+        } else if matches!(self.sink, Some((Sink::Link(_), _))) {
+            speaker::cancel("listen");
+        } else if updating {
+            speaker::cancel("update");
+        }
+        if self.sink.is_none()
+            && speaker::claim(alive())
+            && !self.send(Cmd::Play)
+            && !(self.spawn() && self.send(Cmd::Play))
+        {
+            speaker::cancel("no task");
+            speaker::release();
+        }
+        speaker::playing()
     }
 
     /// The hub took the listen: the frames kept so far, then every block, go out.
@@ -283,6 +319,14 @@ fn task(rx: Receiver<Cmd>, events: Sender<Event>) {
             log::info!("NUM|capture|released");
             log_stack("released");
             return;
+        }
+        #[cfg(esp32s3)]
+        if matches!(cmd, Cmd::Play) {
+            if let Some(d) = dev.take() {
+                d.close();
+            }
+            next = speaker::play(&rx);
+            continue;
         }
         let Cmd::Start { id, sink, secs } = cmd else {
             continue; // a Go or Stop for a capture that already ended
@@ -485,6 +529,9 @@ fn run(
                 }
             }
             Ok(Cmd::Go) | Ok(Cmd::Close) => {}
+            // Asked for just before this capture: the main loop asks again after it.
+            #[cfg(esp32s3)]
+            Ok(Cmd::Play) => speaker::release(),
             // A first press's warm capture (the null sink) becomes the listen: the codec is
             // settled, so the next block is the listen's first (#102).
             Ok(Cmd::Start {
@@ -634,9 +681,17 @@ fn to_mono(buf: &[u8], mono: &mut [i16]) {
 // ---- I2C on the PMIC's bus ----
 
 fn rd(reg: u8) -> Result<u8, i32> {
+    rd_at(ES7210, reg)
+}
+
+fn wr(reg: u8, v: u8) -> Result<(), i32> {
+    wr_at(ES7210, reg, v)
+}
+
+fn rd_at(addr: u8, reg: u8) -> Result<u8, i32> {
     let mut b = [0u8];
     let e =
-        unsafe { sys::i2c_master_write_read_device(I2C, ES7210, &reg, 1, b.as_mut_ptr(), 1, 100) };
+        unsafe { sys::i2c_master_write_read_device(I2C, addr, &reg, 1, b.as_mut_ptr(), 1, 100) };
     if e == 0 {
         Ok(b[0])
     } else {
@@ -644,9 +699,9 @@ fn rd(reg: u8) -> Result<u8, i32> {
     }
 }
 
-fn wr(reg: u8, v: u8) -> Result<(), i32> {
+fn wr_at(addr: u8, reg: u8, v: u8) -> Result<(), i32> {
     let b = [reg, v];
-    let e = unsafe { sys::i2c_master_write_to_device(I2C, ES7210, b.as_ptr(), 2, 100) };
+    let e = unsafe { sys::i2c_master_write_to_device(I2C, addr, b.as_ptr(), 2, 100) };
     if e == 0 {
         Ok(())
     } else {
@@ -771,6 +826,28 @@ unsafe extern "C" fn on_ovf(
     false
 }
 
+/// The codecs' bus: 16 kHz, 16 bit, Philips, MCLK 4.096 MHz (`-1`: no data that way).
+fn i2s_config(mode: sys::i2s_slot_mode_t, dout: i32, din: i32) -> sys::i2s_std_config_t {
+    let mut sc: sys::i2s_std_config_t = unsafe { core::mem::zeroed() };
+    sc.clk_cfg.sample_rate_hz = au::RATE;
+    sc.clk_cfg.clk_src = sys::soc_periph_i2s_clk_src_t_I2S_CLK_SRC_DEFAULT;
+    sc.clk_cfg.mclk_multiple = sys::i2s_mclk_multiple_t_I2S_MCLK_MULTIPLE_256;
+    sc.slot_cfg.data_bit_width = sys::i2s_data_bit_width_t_I2S_DATA_BIT_WIDTH_16BIT;
+    sc.slot_cfg.slot_bit_width = sys::i2s_slot_bit_width_t_I2S_SLOT_BIT_WIDTH_AUTO;
+    sc.slot_cfg.slot_mode = mode;
+    sc.slot_cfg.slot_mask = sys::i2s_std_slot_mask_t_I2S_STD_SLOT_BOTH;
+    sc.slot_cfg.ws_width = 16;
+    sc.slot_cfg.ws_pol = false;
+    sc.slot_cfg.bit_shift = true;
+    sc.slot_cfg.left_align = true;
+    sc.gpio_cfg.mclk = board::MCLK;
+    sc.gpio_cfg.bclk = board::BCLK;
+    sc.gpio_cfg.ws = board::LRCK;
+    sc.gpio_cfg.dout = dout;
+    sc.gpio_cfg.din = din;
+    sc
+}
+
 /// The I2S channel and the codec, running.
 struct Device {
     rx: sys::i2s_chan_handle_t,
@@ -790,23 +867,7 @@ impl Device {
             cc.dma_frame_num = BLOCK_SAMPLES as u32;
             sys::esp!(sys::i2s_new_channel(&cc, core::ptr::null_mut(), &mut rx))
                 .map_err(|e| format!("i2s channel {e}"))?;
-            let mut sc: sys::i2s_std_config_t = core::mem::zeroed();
-            sc.clk_cfg.sample_rate_hz = au::RATE;
-            sc.clk_cfg.clk_src = sys::soc_periph_i2s_clk_src_t_I2S_CLK_SRC_DEFAULT;
-            sc.clk_cfg.mclk_multiple = sys::i2s_mclk_multiple_t_I2S_MCLK_MULTIPLE_256;
-            sc.slot_cfg.data_bit_width = sys::i2s_data_bit_width_t_I2S_DATA_BIT_WIDTH_16BIT;
-            sc.slot_cfg.slot_bit_width = sys::i2s_slot_bit_width_t_I2S_SLOT_BIT_WIDTH_AUTO;
-            sc.slot_cfg.slot_mode = sys::i2s_slot_mode_t_I2S_SLOT_MODE_STEREO;
-            sc.slot_cfg.slot_mask = sys::i2s_std_slot_mask_t_I2S_STD_SLOT_BOTH;
-            sc.slot_cfg.ws_width = 16;
-            sc.slot_cfg.ws_pol = false;
-            sc.slot_cfg.bit_shift = true;
-            sc.slot_cfg.left_align = true;
-            sc.gpio_cfg.mclk = board::MCLK;
-            sc.gpio_cfg.bclk = board::BCLK;
-            sc.gpio_cfg.ws = board::LRCK;
-            sc.gpio_cfg.dout = -1;
-            sc.gpio_cfg.din = board::DIN;
+            let sc = i2s_config(sys::i2s_slot_mode_t_I2S_SLOT_MODE_STEREO, -1, board::DIN);
             let d = Device { rx };
             // From here a failure deletes the channel again.
             let fail = |d: Device, what: String| -> Result<Device, String> {

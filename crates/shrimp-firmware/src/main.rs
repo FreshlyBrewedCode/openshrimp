@@ -361,6 +361,10 @@ fn may_send(link: Link, on_lifeline: bool, n: &net::Net, pinned: bool, m: Outgoi
     outgoing::gate(state, peer, m) == outgoing::Gate::Send
 }
 
+/// A sealed chunk of the hub's speech on the wire.
+const SPEECH_FRAME_BYTES: usize =
+    shrimp_core::link::shrimp_link::Link::sealed_len(shrimp_core::speaker::FRAME_BYTES);
+
 /// The generation [`Event::Local`] messages pass as.
 const LOCAL: u32 = u32::MAX;
 
@@ -551,6 +555,10 @@ fn hello_json(
     }
     // The microphones (ES7210): voice capture (#123).
     h.audio = true;
+    #[cfg(esp32s3)]
+    if audio::speaker::ready() {
+        h.echo_speaker(intro);
+    }
     h.key = Some(key);
     h.sig = Some(sig);
     checklist::hello(h, touch)
@@ -1198,6 +1206,8 @@ fn main() -> anyhow::Result<()> {
     // listen). Without it no listen opens: the double press does nothing.
     let audio_on = mode.on(Stage::Audio) && {
         boot::enter(Stage::Audio);
+        #[cfg(esp32s3)]
+        audio::speaker::probe();
         audio::probe()
     };
     capture.off = !audio_on;
@@ -1564,6 +1574,8 @@ fn main() -> anyhow::Result<()> {
             handler! {
                 let mut e: HubEvent = $e;
                 let live = link == Link::Live;
+                #[cfg(esp32s3)]
+                audio::speaker::said(&e);
                 let mut go_now = false;
                 // The capture for this listen started (its audio goes out once the `listen-start`
                 // is on the wire).
@@ -2210,7 +2222,12 @@ fn main() -> anyhow::Result<()> {
             }
             _ => true,
         });
-        let had_events = !events.is_empty();
+        // Neither is the hub's speech (50 frames a second), which its size gives away until it is
+        // opened; anything else of that size counts once opened, below.
+        let maybe_speech = |e: &Event| {
+            cfg!(esp32s3) && matches!(e, Event::Binary(_, _, f) if f.len() == SPEECH_FRAME_BYTES)
+        };
+        let mut had_events = events.iter().any(|e| !maybe_speech(e));
         if had_events {
             layouts.clear();
         }
@@ -2718,7 +2735,18 @@ fn main() -> anyhow::Result<()> {
                         continue;
                     }
                     if n.encrypted() {
-                        match n.open_frame(&mut frame) {
+                        let opened = n.open_frame(&mut frame);
+                        #[cfg(esp32s3)]
+                        if opened == Some(Kind::Binary)
+                            && audio::speaker::frame(&mut frame, link == Link::Live)
+                        {
+                            continue;
+                        }
+                        if !had_events {
+                            had_events = true;
+                            layouts.clear();
+                        }
+                        match opened {
                             Some(Kind::Text) => match String::from_utf8(frame) {
                                 Ok(text) => Event::Text(g, t, text),
                                 Err(_) => {
@@ -4333,7 +4361,15 @@ fn main() -> anyhow::Result<()> {
                         // The codec starts now, into nothing (#102): if a second press comes,
                         // the listen finds it settled instead of losing ~190 ms to the codec's
                         // start; if not, it stops (and lingers as after any capture).
-                        if capture.sink().is_none() && capture.start(audio::Sink::Null, Some(2)) {
+                        // Not over the shrimp's voice: one press alone does not end that.
+                        #[cfg(esp32s3)]
+                        let quiet = !audio::speaker::playing();
+                        #[cfg(not(esp32s3))]
+                        let quiet = true;
+                        if quiet
+                            && capture.sink().is_none()
+                            && capture.start(audio::Sink::Null, Some(2))
+                        {
                             log::info!("NUM|capture|warm|first_press");
                         }
                     } else if matches!(showing, Showing::Hub(_)) && hub.press(b) {
@@ -4624,6 +4660,7 @@ fn main() -> anyhow::Result<()> {
         // Voice: the capture for the hub runs while this device's overlay listens on a live link
         // and the hub has not said `stop`; else it stops, and a `listen-start` the hub never
         // took is forgotten (not sent again after a reconnect).
+        handler! {
         if let Some(audio::Sink::Link(_)) = capture.sink() {
             let why = if link != Link::Live {
                 Some("link")
@@ -4644,9 +4681,16 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        }
+        // The hub's speech ends with its link, for a listen and for an update; else it plays.
+        #[cfg(esp32s3)]
+        let speaking = capture.speak(link == Link::Live, ota.updating());
+        #[cfg(not(esp32s3))]
+        let speaking = false;
         // While the microphone streams, Wi-Fi power save is off: the hub's ACKs come at once and
-        // the socket's buffer drains (a stalled send ended the link in the playtest).
-        let streaming = matches!(capture.sink(), Some(audio::Sink::Link(_)));
+        // the socket's buffer drains (a stalled send ended the link in the playtest). While the
+        // hub speaks too: its frames come as it sends them.
+        let streaming = speaking || matches!(capture.sink(), Some(audio::Sink::Link(_)));
         if streaming != ps_off {
             ps_off = streaming;
             net::power_save(!streaming);
@@ -4669,6 +4713,7 @@ fn main() -> anyhow::Result<()> {
             );
         }
         let lit = idle.lit(now_ms);
+        handler! {
         if !lit && panel_awake {
             if let Some(m) = moving.take() {
                 m.log("interrupted");
@@ -4701,6 +4746,7 @@ fn main() -> anyhow::Result<()> {
             waking = true;
             dirty = true;
             layouts.clear();
+        }
         }
         if panel_awake && !waking {
             let level = idle.brightness(now_ms);
@@ -4782,6 +4828,7 @@ fn main() -> anyhow::Result<()> {
 
         // The hand-over after a pairing: the overlay's shrimp rises over the celebration at
         // 3 s, says "Here I am." and sinks; then the scene (#147).
+        handler! {
         if let Some(h) = handover {
             let t = h.talk(now_ms);
             if t != *hello.talk() {
@@ -4801,6 +4848,7 @@ fn main() -> anyhow::Result<()> {
                 handover = None;
                 dirty = true;
             }
+        }
         }
 
         // What should be on screen (#147): the splash until the hub's scene is there and the
@@ -4841,7 +4889,7 @@ fn main() -> anyhow::Result<()> {
                 .as_ref()
                 .and_then(|n| n.tailnet_qr())
                 .is_some_and(|q| login_away.as_ref() != Some(q));
-        let want = if let Some(asked) = safe_card {
+        let want = handler! { if let Some(asked) = safe_card {
             Showing::Safe(asked)
         } else if let Some(g) = update_shows {
             Showing::Updating(g)
@@ -4870,7 +4918,7 @@ fn main() -> anyhow::Result<()> {
             }
         } else {
             Showing::NoHub(why.clone())
-        };
+        } };
         if want != showing {
             layouts.clear();
             log::info!("screen: {:?} -> {:?}", showing, want);
@@ -4892,7 +4940,7 @@ fn main() -> anyhow::Result<()> {
             Showing::Updating(g) => Some(g),
             _ => None,
         };
-        let moment = if same_update {
+        let moment = handler! { if same_update {
             None
         } else {
             match &showing {
@@ -4932,7 +4980,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 Showing::Hub(_) => None,
             }
-        };
+        } };
         if !same_update && moment != moment_now {
             // A new run of title cards (from the scene, the sleeping card, a pairing screen):
             // "Connected" is held until it has been up `MIN_MS`.
@@ -5701,6 +5749,7 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
+        handler! {
         if now - t_steady >= STEADY_US {
             t_steady = now;
             let (free, min) = heap();
@@ -5719,6 +5768,7 @@ fn main() -> anyhow::Result<()> {
                 outbox.pending().len()
             );
             tick_max = (0, 0, 0);
+        }
         }
     }
 }

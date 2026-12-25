@@ -46,6 +46,7 @@ port. It signs in to the hub with its own Ed25519 key, paired by hand (below).
 | `console.rs`          | Serial commands from the USB port: `setup`, `setup-status`, `wifi-scan`, `setup-clear`, `wifi-list`, `wifi-forget`, `safe-mode …`, `reboot`, `forget-hub`, `pair-code`, `key`, `press`, `wifi-drop`, `status`, `tune`, `bench`, `preview` (binary chunks then), `firmware` (update state, read only); `talk`, `talk-stop`, `scene`, `mic` for measuring |
 | `boot.rs`             | Safe mode (#105): the boot record in RTC memory, the stages, the halt; `safe-mode …` and `reboot` (run on the console's own thread)                                                                                                                                                                                                                     |
 | `audio.rs`            | Voice capture (#123): the ES7210 on the PMIC's I2C bus, I2S at 16 kHz, the audio task, the binary audio frames to the link (or a bench sink), the level                                                                                                                                                                                                 |
+| `audio/speaker.rs`    | Spoken replies (S3 only): the ES8311 and the amplifier, played by the audio task from the core's buffer                                                                                                                                                                                                                                                 |
 | `bench.rs`            | Hub messages made on the board for measuring (`talk`, `talk-stop`, `scene`): the overlay in any state, widgets and scenes for moves                                                                                                                                                                                                                     |
 | `store.rs`            | The `tune` settings a person keeps (speed, easing, idle times, brightness), as one `key=value` line in NVS                                                                                                                                                                                                                                              |
 | `screens.rs`          | What shows without the hub's scene (#147): `moment` maps a `Why` to the splash's title card or a pairing screen (`shrimp_core::splash`), the version 2 refusals' plain widgets, the "Reconnecting" strip                                                                                                                                                |
@@ -1247,6 +1248,38 @@ drop: the link-lost bubble, back in 8.7 s (5 s of it the held Wi-Fi), the next l
 `capture.py` checks every frame (kind, size, sequence numbers, timing, level) and keeps nothing.
 A bench scene stays until the hub's next scene or sign-in (`wifi-drop 3` gets the hub's back).
 
+## Spoken replies (S3, an experiment)
+
+The hub can speak through the S3's speaker. The C6 build has none of it. The frames and the buffer
+are `shrimp_core::speaker` (host tests); the codec, I2S and the player are `src/audio/speaker.rs`.
+
+- **Asked first:** `hello` says `speaker: true` only when the hub's encrypted `hub` message offered
+  it and the codec answered at boot. An older hub reads `hello` strictly and never sees the field.
+- **Frames**, hub to device, only on the encrypted link: `0x03`, a sequence number (u32,
+  little-endian, 0 for an utterance's first), then 640 bytes: 20 ms of mono `pcm16` at 16 kHz. A
+  bare header is the end (what is buffered still plays); a bare header numbered `0xffffffff` stops
+  at once. Chunk 0 always starts a new utterance over the old one. The device answers nothing.
+- **Pacing is the hub's:** up to 4 chunks at once, then one every 20 ms (60 ms of headroom). The
+  device adds its own: it plays once 10 chunks are in (about 120 ms after the first at that pace),
+  or 300 ms after the first, or at the end, and does so again after every pause. It keeps at most
+  5.12 s and drops what comes on top. A pause between phrases is silence; after 5 s of it
+  the speaker closes, and the next chunk opens it again.
+- **It stops** within about 40 ms for a listen (the double press), a `dismiss`, the hub's stop, the
+  link going down and an update. The rest of that utterance is then ignored until a chunk 0. A
+  chunk 0 already on its way when a person dismisses starts again: the hub's stop ends it.
+- **One bus:** the ES8311 (0x18) and the microphones' ES7210 share MCLK, BCLK and LRCK. The audio
+  task does one or the other: it closes lingering microphones before it plays, and closes the
+  speaker before it captures. So a listen right after speech pays the codec's fresh start.
+- **Memory:** the buffer is 160 KB of PSRAM, made at the first utterance and kept. Internal RAM
+  holds 4 × 20 ms of DMA ring (2.5 KB) while it plays, less than a capture's, and the audio task's
+  stack, which is the same one.
+- **Volume** is 0 dB in the DAC (`VOLUME`), so full-scale speech does not clip. Make it louder there.
+
+The log: `NUM|speaker|probe|…` at boot (`id` is `(83, 11)`), `open` and `end` with internal RAM
+and the utterance's numbers (`dropped`, `missing`, `dry`: how often it ran dry, pauses included),
+`cancel|why=…`, `error|…`. Not measured on a board yet: how it sounds and how loud, internal RAM
+with the tailnet up, and `NUM|capture|stack|speaker`.
+
 ## Settings kept over a reboot
 
 `tune` takes these (`shrimp_core::settings`, host-tested), saves them in NVS (`store.rs`, one
@@ -2125,7 +2158,8 @@ and [examples](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16) befo
   rails at their power-up settings. The C6's ALDO voltages and reset sequence are board-specific.
 - **I2C** SDA 15, SCL 14. AXP2101 at 0x34, touch at 0x5a (CST9220, 480×480,
   interrupt 11, reset 40). The ES7210 answers. Its I2S pins are MCLK 42, BCLK 9,
-  LRCK 45 and data in 10.
+  LRCK 45 and data in 10. The speaker's ES8311 (0x18) is on the same three clocks, with its
+  data on 8. Its amplifier (NS4150B) is on while GPIO 46 is high, with 10 K to ground.
 - **Buttons** BOOT on 0, PWR via SYS_OUT on 16 (active high), KEY on 18.
 - **Memory** 16 MiB flash, 8 MiB octal PSRAM at 80 MHz. Large allocations can use PSRAM.
   The panel writes the same ten 48-column strips as the C6. Watch `NUM|internal` as well as

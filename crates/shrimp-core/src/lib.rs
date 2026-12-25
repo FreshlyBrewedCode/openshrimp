@@ -30,6 +30,8 @@
 //!   panes) and the rule set for the scene and the control centre; the board's touch
 //!   controller's report.
 //! - [`audio`] is voice on the link: the binary audio frames and the level of the voice.
+//! - [`speaker`] is the hub's speech on the link: its binary frames and the buffer they play
+//!   from.
 //! - [`preview`] is the panel preview's wire format: an image streamed over USB to the panel
 //!   for judging a design at true size (a development tool, not the hub's protocol).
 //! - [`update`] is a firmware update over the air (ADR 0015): the offer's checks and the
@@ -83,6 +85,7 @@ pub mod settings;
 pub mod setup;
 pub mod shelf;
 pub mod sign_in;
+pub mod speaker;
 pub mod splash;
 pub mod time;
 pub mod tokens;

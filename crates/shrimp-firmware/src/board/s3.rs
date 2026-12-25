@@ -14,6 +14,8 @@ pub const MCLK: i32 = 42;
 pub const BCLK: i32 = 9;
 pub const LRCK: i32 = 45;
 pub const DIN: i32 = 10; // ES7210 ASDOUT, not the speaker's DSDIN
+pub const SPEAKER_DOUT: i32 = 8; // ES8311 DSDIN
+pub const SPEAKER_AMP: i32 = 46; // NS4150B CTRL, high is on
 
 pub fn pins(p: gpio::Pins) -> Pins {
     Pins {

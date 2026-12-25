@@ -55,6 +55,8 @@ import { DeviceStore, isPhone, kindOf, type DeviceRecord } from "./devices.ts";
 import { OwnerService } from "./owner/service.ts";
 import { PUSH_FILE, PushService, VAPID_LOCK } from "./push/service.ts";
 import { handlePhone, PHONE_PATH, type JoinFlow } from "./phone-api.ts";
+import { Playback } from "./voice/playback.ts";
+import { LocalTts } from "./voice/tts.ts";
 import { TalkFlow, type TalkResult } from "./talk.ts";
 import { bearerToken, type TokenStore } from "./tokens.ts";
 import { collectHotwords, spokenContext } from "./voice/hotwords.ts";
@@ -224,6 +226,8 @@ export interface ServeOptions {
    * the data dir, else none ("voice is not set up"). Tests: a FakeSpeech.
    */
   speech?: SpeechToText | null;
+  /** Tests can supply synthetic playback without native models. */
+  synthesis?: Pick<LocalTts, "warm" | "ready" | "synthesize" | "stop">;
   /** The speech worker stops after this long unused (default 10 minutes, `--voice-idle`). */
   voiceIdleMs?: number;
   /** The secret store (secrets/; ADR 0013): which backend shows in `/health`; the connections' credentials. */
@@ -483,7 +487,11 @@ export function serve(opts: ServeOptions): Serving {
     );
 
   // The talk flow: sentences in (the API, the CLI, devices), the bubble out (Hub.setTalk).
+  const playback = opts.dataDir
+    ? new Playback(opts.tokens.dir, opts.synthesis ?? new LocalTts(opts.dataDir), hub, log)
+    : undefined;
   const talk = new TalkFlow({
+    ...(playback ? { playback } : {}),
     hub,
     brain: () => brains.get("assistant"),
     offReason: () => brains.status().assistant.detail,
@@ -588,6 +596,7 @@ export function serve(opts: ServeOptions): Serving {
   let tailnet: TailnetListener | null = null;
   // The owner role (ADR 0014): the phone's link, its state and its requests.
   const owner = new OwnerService({
+    ...(playback ? { playback } : {}),
     hub,
     hubName,
     directory,
@@ -701,7 +710,10 @@ export function serve(opts: ServeOptions): Serving {
     clock,
     log,
   });
-  hub.onVoiceInput((input) => voice.input(input));
+  hub.onVoiceInput((input) => {
+    if (input.kind === "gone") playback?.cancel(input.connection);
+    voice.input(input);
+  });
   // Firmware updates over the air (ADR 0015): offered by `openshrimp device update`.
   // The hub's own firmware (`<data dir>/firmware/`): what a shrimp newer than the hub may go back
   // to on the lifeline (ADR 0015, section 5; update/hub-firmware.ts).

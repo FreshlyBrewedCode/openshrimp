@@ -223,7 +223,7 @@ export interface DeviceLink {
    * `hash` is its handshake hash, which the `hello` signs instead of a challenge's nonce. Absent:
    * the clear-text version 2 link (today's released firmware), which starts with a challenge.
    */
-  secure?: { hash: Uint8Array; rowEdits?: true; networks?: true };
+  secure?: { hash: Uint8Array; speaker?: true; rowEdits?: true; networks?: true };
   /** It came in on the tailnet listener (tailnet.ts; `lan` is set too, with all its rules). */
   tailnet?: boolean;
   /**
@@ -1446,6 +1446,25 @@ export class Hub {
     return null;
   }
 
+  /** A voice reply stays on the paired, encrypted connection that sent the audio.
+   * Check on every write so disconnect, replacement and revocation also cut off a stream. */
+  speaker(connection: number, frame?: Uint8Array): boolean {
+    for (const d of this.devices) {
+      if (d.id !== connection) continue;
+      if (
+        !d.link.secure?.speaker ||
+        !d.hello?.speaker ||
+        isSimulator(d.hello) ||
+        !this.privateScreen(d) ||
+        !d.link.sendBinary
+      )
+        return false;
+      if (frame) d.link.sendBinary(frame);
+      return true;
+    }
+    return false;
+  }
+
   /** Send one device the talk state as it is now (after a refusal: it shows the truth). */
   talkTruthTo(connection: number) {
     for (const d of this.devices)
@@ -2182,6 +2201,7 @@ export class Hub {
       this.log(
         `device ${describeDevice(d.who)} connected (connection #${d.id}, ${m.profile}, firmware ${printable(m.firmware)}${d.link.remote ? `, from ${d.link.remote}` : ""}${d.link.tailnet ? ", tailnet" : d.link.lan ? ", LAN" : ""}, ${d.link.secure ? "encrypted" : "not encrypted"})`,
       );
+      if (this.speaker(d.id)) this.log(`playback: speaker ready on connection #${d.id}`);
       if (d.catalog1)
         this.log(
           `device ${describeDevice(d.who)} speaks catalog version 1: widgets are compiled down for it until its firmware is updated`,

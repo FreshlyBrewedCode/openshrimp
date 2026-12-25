@@ -118,6 +118,8 @@ export const Hello = z.strictObject({
     .optional(),
   touch: z.boolean(),
   audio: z.boolean(),
+  /** Echo only after this encrypted hub offered speaker playback. */
+  speaker: z.literal(true).optional(),
   /** Physical buttons (the first boards have three: top, middle, bottom). */
   buttons: z.number().int().min(0).max(8),
   firmware: z.string().min(1).max(32),
@@ -520,6 +522,8 @@ export const HubIntro = z.looseObject({
    * Absent from an older hub (a device then sends neither).
    */
   lifeline: z.number().int().positive().optional(),
+  /** This hub reads hello.speaker and can send PCM playback frames. */
+  speaker: z.literal(true).optional(),
   /** This hub reads hello.gridPatches and can send changes by item id. */
   gridPatches: z.literal(true).optional(),
   /** This hub reads hello.rowEdits and can offer a focused checklist. */

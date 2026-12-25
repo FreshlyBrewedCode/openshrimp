@@ -56,6 +56,7 @@ import {
   type PairingSession,
   type PairOutcome,
   type PairProof,
+  type PlaybackChoice,
   type Role,
   type RowEdit,
   type Settings,
@@ -106,6 +107,11 @@ export interface MockOptions {
    * versions of that moment. Unset: up to date, the fixture's shrimps.
    */
   updates?: UpdateFixture;
+  /**
+   * Spoken replies (`?playback=`): `on`, `missing` (no voice is installed: turning them on is
+   * refused), `none` (a hub without them). Unset: off, every voice installed.
+   */
+  playback?: PlaybackFlag[];
   /** The `networks` fixture's Desk (#383, `?networks=`): what it has saved, how remote access is. */
   networks?: NetworkFlag[];
   /** Each step of signing in to Tailscale takes this long (ms). Default 2500. */
@@ -113,6 +119,9 @@ export interface MockOptions {
   /** A simulated update's steps take this long each (ms). Default 1500. */
   updateStepMs?: number;
 }
+
+export const PLAYBACK_FLAGS = ["on", "missing", "none"] as const;
+export type PlaybackFlag = (typeof PLAYBACK_FLAGS)[number];
 
 /** How long an answered ask stays in `asks` (the device's "got it", `ANSWERED_MS`). */
 export const SETTLE_MS = 1000;
@@ -230,7 +239,19 @@ export class MockHubClient implements HubClient {
     this.apps = new Value(APPS.map((a) => ({ ...a })));
     const mail = fixture === "ask" || fixture === "busy";
     this.connections = new Value(connections(mail));
-    this.settings = new Value(structuredClone(SETTINGS));
+    const { playback, ...settings } = structuredClone(SETTINGS);
+    this.settings = new Value<Settings>(
+      playback && !o.playback?.includes("none")
+        ? {
+            ...settings,
+            playback: {
+              ...playback,
+              enabled: o.playback?.includes("on") ?? false,
+              ready: !o.playback?.includes("missing"),
+            },
+          }
+        : settings,
+    );
     this.notifications = new Value<Notifications>({
       can: "yes",
       on: false,
@@ -719,6 +740,18 @@ export class MockHubClient implements HubClient {
     });
     // A hub that started with a broken brain.json takes it at its next start.
     return h.problem ? "restart" : "now";
+  }
+
+  async setPlayback(choice: PlaybackChoice): Promise<void> {
+    await this.wait();
+    const s = this.settings.get();
+    if (!s.playback) throw new HubError("unknown", "Your hub can't speak replies.");
+    if (choice.enabled && !s.playback.ready)
+      throw new HubError(
+        "refused",
+        "That voice is not installed. Run openshrimp voice playback-setup on your hub's computer.",
+      );
+    this.settings.set({ ...s, playback: { ...choice, ready: s.playback.ready } });
   }
 
   on(listener: (e: HubEvent) => void): () => void {

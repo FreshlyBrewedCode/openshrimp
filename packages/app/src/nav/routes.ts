@@ -33,6 +33,8 @@ export type Route =
   | { name: "role"; id: "assistant" | "cheap" }
   /** Agent headlines (#213), under the cheap model that writes them. */
   | { name: "headlines" }
+  /** Spoken replies, on a hub that has them. */
+  | { name: "playback" }
   | { name: "secrets" }
   | { name: "notifications" }
   | { name: "this-phone" }
@@ -82,6 +84,7 @@ export function parse(hash: string): Route {
   if (a === "update" && p.length === 1) return { name: "update" };
   if (a === "settings") {
     if (!b) return { name: "settings" };
+    if (b === "spoken-replies" && p.length === 2) return { name: "playback" };
     if (b === "secrets" && p.length === 2) return { name: "secrets" };
     if (b === "notifications" && p.length === 2) return { name: "notifications" };
     if (b === "updates" && p.length === 2) return { name: "updates" };
@@ -149,6 +152,8 @@ export function format(r: Route): string {
       return `/settings/${r.id}`;
     case "headlines":
       return "/settings/cheap/headlines";
+    case "playback":
+      return "/settings/spoken-replies";
     case "secrets":
       return "/settings/secrets";
     case "notifications":
@@ -188,6 +193,7 @@ export function parentOf(r: Route): Route {
     case "other":
       return { name: "connections" };
     case "role":
+    case "playback":
     case "secrets":
     case "notifications":
     case "updates":

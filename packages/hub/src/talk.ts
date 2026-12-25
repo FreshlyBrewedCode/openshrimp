@@ -33,6 +33,7 @@ import {
   type TalkParty,
   revBefore,
 } from "./hub.ts";
+import type { Playback, SpokenReply } from "./voice/playback.ts";
 import { localTimeZone, timeLine, wallTime } from "./wallclock.ts";
 
 /**
@@ -345,6 +346,7 @@ export type TalkResult =
 export type Party = TalkParty | undefined;
 
 export interface TalkFlowOptions {
+  playback?: Playback;
   hub: Hub;
   /** The assistant's brain, or null when none is configured. */
   brain: () => Brain | null;
@@ -392,6 +394,7 @@ interface Waiting {
 }
 
 interface Exchange {
+  speech?: SpokenReply | undefined;
   brain: Brain;
   /**
    * The device that owns it (`TalkParty.who`), null: nobody (a sentence from the API or the CLI,
@@ -782,6 +785,8 @@ export class TalkFlow {
     this.turn = x;
     // The device that said it owns the exchange; a sentence from the API or the CLI, nobody.
     x.owner = opts.party?.who ?? null;
+    if (spoken && opts.party) x.speech = this.opts.playback?.begin(opts.party.connection);
+    else this.opts.playback?.cancel();
     this.spoke(opts.party);
     this.viewOwner = x.owner;
     this.viewPicked = false;
@@ -801,7 +806,8 @@ export class TalkFlow {
     );
     this.show({ t: "talk", state: "thinking" });
     void (async () => {
-      const sentence = `${text}\n${context}`;
+      const language = x.speech ? `\n[hub] Use ${x.speech.language} for the spoken reply.` : "";
+      const sentence = `${text}\n${context}${language}`;
       const prompt = rotate ? await this.rotate(x, sentence) : sentence;
       if (x.dismissed || this.closed) return this.endExchange(x);
       await this.run(x, brain.send(prompt));
@@ -875,6 +881,7 @@ export class TalkFlow {
     if (this.turn?.unprompted && !this.turn.dismissed) this.supersede(this.turn);
     this.spoke(party);
     this.show({ t: "talk", state: "listening" }, ms);
+    if (party) this.opts.playback?.warm(party.connection);
     this.log(`talk: ${from} listens`);
     return { ok: true, talk: this.view() };
   }
@@ -1196,6 +1203,7 @@ export class TalkFlow {
    * by itself once it is on the overlay (one that works unseen goes on).
    */
   dismiss(by: string, party?: Party): TalkResult {
+    this.opts.playback?.cancel();
     // The hub filters out a dismiss from a device outside the conversation.
     // A shared announcement can still be closed on another screen.
     if (party && this.viewOwner !== null && this.viewOwner !== party.who)
@@ -1256,6 +1264,9 @@ export class TalkFlow {
     if (t.state !== "reply") return;
     if (party && this.viewOwner !== null && this.viewOwner !== party.who) return;
     if (rev !== undefined && this.replyFrom !== null && revBefore(rev, this.replyFrom)) return;
+    // "shown" can arrive before the last spoken word. The normal timer will
+    // finish the bubble after the speaker drains. Dismiss still stops it at once.
+    if (this.opts.playback?.playing) return;
     if (this.due) {
       const due = this.due;
       this.clearTimer();
@@ -1414,7 +1425,10 @@ export class TalkFlow {
     x.reply = bubble;
     this.viewOf(x);
     this.opts.brainLog?.append({ kind: "reply", text, done, ...(via === "say" ? { via } : {}) });
-    if (!x.approval) this.show(replyTalk(text, done));
+    if (!x.approval) {
+      this.show(replyTalk(text, done));
+      x.speech?.play(text);
+    }
     return result(
       done
         ? "Shown. The bubble closes by itself; end your turn (or keep working and come back later)."
@@ -1485,6 +1499,7 @@ export class TalkFlow {
 
   /** Stop the timers (the hub's shutdown); a running turn ends with the brain. */
   close() {
+    this.opts.playback?.close();
     this.closed = true;
     this.clearTimer();
     this.turn?.approval?.cancelTimer();
@@ -1506,8 +1521,11 @@ export class TalkFlow {
           if (e.type === "approval") x.brain.answerApproval(e.id, false);
           continue;
         }
-        if (e.type === "text") x.text += e.text;
-        else if (e.type === "approval") this.onApproval(x, e);
+        if (e.type === "text") {
+          x.text += e.text;
+          if (!x.reply && !x.approval && !x.next && x.speech)
+            x.speech.prepare(x.text.slice(0, REPLY_LIMIT).replace(/\s+/g, " "));
+        } else if (e.type === "approval") this.onApproval(x, e);
       }
     } catch (e) {
       end = { type: "end", reason: "error", message: (e as Error).message };
@@ -1552,7 +1570,9 @@ export class TalkFlow {
     if (fallback) {
       const text = cut(fallback, REPLY_LIMIT);
       this.opts.brainLog?.append({ kind: "fallback", text });
-      return this.show({ t: "talk", state: "reply", text }, replyEndsMs(text));
+      this.show({ t: "talk", state: "reply", text }, replyEndsMs(text));
+      if (end.reason === "end_turn") x.speech?.play(text);
+      return;
     }
     this.show(
       {
@@ -1570,6 +1590,19 @@ export class TalkFlow {
 
   /** The harness's own tool calls (web search, a command) go into the brain log as they end. */
   private onTool(x: Exchange, e: Extract<BrainEvent, { type: "tool" }>) {
+    if (
+      x.speech &&
+      !x.dismissed &&
+      !x.next &&
+      !x.approval &&
+      (e.status === "running" || e.status === "pending") &&
+      (e.name === toolName("reply") || e.name === "reply") &&
+      e.input &&
+      typeof e.input === "object" &&
+      "text" in e.input &&
+      typeof e.input.text === "string"
+    )
+      x.speech.prepare(e.input.text.slice(0, REPLY_LIMIT));
     if (e.name.startsWith(HUB_PREFIX) || e.name in TOOL_POLICY || this.opts.isAppAction?.(e.name))
       return; // the hub's own: logged with its result by observe()
     const seen = x.harness.get(e.id) ?? { name: e.name, input: undefined };
@@ -1804,6 +1837,8 @@ export class TalkFlow {
    */
   private show(talk: Talk, closeAfter?: number, next?: () => void) {
     this.clearTimer();
+    if (talk.state === "listening" || talk.state === "error" || talk.state === "approval")
+      this.opts.playback?.cancel();
     // A reply runs on the device's clock (design round 8): it says `shown` and `hold`. The same
     // words again keep that clock (and the hold and an early `shown`); new words start afresh.
     const words = talk.state === "reply" ? `${talk.awaits ? "?" : "."}${talk.text ?? ""}` : "";
@@ -1824,11 +1859,13 @@ export class TalkFlow {
       let ms = closeAfter;
       if (words && this.shownEarly) ms = 0;
       else if (words) ms += Math.max(0, this.heldUntil - this.opts.clock.now());
-      this.arm(ms, () => {
+      const due = () => {
         if (this.busy && !this.following) return;
+        if (words && this.opts.playback?.playing) return this.arm(100, due);
         if (next) next();
         else this.toIdle();
-      });
+      };
+      this.arm(ms, due);
     }
   }
 
@@ -1846,6 +1883,7 @@ export class TalkFlow {
 
   /** The overlay closes; a bubble the brain said meanwhile shows now. */
   private toIdle() {
+    this.opts.playback?.cancel();
     this.clearTimer();
     // The next sentence did not come (the listen heard nothing, or closed): the turn before it
     // works on unseen, as after a closed bubble.

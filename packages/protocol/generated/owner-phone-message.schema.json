@@ -1326,6 +1326,52 @@
             },
             "op": {
               "type": "string",
+              "const": "set-playback"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "language": {
+              "type": "string",
+              "enum": [
+                "de",
+                "en"
+              ]
+            },
+            "voice": {
+              "type": "string",
+              "enum": [
+                "thorsten",
+                "kerstin",
+                "ljspeech",
+                "norman"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "op",
+            "enabled",
+            "language",
+            "voice"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "req"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "op": {
+              "type": "string",
               "const": "set-role"
             },
             "role": {

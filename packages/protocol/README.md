@@ -3,7 +3,7 @@
 The device protocol: every message between a device (a board, the lab's simulator) and its one
 controller, the hub. Apache-2.0 ([LICENSE](LICENSE)), so other firmware and controllers can
 implement it freely. Transport-independent: one JSON object per WebSocket text frame now, one
-per Bluetooth GATT write later; voice adds one kind of binary frame, the audio chunk
+per Bluetooth GATT write later; voice uses binary frames for capture and playback
 ([Voice](#voice)). Decisions: [ADR 0003](../../docs/adr/0003-device-protocol-and-controller.md).
 Version 3 carries the same messages, and the audio chunks, inside an encrypted link
 ([Link](#link-version-3)).
@@ -517,12 +517,25 @@ the `thinking` that follows moves the overlay on (the device keeps no silence ti
 `stop`: the hub's talk state decides what shows). The device's `listen-end` for that listen,
 should the person still press, and frames still in flight are dropped quietly.
 
-**Audio is binary.** A WebSocket text frame is always JSON; a binary frame is always this (on
+**Spoken replies** (#386). A version 3 hub advertises `speaker: true` in its encrypted
+introduction. A device with playback echoes it in `hello` only after that offer. Without both,
+the hub sends no speech. An owner may enable playback in Settings with `set-playback`, choosing
+`language` (`de` or `en`), a matching `voice` and `enabled`. The settings topic adds
+`playback` with that choice and `ready` (the voice is available).
+
+The hub sends the response on the paired link that sent the request. Inside the link's binary
+kind, byte 0 is `0x03`, bytes 1–4 are a little-endian unsigned sequence. Sequence 0 starts
+a new utterance and replaces any playing one. Each block contains 640 bytes of mono PCM16 LE
+at 16 kHz (20 ms). Increment the sequence per block. Pad a short last block with silence.
+A header alone with the next sequence drains the queue. A header alone with sequence
+`0xffffffff` discards it immediately. Dismissal, a new listen and link loss stop local playback.
+
+**Audio is binary.** A WebSocket text frame is always JSON; a microphone frame looks like this (on
 version 3 the same bytes travel inside the link as its binary kind `0x02`, [Link](#link-version-3)):
 
 | Offset | Bytes | Content                                                                                                        |
 | ------ | ----- | -------------------------------------------------------------------------------------------------------------- |
-| 0      | 1     | the frame kind: `0x01` = an audio chunk (every other value is reserved)                                        |
+| 0      | 1     | the frame kind: `0x01` = an audio chunk from the microphone                                                    |
 | 1      | 4     | the sequence number, unsigned **little-endian**: 0 for the first chunk after `listen-start`, then +1 per chunk |
 | 5      | n     | the audio, in the `listen-start`'s `format`                                                                    |
 

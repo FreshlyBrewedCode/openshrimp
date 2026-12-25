@@ -163,6 +163,7 @@ describe("version 3: the encrypted link", () => {
       hubId: toBase64url(serving.hub.hubId),
       name: "OpenShrimp hub",
       lifeline: 1,
+      speaker: true,
       gridPatches: true,
       rowEdits: true,
       networks: true,
@@ -518,7 +519,7 @@ describe("private widgets on the shared scene", () => {
 
 describe("voice over the link: audio and talk follow one rule", () => {
   /** A hub with the fake brain and the fake speech to text, the LAN listener on 127.0.0.1. */
-  function withVoice() {
+  function withVoice(opts: Partial<ServeOptions> = {}) {
     const data = mkdtempSync(join(tmpdir(), "openshrimp-v3-data-"));
     cleanups.push(() => rmSync(data, { recursive: true, force: true }));
     return start(
@@ -526,6 +527,7 @@ describe("voice over the link: audio and talk follow one rule", () => {
         speech: new FakeSpeech(),
         dataDir: data,
         makeBrain: () => new FakeBrain((text) => [{ text: `You said: ${text}`.slice(0, 140) }]),
+        ...opts,
       },
       (dir) =>
         writeFileSync(
@@ -560,6 +562,67 @@ describe("voice over the link: audio and talk follow one rule", () => {
     );
     expect(device.messages.some((m) => m.t === "stop")).toBe(false);
     expect(serving.hub.talkState().state).toBe("reply");
+  });
+
+  test("only the originating paired speaker gets the accepted reply, before the turn ends", async () => {
+    const rendered: string[] = [];
+    const calls: string[] = [];
+    let release!: () => void;
+    const hold = new Promise<void>((ok) => {
+      release = ok;
+    });
+    const { serving, devices, hubKey, lanUrl } = withVoice({
+      synthesis: {
+        ready: () => true,
+        warm: (voice) => {
+          calls.push(voice);
+        },
+        stop: () => {},
+        synthesize: async (voice, text) => {
+          rendered.push(text);
+          return new Uint8Array(640).fill(text === "Guten Tag!" && voice === "thorsten" ? 7 : 9);
+        },
+      },
+      makeBrain: () =>
+        new FakeBrain(
+          [
+            [
+              { text: "A private draft." },
+              { tool: "reply", input: { text: "Guten Tag!", done: true } },
+            ],
+          ],
+          {
+            call: async () => {
+              serving.talk.reply("Guten Tag!", true);
+              await hold;
+              return {};
+            },
+          },
+        ),
+    });
+    const other = deviceKey();
+    devices.add("desk", desk.key);
+    devices.add("other", other.key);
+    const extra = { audio: true, speaker: true } as const;
+    const { device } = await secure(lanUrl, hubKey, desk, { extra });
+    const second = await secure(lanUrl, hubKey, other, { extra: { ...extra, device: "other" } });
+    serving.owner.o.playback!.set({ enabled: true, language: "de", voice: "thorsten" });
+    try {
+      device.send({ t: "event", n: 1, kind: "listen-start", format: "pcm16", rate: 16000 });
+      for (const f of utterance()) device.sendFrame(device.link!.sealBinary(f));
+      device.send({ t: "event", n: 2, kind: "listen-end" });
+      await waitFor(() => device.binary.length >= 2, "speaker frames");
+      expect(calls).toEqual(["thorsten"]);
+      expect(rendered).toContain("Guten Tag!");
+      expect([...device.binary[0]!.slice(0, 6)]).toEqual([3, 0, 0, 0, 0, 7]);
+      expect([...device.binary[1]!]).toEqual([3, 1, 0, 0, 0]);
+      expect(second.device.binary).toHaveLength(0);
+    } finally {
+      release();
+    }
+    await waitFor(() => !serving.talk.busy, "end");
+    expect(device.binary).toHaveLength(2);
+    expect(device.oddities).toEqual([]);
   });
 
   test("the largest audio frame fits inside a version 3 transport message (the socket stays open)", async () => {

@@ -34,6 +34,7 @@ import {
   type HubState,
   type OwnerEvent,
   type ScreenState,
+  type PlaybackState,
   type SettingsState,
   type ShrimpItem,
   type AppItem,
@@ -1857,6 +1858,77 @@ describe("the owner role: limits and trust (the review of #161)", () => {
     });
     expect(words).toBe("encrypted file, key: key file");
     expect(words).not.toContain("/");
+  });
+
+  test("set-playback: the choice, a voice of another language, a missing voice, a hub without it", async () => {
+    const h = await hub();
+    // Without it: no state, not among the requests, and refused.
+    delete h.serving.owner.o.playback;
+    const old = await phone(h, undefined, "older");
+    const bare = await topic<SettingsState>(old.link, "settings");
+    expect(bare.get()!.playback).toBeUndefined();
+    expect(old.link.welcome!.ops).not.toContain("set-playback");
+    const choice = { enabled: true, language: "en", voice: "norman" } as const;
+    const unknown = await old.link.request("set-playback", choice).catch((e) => e);
+    expect((unknown as OwnerRequestError).code).toBe("unknown");
+
+    let now: PlaybackState = { enabled: false, language: "de", voice: "thorsten", ready: true };
+    let broken = false;
+    h.serving.owner.o.playback = {
+      state: () => now,
+      set: (v) => {
+        if (broken) throw new Error("no model at /home/someone/voice");
+        return (now = { ...v, ready: true });
+      },
+    };
+    const p = await phone(h);
+    expect(p.link.welcome!.ops).toContain("set-playback");
+    const settings = await topic<SettingsState>(p.link, "settings");
+    expect(settings.get()!.playback).toEqual(now);
+    expect(await p.link.request("set-playback", choice)).toEqual({ ...choice, ready: true });
+    await until(() => settings.get()!.playback!.voice === "norman");
+    // A German voice for English never reaches the hub's side.
+    const pair = await p.link
+      .request("set-playback", { ...choice, voice: "kerstin" })
+      .catch((e) => e);
+    expect((pair as OwnerRequestError).code).toBe("invalid");
+    expect(now.voice).toBe("norman");
+    // A voice that is not there: the way out in words, the reason in the hub's log only.
+    broken = true;
+    const missing = await p.link
+      .request("set-playback", { enabled: true, language: "de", voice: "kerstin" })
+      .catch((e) => e);
+    expect(missing).toMatchObject({ code: "unavailable" });
+    expect((missing as OwnerRequestError).fix).toContain("openshrimp voice playback-setup");
+    expect(`${(missing as Error).message} ${(missing as OwnerRequestError).fix}`).not.toContain(
+      "/home",
+    );
+    expect(h.lines.some((l) => l.includes("no model at /home/someone/voice"))).toBe(true);
+    expect(settings.get()!.playback!.voice).toBe("norman");
+  });
+
+  test("set-playback from a phone set to not trusted: off, not on", async () => {
+    const h = await hub();
+    let now: PlaybackState = { enabled: true, language: "de", voice: "thorsten", ready: true };
+    h.serving.owner.o.playback = {
+      state: () => now,
+      set: (v) => (now = { ...v, ready: true }),
+    };
+    const p = await phone(h);
+    expect(deviceCommand(h.store, "trust", "pixel", ["off"], () => {})).toBe(0);
+    const choice = { language: "de", voice: "kerstin" } as const;
+    // On already: another voice loosens nothing.
+    await p.link.request("set-playback", { enabled: true, ...choice });
+    expect(await p.link.request("set-playback", { enabled: false, ...choice })).toMatchObject({
+      enabled: false,
+    });
+    const on = await p.link.request("set-playback", { enabled: true, ...choice }).catch((e) => e);
+    expect((on as OwnerRequestError).code).toBe("refused");
+    expect((on as OwnerRequestError).fix).toContain("off, not on");
+    expect(now.enabled).toBe(false);
+    expect(deviceCommand(h.store, "trust", "pixel", ["on"], () => {})).toBe(0);
+    await p.link.request("set-playback", { enabled: true, ...choice });
+    expect(now.enabled).toBe(true);
   });
 
   test("set-headlines: brain.json keeps everything else, the hub takes it at once (#213)", async () => {

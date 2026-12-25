@@ -5,6 +5,7 @@ import type { Route } from "./nav/routes.ts";
 import { Apps } from "./screens/apps.tsx";
 import { AskScreen } from "./screens/ask.tsx";
 import { HeadlinesPage } from "./screens/headlines.tsx";
+import { PlaybackPage } from "./screens/playback.tsx";
 import { Approvals, Connections, Other, SignIn } from "./screens/connections.tsx";
 import { Sent, Reader } from "./screens/sent.tsx";
 import { Home } from "./screens/home.tsx";
@@ -73,6 +74,8 @@ export function screenOf(r: Route) {
       return <RolePage id={r.id} />;
     case "headlines":
       return <HeadlinesPage />;
+    case "playback":
+      return <PlaybackPage />;
     case "secrets":
       return <Secrets />;
     case "notifications":

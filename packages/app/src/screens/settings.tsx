@@ -8,6 +8,7 @@ import { thisDevice } from "../phone/support.ts";
 import { Key, Pane, Screen, Sheet, Strip } from "../ui/kit.tsx";
 import { useSay } from "../ui/undo.tsx";
 import { linkWords } from "./home.tsx";
+import { playbackDetail } from "./playback.tsx";
 import { updatesDetail } from "./updates.tsx";
 
 /** The headline source in a few words: "From the first line". */
@@ -33,6 +34,7 @@ export function Settings() {
   const updates = useLive(hub.updates);
   const now = useNow();
   // The rows after "What leaves the hub" alternate from there.
+  const before = s.roles.length + (s.playback ? 1 : 0);
   const more = (notes.can !== "hub" ? 1 : 0) + (updates ? 1 : 0);
   const row = (alt: boolean, label: string, name: string, detail: string, to?: Route) => (
     <Pane
@@ -72,9 +74,17 @@ export function Settings() {
           </div>
         </div>
       </Pane>
-      {notes.can !== "hub" &&
+      {s.playback &&
         row(
           s.roles.length % 2 === 0,
+          "Spoken replies",
+          s.playback.enabled ? "On" : "Off",
+          playbackDetail(s.playback),
+          { name: "playback" },
+        )}
+      {notes.can !== "hub" &&
+        row(
+          before % 2 === 0,
           "Notifications",
           notes.on || notes.pages ? "On" : "Off",
           notificationDetail(notes),
@@ -82,21 +92,21 @@ export function Settings() {
         )}
       {updates &&
         row(
-          (s.roles.length + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
+          (before + (notes.can !== "hub" ? 1 : 0)) % 2 === 0,
           "Updates",
           `OpenShrimp ${updates.version}`,
           updatesDetail(updates, now),
           { name: "updates" },
         )}
       {row(
-        (s.roles.length + more) % 2 === 0,
+        (before + more) % 2 === 0,
         "The hub",
         info.name,
         `Version ${info.version} · ${linkWords(info).right}`,
       )}
       {phone &&
         row(
-          (s.roles.length + more) % 2 === 1,
+          (before + more) % 2 === 1,
           `This ${thisDevice()}`,
           info.phone ?? phone.name,
           `Added to ${info.name}`,

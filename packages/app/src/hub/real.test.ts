@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { linkSync } from "@openshrimp/link/bun";
-import { parseJoin } from "@openshrimp/protocol";
+import { parseJoin, type PlaybackState } from "@openshrimp/protocol";
 import { QUESTION_TAKES_MS } from "@openshrimp/hub";
 import { startKit, until, type Kit } from "../../scripts/hub-kit.ts";
 import { clientFor, enrolPhone, enrolWords, type PhoneDeps } from "../phone/enrol.ts";
@@ -726,6 +726,7 @@ describe("the state, from the hub's topics", () => {
 describe("requests", () => {
   test("apps on and off, approvals with their undo, a role's model", async () => {
     const k = await kit();
+    delete k.serving.owner.o.playback;
     const { client } = await phone(k);
     await client.setAppOn("reminders", false);
     await until(() => client.apps.get().find((a) => a.id === "reminders")?.on === false);
@@ -757,6 +758,30 @@ describe("requests", () => {
     const brain = JSON.parse(readFileSync(join(k.dirs.config, "brain.json"), "utf8"));
     expect(brain.agentHeadlineStyle).toBe("Say the kind first.");
     expect(brain.assistant.acp.model).toBe("opus");
+    // Spoken replies: absent until the hub has them, then its state and the whole choice.
+    expect(client.settings.get().playback).toBeUndefined();
+    let spoken: PlaybackState = {
+      enabled: false,
+      language: "de",
+      voice: "thorsten",
+      ready: true,
+    };
+    k.serving.owner.o.playback = {
+      state: () => spoken,
+      set: (v) => (spoken = { ...v, ready: true }),
+    };
+    const refused = await client
+      .setPlayback({ enabled: true, language: "en", voice: "ljspeech" })
+      .catch((e) => e);
+    // The welcome came before: this link's hub still counts as one that can't.
+    expect((refused as HubError).code).toBe("unknown");
+    k.serving.owner.disconnectAll("test");
+    await until(() => client.can("set-playback"));
+    await until(() => client.settings.get().playback?.voice === "thorsten");
+    await until(() => client.hub.get().link.kind === "connected");
+    await client.setPlayback({ enabled: true, language: "en", voice: "ljspeech" });
+    await until(() => client.settings.get().playback?.voice === "ljspeech");
+    expect(client.settings.get().playback!.enabled).toBe(true);
     const bad = await client.setRole("assistant", "api", "gpt").catch((e) => e);
     expect(bad).toBeInstanceOf(HubError);
     expect((bad as HubError).code).toBe("invalid");

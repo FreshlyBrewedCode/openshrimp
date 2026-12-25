@@ -12,7 +12,7 @@ import {
   type UpdateFixture,
 } from "./hub/fixtures.ts";
 import { isSignInReturn } from "./hub/sign-in.ts";
-import { MockHubClient } from "./hub/mock.ts";
+import { MockHubClient, PLAYBACK_FLAGS } from "./hub/mock.ts";
 import { browserStore } from "./phone/store.ts";
 import { isInstalled, isIos } from "./phone/support.ts";
 import { freezeClock, HubProvider } from "./hub/react.tsx";
@@ -27,7 +27,7 @@ import "./styles.css";
  * `fixture`, `latency`, `arrive`, `shrimp`, `expire` (seconds), `notify` (Notifications: `on`, `pages`,
  * `lapsed`, `preview`, `install`, `blocked`, `unsupported`, `hub`, comma-separated), `updates` (an
  * update moment: `current`, `ask`, `hub`, `restarting`, `updating`, `done`, `waiting`,
- * `went-back`, `off`), `networks` (with `fixture=networks`: the flags of `NETWORK_FLAGS`). Both take
+ * `went-back`, `off`), `playback` (spoken replies: `on`, `missing`, `none`), `networks` (with `fixture=networks`: the flags of `NETWORK_FLAGS`). Both take
  * `theme` (light | dark), `inset` (top,bottom px: the safe areas a phone would give) and
  * `freeze` (time values stand still).
  */
@@ -57,6 +57,7 @@ function mockApp() {
     shrimpAnswersAfterMs: secs("shrimp"),
     signOutAfterMs: secs("expire"),
     notifications: notifyFlags(q.get("notify")),
+    playback: PLAYBACK_FLAGS.filter((f) => q.get("playback")?.split(",").includes(f)),
     networks: NETWORK_FLAGS.filter((f) => q.get("networks")?.split(",").includes(f)),
     ...((UPDATE_STATES as readonly string[]).includes(q.get("updates") ?? "")
       ? { updates: q.get("updates") as UpdateFixture }

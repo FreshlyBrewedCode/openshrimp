@@ -257,6 +257,14 @@ export type HeadlineSource = (typeof HEADLINE_SOURCES)[number];
 /** The most characters of the owner's headline style (`agentHeadlineStyle`). */
 export const HEADLINE_STYLE_MAX = 300;
 
+/** The voices spoken replies have, per language; the first is that language's own default. */
+export const PLAYBACK_VOICES = {
+  de: ["thorsten", "kerstin"],
+  en: ["ljspeech", "norman"],
+} as const;
+export type PlaybackLanguage = keyof typeof PLAYBACK_VOICES;
+export type PlaybackVoice = (typeof PLAYBACK_VOICES)[PlaybackLanguage][number];
+
 const PushChannels = z.enum(["questions", "pages", "both"]);
 const PushRevision = z.uuid();
 
@@ -379,6 +387,18 @@ export const OwnerRequest = z.discriminatedUnion("op", [
   req("set-headlines", {
     source: z.enum(HEADLINE_SOURCES).optional(),
     style: z.string().max(HEADLINE_STYLE_MAX).optional(),
+  }),
+  /**
+   * Spoken replies (an experiment): on or off, and the voice, which must speak the language.
+   * Always the whole choice; it applies at once.
+   */
+  req("set-playback", {
+    enabled: z.boolean(),
+    language: z.enum(["de", "en"]),
+    voice: z.enum([...PLAYBACK_VOICES.de, ...PLAYBACK_VOICES.en]),
+  }).refine((m) => (PLAYBACK_VOICES[m.language] as readonly string[]).includes(m.voice), {
+    path: ["voice"],
+    message: "not a voice of this language",
   }),
   /** A role's provider and model, among those set up at the hub. */
   req("set-role", {
@@ -536,6 +556,17 @@ export interface SettingsState {
   leaves: string;
   /** Agent headlines (#213). Absent: a hub before them (the phone shows no Headlines). */
   headlines?: HeadlinesState;
+  /** Spoken replies. Absent: a hub without them (the phone shows no Spoken replies). */
+  playback?: PlaybackState;
+}
+
+/** Spoken replies: the hub speaks its replies to spoken requests on a compatible S3 shrimp. */
+export interface PlaybackState {
+  enabled: boolean;
+  language: PlaybackLanguage;
+  voice: PlaybackVoice;
+  /** The selected voice is installed on the hub (`openshrimp voice playback-setup`). */
+  ready: boolean;
 }
 
 /** Agent headlines as `brain.json` has them, with what each source sends, in words (#213). */
@@ -863,6 +894,8 @@ export interface OwnerResults {
   "sign-in-finish": { ok: boolean; text: string };
   "sign-in-cancel": Record<string, never>;
   "set-role": { provider: string; model: string };
+  /** The choice as the hub keeps it now. */
+  "set-playback": PlaybackState;
   /**
    * What `brain.json` says now, and when the hub takes it: `now`, or `restart` (it started with a
    * broken brain.json, fixed since by hand).

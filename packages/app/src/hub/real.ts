@@ -33,6 +33,7 @@ import {
   type Ask,
   type Connection,
   type HeadlineSource,
+  type PlaybackChoice,
   type HubClient,
   type HubErrorCode,
   type HubEvent,
@@ -281,6 +282,7 @@ export const toSettings = (s: SettingsState): Settings => ({
   secrets: s.secrets,
   leaves: s.leaves,
   ...(s.headlines ? { headlines: s.headlines } : {}),
+  ...(s.playback ? { playback: s.playback } : {}),
 });
 
 /** The sentence for a link the hub ended for good. */
@@ -746,6 +748,10 @@ export class RealHubClient implements HubClient {
 
   async setHeadlines(patch: { source?: HeadlineSource; style?: string }) {
     return (await this.req("set-headlines", patch)).applies;
+  }
+
+  async setPlayback(choice: PlaybackChoice): Promise<void> {
+    await this.req("set-playback", choice);
   }
 
   async setApproval(connection: string, tool: string, mode: ToolMode): Promise<void> {

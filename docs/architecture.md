@@ -547,8 +547,19 @@ from the API or CLI, stay shared until a device takes them.
 ### Voice
 
 Double press, speak, press: a device streams the person's voice to the hub, which turns it into a
-sentence for the talk flow (`packages/hub/src/voice/`, #119; epic #102, spike #88). Audio never
-leaves the hub and is never written to disk.
+sentence for the talk flow (`packages/hub/src/voice/`, #119; epic #102, spike #88). The hub keeps
+microphone audio in memory and sends only the transcript to the brain.
+
+**Spoken replies** (experiment #386) are off by default. A trusted owner can enable them and
+pick a German or English voice in Settings. The choice lives in `playback.json` independently
+of speech recognition. At listen start, the hub warms a local Piper worker. During a spoken
+turn it may synthesize the first clause from streamed text or the reply tool's input. That
+audio stays in memory until the same words appear in an accepted bubble. An empty nod, an
+approval, a typed request or an unsolicited announcement produces no speech. The hub asks
+the brain for the chosen language and sends paced PCM blocks to the originating paired
+speaker. Only that encrypted connection can receive them. A new listen, dismissal, settings
+change or disconnect cancels playback. The screen still works if speech fails. See the
+[frame format](../packages/protocol/README.md#voice) and [setup](agents/hub.md).
 
 ```
  device ── listen-start {format} ──▶ intake (in order, gaps counted, ≤ 30 s; `ack` at once)

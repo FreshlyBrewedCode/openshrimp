@@ -238,6 +238,7 @@ export const TOOLS_OF: Record<string, Tool[]> = {
 };
 
 export const SETTINGS: Settings = {
+  playback: { enabled: false, language: "de", voice: "thorsten", ready: true },
   roles: [
     {
       id: "assistant",

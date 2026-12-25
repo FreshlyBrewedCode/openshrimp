@@ -146,6 +146,7 @@ describe("owner messages", () => {
       { op: "sign-in-cancel", attempt: "a" },
       { op: "set-role", role: "assistant", provider: "claude-code", model: "opus" },
       { op: "set-headlines", source: "first-line", style: "Name the kind of session first." },
+      { op: "set-playback", enabled: true, language: "de", voice: "kerstin" },
       { op: "updates-check" },
       { op: "updates-settings", channel: "prerelease", at: null, check: true, automatic: false },
       { op: "updates-start", version: "0.4.0-pre.2" },
@@ -191,6 +192,10 @@ describe("owner messages", () => {
       // Headlines: the three sources, a style of at most 300 characters (#213).
       { op: "set-headlines", source: "all" },
       { op: "set-headlines", style: "x".repeat(301) },
+      // Spoken replies: a voice speaks its own language; always the whole choice.
+      { op: "set-playback", enabled: true, language: "en", voice: "thorsten" },
+      { op: "set-playback", enabled: true, language: "de", voice: "norman" },
+      { op: "set-playback", enabled: true },
       // The Yes names the release it was given for.
       { op: "updates-start" },
       { op: "updates-cancel", version: "0.4.0" },

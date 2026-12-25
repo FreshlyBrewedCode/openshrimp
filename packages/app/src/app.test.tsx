@@ -853,6 +853,73 @@ describe("headlines (#213)", () => {
   });
 });
 
+describe("spoken replies", () => {
+  const pick = (label: string, value: string) =>
+    act(async () =>
+      document
+        .querySelector<HTMLInputElement>(`fieldset[aria-label="${label}"] input[value="${value}"]`)!
+        .click(),
+    );
+  const voices = () =>
+    [...document.querySelectorAll('fieldset[aria-label="Voice"] label')].map((l) => l.textContent);
+
+  test("off by default; on, the language with its first voice, and a voice apply at once", async () => {
+    const m = await open("one", "/settings");
+    await click("Spoken replies: Off, German, Thorsten");
+    expect(hash()).toBe("#/settings/spoken-replies");
+    expect(h1()).toBe("Spoken replies");
+    expect(voices()).toEqual(["Thorsten", "Kerstin"]);
+    await pick("Speak replies", "on");
+    await until(() => m.settings.get().playback!.enabled, "on");
+    await settle();
+    await pick("Language", "en");
+    await until(() => m.settings.get().playback!.language === "en", "English");
+    await settle();
+    expect(voices()).toEqual(["LJ Speech", "Norman"]);
+    await pick("Voice", "norman");
+    await until(() => m.settings.get().playback!.voice === "norman", "Norman");
+    expect(m.settings.get().playback).toEqual({
+      enabled: true,
+      language: "en",
+      voice: "norman",
+      ready: true,
+    });
+  });
+
+  test("while it saves nothing else can be pressed", async () => {
+    const m = await open("one", "/settings/spoken-replies");
+    let done = () => {};
+    const slow = spyOn(m, "setPlayback").mockImplementation(
+      () => new Promise<void>((r) => (done = r)),
+    );
+    await pick("Speak replies", "on");
+    expect(text()).toContain("Saving…");
+    const segs = [...document.querySelectorAll<HTMLFieldSetElement>("fieldset.seg")];
+    expect(segs.map((f) => f.disabled)).toEqual([true, true, true]);
+    await act(async () => done());
+    expect(text()).not.toContain("Saving…");
+    expect(segs.map((f) => f.disabled)).toEqual([false, false, false]);
+    slow.mockRestore();
+  });
+
+  test("a voice that is not installed: the command, and a refused On stays off", async () => {
+    const m = await open("one", "/settings/spoken-replies", { playback: ["missing"] });
+    expect(document.querySelector(".cmd")?.textContent).toBe("openshrimp voice playback-setup");
+    await pick("Speak replies", "on");
+    await until(() => text().includes("That voice is not installed."), "the refusal");
+    expect(m.settings.get().playback!.enabled).toBe(false);
+  });
+
+  test("a hub without them: no row, and the place says so", async () => {
+    await open("one", "/settings", { playback: ["none"] });
+    expect(() => button(/^Spoken replies/)).toThrow();
+    await act(async () => {
+      location.hash = "#/settings/spoken-replies";
+    });
+    await until(() => h1() === "Not here", "the empty place");
+  });
+});
+
 describe("notifications (#292)", () => {
   const seg = (label: string, value: "on" | "off") =>
     document.querySelector<HTMLInputElement>(
@@ -1179,6 +1246,7 @@ describe("accessibility basics", () => {
       ["one", "/pair/code"],
       ["two", "/shrimps"],
       ["one", "/settings/cheap"],
+      ["one", "/settings/spoken-replies"],
       ["one", "/settings/notifications"],
     ] as const) {
       await open(f, route);

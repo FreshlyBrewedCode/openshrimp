@@ -226,6 +226,7 @@ export class HubLinkSession {
       // This hub serves N and N−1 and keeps the lifeline for any other version, and reads
       // `hello`'s `image` and `order` (packages/protocol `lifeline.ts`).
       lifeline: LIFELINE_VERSION,
+      speaker: true,
       gridPatches: true,
       rowEdits: true,
       networks: true,
@@ -276,7 +277,7 @@ export class HubLinkSession {
       ...(s.lan ? { lan: true } : {}),
       ...(s.proxied ? { proxied: true } : {}),
       ...(s.tailnet ? { tailnet: true } : {}),
-      secure: { hash, rowEdits: intro.rowEdits, networks: intro.networks },
+      secure: { hash, speaker: intro.speaker, rowEdits: intro.rowEdits, networks: intro.networks },
     };
     this.handle = this.opts.hub.connect(deviceLink);
   }

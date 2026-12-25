@@ -9,6 +9,8 @@ import {
   MAX_AUDIO_FRAME,
   parseBinaryFrame,
   pcm16Bytes,
+  playbackFrame,
+  PLAYBACK_STOP,
 } from "./audio.ts";
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -20,6 +22,18 @@ const tone = (n = 320, f = 440, amp = 8000) =>
   );
 
 describe("audio frames", () => {
+  test("playback has its own direction, fixed blocks and two header-only controls", () => {
+    const pcm = new Uint8Array(640).fill(0x55);
+    const frame = playbackFrame(0x01020304, pcm);
+    expect(hex(frame.slice(0, 7))).toBe("03040302015555");
+    expect(parseBinaryFrame(frame).ok).toBe(false);
+    expect(hex(playbackFrame(1))).toBe("0301000000");
+    expect(hex(playbackFrame(PLAYBACK_STOP))).toBe("03ffffffff");
+    expect(() => playbackFrame(0, pcm.slice(1))).toThrow();
+    expect(() => playbackFrame(PLAYBACK_STOP, pcm)).toThrow();
+    expect(() => playbackFrame(-1)).toThrow();
+  });
+
   test("the test vector: kind, little-endian sequence number, the audio as is", () => {
     const frame = encodeAudioFrame(0x01020304, new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd]));
     expect(hex(frame)).toBe("0104030201aabbccdd");

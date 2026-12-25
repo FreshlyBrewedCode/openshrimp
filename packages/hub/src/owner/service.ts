@@ -22,6 +22,7 @@ import {
   type OwnerRequest,
   type PageOpenResult,
   type PageUpdateResult,
+  type PlaybackState,
   type Topic,
   type UpdatesState,
 } from "@openshrimp/protocol";
@@ -113,6 +114,12 @@ export interface OwnerServiceOptions {
   progress?: (shrimp: string) => number | null;
   /** The hub's tailnet listener as `address:port` while it is ready (tailnet.ts); else null. */
   tailnetEndpoint?: () => string | null;
+  /** Spoken replies; absent: this hub has none (no `settings.playback`, no `set-playback`). */
+  playback?: {
+    state(): PlaybackState;
+    /** Keeps and applies the choice at once; throws when it can't (a voice not installed). */
+    set(value: Omit<PlaybackState, "ready">): PlaybackState;
+  };
   clock: Clock;
   log: Log;
   /** How long a failed sign-in waits before its answer (the hub's `signInFailDelayMs`). */
@@ -427,7 +434,11 @@ class OwnerSession {
       hub: { id: toBase64url(this.o.hub.hubId), name: this.o.hubName, version: this.o.hub.version },
       phone: { name: rec.name, fingerprint: rec.fingerprint },
       now: this.o.clock.now(),
-      ops: OWNER_OPS.filter((op) => this.o.pages !== null || !(isPageOp(op) || isLivePageOp(op))),
+      ops: OWNER_OPS.filter(
+        (op) =>
+          (this.o.pages !== null || !(isPageOp(op) || isLivePageOp(op))) &&
+          (this.o.playback !== undefined || op !== "set-playback"),
+      ),
     });
   }
 
@@ -461,7 +472,10 @@ class OwnerSession {
           return { unavailable: true };
         }
       case "settings":
-        return st.settings();
+        return {
+          ...st.settings(),
+          ...(this.o.playback ? { playback: this.o.playback.state() } : {}),
+        };
       case "updates":
         return withProgress(
           this.o.updates?.state() ?? noUpdates(this.o.hub.version),
@@ -981,6 +995,32 @@ class OwnerSession {
           `set the headlines to ${r.source}${r.style ? `, a style of ${r.style.length} characters` : ", no style"}${r.applies === "restart" ? " (at the next start)" : ""}`,
         );
         return ok({ source: r.source, style: r.style, applies: r.applies });
+      }
+      case "set-playback": {
+        if (!o.playback)
+          return fail("unknown", "no spoken replies", "This hub can't speak replies.");
+        const { enabled, language, voice } = m;
+        // Speaking replies aloud is loosening (ADR 0014): a phone set to not trusted may turn it
+        // off, not on. With it on already, the voice is neither.
+        if (enabled && !this.trusted && !o.playback.state().enabled)
+          return fail(
+            "refused",
+            `${phone.name} is not trusted for loosening`,
+            `This phone is set to not trusted for loosening, so it can turn spoken replies off, not on (openshrimp device trust ${phone.name} on).`,
+          );
+        try {
+          const r = o.playback.set({ enabled, language, voice });
+          this.say(`set spoken replies ${enabled ? "on" : "off"} (${language}, ${voice})`);
+          return ok({ ...r });
+        } catch (e) {
+          // The reason may name a file on the hub: it goes to the log, not to the phone.
+          this.say(`spoken replies: ${(e as Error).message}`);
+          return fail(
+            "unavailable",
+            "spoken replies not changed",
+            "Your hub couldn't change spoken replies. If the voice is not installed, run openshrimp voice playback-setup on its computer; else see the hub's log.",
+          );
+        }
       }
       case "set-role": {
         const r = await setRole(o.configDir, o.brains, m.role, m.provider, m.model, {

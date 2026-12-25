@@ -1,13 +1,13 @@
 /**
- * Audio on the device link (epic #102): the one kind of **binary** frame in the protocol.
+ * Audio on the device link (epic #102): capture and playback frames.
  *
  * JSON stays for everything else, control included: the device opens an utterance with the
  * `listen-start` event (`format`, `rate`), streams audio frames while the user speaks, and closes
  * it with `listen-end` (send) or `talk` `dismiss` (throw away). The hub may answer `stop` (stop
- * streaming). A text frame is always JSON; a binary frame is always this:
+ * streaming). A text frame is always JSON; a binary capture frame is:
  *
  *   offset  bytes  content
- *   0       1      the frame kind: 0x01 = an audio chunk (every other value is reserved)
+ *   0       1      the frame kind: 0x01 = an audio chunk (device to hub)
  *   1       4      the chunk's sequence number, unsigned little-endian: 0 for the first chunk
  *                  after `listen-start`, then +1 per chunk
  *   5       n      the audio, in the `format` the `listen-start` named:
@@ -27,6 +27,26 @@
 
 /** The frame kind of an audio chunk (byte 0 of a binary frame). */
 export const AUDIO_FRAME = 0x01;
+/** The other direction, encrypted links only. Sequence zero starts a new utterance.
+ * A header alone drains the queue at the next sequence or discards it at PLAYBACK_STOP. */
+export const PLAYBACK_STOP = 0xffff_ffff;
+export const PLAYBACK_BYTES = 640; // 20 ms, 16 kHz, mono signed 16-bit little-endian
+
+export function playbackFrame(seq: number, pcm?: Uint8Array): Uint8Array {
+  if (
+    !Number.isInteger(seq) ||
+    seq < 0 ||
+    seq > PLAYBACK_STOP ||
+    (pcm ? pcm.length !== PLAYBACK_BYTES || seq === PLAYBACK_STOP : seq === 0)
+  )
+    throw new RangeError("invalid playback frame");
+  const frame = new Uint8Array(AUDIO_HEADER_BYTES + (pcm?.length ?? 0));
+  frame[0] = 0x03;
+  new DataView(frame.buffer).setUint32(1, seq, true);
+  if (pcm) frame.set(pcm, AUDIO_HEADER_BYTES);
+  return frame;
+}
+
 /** Bytes before the audio: the kind and the sequence number. */
 export const AUDIO_HEADER_BYTES = 5;
 /** The largest binary frame a device sends (header included); the hub drops bigger ones. */

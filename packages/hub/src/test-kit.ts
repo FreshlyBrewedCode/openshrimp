@@ -319,6 +319,7 @@ export function signedHelloV3(
  * channel and the hub's verdict. Everything it sends is kept (`sent`), for replay tests.
  */
 export class SecureDevice {
+  readonly binary: Uint8Array[] = [];
   readonly messages: HubMessage[] = [];
   readonly sent: Uint8Array[] = [];
   closed = false;
@@ -348,7 +349,7 @@ export class SecureDevice {
               const r = parseHubMessage(m.text);
               if (!r.ok) throw new Error(`invalid hub message: ${r.error}`);
               this.messages.push(r.message);
-            }
+            } else if (m.kind === "binary") this.binary.push(m.bytes);
           } catch (err) {
             this.oddities.push(`frame: ${(err as Error).message}`);
           }

@@ -76,6 +76,10 @@
         "audio": {
           "type": "boolean"
         },
+        "speaker": {
+          "type": "boolean",
+          "const": true
+        },
         "buttons": {
           "type": "integer",
           "minimum": 0,

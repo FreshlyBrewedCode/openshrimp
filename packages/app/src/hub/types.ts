@@ -5,6 +5,7 @@ import type {
   PagesState,
   PageUpdateResult,
   PageView,
+  PlaybackState,
   Scene,
 } from "@openshrimp/protocol";
 import type { WidgetSpec } from "@openshrimp/schema";
@@ -368,7 +369,12 @@ export interface Settings {
   leaves: string;
   /** Agent headlines (#213); absent from a hub that can't change them from here. */
   headlines?: Headlines;
+  /** Spoken replies; absent from a hub without them. */
+  playback?: PlaybackState;
 }
+
+/** What the person chooses of spoken replies (`ready` is the hub's word). */
+export type PlaybackChoice = Omit<PlaybackState, "ready">;
 
 /** Where agent headlines come from and the owner's style, with what each source sends (#213). */
 export type Headlines = HeadlinesState;
@@ -517,6 +523,9 @@ export interface HubClient {
    * Resolves to when the hub takes it: `now`, or `restart`.
    */
   setHeadlines(patch: { source?: HeadlineSource; style?: string }): Promise<"now" | "restart">;
+
+  /** Spoken replies: the whole choice; it applies at once. */
+  setPlayback(choice: PlaybackChoice): Promise<void>;
 
   /** Notifications for questions and pages on this phone. */
   readonly notifications: Live<Notifications>;

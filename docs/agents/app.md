@@ -66,6 +66,7 @@ The query sets the mock up (`src/main.tsx`), for playtests and screenshots:
 | `freeze`               | time values stand still                                                                                                                                                                                                  |
 | `notify=`              | Notifications (#292), comma-separated: `on` (questions), `pages`, `preview`, `lapsed`, and what the phone allows: `install`, `blocked`, `unsupported`, `hub`                                                             |
 | `updates=`             | an update moment (#270; adds Bedside, on a battery): `current`, `ask`, `later`, `hub`, `restarting`, `not-back`, `updating`, `done`, `waiting`, `went-back`, `off`                                                       |
+| `playback=`            | spoken replies, comma-separated: `on`, `missing` (no voice installed), `none` (a hub without them)                                                                                                                       |
 | `networks=`            | with `fixture=networks`: see [Networks](#networks-383)                                                                                                                                                                   |
 
 The mock's shrimp shows **482 916** first; a wrong code makes it show **250 731**, then
@@ -157,7 +158,7 @@ code})` → paired, wrong code with tries left, paused, no shrimp), `handOver(id
   provider's address and a promise for the hub's word), `setApproval(connection, tool, mode)`
   (both directions apply at once; the undo is the same call back).
 - `asks`, `answer(id, value)` (the first answer counts: `{counted: false, by}` when a shrimp's
-  came first); `settings`, `setRole`, `setHeadlines`; `on(listener)` for transient events (announced to screen
+  came first); `settings`, `setRole`, `setHeadlines`, `setPlayback`; `on(listener)` for transient events (announced to screen
   readers).
 
 ## The real app (ADR 0014; #156 the hub's side, #162 the app's)
@@ -361,6 +362,27 @@ under the cheap model's models shows only when the hub sends `headlines` in the 
   prompt → first line → off), not more (`refused`, "it can send less of your prompt, not more");
   the style it may change either way. A hub that started with a broken file still lets the
   screen change things (it says so above the choices); they apply at its next start.
+
+## Spoken replies (an experiment)
+
+Settings › **Spoken replies** (`screens/playback.tsx`, `#/settings/spoken-replies`): the hub
+reads its reply aloud when the request was spoken, with a local voice (no cloud speech service),
+and only on a compatible ESP32-S3 shrimp. **Off by default** (German, Thorsten).
+
+- **Three choices, each applied at once:** on or off; the language; one of its two voices
+  (`PLAYBACK_VOICES`: German Thorsten and Kerstin, English LJ Speech and Norman). Another
+  language starts with its first voice. While one saves, all three wait and its pane says
+  "Saving…"; what shows is the hub's state, so a refused change leaves the old choice.
+- **The hub:** `settings.playback` is `{enabled, language, voice, ready}`; `ready` says the
+  selected voice is installed. `set-playback {enabled, language, voice}` always carries the whole
+  choice (a voice of another language is `invalid`) and answers with the new state. The owner
+  service only passes it on: `OwnerServiceOptions.playback` (`state()`, `set()`) keeps it. When
+  `set` throws, the phone gets `unavailable` with the way out, the reason goes to the hub's log.
+  **Trust:** a phone set to `device trust <name> off` may turn it off, not on (`refused`).
+- **A voice that is missing:** the page shows `openshrimp voice playback-setup`, to run on the
+  hub's computer.
+- **An older hub** (or one without spoken replies) sends no `playback` and doesn't name
+  `set-playback` in `ops`: Settings shows no row.
 
 ## Notifications (Web Push, #292)
 

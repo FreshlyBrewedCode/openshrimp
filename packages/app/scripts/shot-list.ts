@@ -392,6 +392,13 @@ export const SHOTS_LIST: Shot[] = [
     route: "/settings/secrets",
   },
   {
+    name: "spoken-replies",
+    caption: "Spoken replies, on, in English",
+    fixture: "one",
+    route: "/settings/spoken-replies",
+    steps: `await window.__mock.setPlayback({ enabled: true, language: "en", voice: "norman" });`,
+  },
+  {
     name: "cheap-headlines",
     caption: "The cheap model, its headlines below",
     fixture: "one",

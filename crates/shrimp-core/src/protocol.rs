@@ -872,6 +872,9 @@ pub struct Hello<'a> {
     pub networks: Option<bool>,
     pub touch: bool,
     pub audio: bool,
+    /// The device plays the hub's speech ([`crate::speaker`]; [`Hello::echo_speaker`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<bool>,
     pub buttons: u8,
     pub firmware: &'a str,
     /// The device's public key and its signature of the challenge (unpadded base64url); both
@@ -904,6 +907,7 @@ impl<'a> Hello<'a> {
             networks: None,
             touch: true,
             audio: false,
+            speaker: None,
             buttons: 3,
             firmware,
             key: None,
@@ -930,6 +934,14 @@ impl<'a> Hello<'a> {
             hello.networks = (cfg!(feature = "link") && hub.v >= 3 && hub.networks).then_some(true);
         }
         hello
+    }
+
+    /// Says that this device can speak, only to a hub that offered it in the encrypted
+    /// handshake (an older hub reads `hello` strictly).
+    pub fn echo_speaker(&mut self, intro: Option<&HubIntro>) {
+        self.speaker = intro
+            .is_some_and(|hub| hub.v >= 3 && hub.speaker)
+            .then_some(true);
     }
 
     /// Opt in only from the pinned, encrypted handshake when the caller can handle
@@ -1186,6 +1198,9 @@ pub struct HubIntro {
     /// This hub can ask about the device's networks and reads `hello.networks`.
     #[serde(default)]
     pub networks: bool,
+    /// This hub can send speech and reads `hello.speaker`.
+    #[serde(default)]
+    pub speaker: bool,
 }
 
 impl HubIntro {
@@ -1781,6 +1796,28 @@ mod tests {
         // The clear-text link has no intro.
         let plain = Hello::for_link("device", "test", None, true).to_json();
         assert!(!plain.contains("networks"));
+    }
+
+    #[test]
+    fn only_a_hub_that_offers_speech_hears_of_the_speaker() {
+        let hello = |v: u32, more: &str, speaks: bool| {
+            let json = alloc::format!(r#"{{"t":"hub","v":{v},"hubId":"test","name":"Hub"{more}}}"#);
+            let intro = HubIntro::parse(json.as_bytes()).unwrap();
+            let mut h = Hello::for_link("device", "test", Some(&intro), true);
+            if speaks {
+                h.echo_speaker(Some(&intro));
+            }
+            h.to_json()
+        };
+        let offer = r#","speaker":true"#;
+        assert!(hello(3, offer, true).contains(r#""audio":false,"speaker":true"#));
+        assert!(!hello(3, offer, false).contains("speaker"));
+        assert!(!hello(3, "", true).contains("speaker"));
+        assert!(!hello(3, r#","speaker":false"#, true).contains("speaker"));
+        assert!(!hello(2, offer, true).contains("speaker"));
+        let mut plain = Hello::for_link("device", "test", None, true);
+        plain.echo_speaker(None);
+        assert!(!plain.to_json().contains("speaker"));
     }
 
     #[test]

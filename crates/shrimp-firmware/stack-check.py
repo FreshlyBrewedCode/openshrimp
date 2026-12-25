@@ -64,7 +64,7 @@ THREADS = [
     ("console", "shrimp_firmware::console::start::", "src/board/{board}.rs", r"pub const CONSOLE_STACK: usize = ([0-9_* ]+);", 1024),
     ("buttons", "shrimp_firmware::buttons::start::", "src/buttons.rs", r"\.stack_size\(([0-9_* ]+)\)", 1024),
     ("touch", "shrimp_firmware::touch::start::", "src/board/{board}.rs", r"pub const TOUCH_STACK: usize = ([0-9_* ]+);", 1024),
-    ("audio", "<shrimp_firmware::audio::Capture>::start::", "src/audio.rs", r"pub const STACK: usize = ([0-9_* ]+);", 1536),
+    ("audio", "<shrimp_firmware::audio::Capture>::spawn::", "src/audio.rs", r"pub const STACK: usize = ([0-9_* ]+);", 1536),
 ]
 # Threads that may be missing from a build (behind a feature): none today, every one is built.
 OPTIONAL = set()

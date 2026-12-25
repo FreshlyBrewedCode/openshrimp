@@ -43,8 +43,12 @@ const ROOT = join(import.meta.dir, "../..");
 export const SOURCE_PACKAGES = ["hub", "os", "protocol", "schema", "link"] as const;
 /** The built bundles that ship (the hub serves them): `packages/<name>/dist`. */
 export const BUNDLES = ["lab", "app"] as const;
-/** Where the hub's code starts: its CLI, and the speech worker it spawns as a script. */
-export const ENTRIES = ["packages/hub/src/cli.ts", "packages/hub/src/voice/worker.ts"];
+/** Where the hub's code starts: its CLI, and the voice workers it spawns as scripts. */
+export const ENTRIES = [
+  "packages/hub/src/cli.ts",
+  "packages/hub/src/voice/worker.ts",
+  "packages/hub/src/voice/tts-worker.ts",
+];
 /** The targets a release names a Bun for (nix system → release target). macOS comes later. */
 export const TARGETS: Record<string, string> = {
   "x86_64-linux": "linux-x64",

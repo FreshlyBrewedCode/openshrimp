@@ -246,6 +246,8 @@ describe("what ships", () => {
     ["packages/protocol/README.md", true],
     ["crates/shrimp-core/src/lib.rs", true],
     ["integrations/claude-code/hooks/hooks.json", true],
+    ["integrations/home-assistant/custom_components/openshrimp/link.py", true],
+    ["integrations/home-assistant/tests/conftest.py", false],
     ["scripts/release/base-version", true],
     ["bun.lock", true],
     ["flake.lock", true],

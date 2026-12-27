@@ -3,5 +3,5 @@
   "compilerOptions": {
     "resolveJsonModule": true
   },
-  "include": ["src", "eval", "launcher"]
+  "include": ["src", "eval", "launcher", "../../integrations/home-assistant/tests"]
 }

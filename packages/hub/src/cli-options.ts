@@ -46,6 +46,7 @@ export const CLI_OPTIONS = {
   "oauth-client": { type: "string" },
   "oauth-client-metadata": { type: "string" },
   scope: { type: "string", multiple: true },
+  "home-assistant": { type: "boolean", default: false },
   "no-browser": { type: "boolean", default: false },
   "public-url": { type: "string" },
   "app-plain-http": { type: "boolean", default: false },

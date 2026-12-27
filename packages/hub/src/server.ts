@@ -27,6 +27,7 @@ import { livePage } from "./mcp-live-page.ts";
 import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
+import { HA_PATH, HA_PROVIDER, HomeAssistantLinks } from "./home/home-assistant.ts";
 import { connectionsForApps } from "./connections/for-apps.ts";
 import type { AppConnections } from "./apps/mcp.ts";
 import { OUTSIDE_YES_ONLY, SHRIMP_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
@@ -106,6 +107,8 @@ export const SAY_KEY_FILE = "say.key";
  *   PUT  /api/agents/:id    agent status from harness hooks; bearer token
  *   GET  /api/agents/:id    its state and an ask's answer
  *   DELETE /api/agents/:id
+ *   GET, POST /api/home-assistant…  our component in Home Assistant, with its source's own code
+ *                           (home/home-assistant.ts)
  *
  * Safe by default (principle 5): loopback only; every request must name a loopback host (no DNS
  * rebinding) and, if a browser sent it, come from a loopback origin (no drive-by pages). MCP and
@@ -498,6 +501,11 @@ export function serve(opts: ServeOptions): Serving {
     ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     ...(opts.approveOutside ? { mayApproveOutside: opts.approveOutside } : {}),
   });
+  // Home Assistant's own link to the hub (#396): the Home plugin's adapter for it.
+  const homeAssistant = new HomeAssistantLinks({
+    log,
+    logRefusal: (line) => hub.logRefusal(line),
+  });
   // The connections (#129): the hub as an MCP client; the brain reaches them through its MCP
   // server, and the hub asks the person on the overlay before a tool set to ask.
   const connections = new Connections({
@@ -509,7 +517,7 @@ export function serve(opts: ServeOptions): Serving {
     asker: talk,
     ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     upstream: opts.connections?.upstream,
-    home: opts.connections?.home,
+    home: { [HA_PROVIDER]: homeAssistant.adapter, ...opts.connections?.home },
   });
   // The connections' sign-ins (#137), read once so /health and the brain know them.
   void connections
@@ -1037,6 +1045,13 @@ export function serve(opts: ServeOptions): Serving {
         });
       }
 
+      // Home Assistant (#396), with its source's code: from this machine, or over HTTPS.
+      if (path === HA_PATH || path.startsWith(`${HA_PATH}/`)) {
+        if (!fromThisMachine(req.headers) && !overHttps(req.headers))
+          return json({ error: "Home Assistant reaches the hub over HTTPS" }, 403);
+        return homeAssistant.handle(req, path, connections, () => srv.timeout(req, 0));
+      }
+
       // Firmware updates (ADR 0015): the CLI's, on a loopback name with the local key only.
       if (path === UPDATE_PATH || path.startsWith(`${UPDATE_PATH}/`)) {
         const token = bearerToken(req.headers);
@@ -1259,6 +1274,7 @@ export function serve(opts: ServeOptions): Serving {
       void voice.close();
       removeSayKey();
       void brains.stop();
+      homeAssistant.close();
       void connections.stop();
       system?.stop();
       void releaseChecks?.stop();
@@ -1343,6 +1359,7 @@ export function serve(opts: ServeOptions): Serving {
       await voice.close();
       removeSayKey();
       await brains.stop();
+      homeAssistant.close();
       await connections.stop();
       system?.stop();
       await releaseChecks?.stop();

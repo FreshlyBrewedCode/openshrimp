@@ -145,7 +145,7 @@ const SHIPPED_FILES = [
   "flake.lock",
   "rust-toolchain.toml",
 ];
-const TEST_FILE = /\.test\.tsx?$/;
+const TEST_FILE = /\.test\.tsx?$|^integrations\/[^/]+\/(tests\/|pytest\.ini$)/;
 
 /** Whether a changed path (relative to the repo's root) is part of what ships. */
 export const ships = (path: string): boolean =>

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "../secrets/document.ts";
+import type { HomeCapabilities, HomeKind } from "../home/plugin.ts";
 import type { Connection, ToolSetting } from "./store.ts";
 
 /**
@@ -23,8 +24,8 @@ export interface ToolInfo {
   readOnly: boolean;
   /** The server's `destructiveHint` (for the question's wording), when it says so. */
   destructive?: boolean;
-  /** A Home light's tool: the light's name. Set by the Home plugin only, never from a server. */
-  light?: string;
+  /** A Home entity's tool: its kind and name. Set by the Home plugin only, never from a server. */
+  entity?: { kind: HomeKind; name: string; id?: string; capabilities?: HomeCapabilities };
 }
 
 export interface ToolsCache {
@@ -41,7 +42,11 @@ const cacheFile = (dataDir: string, name: string) => join(toolsDir(dataDir), `${
 export function readTools(dataDir: string, name: string): ToolsCache | null {
   try {
     const c = JSON.parse(readFileSync(cacheFile(dataDir, name), "utf8")) as ToolsCache;
-    return Array.isArray(c.tools) && typeof c.fetched === "number" ? c : null;
+    if (!Array.isArray(c.tools) || typeof c.fetched !== "number") return null;
+    // Kept by a hub that knew lights only (#395): `light` was the name.
+    for (const t of c.tools as (ToolInfo & { light?: unknown })[])
+      if (typeof t.light === "string" && !t.entity) t.entity = { kind: "light", name: t.light };
+    return c;
   } catch {
     return null;
   }

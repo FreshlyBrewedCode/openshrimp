@@ -182,9 +182,9 @@ export function grantWords(
   return words.length === 1 ? words[0]! : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
-/** Why an agent that is not the hub's own brain may not touch an app that reaches a light. */
+/** Why an agent that is not the hub's own brain may not touch an app that reaches the home. */
 export const HOME_APP_REFUSED =
-  "an app that reaches the home's lights is the shrimp's own assistant's and the user's: this token may not call, test or change it.";
+  "an app that reaches the home's devices or sensors is the shrimp's own assistant's and the user's: this token may not call, test or change it.";
 
 /** The result of `keep` and `edit`. */
 export type KeepResult =
@@ -398,9 +398,9 @@ export class AppRuntime {
   // ---------- the API for the MCP tools ----------
 
   /**
-   * Whether an app reaches the Home plugin's lights: its code names one, or it was approved for
+   * Whether an app reaches the Home plugin's entities: its code names one, or it was approved for
    * one. Only the hub's own brain and the owner may call, test or change such an app: another
-   * agent would have the light through it (mcp-apps.ts).
+   * agent would have the home through it (mcp-apps.ts).
    */
   usesHome(id: string): boolean {
     const app = this.apps.get(id);
@@ -412,7 +412,7 @@ export class AppRuntime {
 
   /**
    * Check a manifest without keeping it: errors and warnings for a model, and the test runs.
-   * `noHome`: the caller may not build or change an app that reaches a light (`usesHome`).
+   * `noHome`: the caller may not build or change an app that reaches the home (`usesHome`).
    */
   async validate(manifest: unknown, opts: { noHome?: boolean } = {}): Promise<Validation> {
     // From the manifest alone (its initial state), never the user's store, screen or schedules:

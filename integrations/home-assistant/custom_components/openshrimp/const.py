@@ -2,8 +2,10 @@
 
 DOMAIN = "openshrimp"
 
-CONF_LIGHTS = "lights"
+CONF_ENTITIES = "entities"
 CONF_CONTROL = "control"
+# Until minor version 2 of the entry, which knew lights only.
+CONF_LIGHTS = "lights"
 
 # The hub takes no more from one source.
-LIGHTS_MAX = 64
+ENTITIES_MAX = 64

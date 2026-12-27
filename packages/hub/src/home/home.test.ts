@@ -10,6 +10,7 @@ import { appCommand } from "../cli-apps.ts";
 import { connectionCommand } from "../connections/cli.ts";
 import { ConnectionProblem } from "../connections/client.ts";
 import { readConnections, updateConnections, type HomeConnection } from "../connections/store.ts";
+import { readTools, writeTools } from "../connections/tools.ts";
 import { looseningQuestion, toolQuestion } from "../question.ts";
 import { MemorySecretStore } from "../secrets/index.ts";
 import { serve } from "../server.ts";
@@ -21,51 +22,71 @@ import {
   isHomeGrant,
   mintId,
   type HomeAdapter,
-  type HomeLight,
+  type HomeEntity,
   type HomeProviders,
-  type LightState,
+  type HomeState,
+  type HomeTarget,
 } from "./plugin.ts";
 
 // The Home plugin (docs/agents/home.md) with an adapter in memory: no home, no network. First
 // one connection alone, then through the hub's real gateway: the brain's connection tools and a
-// saved app in the sandbox reach the same lights by the same rules; another agent gets none.
+// saved app in the sandbox reach the same devices by the same rules; another agent gets none.
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
+const DESK = "export-desk-000001";
+
 /** A home in memory. */
 class FakeHome implements HomeAdapter {
-  lights: HomeLight[] = [
-    { export: "export-desk-000001", name: "Desk lamp", dimmable: true, writable: true },
-    { export: "export-hall-000001", name: "Hall", dimmable: false, writable: false },
+  entities: HomeEntity[] = [
+    { kind: "light", export: DESK, name: "Desk lamp", dimmable: true, writable: true },
+    {
+      kind: "light",
+      export: "export-hall-000001",
+      name: "Hall",
+      dimmable: false,
+      writable: false,
+    },
   ];
-  states: Record<string, LightState> = {
+  states: Record<string, HomeState> = {
     "export-desk-000001": { on: false, brightness: 30 },
     "export-hall-000001": { on: true },
   };
-  sets: { light: string; to: LightState }[] = [];
+  sets: { id: string; to: HomeTarget }[] = [];
   closed = 0;
   onList: (signal: AbortSignal) => Promise<void> = async () => {};
 
   async list(signal: AbortSignal) {
     await this.onList(signal);
-    return this.lights;
+    return this.entities;
   }
-  async read(light: string) {
-    return this.states[light]!;
+  async read(id: string) {
+    return this.states[id]!;
   }
-  async set(light: string, to: LightState) {
-    this.sets.push({ light, to });
-    this.states[light] = { ...this.states[light], ...to };
+  async set(id: string, to: HomeTarget) {
+    this.sets.push({ id, to });
+    this.states[id] = { ...(this.states[id] as HomeTarget), ...to };
   }
   close() {
     this.closed++;
   }
 }
 
-const DESK = "export-desk-000001";
+/** A switch and a sensor of each sort. */
+const MORE: HomeEntity[] = [
+  { kind: "switch", export: "export-fan-0000001", name: "Fan", writable: true },
+  {
+    kind: "sensor",
+    export: "export-temp-000001",
+    name: "Study",
+    unit: "°C",
+    deviceClass: "temperature",
+  },
+  { kind: "binary_sensor", export: "export-door-000001", name: "Balcony", deviceClass: "door" },
+];
 
 function upstream(
   home: HomeAdapter,
@@ -104,9 +125,9 @@ describe("one Home connection", () => {
     const names = async (c = conn) =>
       (await upstream(home, { conn: c }).listTools()).map((t) => t.name);
     const before = await names();
-    home.lights[0]!.name = "Reading lamp";
+    home.entities[0]!.name = "Reading lamp";
     expect(await names()).toEqual(before);
-    home.lights[0]!.export = mintId();
+    home.entities[0]!.export = mintId();
     const again = await names();
     expect(before).not.toContain(again[0]);
     expect(before).not.toContain(again[1]);
@@ -117,7 +138,7 @@ describe("one Home connection", () => {
 
   test("two lights of one name are told apart; a name is plain text on one line", async () => {
     const home = new FakeHome();
-    home.lights[1]!.name = "desk\u202e\n lamp";
+    home.entities[1]!.name = "desk\u202e\n lamp";
     const titles = (await upstream(home).listTools()).map((t) => t.title!);
     expect(titles[0]).toMatch(/^Read Desk lamp #[0-9a-f]{4}$/);
     expect(titles[2]).toMatch(/^Read desk lamp #[0-9a-f]{4}$/);
@@ -151,7 +172,7 @@ describe("one Home connection", () => {
       { on: false },
     ]);
     // A light that can't be dimmed.
-    home.lights[0]!.dimmable = false;
+    Object.assign(home.entities[0]!, { dimmable: false });
     expect(textOf(await up.call(name, { on: true, brightness: 5 }))).toContain("can't be dimmed");
     // Reading takes nothing.
     const read = await toolNamed(up, "Read Desk lamp");
@@ -162,13 +183,80 @@ describe("one Home connection", () => {
     });
   });
 
+  test("a switch has power only; a sensor is only read, with its unit and what it means", async () => {
+    const home = new FakeHome();
+    home.entities = [...MORE];
+    home.states = {
+      "export-fan-0000001": { on: false },
+      "export-temp-000001": { value: 21.5, unit: "°C", deviceClass: "temperature" },
+      "export-door-000001": { value: true, deviceClass: "door" },
+    };
+    const up = upstream(home);
+    const tools = await up.listTools();
+    expect(tools.map((t) => [t.name.replace(/[0-9a-f]{20}/, "…"), t.description])).toEqual([
+      ["switch_…_read", "Fan: read whether this switch is on."],
+      ["switch_…_set", "Fan: turn this switch on or off."],
+      ["sensor_…_read", "Study: read this sensor's temperature in °C."],
+      [
+        "binary_sensor_…_read",
+        "Balcony: read this binary sensor (door): true means open, false means closed.",
+      ],
+    ]);
+    for (const t of tools) expect(isHomeGrant(`mcp:hue/${t.name}`)).toBe(true);
+
+    const set = tools[1]!;
+    expect(Object.keys(set.inputSchema.properties as object)).toEqual(["on"]);
+    expect(textOf(await up.call(set.name, { on: true, brightness: 5 }))).toContain(
+      "can't be dimmed",
+    );
+    expect((await up.call(set.name, { on: true })).structuredContent).toEqual({ accepted: true });
+    expect(home.sets).toEqual([{ id: "export-fan-0000001", to: { on: true } }]);
+
+    const read = async (i: number) => (await up.call(tools[i]!.name, {})).structuredContent;
+    expect(await read(0)).toEqual({ on: true });
+    expect(await read(2)).toEqual({ value: 21.5, unit: "°C", deviceClass: "temperature" });
+    expect(await read(3)).toEqual({ value: true, deviceClass: "door", meaning: "open" });
+    home.states["export-door-000001"] = { value: false };
+    expect(await read(3)).toEqual({ value: false });
+    // A state that is not its kind's is none.
+    for (const bad of [{ value: NaN }, { value: Infinity }, { value: "21" }, { on: true }, {}]) {
+      home.states["export-temp-000001"] = bad as never;
+      await expect(up.call(tools[2]!.name, {})).rejects.toThrow("its source failed");
+    }
+    home.states["export-fan-0000001"] = { on: true, brightness: 50 };
+    await expect(up.call(tools[0]!.name, {})).rejects.toThrow("its source failed");
+  });
+
+  test("nothing sets a sensor, whatever its source says; another kind keeps no tool", async () => {
+    const home = new FakeHome();
+    const up = upstream(home);
+    const fan = MORE[0]!;
+    home.entities = [fan];
+    const [read, set] = (await up.listTools()).map((t) => t.name);
+    // The same export is a sensor now.
+    home.entities = [{ kind: "sensor", export: fan.export, name: "Fan" }];
+    const sensor = (await up.listTools()).map((t) => t.name);
+    expect(sensor).toHaveLength(1);
+    for (const gone of [read!, set!, sensor[0]!.replace("_read", "_set")])
+      await expect(up.call(gone, { on: true })).rejects.toThrow("not shared with the hub any more");
+    expect(await up.call(sensor[0]!, { on: true })).toMatchObject({ isError: true });
+    // Or a light: it does not take over the switch's grants either.
+    home.entities = [{ ...fan, kind: "light", dimmable: true, writable: true }];
+    await expect(up.call(set!, { on: true })).rejects.toThrow("not shared with the hub any more");
+    for (const more of [{ writable: true }, { writable: false }, { dimmable: true }, { unit: 5 }]) {
+      home.entities = [{ ...MORE[1]!, ...more } as never];
+      await expect(up.listTools()).rejects.toThrow("its source failed");
+    }
+    expect(home.sets).toEqual([]);
+  });
+
   test("every call checks the export again: withdrawn is refused, read-only too", async () => {
     const home = new FakeHome();
     const up = upstream(home);
     const set = (await toolNamed(up, "Set Desk lamp")).name;
-    home.lights[0]!.writable = false;
+    Object.assign(home.entities[0]!, { writable: false });
     await expect(up.call(set, { on: true })).rejects.toThrow("not shared with the hub any more");
-    home.lights = [];
+    home.entities = [];
     await expect(up.call(set, { on: true })).rejects.toThrow("not shared with the hub any more");
     await expect(up.call("light_*_set", { on: true })).rejects.toThrow(ConnectionProblem);
     await Bun.sleep(1);
@@ -183,7 +271,7 @@ describe("one Home connection", () => {
     let go = () => {};
     home.onList = () => new Promise<void>((r) => (go = r));
     expect(await up.call(set, { on: true }).catch((e) => e)).toMatchObject({
-      problem: "it did not answer in time (the light may still have changed)",
+      problem: "it did not answer in time (it may still have changed)",
     });
     go();
     await Bun.sleep(1);
@@ -195,9 +283,9 @@ describe("one Home connection", () => {
     expect(await up.listTools().catch((e) => e)).toMatchObject({ problem: "its source failed" });
     expect(lines.at(-1)).toContain("boom");
     home.onList = async () => {};
-    home.lights[1]!.export = DESK;
+    home.entities[1]!.export = DESK;
     await expect(up.listTools()).rejects.toThrow(ConnectionProblem);
-    home.lights = [{ ...home.lights[0]!, export: "light.desk" }];
+    home.entities = [{ ...home.entities[0]!, export: "light.desk" }];
     await expect(up.listTools()).rejects.toThrow(ConnectionProblem);
   });
 
@@ -223,8 +311,21 @@ describe("one Home connection", () => {
     );
   });
 
+  test("a tool list kept from when there were lights only still asks with the light's name", () => {
+    const dir = mkdtempSync(join(tmpdir(), "osh-home-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const old = { name: "light_0_set", inputSchema: {}, readOnly: false, light: "Desk lamp" };
+    writeTools(dir, "hue", { fetched: 1, tools: [old] });
+    const [tool] = readTools(dir, "hue")!.tools;
+    expect(toolQuestion("hue", tool!, { on: true }).headline).toBe("Hue: turn on “Desk lamp”?");
+  });
+
   test("the question says what the Yes does, with the name quoted", () => {
-    const light = (name: string) => ({ name: "light_0_set", title: `Set ${name}`, light: name });
+    const light = (name: string) => ({
+      name: "light_0_set",
+      title: `Set ${name}`,
+      entity: { kind: "light", name },
+    });
     expect(toolQuestion("hue", light("Desk lamp"), { on: true, brightness: 40 })).toMatchObject({
       headline: "Hue: turn on “Desk lamp” at 40%?",
       text: "Hue: turn on “Desk lamp” at 40%?",
@@ -244,10 +345,23 @@ describe("one Home connection", () => {
     expect(looseningQuestion("hue", light("Desk lamp")).headline).toBe(
       "Let Hue set “Desk lamp” without asking?",
     );
+    const fan = { name: "switch_0_set", entity: { kind: "switch", name: "Fan" } };
+    expect(toolQuestion("hue", fan, { on: false })).toMatchObject({
+      headline: "Hue: turn off “Fan”?",
+      tool: "set switch",
+    });
+    const door = { name: "binary_sensor_0_read", entity: { kind: "binary_sensor", name: "Door" } };
+    expect(toolQuestion("hue", door, {})).toMatchObject({
+      headline: "Hue: read “Door”?",
+      tool: "read binary sensor",
+    });
   });
 });
 
-async function hub(script: (t: { read: string; set: string }) => FakeTurn[] = () => []) {
+async function hub(
+  script: (t: { read: string; set: string }) => FakeTurn[] = () => [],
+  more: HomeEntity[] = [],
+) {
   const dir = mkdtempSync(join(tmpdir(), "osh-home-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const config = join(dir, "config");
@@ -260,6 +374,7 @@ async function hub(script: (t: { read: string; set: string }) => FakeTurn[] = ()
     JSON.stringify({ assistant: { acp: { agent: "claude-code" } } }),
   );
   const home = new FakeHome();
+  home.entities.push(...more);
   const conn = homeConnection("fake");
   await updateConnections(config, (f) => void (f.connections.hue = conn));
   const probe = upstream(home, { conn });
@@ -395,6 +510,13 @@ describe("the assistant, through the gateway", () => {
     await h.ask("is the desk lamp on?");
     await h.over();
     const found = JSON.parse(h.results[0]!.text.split("\n")[0]!) as Record<string, unknown>[];
+    expect(found[0]!.entity).toEqual({
+      id: h.read.split("_")[1],
+      kind: "light",
+      name: "Desk lamp",
+      capabilities: { power: { read: true, write: true }, brightness: { read: true, write: true } },
+    });
+    expect(found[1]!.entity).toEqual(found[0]!.entity);
     expect(found.map((f) => [f.tool, f.setting])).toEqual([
       [h.read, "runs"],
       [h.set, "asks"],
@@ -414,7 +536,7 @@ describe("the assistant, through the gateway", () => {
     await h.question();
     await h.answer(true);
     await h.over();
-    expect(h.home.sets).toEqual([{ light: DESK, to: { on: true, brightness: 40 } }]);
+    expect(h.home.sets).toEqual([{ id: DESK, to: { on: true, brightness: 40 } }]);
     expect(h.audit().map((l) => l.replace(/\d+ ms/, "N ms"))).toEqual([
       `audit: connection hue/${h.read}: runs → done in N ms`,
       `audit: connection hue/${h.set}: asked, no (the CLI) → not run`,
@@ -427,15 +549,15 @@ describe("the assistant, through the gateway", () => {
       [use(t.set, { on: true }), reply],
       [use(t.set, { on: true }), reply],
     ]);
-    const desk = h.home.lights[0]!;
+    const desk = h.home.entities[0]!;
     await h.ask("on");
     await h.question();
-    h.home.lights = [];
+    h.home.entities = [];
     await h.answer(true);
     await h.over();
     expect(h.results[0]!.text).toContain("not shared with the hub any more");
 
-    h.home.lights = [desk];
+    h.home.entities = [desk];
     await h.ask("on");
     await h.question();
     expect((await h.cli("remove", ["hue"])).code).toBe(0);
@@ -444,6 +566,35 @@ describe("the assistant, through the gateway", () => {
     expect(h.results[1]!.text).toContain("changed or removed meanwhile");
     expect(h.home.sets).toEqual([]);
   }, 20_000);
+
+  test("finds a sensor by what it measures and a switch by its kind", async () => {
+    const h = await hub(() => [], MORE);
+    h.home.states["export-temp-000001"] = { value: 21.5, unit: "°C", deviceClass: "temperature" };
+    const brain = await h.brain();
+    const find = async (query: string) => {
+      const { text } = await brain.call("connection_tools", { query });
+      return JSON.parse(text.split("\n")[0]!) as { tool: string; setting: string }[];
+    };
+    const [sensor, ...rest] = await find("temperature");
+    expect(rest).toEqual([]);
+    expect(sensor!.setting).toBe("runs");
+    expect(sensor).toMatchObject({
+      entity: {
+        kind: "sensor",
+        capabilities: {
+          value: { read: true, write: false, deviceClass: "temperature", unit: "°C" },
+        },
+      },
+    });
+    const read = { connection: "hue", tool: sensor!.tool };
+    expect((await brain.call("connection_call", read)).text).toBe(
+      '{"value":21.5,"unit":"°C","deviceClass":"temperature"}',
+    );
+    expect((await find("switch")).map((f) => f.setting)).toEqual(["runs", "asks"]);
+    // No sensor has a tool that sets it.
+    const set = { ...read, tool: read.tool.replace("_read", "_set"), arguments: { on: true } };
+    expect((await brain.call("connection_call", set)).text).toContain("has no tool");
+  });
 
   test("a damaged Home file withdraws existing access until repaired", async () => {
     const h = await hub();
@@ -542,13 +693,45 @@ describe("a saved app", () => {
     expect(h.home.sets).toEqual([]);
     await h.app("answer", ["yes"]);
     expect((await evening).text).toBe('{"accepted":true}');
-    expect(h.home.sets).toEqual([{ light: DESK, to: { on: true, brightness: 20 } }]);
+    expect(h.home.sets).toEqual([{ id: DESK, to: { on: true, brightness: 20 } }]);
 
     // The light is exported anew (or another takes its name): the old grant reaches nothing.
-    h.home.lights[0]!.export = mintId();
+    h.home.entities[0]!.export = mintId();
     expect((await brain.call("lamp_status")).text).toContain("no longer has the tool");
     expect((await brain.call("lamp_evening")).text).toContain("no longer has the tool");
     expect(h.home.sets).toHaveLength(1);
+  }, 20_000);
+
+  test("reads a sensor and sets a switch once approved; another agent does neither", async () => {
+    const h = await hub(() => [], MORE);
+    h.home.states["export-door-000001"] = { value: true, deviceClass: "door" };
+    const probe = upstream(h.home, { conn: readConnections(h.config).connections.hue as never });
+    const door = (await toolNamed(probe, "Read Balcony")).name;
+    const fan = (await toolNamed(probe, "Set Fan")).name;
+    const brain = await h.brain();
+    const manifest = lampApp(door, fan);
+    manifest.mcpSamples = { [`hue/${door}`]: { data: { value: true, meaning: "open" } } } as never;
+    manifest.actions.status.code = `return (await tools.mcp.call("hue", "${door}", {})).data.meaning;`;
+    manifest.actions.evening.code = `return (await tools.mcp.call("hue", "${fan}", { on: true })).data;`;
+    const kept = await brain.call("app_keep", { manifest });
+    expect(kept.text).toContain("read from hue (read Balcony) and act in hue: set Fan");
+    await h.app("approve");
+    expect((await brain.call("lamp_status")).text).toContain("open");
+    await h.cli("allow", ["hue", fan]);
+    const other = await h.compose();
+    // Also while the connection is gone: the grants' names are enough.
+    const refused = async () => {
+      for (const action of ["status", "evening"])
+        expect((await other.call("app_call", { app: "lamp", action })).text).toContain(
+          "this token may not call, test or change it",
+        );
+    };
+    await refused();
+    expect(h.home.sets).toEqual([]);
+    expect((await brain.call("lamp_evening")).text).toBe('{"accepted":true}');
+    expect(h.home.sets).toEqual([{ id: "export-fan-0000001", to: { on: true } }]);
+    await h.cli("remove", ["hue"]);
+    await refused();
   }, 20_000);
 
   test("another agent gets no light: not raw, not through an app, not by changing one", async () => {

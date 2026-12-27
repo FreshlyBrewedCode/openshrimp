@@ -23,12 +23,12 @@ from homeassistant.const import CONF_TOKEN, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import lights
+from . import entities
 
 _LOGGER = logging.getLogger(__name__)
 
 PATH = "/api/home-assistant"
-PROTOCOL = 1
+PROTOCOL = 2
 
 REQUEST_TIMEOUT = 10
 # The hub answers a poll after 25 s at the latest.
@@ -38,7 +38,7 @@ REPLY_MAX = 64 * 1024
 ASKS_MAX = 16
 
 # What each ask names, besides its id and its time.
-FIELDS = {"list": set(), "read": {"light"}, "set": {"light", "on"}}
+FIELDS = {"list": set(), "read": {"entity"}, "set": {"entity", "on"}}
 ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 
@@ -48,6 +48,10 @@ class HubError(Exception):
 
 class HubAuthError(HubError):
     """The hub does not know the code (any more)."""
+
+
+class HubVersionError(HubError):
+    """The hub and this integration don't speak the same version: one of them needs an update."""
 
 
 def hub_url(raw: str) -> str:
@@ -86,6 +90,8 @@ async def call(
         ) as resp:
             if resp.status == 401:
                 raise HubAuthError("unknown code")
+            if resp.status == 426:
+                raise HubVersionError("another version: update the hub and this integration")
             if resp.status != 200:
                 raise HubError(f"status {resp.status}")
             raw = bytearray()
@@ -106,8 +112,10 @@ async def identify(hass: HomeAssistant, url: str, code: str) -> tuple[str, str]:
     """The source this code belongs to: its id and its name at the hub."""
     reply = await call(hass, url, code)
     source, name = reply.get("source"), reply.get("name")
-    if reply.get("v") != PROTOCOL or not isinstance(source, str) or not isinstance(name, str):
-        raise HubError("another protocol")
+    if reply.get("v") != PROTOCOL:
+        raise HubVersionError("another version")
+    if not isinstance(source, str) or not isinstance(name, str):
+        raise HubError("not a reply")
     if not ID.fullmatch(source) or not 1 <= len(name) <= 64:
         raise HubError("not a reply")
     return source, name
@@ -115,12 +123,12 @@ async def identify(hass: HomeAssistant, url: str, code: str) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Ask:
-    """One thing the hub asks for: the list, one light's state, or one light set."""
+    """One thing the hub asks for: the list, one entity's state, or one set."""
 
     id: str
     op: str
     ttl: float
-    light: str = ""
+    entity: str = ""
     on: bool = False
     brightness: int | None = None
 
@@ -137,7 +145,7 @@ def parse_ask(raw: Any) -> Ask:
     extra = raw.keys() - {"id", "op", "ttlMs"} - want
     if want - raw.keys() or extra - optional:
         raise ValueError("wrong fields")
-    ids = [raw.get("id"), *([raw["light"]] if "light" in want else [])]
+    ids = [raw.get("id"), *([raw["entity"]] if "entity" in want else [])]
     if not all(isinstance(i, str) and ID.fullmatch(i) for i in ids):
         raise ValueError("wrong id")
     ttl, on, level = raw.get("ttlMs"), raw.get("on", False), raw.get("brightness")
@@ -145,7 +153,7 @@ def parse_ask(raw: Any) -> Ask:
         raise ValueError("wrong value")
     if "brightness" in raw and (type(level) is not int or not 1 <= level <= 100):
         raise ValueError("wrong brightness")
-    return Ask(raw["id"], op, ttl / 1000, raw.get("light", ""), on, level)
+    return Ask(raw["id"], op, ttl / 1000, raw.get("entity", ""), on, level)
 
 
 class Link:
@@ -169,7 +177,7 @@ class Link:
         while True:
             began = self.hass.loop.time()
             try:
-                reply = await self._call("/poll", {}, POLL_TIMEOUT)
+                reply = await self._call("/poll", {"v": PROTOCOL}, POLL_TIMEOUT)
                 asks, held = reply.get("asks"), reply.get("heldMs")
                 if not isinstance(asks, list) or len(asks) > ASKS_MAX or type(held) is not int:
                     raise HubError("not a reply")
@@ -179,6 +187,8 @@ class Link:
                 # session before.
                 if failed == 2:
                     _LOGGER.warning("The OpenShrimp hub can't be reached (%s); trying again", err)
+                if isinstance(err, HubVersionError):
+                    delay = RETRY_MAX
                 if isinstance(err, HubAuthError):
                     # Removed at the hub: the owner links it again. Its file may also be damaged
                     # for now, so go on slowly.
@@ -206,10 +216,10 @@ class Link:
     async def _answer(self, ask: Ask, start_by: float) -> None:
         try:
             body = await self._carry_out(ask, start_by)
-        except lights.Refused as err:
+        except entities.Refused as err:
             body = {"error": err.code}
-        except Exception:  # noqa: BLE001 (any light's integration may raise anything)
-            _LOGGER.exception("A light asked for by the OpenShrimp hub failed")
+        except Exception:  # noqa: BLE001 (any device's integration may raise anything)
+            _LOGGER.exception("A command or reading asked for by the OpenShrimp hub failed")
             body = {"error": "failed"}
         try:
             await self._call("/answer", {"id": ask.id, **body}, REQUEST_TIMEOUT)
@@ -218,8 +228,10 @@ class Link:
 
     async def _carry_out(self, ask: Ask, start_by: float) -> dict[str, Any]:
         if ask.op == "list":
-            return {"lights": lights.describe(self.hass, self.entry)}
+            return {"entities": entities.describe(self.hass, self.entry)}
         if ask.op == "read":
-            return {"state": lights.read(self.hass, self.entry, ask.light)}
-        await lights.set_light(self.hass, self.entry, ask.light, ask.on, ask.brightness, start_by)
+            return {"state": entities.read(self.hass, self.entry, ask.entity)}
+        await entities.set_power(
+            self.hass, self.entry, ask.entity, ask.on, ask.brightness, start_by
+        )
         return {"accepted": True}

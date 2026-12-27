@@ -276,9 +276,9 @@ export class Connections {
           void this.tools(n).catch(() => {});
           return `${n} (${signIn}tools: see connection_tools)`;
         }
-        // A light's tool has an opaque name: the search finds it by the light's.
+        // A Home tool has an opaque name: the search finds it by the device's.
         if (this.file.connections[n]!.transport === "home")
-          return `${n} (lights: find one by its name with connection_tools)`;
+          return `${n} (home devices and sensors: find one by its name with connection_tools)`;
         return `${n} (${signIn}${tools.map((t) => t.name).join(", ")})`;
       })
       .join("; ");
@@ -286,7 +286,7 @@ export class Connections {
       {
         name: "connection_tools",
         description:
-          "Find tools of the user's connected services (mail, calendar, lights, …): what each does, whether it runs or asks the user first, and its input. Also answers what you may do.",
+          "Find tools of the user's connected services (mail, calendar, lights, sensors, …): what each does, whether it runs or asks the user first, and its input. Also answers what you may do.",
         inputSchema: {
           type: "object",
           properties: {
@@ -376,6 +376,7 @@ export class Connections {
       tool: tool.name,
       does: KIND_WORDS[kindOf(tool)],
       setting: settingOf(active[connection]!, tool),
+      ...(withInput && tool.entity ? { entity: tool.entity } : {}),
       ...(tool.description ? { description: cut(tool.description, 200) } : {}),
       ...(withInput ? { input: tool.inputSchema } : {}),
     }));

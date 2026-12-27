@@ -20,7 +20,7 @@ on this machine, which ports are free and what must not be touched.
 | [The Rust core: layout, scenes, display list, tests](core.md)                      | written (#31)                              |
 | [The link crate: Noise, the PAKE, the WebAssembly build](link.md)                  | written (#121)                             |
 | [Connect Gmail and Google Calendar (with the user)](connect-gmail-and-calendar.md) | written (#137), not yet followed           |
-| [Home: lights, Home Assistant, Hue, and adding a provider](home.md)                | written (#395, #396, #397)                 |
+| [Home: devices and sensors, Home Assistant, Hue, and adding a provider](home.md)   | written (#395, #396, #397, #402)           |
 | [Releases: versions, the index, signing, guardrails, firmware](releases.md)        | in progress (epic #227)                    |
 
 ## Rules that apply everywhere

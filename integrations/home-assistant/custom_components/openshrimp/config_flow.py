@@ -1,4 +1,4 @@
-"""Link a hub, and choose the lights it gets."""
+"""Link a hub, and choose what it gets."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -12,7 +12,7 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_TOKEN, CONF_URL
-from homeassistant.core import callback
+from homeassistant.core import callback, split_entity_id
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     EntitySelector,
@@ -22,9 +22,9 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .const import CONF_CONTROL, CONF_LIGHTS, DOMAIN, LIGHTS_MAX
-from .lights import chosen, eligible, share
-from .link import HubAuthError, HubError, hub_url, identify
+from .const import CONF_CONTROL, CONF_ENTITIES, DOMAIN, ENTITIES_MAX
+from .entities import CONTROLLABLE, KINDS, chosen, eligible, share
+from .link import HubAuthError, HubError, HubVersionError, hub_url, identify
 
 LINK_SCHEMA = vol.Schema(
     {
@@ -38,11 +38,13 @@ class OpenShrimpConfigFlow(ConfigFlow, domain=DOMAIN):
     """The hub's address and the code `connection add` printed."""
 
     VERSION = 1
+    # 2: every kind in one list (entities.py).
+    MINOR_VERSION = 2
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> "OpenShrimpOptionsFlow":
-        """Choose the lights."""
+        """Choose what to share."""
         return OpenShrimpOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -80,6 +82,8 @@ class OpenShrimpConfigFlow(ConfigFlow, domain=DOMAIN):
                     source, name = await identify(self.hass, url, code)
                 except HubAuthError:
                     errors[CONF_TOKEN] = "invalid_auth"
+                except HubVersionError:
+                    errors["base"] = "wrong_version"
                 except HubError:
                     errors["base"] = "cannot_connect"
                 else:
@@ -106,40 +110,39 @@ class OpenShrimpConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class OpenShrimpOptionsFlow(OptionsFlowWithReload):
-    """The lights the hub may read, and those of them it may set."""
+    """What the hub may read, and which lights and switches of it it may set."""
 
-    # Which light each entity id meant when the form was shown.
+    # Which entity each entity id meant when the form was shown.
     _shown: dict[str, str]
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Both choices on one form. Nothing is shared until the owner picks it."""
+        entry = self.config_entry
         errors: dict[str, str] = {}
         if user_input is not None:
-            lights = self._ids(user_input.get(CONF_LIGHTS, []))
-            control = self._ids(user_input.get(CONF_CONTROL, []))
-            if lights is None or control is None:
+            entities = self._picked(user_input.get(CONF_ENTITIES, []), KINDS)
+            control = self._picked(user_input.get(CONF_CONTROL, []), CONTROLLABLE)
+            if entities is None or control is None:
                 errors["base"] = "changed"
-            elif not set(control) <= set(lights):
+            elif not control.keys() <= entities.keys():
                 errors[CONF_CONTROL] = "control_not_shared"
-            elif len(set(lights)) > LIGHTS_MAX:
-                errors[CONF_LIGHTS] = "too_many"
+            elif len(entities) > ENTITIES_MAX:
+                errors[CONF_ENTITIES] = "too_many"
             else:
-                current = self.config_entry.options.get(CONF_LIGHTS, [])
-                return self.async_create_entry(data={CONF_LIGHTS: share(current, lights, control)})
-        self._shown = eligible(self.hass)
-        picker = EntitySelector(
-            EntitySelectorConfig(domain="light", multiple=True, include_entities=list(self._shown))
-        )
+                current = entry.options.get(CONF_ENTITIES, [])
+                records = share(current, entities.values(), set(control))
+                return self.async_create_entry(data={CONF_ENTITIES: records})
+        self._shown = eligible(self.hass, entry)
         schema = vol.Schema(
             {
-                vol.Optional(CONF_LIGHTS, default=list): picker,
-                vol.Optional(CONF_CONTROL, default=list): picker,
+                vol.Optional(CONF_ENTITIES, default=list): self._picker(KINDS),
+                vol.Optional(CONF_CONTROL, default=list): self._picker(CONTROLLABLE),
             }
         )
-        now = [(s, light.entity_id) for s, light in chosen(self.hass, self.config_entry)]
+        now = [(s, e.entity_id) for s, e in chosen(self.hass, entry) if e.entity_id in self._shown]
         suggested = {
-            CONF_LIGHTS: [e for _, e in now if e in self._shown],
-            CONF_CONTROL: [e for s, e in now if s["writable"] and e in self._shown],
+            CONF_ENTITIES: [e for _, e in now],
+            CONF_CONTROL: [e for s, e in now if s["writable"]],
         }
         if user_input and "base" not in errors:
             suggested = user_input
@@ -150,16 +153,25 @@ class OpenShrimpOptionsFlow(OptionsFlowWithReload):
         )
 
     @callback
-    def _ids(self, picked: list[str]) -> list[str] | None:
-        """The registry ids; None when an entity id stands for another light than on the form."""
+    def _picker(self, kinds: tuple[str, ...]) -> EntitySelector:
+        ids = [e for e in self._shown if split_entity_id(e)[0] in kinds]
+        return EntitySelector(
+            EntitySelectorConfig(domain=list(kinds), multiple=True, include_entities=ids)
+        )
+
+    @callback
+    def _picked(
+        self, picked: list[str], kinds: tuple[str, ...]
+    ) -> dict[str, er.RegistryEntry] | None:
+        """The entities by registry id; None when an id stands for another one than on the form."""
         registry = er.async_get(self.hass)
-        now = eligible(self.hass)
-        ids = []
-        for entity in picked:
-            light = registry.async_get(entity)
-            if not light or now.get(light.entity_id) != light.id:
+        now = eligible(self.hass, self.config_entry)
+        found = {}
+        for picked_id in picked:
+            entity = registry.async_get(picked_id)
+            if not entity or entity.domain not in kinds or now.get(entity.entity_id) != entity.id:
                 return None
-            if entity != light.id and self._shown.get(entity) != light.id:
+            if picked_id != entity.id and self._shown.get(picked_id) != entity.id:
                 return None
-            ids.append(light.id)
-        return ids
+            found[entity.id] = entity
+        return found

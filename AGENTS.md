@@ -31,7 +31,7 @@ main checkout. Never copy anything from it into the repo.
 - `packages/lab`: the React design lab and OS simulator
 - `packages/app`: the phone app (a PWA), served by the hub under `/app/`; on the real hub over the owner role (`packages/owner-client`), or a mock (`?fixture=`)
 - `website/`: static Astro landing page for GitHub Pages
-- `integrations/`: `claude-code` (the plugin whose hooks report sessions to the hub) and `home-assistant` (the custom integration that shares chosen lights with it)
+- `integrations/`: `claude-code` (the plugin whose hooks report sessions to the hub) and `home-assistant` (the custom integration that shares chosen lights, switches and sensors with it)
 - `crates/`: `shrimp-core` (the Rust core: layout, collapse, display list, rasterizer, touch, overlay),
   `shrimp-link` and `shrimp-link-wasm` (the encrypted link), `shrimp-render` (host renders and
   benchmarks), `shrimp-firmware` (ShrimpOS on ESP32-C6 and ESP32-S3; outside the root workspace and the gate,

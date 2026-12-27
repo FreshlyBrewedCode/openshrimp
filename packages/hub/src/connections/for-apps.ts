@@ -27,7 +27,9 @@ export function connectionsForApps(c: Connections): AppConnections {
         kind: kindOf(t),
         setting: settingOf(c.get(connection) ?? conn, t),
         ...(t.title ? { title: t.title } : {}),
-        ...(conn.transport === "home" ? { light: t.light, check: (a) => checkHomeArgs(t, a) } : {}),
+        ...(conn.transport === "home"
+          ? { entity: t.entity, check: (a) => checkHomeArgs(t, a) }
+          : {}),
       };
     },
     call: (connection, tool, args, signal) => c.callForApp(connection, tool, args, signal),

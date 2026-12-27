@@ -1,4 +1,4 @@
-"""A Home Assistant in memory with demo lights, and a real hub on loopback. No network."""
+"""A Home Assistant in memory with demo devices, and a real hub on loopback. No network."""
 
 import asyncio
 import json
@@ -15,8 +15,11 @@ REPO = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 
 from homeassistant import bootstrap, config_entries, core, loader, setup  # noqa: E402
-from homeassistant.components import light  # noqa: E402
+from homeassistant.components import binary_sensor, light, sensor, switch  # noqa: E402
+from homeassistant.components.demo.binary_sensor import DemoBinarySensor  # noqa: E402
 from homeassistant.components.demo.light import DemoLight  # noqa: E402
+from homeassistant.components.demo.sensor import DemoSensor  # noqa: E402
+from homeassistant.components.demo.switch import DemoSwitch  # noqa: E402
 from homeassistant.helpers import aiohttp_client, entity_registry as er  # noqa: E402
 
 BUN = "bun"
@@ -31,7 +34,11 @@ class Resolver(ThreadedResolver):
 
 @pytest.fixture
 async def hass(tmp_path, monkeypatch):
-    """Home Assistant core with the custom component found, and the lights desk, hall and room."""
+    """Home Assistant core with the custom component found, and the demo devices.
+
+    The lights desk, hall and room, the switch fan, the sensors warmth and phase (of text) and the
+    binary sensor door.
+    """
     # The real resolver looks for mDNS on the network; these tests use loopback addresses only.
     monkeypatch.setattr(aiohttp_client, "_async_make_resolver", lambda _hass: Resolver())
     hass = core.HomeAssistant(str(tmp_path / "ha"))
@@ -41,10 +48,16 @@ async def hass(tmp_path, monkeypatch):
     hass.config_entries = config_entries.ConfigEntries(hass, {})
     await loader.async_get_custom_components(hass)
     assert await bootstrap.async_load_base_functionality(hass)
-    assert await setup.async_setup_component(hass, "light", {})
+    for domain in ("light", "switch", "sensor", "binary_sensor"):
+        assert await setup.async_setup_component(hass, domain, {})
     hass.set_state(core.CoreState.running)
     for name in ("desk", "hall", "room"):
         await add_light(hass, name)
+    await add(hass, switch, "fan", DemoSwitch("fan", "Fan", False, False))
+    await add_sensor(hass, "warmth", 21.5, "temperature", "measurement", "°C")
+    await add_sensor(hass, "phase", "full", "enum", options=["full", "new"])
+    door = DemoBinarySensor("door", "Door", True, "door")
+    await add(hass, binary_sensor, "door", door)
     hass.states.async_set("light.unregistered", "on")
     yield hass
     await hass.async_stop(force=True)
@@ -55,12 +68,25 @@ async def add_light(hass, name, **attributes):
     lamp = DemoLight(name, name, False)
     lamp._attr_device_info = None
     lamp._attr_name = name.capitalize()
-    lamp.entity_id = f"light.{name}"
     if attributes:
         lamp._attr_extra_state_attributes = attributes
-    await hass.data[light.DATA_COMPONENT].async_add_entities([lamp])
+    return await add(hass, light, name, lamp)
+
+
+async def add_sensor(hass, name, value, device_class=None, state_class=None, unit=None, **more):
+    """A demo sensor, registered as sensor.<name>."""
+    entity = DemoSensor(name, name, None, value, device_class, state_class, unit, **more)
+    return await add(hass, sensor, name, entity)
+
+
+async def add(hass, component, name, entity):
+    """An entity without a device, registered as <domain>.<name>."""
+    entity._attr_device_info = None
+    entity._attr_name = name.capitalize()
+    entity.entity_id = f"{component.DOMAIN}.{name}"
+    await hass.data[component.DATA_COMPONENT].async_add_entities([entity])
     await hass.async_block_till_done()
-    return lamp
+    return entity
 
 
 @pytest.fixture

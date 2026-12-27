@@ -63,7 +63,16 @@ const HOUR = 60 * 60_000;
 
 /** One tool as apps see it: read or changes things, runs or asks. */
 export type ToolFacts =
-  | { ok: true; kind: "read" | "changes"; setting: "runs" | "asks"; title?: string }
+  | {
+      ok: true;
+      kind: "read" | "changes";
+      setting: "runs" | "asks";
+      title?: string;
+      /** A Home light's name, for the question. */
+      light?: string;
+      /** What is wrong with the arguments, or null (Home's strict tools): before anyone is asked. */
+      check?: (args: Record<string, unknown>) => string | null;
+    }
   | { ok: false; missing: "connection" | "tool"; known: string[] };
 
 /** What apps need from the connections (connections/for-apps.ts). */
@@ -196,12 +205,19 @@ export function askSpec(
   title: string | undefined,
   args: Record<string, unknown>,
   note?: string,
+  light?: string,
 ): WidgetSpec {
   // The hub's question (question.ts): the tool's verb and its telling argument, the
   // connection named; the card's detail line, the arguments that make the Yes.
-  const q = appAskQuestion(m.title, connection, { name: tool, ...(title ? { title } : {}) }, args, {
-    headlineMax: 40,
-  });
+  const q = appAskQuestion(
+    m.title,
+    connection,
+    { name: tool, ...(title ? { title } : {}), light },
+    args,
+    {
+      headlineMax: 40,
+    },
+  );
   const lines = q.detail.filter((l) => l.label !== "asked by").map((l) => l.value);
   const detail =
     note ?? cut(`${sourceName(connection)}${lines.length ? `: ${lines.join(", ")}` : ""}`, 40);
@@ -356,6 +372,8 @@ export class AppMcp {
       on.problem(connection, { ...p, at: this.now() });
       return hold(new Held("problem", `${p.text} (${p.fix})`, connection, p.fix));
     }
+    const bad = f.check?.(args);
+    if (bad) throw new Error(`${label}: ${bad}`);
     const capped = this.capped(app, connection);
     if (capped) return hold(new Held("cap", capped, connection));
     let asked: string | null = null;
@@ -384,7 +402,7 @@ export class AppMcp {
             ),
           );
         const t0 = this.now();
-        const a = await this.ask(run.app, connection, tool, f.title, args);
+        const a = await this.ask(run.app, connection, tool, f, args);
         run.waited += this.now() - t0;
         if (!a.yes) {
           if (scheduled) this.quietUntil.set(key, this.now() + L.quietMs);
@@ -471,6 +489,8 @@ export class AppMcp {
     } catch (e) {
       problem = problemText(e);
     }
+    const bad = f?.ok ? f.check?.(args) : null;
+    if (bad) throw new Error(`${label}: ${bad}`);
     if (
       f?.ok &&
       f.kind === "read" &&
@@ -578,7 +598,7 @@ export class AppMcp {
     app: McpRun["app"],
     connection: string,
     tool: string,
-    title: string | undefined,
+    facts: { title?: string; light?: string },
     args: Record<string, unknown>,
   ): Promise<AskAnswer> {
     const hub = this.o.hub;
@@ -587,7 +607,7 @@ export class AppMcp {
     const owner = `app:${app.id}`;
     const deadline = this.now() + this.limits.askMs;
     const show = (note?: string) => {
-      const spec = askSpec(app.manifest, connection, tool, title, args, note);
+      const spec = askSpec(app.manifest, connection, tool, facts.title, args, note, facts.light);
       const r = hub.show(spec, { id, owner });
       if (!r.ok)
         this.o.log(`app ${app.id}: could not show its ask for ${connection}/${tool}: ${r.error}`);

@@ -22,6 +22,7 @@ import {
   type ScheduleNotice,
   type ScheduleOp,
 } from "../schedule.ts";
+import { isHomeGrant } from "../home/plugin.ts";
 import { mergePatch, setAt } from "./pointer.ts";
 import { BUILTIN_APPS } from "./builtins.ts";
 import {
@@ -180,6 +181,10 @@ export function grantWords(
   if (words.length === 0) return "nothing beyond running its own code when called";
   return words.length === 1 ? words[0]! : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
+
+/** Why an agent that is not the hub's own brain may not touch an app that reaches a light. */
+export const HOME_APP_REFUSED =
+  "an app that reaches the home's lights is the shrimp's own assistant's and the user's: this token may not call, test or change it.";
 
 /** The result of `keep` and `edit`. */
 export type KeepResult =
@@ -392,12 +397,32 @@ export class AppRuntime {
 
   // ---------- the API for the MCP tools ----------
 
-  /** Check a manifest without keeping it: errors and warnings for a model, and the test runs. */
-  async validate(manifest: unknown): Promise<Validation> {
+  /**
+   * Whether an app reaches the Home plugin's lights: its code names one, or it was approved for
+   * one. Only the hub's own brain and the owner may call, test or change such an app: another
+   * agent would have the light through it (mcp-apps.ts).
+   */
+  usesHome(id: string): boolean {
+    const app = this.apps.get(id);
+    const grants = app
+      ? [...(app.manifest.grants ?? []), ...app.approved]
+      : (this.broken.get(id)?.record.approved ?? []);
+    return grants.some(isHomeGrant);
+  }
+
+  /**
+   * Check a manifest without keeping it: errors and warnings for a model, and the test runs.
+   * `noHome`: the caller may not build or change an app that reaches a light (`usesHome`).
+   */
+  async validate(manifest: unknown, opts: { noHome?: boolean } = {}): Promise<Validation> {
     // From the manifest alone (its initial state), never the user's store, screen or schedules:
     // the samples are written against `state`, and the user's data can be anything (an item a
     // sample names may be done and gone). Keep then carries the user's store over.
-    return validate(manifest, this.deps());
+    return validate(manifest, this.deps(), (m) =>
+      opts.noHome && (this.usesHome(m.id) || (m.grants ?? []).some(isHomeGrant))
+        ? `/: ${HOME_APP_REFUSED}`
+        : null,
+    );
   }
 
   /**
@@ -443,7 +468,10 @@ export class AppRuntime {
    * (kept across versions; top-level keys a new version's state adds are added), its triggers
    * and loads, and its widgets re-drawn with the new templates. A paused app stays paused.
    */
-  async keep(manifest: unknown, opts: { builtin?: number } = {}): Promise<KeepResult> {
+  async keep(
+    manifest: unknown,
+    opts: { builtin?: number; noHome?: boolean } = {},
+  ): Promise<KeepResult> {
     const id = (manifest as { id?: unknown } | null)?.id;
     if (typeof id === "string" && this.isBuiltin(id) && opts.builtin === undefined)
       return {
@@ -451,7 +479,7 @@ export class AppRuntime {
         error: `"${id}" is built into the hub and cannot be changed; use its actions, or build an app with another id.`,
         validation: { ok: false, errors: [], warnings: [], testRuns: [] },
       };
-    const validation = await this.validate(manifest);
+    const validation = await this.validate(manifest, opts);
     if (!validation.ok || !validation.manifest)
       return { ok: false, error: validation.errors.join("\n"), validation };
     const m = validation.manifest;
@@ -590,7 +618,7 @@ export class AppRuntime {
   }
 
   /** Change a kept app with a JSON merge patch on its latest manifest (null removes a key), then keep it. */
-  async edit(id: string, patch: unknown): Promise<KeepResult> {
+  async edit(id: string, patch: unknown, opts: { noHome?: boolean } = {}): Promise<KeepResult> {
     const app = this.apps.get(id);
     const broken = this.broken.get(id);
     if (!app && !broken)
@@ -608,7 +636,7 @@ export class AppRuntime {
         error: `An edit cannot change the app's id ("${id}").`,
         validation: { ok: false, errors: [], warnings: [], testRuns: [] },
       };
-    return this.keep(next);
+    return this.keep(next, opts);
   }
 
   /** Pause: its widgets leave the screen (and come back on resume), schedules wait, actions are refused. */

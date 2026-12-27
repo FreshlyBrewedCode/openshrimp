@@ -2913,6 +2913,8 @@ nix develop -c bun run hub connection logout gmail       # revoke at the server,
   its client and scopes: [Signing in](#signing-in-oauth)), and each tool's setting. A
   running hub reads it again before each use when it changed. A change at the hub's shell needs
   no second approval: the person at the hub's shell is the owner.
+- **Lights** are connections of transport `home`, in the hub instead of an MCP server:
+  [home.md](home.md).
 - **The tool list** is kept in the data dir (`connections/<name>.json`) and fetched again when
   older than an hour, when a name is unknown, and by `connection tools`. Each tool is **read**
   (the server's `readOnlyHint: true`) or **changes things** (anything else, no annotation

@@ -795,6 +795,8 @@ export interface ToolFacts {
   name: string;
   /** The server's `title` annotation (data: used only when `titleUsable`). */
   title?: string;
+  /** A Home light's name (`ToolInfo.light`). */
+  light?: string;
 }
 
 /**
@@ -808,6 +810,8 @@ export function toolQuestion(
   o: QuestionOptions = {},
 ): Question {
   const args = argsOf(rawArgs);
+  if (tool.light !== undefined)
+    return lightQuestion(connection, { ...tool, light: tool.light }, args, o.headlineMax);
   const source = sourceName(connection);
   const useTitle = titleUsable(tool.title);
   const fromTitle = useTitle ? parse(words(tool.title!)) : undefined;
@@ -919,6 +923,54 @@ export function toolQuestion(
   };
 }
 
+/**
+ * A light's question, with all that its Yes does in the headline: `Hue: turn on “Desk lamp” at
+ * 40%?`. The light's name is the source's text, so it is quoted. Without room for both, the
+ * source moves to the text and a long name keeps both ends.
+ */
+function lightQuestion(
+  connection: string,
+  tool: ToolFacts & { light: string },
+  args: Record<string, unknown>,
+  max: number = HEADLINE_MAX,
+): Question {
+  const source = sourceName(connection);
+  const set = tool.name.endsWith("_set");
+  const act = set ? `turn ${args.on === true ? "on" : "off"}` : "read";
+  const after = typeof args.brightness === "number" ? ` at ${args.brightness}%?` : "?";
+  const { headline, text } = lightWords(
+    source,
+    tool.light,
+    max,
+    [`${source}: ${act}`, cap(act)],
+    after,
+  );
+  return {
+    source,
+    headline,
+    detail: [{ label: "light", value: cut(flat(tool.light), VALUE_MAX) }, ...detailOf(args)],
+    text,
+    server: serverLabel(source),
+    tool: set ? "set light" : "read light",
+  };
+}
+
+/** The headline around a light's quoted name: `before` with the source, and without it. */
+function lightWords(
+  source: string,
+  light: string,
+  max: number,
+  before: [string, string],
+  after: string,
+): { headline: string; text: string } {
+  const name = flat(light).replace(QUOTE_LIKE, "'");
+  const whole = `${before[0]} “${name}”${after}`;
+  if (whole.length <= max) return { headline: whole, text: whole };
+  const room = max - before[1].length - after.length - 3;
+  const headline = `${before[1]} “${ends(name, room)}”${after}`;
+  return { headline, text: textOf(headline, [{ label: "from", value: source }]) };
+}
+
 /** Loosening a setting: "Let Mail send mail without asking from now on?". */
 export function looseningQuestion(connection: string, tool: ToolFacts): Question {
   const source = sourceName(connection);
@@ -932,10 +984,22 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
     ? bare.charAt(0).toLowerCase() + bare.slice(1)
     : `use ${cut(flat(tool.name), 30)}`;
   const long = `Let ${source} ${what} without asking from now on?`;
+  const act = tool.name.endsWith("_set") ? "set" : "read";
+  const light =
+    tool.light !== undefined
+      ? lightWords(
+          source,
+          tool.light,
+          HEADLINE_MAX,
+          [`Let ${source} ${act}`, `Let me ${act}`],
+          " without asking?",
+        )
+      : undefined;
   const headline =
-    long.length <= HEADLINE_MAX
+    light?.headline ??
+    (long.length <= HEADLINE_MAX
       ? long
-      : `${cut(`Let ${source} ${what}`, HEADLINE_MAX - 20)} without asking?`;
+      : `${cut(`Let ${source} ${what}`, HEADLINE_MAX - 20)} without asking?`);
   const detail = [
     { label: "connection", value: cut(flat(connection), VALUE_MAX) },
     { label: "tool", value: cut(flat(tool.name), VALUE_MAX) },
@@ -944,7 +1008,7 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
     source,
     headline,
     detail,
-    text: textOf(headline, []),
+    text: light?.text ?? textOf(headline, []),
     server: serverLabel(source),
     tool: toolWords(tool),
   };

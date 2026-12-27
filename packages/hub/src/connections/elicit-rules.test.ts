@@ -10,7 +10,7 @@ import type { OutsideAnswer, OutsideAsk } from "./approver.ts";
 import { Upstream, type ElicitCall } from "./client.ts";
 import { analyse, elicitQuestion, refusedWhy, type ElicitParams } from "./elicit.ts";
 import { Connections } from "./proxy.ts";
-import type { Connection } from "./store.ts";
+import type { McpConnection } from "./store.ts";
 
 const kind = (x: ElicitParams) => {
   const a = analyse(x);
@@ -311,7 +311,7 @@ describe("quote marks inside a quote", () => {
 
 describe("the answers to a round", () => {
   test("a question keyed __proto__ keeps its answer", async () => {
-    const up = new Upstream("mail", {} as Connection, {
+    const up = new Upstream("mail", {} as McpConnection, {
       secrets: null,
       elicit: async () => ({ action: "accept", content: { c: "ALLOW_ONCE" } }),
     });

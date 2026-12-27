@@ -335,11 +335,27 @@ function printTools(name: string, tools: readonly ToolInfo[], o: ConnectionCliOp
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 async function tools(name: string, o: ConnectionCliOptions): Promise<number> {
-  if (!readConnections(o.configDir).connections[name]) {
+  const conn = readConnections(o.configDir).connections[name];
+  if (!conn) {
     o.err(`openshrimp: no connection "${name}"`);
     return 1;
   }
+  if (conn.transport === "home") return printLights(name, o);
   return fetchAndPrint(name, o, false);
+}
+
+/** A Home connection's lights: only the running hub reaches its source, so as it last saw them. */
+function printLights(name: string, o: ConnectionCliOptions): number {
+  const kept = readTools(o.dataDir, name);
+  if (!kept) {
+    o.out(`${name}: no lights read yet. The running hub reads them when the assistant uses it.`);
+    return 0;
+  }
+  o.out(
+    `As the hub last saw them (${new Date(kept.fetched).toISOString().slice(0, 16).replace("T", " ")} UTC):`,
+  );
+  printTools(name, kept.tools, o);
+  return 0;
 }
 
 async function list(o: ConnectionCliOptions): Promise<number> {

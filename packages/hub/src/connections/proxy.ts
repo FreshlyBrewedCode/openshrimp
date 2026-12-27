@@ -13,6 +13,7 @@ import {
   type ElicitAnswer,
   type ElicitParams,
 } from "./elicit.ts";
+import { checkHomeArgs, HomeUpstream, type HomeProviders } from "../home/plugin.ts";
 import { SignIns, type SignInState } from "./oauth/index.ts";
 import { RecentItems } from "./recent.ts";
 import { looseningQuestion, serverAsksQuestion, toolQuestion } from "../question.ts";
@@ -108,6 +109,8 @@ export interface ConnectionsOptions {
   /** The user's zone for questions and the brain's time line (default: the hub's, `TZ`). */
   timeZone?: string;
   upstream?: Partial<UpstreamOptions>;
+  /** The Home plugin's adapters, by provider (home/plugin.ts). */
+  home?: HomeProviders;
 }
 
 type Args = Record<string, unknown>;
@@ -142,7 +145,7 @@ export class Connections {
   private file: ConnectionsFile = { version: 1, connections: {} };
   /** The file's version last read (`connectionsStamp`); null: not read yet. */
   private stamp: string | null = null;
-  private readonly upstreams = new Map<string, Upstream>();
+  private readonly upstreams = new Map<string, Upstream | HomeUpstream>();
   private readonly memo = new Map<string, { fetched: number; tools: ToolInfo[] }>();
   private readonly refreshing = new Map<string, Promise<ToolInfo[]>>();
   private readonly log: Log;
@@ -205,8 +208,14 @@ export class Connections {
     } catch (e) {
       if (this.problem !== (e as Error).message) this.log(`connections: ${(e as Error).message}`);
       this.problem = (e as Error).message;
-      this.stamp = stamp;
-      return;
+      // Keep the historical fallback for MCP. A damaged file cannot authorise physical
+      // actions from an earlier Home selection, even while a question is open.
+      next = {
+        version: 1,
+        connections: Object.fromEntries(
+          Object.entries(this.file.connections).filter(([, c]) => c.transport !== "home"),
+        ),
+      };
     }
     const first = this.stamp === null;
     this.stamp = stamp;
@@ -267,6 +276,9 @@ export class Connections {
           void this.tools(n).catch(() => {});
           return `${n} (${signIn}tools: see connection_tools)`;
         }
+        // A light's tool has an opaque name: the search finds it by the light's.
+        if (this.file.connections[n]!.transport === "home")
+          return `${n} (lights: find one by its name with connection_tools)`;
         return `${n} (${signIn}${tools.map((t) => t.name).join(", ")})`;
       })
       .join("; ");
@@ -274,7 +286,7 @@ export class Connections {
       {
         name: "connection_tools",
         description:
-          "Find tools of the user's connected services (mail, calendar, …): what each does, whether it runs or asks the user first, and its input. Also answers what you may do.",
+          "Find tools of the user's connected services (mail, calendar, lights, …): what each does, whether it runs or asks the user first, and its input. Also answers what you may do.",
         inputSchema: {
           type: "object",
           properties: {
@@ -353,19 +365,23 @@ export class Connections {
         if (!words.length || score > 0) found.push({ connection: c, tool: t, score });
       }
     }
-    found.sort((x, y) => y.score - x.score);
-    const withInput = words.length > 0 || found.length <= FIND_MAX;
-    const list = (withInput ? found.slice(0, FIND_MAX) : found).map(({ connection, tool }) => ({
+    // Another source may have gone away while a slow one was answering.
+    this.reload();
+    const active = this.file.connections;
+    const current = found.filter((x) => Object.hasOwn(active, x.connection));
+    current.sort((x, y) => y.score - x.score);
+    const withInput = words.length > 0 || current.length <= FIND_MAX;
+    const list = (withInput ? current.slice(0, FIND_MAX) : current).map(({ connection, tool }) => ({
       connection,
       tool: tool.name,
       does: KIND_WORDS[kindOf(tool)],
-      setting: settingOf(this.get(connection)!, tool),
+      setting: settingOf(active[connection]!, tool),
       ...(tool.description ? { description: cut(tool.description, 200) } : {}),
       ...(withInput ? { input: tool.inputSchema } : {}),
     }));
     const more =
-      withInput && found.length > FIND_MAX
-        ? `\n${found.length - FIND_MAX} more match: narrow the query.`
+      withInput && current.length > FIND_MAX
+        ? `\n${current.length - FIND_MAX} more match: narrow the query.`
         : !withInput
           ? "\nAsk with a query (or one connection) to see a tool's input."
           : "";
@@ -399,6 +415,8 @@ export class Connections {
       const names = (this.cached(c) ?? []).map((x) => x.name).join(", ");
       return result(`${c} has no tool "${t}". Its tools: ${names || "none"}.`, true);
     }
+    const bad = conn.transport === "home" ? checkHomeArgs(tool, args) : null;
+    if (bad) return result(`${label}: ${bad}`, true);
     const setting = settingOf(conn, tool);
     let answer: OutsideAnswer | null = null;
     if (setting === "asks") {
@@ -413,6 +431,12 @@ export class Connections {
         this.audit(label, setting, answer, "not run");
         return result(refusal(label, answer), true);
       }
+    }
+    // The owner may have removed or changed the connection during discovery or approval.
+    const now = this.get(c);
+    if (!now || !sameReach(now, conn)) {
+      this.audit(label, setting, answer, "not run: the connection changed meanwhile");
+      return result(`${c} was changed or removed meanwhile: ${label} was not run.`, true);
     }
     const started = this.now();
     // The call as its connection's client carries it: a question the server asks during it is
@@ -609,13 +633,17 @@ export class Connections {
     return kept?.tools ?? null;
   }
 
-  /** The connection's tools: the kept list while fresh, else fetched (one fetch at a time). */
+  /**
+   * The connection's tools: the kept list while fresh, else fetched (one fetch at a time). A
+   * Home connection's are always fetched: what the owner stopped sharing is gone at once.
+   */
   async tools(name: string, force = false): Promise<ToolInfo[]> {
     const conn = this.get(name);
     if (!conn) throw new Error(`no connection "${name}"`);
     const tools = this.cached(name);
     const m = this.memo.get(name);
-    if (!force && tools && m && this.now() - m.fetched < TOOLS_TTL_MS) return tools;
+    const live = conn.transport === "home";
+    if (!live && !force && tools && m && this.now() - m.fetched < TOOLS_TTL_MS) return tools;
     let p = this.refreshing.get(name);
     if (!p) {
       p = this.fetch(name, conn).finally(() => this.refreshing.delete(name));
@@ -625,7 +653,7 @@ export class Connections {
       return await p;
     } catch (e) {
       // A stale list still answers what the tools are (not whether the server is up).
-      if (tools && !force) return tools;
+      if (tools && !force && !live) return tools;
       throw e;
     }
   }
@@ -682,17 +710,29 @@ export class Connections {
     return (await this.upstream(name, conn).call(tool, args, signal)) as CallToolResult;
   }
 
-  private upstream(name: string, conn: Connection): Upstream {
+  private upstream(name: string, conn: Connection): Upstream | HomeUpstream {
     let up = this.upstreams.get(name);
     if (!up) {
-      up = new Upstream(name, conn, {
-        secrets: this.o.secrets,
-        version: this.o.version,
-        ...(conn.auth === "oauth" ? { oauth: this.signIns.session(name) } : {}),
-        ...(this.o.asker ? { elicit: (call, params) => this.elicit(name, call, params) } : {}),
-        log: this.log,
-        ...this.o.upstream,
-      });
+      up =
+        conn.transport === "home"
+          ? new HomeUpstream(name, conn, {
+              providers: this.o.home ?? {},
+              secrets: this.o.secrets,
+              log: this.log,
+              ...(this.o.upstream?.callTimeoutMs !== undefined
+                ? { timeoutMs: this.o.upstream.callTimeoutMs }
+                : {}),
+            })
+          : new Upstream(name, conn, {
+              secrets: this.o.secrets,
+              version: this.o.version,
+              ...(conn.auth === "oauth" ? { oauth: this.signIns.session(name) } : {}),
+              ...(this.o.asker
+                ? { elicit: (call, params) => this.elicit(name, call, params) }
+                : {}),
+              log: this.log,
+              ...this.o.upstream,
+            });
       this.upstreams.set(name, up);
     }
     return up;

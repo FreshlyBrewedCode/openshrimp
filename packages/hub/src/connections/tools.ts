@@ -23,6 +23,8 @@ export interface ToolInfo {
   readOnly: boolean;
   /** The server's `destructiveHint` (for the question's wording), when it says so. */
   destructive?: boolean;
+  /** A Home light's tool: the light's name. Set by the Home plugin only, never from a server. */
+  light?: string;
 }
 
 export interface ToolsCache {

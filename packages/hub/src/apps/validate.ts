@@ -184,8 +184,13 @@ const where = (m: AppManifest, fn: string) =>
  * Validate a manifest, test runs included. Depends on the manifest alone: the test runs start from
  * its initial `state`, so samples (`{"id":"r1"}` after an `add`) match the draft they run on, and a
  * new version of a kept app validates as it did when it was new, whatever the user's store holds.
+ * `refuse`: why this caller may not have this app at all, before any connection is asked about it.
  */
-export async function validate(input: unknown, deps: Deps): Promise<Validation> {
+export async function validate(
+  input: unknown,
+  deps: Deps,
+  refuse?: (m: AppManifest) => string | null,
+): Promise<Validation> {
   const errors: string[] = [];
   const warnings: string[] = [];
   const fail = (): Validation => ({ ok: false, errors, warnings, testRuns: [] });
@@ -199,6 +204,11 @@ export async function validate(input: unknown, deps: Deps): Promise<Validation> 
   for (const i of checked.issues) (i.severity === "error" ? errors : warnings).push(line(i));
   if (!checked.ok || !checked.manifest) return fail();
   const m = checked.manifest;
+  const refused = refuse?.(m);
+  if (refused) {
+    errors.push(refused);
+    return fail();
+  }
 
   const initial = (m.state ?? {}) as Store;
   if (storeBytes(initial) > MAX_STORE_BYTES)

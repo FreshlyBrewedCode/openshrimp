@@ -5,6 +5,7 @@ import {
   type OpenOptions,
   type SecretStore,
 } from "../secrets/index.ts";
+import { newHomeAssistant } from "../home/home-assistant.ts";
 import { checkName } from "../secrets/store.ts";
 import { ConnectionProblem } from "./client.ts";
 import { oneLine } from "./elicit.ts";
@@ -21,6 +22,7 @@ import {
   secretsOf,
   updateConnections,
   type Connection,
+  type ConnectionsFile,
   type ToolSetting,
 } from "./store.ts";
 import { KIND_WORDS, kindOf, readTools, removeTools, settingOf, type ToolInfo } from "./tools.ts";
@@ -39,6 +41,9 @@ export const CONNECTION_HELP = `  connection add <name> --url <url> [--bearer <s
                                  --oauth-client: sign in with your registered OAuth client (its id
                                  and secret in mcp/<client>/client-id and …/client-secret);
                                  --oauth: with the registration the server offers. Then: login
+  connection add <name> --home-assistant
+                                 Link a Home Assistant: prints the code for the OpenShrimp
+                                 integration there, once. connection remove revokes it
   connection list                The connections, their secrets and tools
   connection tools <name>        Fetch a connection's tools: read or changes things, runs or asks
   connection allow <name> <tool> Let the brain use a tool without asking
@@ -46,7 +51,7 @@ export const CONNECTION_HELP = `  connection add <name> --url <url> [--bearer <s
 ${LOGIN_HELP}  connection remove <name>       Remove a connection (its sign-in goes; other secrets stay)
 `;
 export const CONNECTION_USAGE =
-  "usage: openshrimp connection add <name> --url <url> | --command <program> … | list | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
+  "usage: openshrimp connection add <name> --url <url> | --command <program> … | --home-assistant | list | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
 
 export interface ConnectionCliOptions extends OpenOptions {
   dataDir: string;
@@ -65,6 +70,8 @@ export interface ConnectionCliOptions extends OpenOptions {
   oauthClient?: string;
   oauthClientMetadata?: string;
   scopes?: string[];
+  /** Link a Home Assistant (home/home-assistant.ts). */
+  homeAssistant?: boolean;
   /** `login`: open no browser (print the address, take the pasted one). */
   noBrowser?: boolean;
   /** The running hub's port (`login`, `logout`, `remove` of a signed-in one). */
@@ -165,9 +172,10 @@ function pair(raw: string, flag: string, needValue: boolean): [string, string | 
 const splitScopes = (raw: readonly string[]) => raw.flatMap((s) => s.split(/\s+/)).filter(Boolean);
 
 async function add(name: string, o: ConnectionCliOptions): Promise<number> {
+  if (o.homeAssistant) return addHomeAssistant(name, o);
   if (Boolean(o.url) === Boolean(o.command))
     throw new ConnectionsError(
-      "connection add needs --url <url> or --command <program> (one of them)",
+      "connection add needs --url <url>, --command <program> or --home-assistant (one of them)",
     );
   const added = new Date().toISOString();
   const oauth = Boolean(o.oauth || o.oauthClient || o.oauthClientMetadata);
@@ -245,10 +253,7 @@ async function add(name: string, o: ConnectionCliOptions): Promise<number> {
     };
   }
   await updateConnections(o.configDir, (f) => {
-    if (f.connections[name])
-      throw new ConnectionsError(
-        `there is a connection "${name}" already (openshrimp connection remove ${name} first)`,
-      );
+    checkFree(f, name);
     // Checked against the file's schema before it is written (a bad URL, a bad env name).
     const r = ConnectionSchema.safeParse(conn);
     if (!r.success)
@@ -272,6 +277,38 @@ async function add(name: string, o: ConnectionCliOptions): Promise<number> {
     o.out(`Then sign in: openshrimp connection login ${name}`);
   }
   return fetchAndPrint(name, o, true);
+}
+
+function checkFree(f: ConnectionsFile, name: string) {
+  if (f.connections[name])
+    throw new ConnectionsError(
+      `there is a connection "${name}" already (openshrimp connection remove ${name} first)`,
+    );
+}
+
+/** A Home Assistant links itself with this code; the hub keeps its hash only. */
+async function addHomeAssistant(name: string, o: ConnectionCliOptions): Promise<number> {
+  const { oauth, oauthClient, oauthClientMetadata } = o;
+  if (
+    [o.url, o.command, o.bearer, oauth, oauthClient, oauthClientMetadata].some(Boolean) ||
+    [o.secretHeader, o.envVars, o.secretEnv, o.rest, o.scopes].some((l) => l?.length)
+  )
+    throw new ConnectionsError("--home-assistant takes no other option");
+  const { conn, code } = newHomeAssistant();
+  await updateConnections(o.configDir, (f) => {
+    checkFree(f, name);
+    f.connections[name] = conn;
+  });
+  o.out(`Added "${name}" (Home Assistant). Its code, shown only now:`);
+  o.out("");
+  o.out(`  ${code}`);
+  o.out("");
+  o.out("In Home Assistant: Settings, Devices & services, Add integration, OpenShrimp.");
+  o.out("Give it this code and the hub's address: https://… of your reverse proxy, or");
+  o.out(
+    `http://127.0.0.1:${o.port ?? 7970} when both run on this machine. Then choose the lights.`,
+  );
+  return 0;
 }
 
 async function secretStore(o: ConnectionCliOptions): Promise<SecretStore | null> {

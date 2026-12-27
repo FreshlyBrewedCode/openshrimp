@@ -2905,6 +2905,8 @@ nix develop -c bun run hub secret set mcp/google/client-secret
 nix develop -c bun run hub connection add gmail --url https://gmailmcp.googleapis.com/mcp/v1 --oauth-client google
 nix develop -c bun run hub connection login gmail        # scopes first, then the browser (or paste the address back)
 nix develop -c bun run hub connection logout gmail       # revoke at the server, remove here
+# A Home Assistant, which links itself with the code this prints once (home.md):
+nix develop -c bun run hub connection add study --home-assistant
 ```
 
 - **The file:** `connections.json` in the config dir (0600, replaced atomically under a lock, so
@@ -3197,6 +3199,9 @@ authorization spec (2026-07-28). The walkthrough for Google's servers, with the 
 - `GET /` and `/assets/…`: the built design lab (read-only files, nothing outside its directory).
 - `GET /link-key`: under `--dev` the hub's public link key, for the simulator's development path
   (above); without it `{v: 3, dev: false}`.
+- `GET /api/home-assistant`, `POST /api/home-assistant/poll`, `/answer`: our component in Home
+  Assistant ([home.md](home.md#home-assistant)), with its connection's own code, from this machine
+  or over HTTPS through a proxy. The code opens nothing else.
 - `POST /api/connections/<name>/login`, `GET|POST|DELETE /api/connections/<name>/login/<id>`,
   `POST /api/connections/<name>/logout`: `connection login | logout`, from this machine with the
   local key only; `GET /oauth/callback`: the browser's redirect, from this machine only

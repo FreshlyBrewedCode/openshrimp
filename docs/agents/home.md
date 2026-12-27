@@ -2,8 +2,8 @@
 
 The built-in Home plugin ([ADR 0020](../adr/0020-home.md)) turns lights the owner selected into
 tools of a [connection](hub.md#connections-openshrimp-connection). Code: `packages/hub/src/home/`.
-It has no automation rules, scenes or groups. No provider ships yet, so a hub can't be set up
-with one; the Hue and Home Assistant adapters plug in below.
+It has no automation rules, scenes or groups. [Home Assistant](#home-assistant) is the first
+provider. The Hue adapter plugs in below.
 
 ## What a light looks like
 
@@ -68,10 +68,74 @@ nix develop -c bun run hub connection allow hue light_…_set   # runs without a
 nix develop -c bun run hub connection remove hue      # its grants end; secrets stay in the store
 ```
 
+## Home Assistant
+
+Our component ([integrations/home-assistant](../../integrations/home-assistant/README.md)) runs in
+Home Assistant and calls the hub. The hub holds no account for that home and can't reach it on its
+own. The owner chooses the lights there. The hub's end is `home/home-assistant.ts`.
+
+**Set it up:**
+
+1. `openshrimp connection add study --home-assistant` prints a code, once. Each connection has its
+   own code and source. The hub keeps the code's SHA-256 in `home.json`.
+2. Copy `custom_components/openshrimp` into Home Assistant's config folder and restart it.
+3. There: Settings, Devices & services, Add integration, OpenShrimp. Enter the hub's address and
+   the code.
+   - Hub on the same machine: `http://127.0.0.1:7970`. Only a literal loopback address may use HTTP.
+   - Otherwise: `https://…` of a [reverse proxy](hub.md#behind-a-reverse-proxy---allow-host) in
+     front of the hub, its name given with `--allow-host`. It must send `X-Forwarded-Proto: https`
+     (`tailscale serve` does) and let a request wait for 30 s. The component follows no redirect.
+4. Configure, on the integration: the lights it **may read**, and those it **may also switch and
+   dim**. Then `openshrimp connection tools study` lists them.
+
+The example shares two lights for reading. Only the desk lamp can be changed.
+
+![Linking Home Assistant to the hub](images/ha-link.png)
+![Desk and Hall shared, with control of Desk only](images/ha-lights.png)
+
+`openshrimp connection remove study` revokes the code at once. Home Assistant then asks for a new
+one (Reauthenticate). That is a new source, so saved apps need a new approval.
+
+**How it works:**
+
+- One request of the component always waits at the hub (`POST /api/home-assistant/poll`, up to
+  25 s). The hub answers it with an ask: `list`, `read` one light, or `set` one light to `on` and an
+  optional `brightness`. The answer comes in a request of its own (`/answer`). Nothing else is sent:
+  no states of lights unasked, no entity ids, no service names.
+- **Every state is read when asked for.** The hub keeps none. Without a waiting request for 2 s, or
+  once its connection closes, a call fails with "Home Assistant is not connected to the hub".
+- **No command is queued or repeated.** An ask has to start in Home Assistant within 3 s. The hub
+  drops one it can't hand over in that time, and the component refuses one that arrives later. When
+  the link breaks after a `set` went out, the answer says that the light may still have changed.
+- The first Home Assistant with a code keeps the link while it lives. A second one with the same
+  code (a restored backup) gets 409 until then.
+
+**A share** is a record in the integration's options: an opaque export id, the entity registry's id
+of the light, and whether it may be set. The component looks all of it up again for each ask.
+
+- A renamed light keeps its share. A light that takes over an old entity id gets nothing.
+- Another access (read only, or also set) and a light chosen again get a new export id.
+- A light removed from the registry loses its share for good, even though Home Assistant gives it
+  its old registry id when it comes back. This needs the integration loaded: a light removed and
+  added again while the integration is disabled keeps its share.
+- Lights without a registry entry (YAML without `unique_id`) and groups can't be shared.
+
+**Tests:** the hub's end is in `home/home-assistant.test.ts` (part of the gate). The component's
+tests run a real Home Assistant core in memory with demo lights against a real hub. They are not
+part of the gate, since they need Python 3.14 and Home Assistant. In a network namespace of their
+own they reach nothing else:
+
+```sh
+uv venv --python 3.14 .local/ha-venv      # once
+uv pip install --python .local/ha-venv/bin/python homeassistant==2026.12.3 pytest pytest-asyncio
+unshare -Urn sh -c 'ip link set lo up && exec "$@"' sh \
+  .local/ha-venv/bin/python -m pytest -c integrations/home-assistant/pytest.ini
+```
+
 ## Adding a provider
 
 Implement `HomeAdapter` (`home/plugin.ts`) and register a factory under the provider's name in
-the hub's `HomeProviders` (`ServeOptions.connections.home`):
+the hub's `HomeProviders` (in `server.ts`; tests use `ServeOptions.connections.home`):
 
 ```ts
 interface HomeAdapter {

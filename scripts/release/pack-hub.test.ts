@@ -71,6 +71,9 @@ describe("which tracked files ship", () => {
     "packages/schema/scenarios/handoff.json",
     "packages/link/generated/shrimp_link_bg.wasm",
     "integrations/claude-code/hooks/report.sh",
+    "integrations/home-assistant/custom_components/openshrimp/manifest.json",
+    "integrations/home-assistant/tests/hub.ts",
+    "integrations/home-assistant/pytest.ini",
     ".claude-plugin/marketplace.json",
     "scripts/release/pack-hub.ts",
     "crates/shrimp-core/src/lib.rs",
@@ -91,6 +94,7 @@ describe("which tracked files ship", () => {
       "packages/schema/scenarios/handoff.json",
       "packages/link/generated/shrimp_link_bg.wasm",
       "integrations/claude-code/hooks/report.sh",
+      "integrations/home-assistant/custom_components/openshrimp/manifest.json",
       ".claude-plugin/marketplace.json",
     ]);
   });

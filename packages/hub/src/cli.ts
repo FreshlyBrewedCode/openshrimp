@@ -152,7 +152,7 @@ Options:
                       strongest here. The file's key: OPENSHRIMP_SECRETS_KEY(_FILE), else
                       ~/.local/state/openshrimp/secrets.key (OPENSHRIMP_STATE_DIR)
   --url, --command, --bearer, --secret-header, --env, --secret-env, --oauth, --oauth-client,
-  --oauth-client-metadata <https url>, --scope
+  --oauth-client-metadata <https url>, --scope, --home-assistant
                       connection add: see above (repeat --secret-header, --env, --secret-env,
                       --scope); --scope and --no-browser also for connection login
   --role <role>       assistant (composes the screen) or watched (reports status only)
@@ -625,6 +625,7 @@ async function main(argv: string[]): Promise<number> {
       envVars: values.env ?? [],
       secretEnv: values["secret-env"] ?? [],
       oauth: values.oauth,
+      homeAssistant: values["home-assistant"],
       ...(values["oauth-client"] ? { oauthClient: values["oauth-client"] } : {}),
       ...(values["oauth-client-metadata"]
         ? { oauthClientMetadata: values["oauth-client-metadata"] }

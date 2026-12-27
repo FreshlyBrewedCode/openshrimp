@@ -56,6 +56,8 @@ export const FILE_MAX = 8 * 1024 * 1024;
 const CODE = /\.(ts|tsx|js|mjs|cjs)$/;
 const isCode = (p: string) => CODE.test(p) && !p.endsWith(".d.ts");
 const TEST = /\.test\.(ts|tsx|js|mjs|cjs)$/;
+/** Python tests have no name of their own to go by: the folder and pytest's config. */
+const INTEGRATION_TESTS = /^integrations\/[^/]+\/(tests\/|pytest\.ini$)/;
 
 export interface Tracked {
   path: string;
@@ -74,6 +76,7 @@ export function planFiles(tracked: readonly Tracked[], workspaces: readonly stri
   return tracked.filter(({ path: p }) => {
     if (["package.json", "bun.lock", "LICENSE.md"].includes(p)) return true;
     if (manifests.some((g) => g.match(p))) return true;
+    if (INTEGRATION_TESTS.test(p)) return false;
     if (p.startsWith("integrations/") || p.startsWith(".claude-plugin/")) return true;
     if (!source.test(p)) return false;
     const inPkg = p.split("/").slice(2).join("/");

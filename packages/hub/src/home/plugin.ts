@@ -117,7 +117,7 @@ export function isHomeGrant(grant: string): boolean {
   return g !== null && HOME_TOOL.test(g.tool);
 }
 
-const Lights = z
+export const Lights = z
   .array(
     z.strictObject({
       export: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
@@ -129,7 +129,7 @@ const Lights = z
   .max(HOME_LIGHTS_MAX)
   .refine((l) => new Set(l.map((x) => x.export)).size === l.length, "an export id twice");
 const Brightness = z.number().int().min(1).max(100);
-const State = z.strictObject({ on: z.boolean(), brightness: Brightness.optional() });
+export const State = z.strictObject({ on: z.boolean(), brightness: Brightness.optional() });
 
 const BRIGHTNESS_SCHEMA = { type: "integer", minimum: 1, maximum: 100 };
 

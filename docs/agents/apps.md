@@ -298,6 +298,8 @@ const mails = Array.isArray(r.data) ? r.data : [];
   **the firing is settled, not tried again** (the run log's note says so): no retry storm, no
   missed firing. So scheduled functions and loads should use read tools only; writes belong
   behind a Choice on the app's own card. The guide tells the model so.
+- **An app that reaches a light** ([home.md](home.md)) is the hub's own assistant's and the
+  user's: another agent's token may not call, test or change it.
 - **Not all or nothing:** a call happens when it is made. A function that calls a tool and then
   fails has still called it, and a retried firing calls it again: keep scheduled functions
   idempotent, and make the call before the store and screen changes that depend on it.

@@ -15,6 +15,11 @@ import { withLock, writeAtomic } from "../secrets/document.ts";
  * neither loses the other's change.
  */
 export const CONNECTIONS_FILE = "connections.json";
+/**
+ * The Home connections are kept apart (same lock, same shape): a hub from before them would call
+ * a `connections.json` with one damaged, and lose the mail too when a release goes back.
+ */
+export const HOME_FILE = "home.json";
 
 /** `mail`, `work-calendar`: lower case, digits and `-`, at most 32 characters. */
 export const NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -90,35 +95,67 @@ const Stdio = z.strictObject({
   ...Common,
 });
 
-export const ConnectionSchema = z.discriminatedUnion("transport", [Http, Stdio]);
+/** One source of the Home plugin's lights (home/plugin.ts): in the hub, no MCP server. */
+const Home = z.strictObject({
+  transport: z.literal("home"),
+  /** Which adapter reaches it. */
+  provider: z.string().regex(NAME),
+  /** New each time the source is added: no grant outlives it (`mintId`). */
+  source: z.string().regex(/^[0-9a-f]{32}$/),
+  /** The provider's own settings, never a secret; `secrets`: its key → the secret holding it. */
+  settings: z.record(z.string(), z.json()).default({}),
+  secrets: z.record(z.string(), SecretName).default({}),
+  ...Common,
+  auth: z.literal("none"),
+});
+
+export const ConnectionSchema = z.discriminatedUnion("transport", [Http, Stdio, Home]);
 export type Connection = z.infer<typeof ConnectionSchema>;
 export type HttpConnection = z.infer<typeof Http>;
 export type StdioConnection = z.infer<typeof Stdio>;
+export type HomeConnection = z.infer<typeof Home>;
+/** The connections that are MCP servers. */
+export type McpConnection = HttpConnection | StdioConnection;
 
-const FileSchema = z.strictObject({
-  version: z.literal(1),
-  connections: z.record(z.string().regex(NAME), ConnectionSchema),
-});
-export type ConnectionsFile = z.infer<typeof FileSchema>;
+const fileOf = <T extends z.ZodType>(connection: T) =>
+  z.strictObject({
+    version: z.literal(1),
+    connections: z.record(z.string().regex(NAME), connection),
+  });
+const McpFile = fileOf(z.discriminatedUnion("transport", [Http, Stdio]));
+const HomeFile = fileOf(Home);
+/** Every connection, of both files. */
+export interface ConnectionsFile {
+  version: 1;
+  connections: Record<string, Connection>;
+}
 
 export class ConnectionsError extends Error {
   override name = "ConnectionsError";
 }
 
 export const connectionsFile = (configDir: string) => join(configDir, CONNECTIONS_FILE);
+const homeFile = (configDir: string) => join(configDir, HOME_FILE);
 
-/** Read the file; an empty set when there is none. A damaged one throws. */
+/** Read both files; an empty set when there are none. A damaged one throws. */
 export function readConnections(configDir: string): ConnectionsFile {
-  const file = connectionsFile(configDir);
+  const home = readOne(homeFile(configDir), HomeFile).connections;
+  const mcp = readOne(connectionsFile(configDir), McpFile).connections;
+  // One name in both: an older hub, which sees no Home connection, added the other since.
+  return { version: 1, connections: { ...home, ...mcp } };
+}
+
+function readOne<T extends typeof McpFile | typeof HomeFile>(file: string, schema: T): z.infer<T> {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, connections: {} };
+    if ((e as NodeJS.ErrnoException).code === "ENOENT")
+      return { version: 1, connections: {} } as z.infer<T>;
     throw new ConnectionsError(`can't read ${file}: ${(e as NodeJS.ErrnoException).code}`);
   }
   try {
-    return FileSchema.parse(JSON.parse(text));
+    return schema.parse(JSON.parse(text)) as z.infer<T>;
   } catch (e) {
     const why = e instanceof z.ZodError ? z.prettifyError(e).split("\n")[0] : "not JSON";
     throw new ConnectionsError(`${file} is damaged (${why}); fix or remove it`);
@@ -132,7 +169,10 @@ export function readConnections(configDir: string): ConnectionsFile {
  * tell those apart too (as the device file's watch does).
  */
 export function connectionsStamp(configDir: string): string {
-  const file = connectionsFile(configDir);
+  return [connectionsFile(configDir), homeFile(configDir)].map(stampOf).join(" ");
+}
+
+function stampOf(file: string): string {
   if (!existsSync(file)) return "none";
   const s = statSync(file);
   return `${s.mtimeMs}:${s.size}:${s.ino}`;
@@ -147,7 +187,16 @@ export async function updateConnections<T>(
   return withLock(file, async () => {
     const doc = readConnections(configDir);
     const out = fn(doc);
-    writeAtomic(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const of = (home: boolean) => ({
+      version: 1,
+      connections: Object.fromEntries(
+        Object.entries(doc.connections).filter(([, c]) => (c.transport === "home") === home),
+      ),
+    });
+    writeAtomic(file, `${JSON.stringify(of(false), null, 2)}\n`);
+    const home = homeFile(configDir);
+    if (existsSync(home) || Object.keys(of(true).connections).length)
+      writeAtomic(home, `${JSON.stringify(of(true), null, 2)}\n`);
     return out;
   });
 }
@@ -178,10 +227,12 @@ export function secretsOf(c: Connection): string[] {
       ...(client ? [client.id, client.secret] : []),
     ];
   }
+  if (c.transport === "home") return Object.values(c.secrets);
   return Object.values(c.env).flatMap((v) => (v && typeof v === "object" ? [v.secret] : []));
 }
 
-/** Where it is, for people: the address, or the program and its arguments. */
+/** Where it is, for people: the address, the program and its arguments, or the Home provider. */
 export function describeTarget(c: Connection): string {
+  if (c.transport === "home") return c.provider;
   return c.transport === "http" ? c.url : [c.command, ...c.args].join(" ");
 }

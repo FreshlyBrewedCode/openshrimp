@@ -10,7 +10,7 @@ import { APPROVAL_TIMEOUT_MS } from "../brain/brain.ts";
 import { redactSecrets, type SecretStore } from "../secrets/index.ts";
 import type { ElicitAnswer, ElicitParams } from "./elicit.ts";
 import type { OAuthSession } from "./oauth/session.ts";
-import type { Connection } from "./store.ts";
+import type { HttpConnection, McpConnection, StdioConnection } from "./store.ts";
 import { toolInfo, type ToolInfo } from "./tools.ts";
 import { ProcessTransport } from "./transport.ts";
 
@@ -48,6 +48,19 @@ export class ConnectionProblem extends Error {
   ) {
     super(`${problem} (${fix})`);
   }
+}
+
+/** A connection's secret by its name in the store; throws a `ConnectionProblem` without it. */
+export async function readSecret(secrets: SecretStore | null, name: string): Promise<string> {
+  if (!secrets)
+    throw new ConnectionProblem(
+      `the secret store is not available, so the secret "${name}" can't be read`,
+      "openshrimp secret status",
+    );
+  const v = await secrets.get(name);
+  if (v === null)
+    throw new ConnectionProblem(`the secret "${name}" is missing`, `openshrimp secret set ${name}`);
+  return v;
 }
 
 export interface UpstreamOptions {
@@ -114,7 +127,7 @@ export class Upstream {
 
   constructor(
     readonly name: string,
-    readonly conn: Connection,
+    readonly conn: McpConnection,
     private readonly o: UpstreamOptions,
   ) {}
 
@@ -306,22 +319,11 @@ export class Upstream {
     return client;
   }
 
-  private async secret(name: string): Promise<string> {
-    if (!this.o.secrets)
-      throw new ConnectionProblem(
-        `the secret store is not available, so the secret "${name}" can't be read`,
-        "openshrimp secret status",
-      );
-    const v = await this.o.secrets.get(name);
-    if (v === null)
-      throw new ConnectionProblem(
-        `the secret "${name}" is missing`,
-        `openshrimp secret set ${name}`,
-      );
-    return v;
+  private secret(name: string): Promise<string> {
+    return readSecret(this.o.secrets, name);
   }
 
-  private async http(c: Extract<Connection, { transport: "http" }>): Promise<Transport> {
+  private async http(c: HttpConnection): Promise<Transport> {
     const headers: Record<string, string> = {};
     if (c.bearer) headers.Authorization = `Bearer ${await this.secret(c.bearer)}`;
     for (const [h, s] of Object.entries(c.headers)) headers[h] = await this.secret(s);
@@ -337,7 +339,7 @@ export class Upstream {
     } as ConstructorParameters<typeof StreamableHTTPClientTransport>[1]) as Transport;
   }
 
-  private async stdio(c: Extract<Connection, { transport: "stdio" }>): Promise<Transport> {
+  private async stdio(c: StdioConnection): Promise<Transport> {
     const from = this.o.env ?? process.env;
     const env: Record<string, string> = {};
     if (from.PATH) env.PATH = from.PATH;

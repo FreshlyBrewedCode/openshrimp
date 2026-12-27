@@ -230,8 +230,8 @@ export interface ServeOptions {
   secrets?: SecretStore | null;
   /** Tests: who may approve an outside action (a stub for the encrypted, paired link). */
   approveOutside?: (source: AnswerSource | undefined) => boolean;
-  /** Tests: options for the connections' MCP clients (time-outs). */
-  connections?: { upstream?: ConstructorParameters<typeof Connections>[0]["upstream"] };
+  /** Tests: options for the connections' MCP clients (time-outs), and Home adapters. */
+  connections?: Pick<ConstructorParameters<typeof Connections>[0], "upstream" | "home">;
   /**
    * The address phones use for this hub (`serve --public-url`, env `OPENSHRIMP_PUBLIC_URL`):
    * what `openshrimp device invite` puts in its link. Default: `https://<the one --allow-host>`, else
@@ -509,6 +509,7 @@ export function serve(opts: ServeOptions): Serving {
     asker: talk,
     ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     upstream: opts.connections?.upstream,
+    home: opts.connections?.home,
   });
   // The connections' sign-ins (#137), read once so /health and the brain know them.
   void connections

@@ -20,6 +20,7 @@ import { InboxError, type PageInbox } from "./pages.ts";
 import { compile } from "./compile.ts";
 import type { Actor, Hub, PutAwayResult, Snapshot } from "./hub.ts";
 import { APP_GUIDE } from "./apps/guide.ts";
+import { HOME_APP_REFUSED } from "./apps/runtime.ts";
 import { APPS_INSTRUCTIONS, type AppTools } from "./mcp-apps.ts";
 import { CONNECTION_TOOLS } from "./connections/proxy.ts";
 import { QUESTION_LIMIT, REPLY_AIM, REPLY_LIMIT } from "./talk.ts";
@@ -250,7 +251,7 @@ export function toolList(compose = true, apps?: AppTools | null, opts: ToolListO
     ...composeTools(Boolean(apps), opts),
     ...(opts.pages ? [SEND_PAGE_TOOL] : []),
     ...(opts.livePage ? [LIVE_PAGE_TOOL] : []),
-    ...(apps?.tools(RESERVED) ?? []),
+    ...(apps?.tools(RESERVED, opts.talk) ?? []),
     ...(opts.talk ? (opts.connections?.brainTools() ?? []) : []),
   ];
 }
@@ -545,6 +546,9 @@ export async function callTool(
       if (!a.success) return badArgs(a.error);
       if (a.data.widget === undefined && a.data.state === undefined)
         return text("Pass a new `widget`, new `state` values, or both.", true);
+      // Rewriting such an app's card would choose what the person's press does to a light.
+      const app = /^app:(.+)$/.exec(hub.get(a.data.id)?.owner ?? "")?.[1];
+      if (app && !ctx.talk && ctx.apps?.apps.usesHome(app)) return text(HOME_APP_REFUSED, true);
       const r = hub.update(a.data.id, { widget: a.data.widget, state: a.data.state }, by);
       if (!r.ok) return widgetErrors(hub, ctx.owner, "The widget was not changed.", r.error);
       return text(`Updated "${a.data.id}".${r.warnings ? `\n${r.warnings}` : ""}`);
@@ -671,7 +675,11 @@ export async function callTool(
     if (r) return r;
   }
   if (ctx.apps) {
-    const r = await ctx.apps.call(name, args, { owner: ctx.owner, reserved: RESERVED });
+    const r = await ctx.apps.call(name, args, {
+      owner: ctx.owner,
+      reserved: RESERVED,
+      brain: Boolean(ctx.talk),
+    });
     if (r) return r;
   }
   return text(

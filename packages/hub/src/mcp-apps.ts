@@ -4,6 +4,7 @@ import { z } from "zod";
 import { buildWidget, type Effect } from "./apps/run.ts";
 import {
   actionToolName,
+  HOME_APP_REFUSED,
   grantWords,
   type AppInfo,
   type AppRuntime,
@@ -212,18 +213,19 @@ export class AppTools {
     private readonly clock: Clock = systemClock,
   ) {}
 
-  /** The tools for a compose token: the app tools, then running apps' actions up to the budget. */
-  tools(reserved: readonly string[]) {
+  /**
+   * The tools for a compose token: the app tools, then running apps' actions up to the budget.
+   * `brain`: the hub's own brain, the only caller for apps that reach a light (`usesHome`).
+   */
+  tools(reserved: readonly string[], brain = false) {
     const base = APP_TOOLS.map((name) => ({
       name,
       description: DESCRIPTIONS[name],
       inputSchema: inputSchema(ARGS[name]),
     }));
-    const actions = this.actionTools(reserved).map(({ name, description, inputSchema }) => ({
-      name,
-      description,
-      inputSchema,
-    }));
+    const actions = this.actionTools(reserved)
+      .filter((t) => brain || !this.apps.usesHome(t.app))
+      .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
     return [...base, ...actions];
   }
 
@@ -285,7 +287,7 @@ export class AppTools {
   async call(
     name: string,
     args: unknown,
-    who: { owner: string; reserved: readonly string[] },
+    who: { owner: string; reserved: readonly string[]; brain?: boolean },
   ): Promise<CallToolResult | undefined> {
     if ((APP_TOOLS as readonly string[]).includes(name)) {
       const tool = name as (typeof APP_TOOLS)[number];
@@ -297,11 +299,12 @@ export class AppTools {
             .join("\n"),
           true,
         );
-      return this.run(tool, a.data as Json, who.owner);
+      return this.run(tool, a.data as Json, who.owner, who.brain === true);
     }
     // Any kept app's action by its tool name, also one past the budget or of a paused app (a
     // client keeps the tool list it read at the start): the runtime then says what is wrong.
     const tool = this.actionNames(who.reserved).get(name);
+    if (tool && !who.brain && this.apps.usesHome(tool.app)) return text(HOME_APP_REFUSED, true);
     return tool ? this.callAction(tool.app, tool.action, args) : undefined;
   }
 
@@ -309,14 +312,19 @@ export class AppTools {
     tool: (typeof APP_TOOLS)[number],
     a: Json,
     owner: string,
+    brain: boolean,
   ): Promise<CallToolResult> {
+    const target = a.app ?? a.id;
+    if (!brain && typeof target === "string" && this.apps.usesHome(target))
+      return text(HOME_APP_REFUSED, true);
+    const noHome = !brain;
     switch (tool) {
       case "app_list":
         return text(JSON.stringify(this.listing()));
       case "app_call":
         return this.callAction(a.app as string, a.action as string, a.params ?? {});
       case "app_define":
-        return this.define(a.manifest as Json, owner);
+        return this.define(a.manifest as Json, owner, noHome);
       case "app_test":
         return this.test(a as z.infer<typeof TestArgs>, owner);
       case "app_keep": {
@@ -330,12 +338,12 @@ export class AppTools {
               : `You have no draft "${String(a.id)}": app_define it first, or pass the manifest.`,
             true,
           );
-        const r = await this.apps.keep(manifest);
+        const r = await this.apps.keep(manifest, { noHome });
         if (r.ok) this.drafts.delete(draftKey(owner, r.id));
         return this.kept(r);
       }
       case "app_edit":
-        return this.kept(await this.apps.edit(a.id as string, a.patch));
+        return this.kept(await this.apps.edit(a.id as string, a.patch, { noHome }));
       case "app_pause": {
         const id = a.id as string;
         const r = a.resume ? await this.apps.resume(id) : await this.apps.pause(id);
@@ -417,8 +425,8 @@ export class AppTools {
     return text(`${r.result === undefined ? "Done." : JSON.stringify(r.result)}${logs}`);
   }
 
-  private async define(manifest: Json, owner: string): Promise<CallToolResult> {
-    const v = await this.apps.validate(manifest);
+  private async define(manifest: Json, owner: string, noHome: boolean): Promise<CallToolResult> {
+    const v = await this.apps.validate(manifest, { noHome });
     const warnings = v.warnings.length ? `\nWarnings:\n${v.warnings.join("\n")}` : "";
     if (!v.ok || !v.manifest) {
       const logs = v.testRuns

@@ -1,5 +1,6 @@
 import type { AppConnections, ToolFacts } from "../apps/mcp.ts";
 import type { Connections } from "./proxy.ts";
+import { checkHomeArgs } from "../home/plugin.ts";
 import { kindOf, settingOf } from "./tools.ts";
 
 /**
@@ -26,6 +27,7 @@ export function connectionsForApps(c: Connections): AppConnections {
         kind: kindOf(t),
         setting: settingOf(c.get(connection) ?? conn, t),
         ...(t.title ? { title: t.title } : {}),
+        ...(conn.transport === "home" ? { light: t.light, check: (a) => checkHomeArgs(t, a) } : {}),
       };
     },
     call: (connection, tool, args, signal) => c.callForApp(connection, tool, args, signal),

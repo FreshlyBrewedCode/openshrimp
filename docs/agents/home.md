@@ -2,8 +2,8 @@
 
 The built-in Home plugin ([ADR 0020](../adr/0020-home.md)) turns lights the owner selected into
 tools of a [connection](hub.md#connections-openshrimp-connection). Code: `packages/hub/src/home/`.
-It has no automation rules, scenes or groups. [Home Assistant](#home-assistant) is the first
-provider. The Hue adapter plugs in below.
+It has no automation rules, scenes or groups. The providers are [Home Assistant](#home-assistant)
+and a [Philips Hue bridge](#philips-hue); [another one](#adding-a-provider) plugs in below.
 
 ## What a light looks like
 
@@ -21,8 +21,8 @@ connections. Select a connection by name to search only that source.
   or a source removed and added again, gets a new one, so an old grant reaches nothing.
 - People and models find a light by its name (`connection_tools {query: "desk"}`). Two lights of
   one name get a short suffix (`Desk #a3f2`).
-- The hub asks the source for its lights before every read and set. The kept list
-  (`connection tools <name>`) only shows what it last saw.
+- The hub asks the source for its lights before every read and set. The CLI asks Hue
+  directly. For Home Assistant, `connection tools <name>` shows the last list the hub saw.
 
 The assistant uses `connection_call`, a saved app `tools.mcp.call("hue", "light_…_read", {})`:
 the same [grants, approvals, caps and audit lines](apps.md#connections-toolsmcp) as for any
@@ -63,9 +63,9 @@ and approving the new grants. See the [complete test app](../../packages/hub/src
 
 ```sh
 nix develop -c bun run hub connection list            # sources
-nix develop -c bun run hub connection tools hue       # its lights, as the running hub last saw them
+nix develop -c bun run hub connection tools hue       # its lights now (Home Assistant: as the hub last saw them)
 nix develop -c bun run hub connection allow hue light_…_set   # runs without asking
-nix develop -c bun run hub connection remove hue      # its grants end; secrets stay in the store
+nix develop -c bun run hub connection remove hue      # its grants end; a Hue bridge's key is deleted too
 ```
 
 ## Home Assistant
@@ -130,6 +130,67 @@ uv venv --python 3.14 .local/ha-venv      # once
 uv pip install --python .local/ha-venv/bin/python homeassistant==2026.12.3 pytest pytest-asyncio
 unshare -Urn sh -c 'ip link set lo up && exec "$@"' sh \
   .local/ha-venv/bin/python -m pytest -c integrations/home-assistant/pytest.ini
+```
+
+## Philips Hue
+
+The hub calls the bridge's local V2 API over HTTPS, without a Hue account or the cloud. The adapter
+is `home/hue.ts`, the setup `home/hue-cli.ts`. It needs a bridge with the V2 API (the square ones,
+up to date).
+
+**Set it up** on the hub's machine:
+
+```sh
+openshrimp connection add hue --hue 192.0.2.7        # check who it is, then press its button
+openshrimp connection lights hue                     # every light, its id and whether it is shared
+openshrimp connection share hue <light id>           # read only
+openshrimp connection share hue <light id> --control # also switch and dim
+openshrimp connection tools hue                      # the tools of the shared lights
+openshrimp connection unshare hue <light id>         # take one back (works while the bridge is off)
+openshrimp connection remove hue                     # take all back, delete the key
+```
+
+The address is in the Hue app or in the router. The hub does not search for bridges. Give the
+bridge a fixed address in the router: at another one it has to be added again.
+
+**Who the bridge is.** No public authority signs a bridge's certificate. `add` shows the bridge's id
+and the certificate's SHA-256, checks that the certificate names that id, and asks. The label on
+the bridge shows the id's last six characters. After the yes the hub keeps the fingerprint and
+compares it on every connection before it sends anything, the pairing included. The id alone could be
+copied by something else on the network, so do the first `add` on a network you trust. A bridge
+with another certificate (new, reset, or a renewed certificate) gets nothing until it is added
+again.
+
+**The key** goes from the bridge into the [secret store](hub.md#secrets-openshrimp-secret) as
+`home/<connection>/<source>`. It is never printed and is in no file of the hub's settings. The key
+itself could control everything on the bridge; the hub is what limits it to the shared lights.
+`remove` deletes the hub's copy. The bridge still knows the key: OpenShrimp can't withdraw it there.
+
+**A share** is an opaque export id, the light's V2 id and whether it may be set, in `home.json`.
+
+- A renamed light keeps its share. Another access, and a light shared again, get a new export id, so
+  saved apps need a new approval. The other lights keep theirs.
+- A light that is gone from the bridge gives no tools. A lamp the bridge knows under another V2 id is
+  another light, even with the same name.
+
+**What it does:**
+
+- Power, and brightness while the light is on. No color, scenes, rooms, zones or groups.
+- Hue can report a smart plug as a light. OpenShrimp skips those identified as plugs by their
+  light archetype. Check that the selected device is a lamp before granting control.
+- Each request has a connection of its own. Redirects are not followed and nothing is sent twice.
+- A read asks the bridge now, also whether it reaches the light. Without power there is no state.
+- A `set` answers once the bridge accepted it. When the bridge reports a doubt, or the link breaks after
+  the command went out, the answer says that the light may still have changed.
+
+**Tests:** `home/hue.test.ts` (part of the gate) makes a bridge of its own on loopback. With
+`HUESIM` it also runs the whole path against the `huesim` program of
+[hue-sim](https://github.com/cB-Sigma/hue-sim) (v0.3.0), in a network namespace that reaches nothing
+else:
+
+```sh
+HUESIM=<path to huesim> unshare -Urn sh -c \
+  'ip link set lo up && exec bun test packages/hub/src/home/hue.test.ts'
 ```
 
 ## Adding a provider

@@ -28,6 +28,7 @@ import { handleMcp } from "./mcp.ts";
 import { AppTools } from "./mcp-apps.ts";
 import { Connections } from "./connections/proxy.ts";
 import { HA_PATH, HA_PROVIDER, HomeAssistantLinks } from "./home/home-assistant.ts";
+import { HUE_PROVIDER, hueAdapter } from "./home/hue.ts";
 import { connectionsForApps } from "./connections/for-apps.ts";
 import type { AppConnections } from "./apps/mcp.ts";
 import { OUTSIDE_YES_ONLY, SHRIMP_YES_ONLY, type AnswerSource } from "./connections/approver.ts";
@@ -517,7 +518,11 @@ export function serve(opts: ServeOptions): Serving {
     asker: talk,
     ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
     upstream: opts.connections?.upstream,
-    home: { [HA_PROVIDER]: homeAssistant.adapter, ...opts.connections?.home },
+    home: {
+      [HA_PROVIDER]: homeAssistant.adapter,
+      [HUE_PROVIDER]: hueAdapter,
+      ...opts.connections?.home,
+    },
   });
   // The connections' sign-ins (#137), read once so /health and the brain know them.
   void connections

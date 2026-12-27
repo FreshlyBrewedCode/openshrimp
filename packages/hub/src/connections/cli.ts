@@ -6,6 +6,8 @@ import {
   type SecretStore,
 } from "../secrets/index.ts";
 import { newHomeAssistant } from "../home/home-assistant.ts";
+import { HUE_PROVIDER, hueAdapter } from "../home/hue.ts";
+import { addHue, forgetHueKey, HUE_HELP, listHue, shareHue } from "../home/hue-cli.ts";
 import { checkName } from "../secrets/store.ts";
 import { ConnectionProblem } from "./client.ts";
 import { oneLine } from "./elicit.ts";
@@ -14,6 +16,7 @@ import { readSignIn, stateOf, type SignInState } from "./oauth/signin.ts";
 import { Connections } from "./proxy.ts";
 import {
   checkConnectionName,
+  checkFree,
   CLIENT_NAME,
   ConnectionSchema,
   ConnectionsError,
@@ -22,7 +25,6 @@ import {
   secretsOf,
   updateConnections,
   type Connection,
-  type ConnectionsFile,
   type ToolSetting,
 } from "./store.ts";
 import { KIND_WORDS, kindOf, readTools, removeTools, settingOf, type ToolInfo } from "./tools.ts";
@@ -44,14 +46,14 @@ export const CONNECTION_HELP = `  connection add <name> --url <url> [--bearer <s
   connection add <name> --home-assistant
                                  Link a Home Assistant: prints the code for the OpenShrimp
                                  integration there, once. connection remove revokes it
-  connection list                The connections, their secrets and tools
+${HUE_HELP}  connection list                The connections, their secrets and tools
   connection tools <name>        Fetch a connection's tools: read or changes things, runs or asks
   connection allow <name> <tool> Let the brain use a tool without asking
   connection ask <name> <tool>   Make a tool ask on the shrimp first (the default for changes)
 ${LOGIN_HELP}  connection remove <name>       Remove a connection (its sign-in goes; other secrets stay)
 `;
 export const CONNECTION_USAGE =
-  "usage: openshrimp connection add <name> --url <url> | --command <program> … | --home-assistant | list | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
+  "usage: openshrimp connection add <name> --url <url> | --command <program> … | --home-assistant | --hue <address> | list | lights <name> | share <name> <light id> [--control] | unshare <name> <light id> | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
 
 export interface ConnectionCliOptions extends OpenOptions {
   dataDir: string;
@@ -72,6 +74,14 @@ export interface ConnectionCliOptions extends OpenOptions {
   scopes?: string[];
   /** Link a Home Assistant (home/home-assistant.ts). */
   homeAssistant?: boolean;
+  /** Connect the Hue bridge at this address (home/hue-cli.ts). */
+  hue?: string;
+  /** `share`: the light may also be set. */
+  control?: boolean;
+  /** One line from the person at the terminal; null at the end of the input. */
+  ask?: (question: string) => Promise<string | null>;
+  /** Tests: how long to wait for the bridge's button, and between two tries. */
+  huePair?: { waitMs: number; pauseMs: number };
   /** `login`: open no browser (print the address, take the pasted one). */
   noBrowser?: boolean;
   /** The running hub's port (`login`, `logout`, `remove` of a signed-in one). */
@@ -147,10 +157,16 @@ async function run(
     }
     removeTools(o.dataDir, name);
     o.out(`Removed "${name}".`);
+    if (gone.transport === "home" && gone.provider === HUE_PROVIDER) return forgetHueKey(gone, o);
     const secrets = secretsOf(gone);
     if (secrets.length)
       o.out(`Its secrets stay in the store: openshrimp secret remove ${secrets.join(" | ")}`);
     return 0;
+  }
+  if (action === "lights" && args.length === 1) return listHue(args[0]!, o);
+  if ((action === "share" || action === "unshare") && args.length === 2) {
+    const access = action === "unshare" ? null : o.control ? "control" : "read";
+    return shareHue(args[0]!, args[1]!, access, o);
   }
   if (action === "tools" && args.length === 1) return tools(args[0]!, o);
   if ((action === "allow" || action === "ask") && args.length === 2)
@@ -172,10 +188,19 @@ function pair(raw: string, flag: string, needValue: boolean): [string, string | 
 const splitScopes = (raw: readonly string[]) => raw.flatMap((s) => s.split(/\s+/)).filter(Boolean);
 
 async function add(name: string, o: ConnectionCliOptions): Promise<number> {
-  if (o.homeAssistant) return addHomeAssistant(name, o);
+  if (o.homeAssistant || o.hue !== undefined) {
+    const { oauth, oauthClient, oauthClientMetadata } = o;
+    if (
+      (o.homeAssistant && o.hue !== undefined) ||
+      [o.url, o.command, o.bearer, oauth, oauthClient, oauthClientMetadata].some(Boolean) ||
+      [o.secretHeader, o.envVars, o.secretEnv, o.rest, o.scopes].some((l) => l?.length)
+    )
+      throw new ConnectionsError("--home-assistant and --hue take no other option");
+    return o.homeAssistant ? addHomeAssistant(name, o) : addHue(name, o);
+  }
   if (Boolean(o.url) === Boolean(o.command))
     throw new ConnectionsError(
-      "connection add needs --url <url>, --command <program> or --home-assistant (one of them)",
+      "connection add needs --url <url>, --command <program>, --home-assistant or --hue <address> (one of them)",
     );
   const added = new Date().toISOString();
   const oauth = Boolean(o.oauth || o.oauthClient || o.oauthClientMetadata);
@@ -279,21 +304,8 @@ async function add(name: string, o: ConnectionCliOptions): Promise<number> {
   return fetchAndPrint(name, o, true);
 }
 
-function checkFree(f: ConnectionsFile, name: string) {
-  if (f.connections[name])
-    throw new ConnectionsError(
-      `there is a connection "${name}" already (openshrimp connection remove ${name} first)`,
-    );
-}
-
 /** A Home Assistant links itself with this code; the hub keeps its hash only. */
 async function addHomeAssistant(name: string, o: ConnectionCliOptions): Promise<number> {
-  const { oauth, oauthClient, oauthClientMetadata } = o;
-  if (
-    [o.url, o.command, o.bearer, oauth, oauthClient, oauthClientMetadata].some(Boolean) ||
-    [o.secretHeader, o.envVars, o.secretEnv, o.rest, o.scopes].some((l) => l?.length)
-  )
-    throw new ConnectionsError("--home-assistant takes no other option");
   const { conn, code } = newHomeAssistant();
   await updateConnections(o.configDir, (f) => {
     checkFree(f, name);
@@ -330,6 +342,7 @@ async function fetchAndPrint(
     dataDir: o.dataDir,
     secrets: await secretStore(o),
     version: o.version,
+    home: { [HUE_PROVIDER]: hueAdapter },
   });
   let tools: ToolInfo[];
   try {
@@ -377,11 +390,11 @@ async function tools(name: string, o: ConnectionCliOptions): Promise<number> {
     o.err(`openshrimp: no connection "${name}"`);
     return 1;
   }
-  if (conn.transport === "home") return printLights(name, o);
+  if (conn.transport === "home" && conn.provider !== HUE_PROVIDER) return printLights(name, o);
   return fetchAndPrint(name, o, false);
 }
 
-/** A Home connection's lights: only the running hub reaches its source, so as it last saw them. */
+/** A Home Assistant's lights: only the running hub reaches it, so as it last saw them. */
 function printLights(name: string, o: ConnectionCliOptions): number {
   const kept = readTools(o.dataDir, name);
   if (!kept) {

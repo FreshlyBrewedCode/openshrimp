@@ -7,11 +7,10 @@ import type { Log } from "../hub.ts";
 import { bearerToken } from "../tokens.ts";
 import {
   homeConnection,
-  Lights,
+  Entities,
   State,
   type HomeAdapterFactory,
-  type HomeLight,
-  type LightState,
+  type HomeTarget,
 } from "./plugin.ts";
 
 /**
@@ -19,34 +18,37 @@ import {
  * hub, never the other way round, so the hub holds no account for that home:
  *
  *   GET  /api/home-assistant          who this code belongs to    → {v, source, name}
- *   POST /api/home-assistant/poll     {session}: wait for asks    → {heldMs, asks: [...]}
+ *   POST /api/home-assistant/poll     {session, v}: wait for asks → {heldMs, asks: [...]}
  *   POST /api/home-assistant/answer   {session, id, …}: one ask's answer
  *
  * Every request carries the source's own code; only its SHA-256 is kept, in the connection's
  * settings. The connection is looked up on each request, so removing it revokes the code at once.
  *
- * **Nothing is remembered or queued.** Lights and states are asked for when needed, and Home
+ * **Nothing is remembered or queued.** Entities and states are asked for when needed, and Home
  * Assistant checks the owner's selection for each ask. An ask goes out once, within
  * `START_MS` or never: `ttlMs` and `heldMs` let the component refuse one that arrived late.
+ *
+ * `HA_PROTOCOL` 1 knew lights only (#396). Both ends must speak the same version: another one is
+ * refused with 426, never half understood.
  *
  * Guide: docs/agents/home.md. The other end: integrations/home-assistant.
  */
 export const HA_PROVIDER = "home-assistant";
 export const HA_PATH = "/api/home-assistant";
-export const HA_PROTOCOL = 1;
+export const HA_PROTOCOL = 2;
 
 /** An idle poll is answered (empty) after this long, below a usual proxy's time-out. */
 const POLL_MS = 25_000;
 /**
  * Without a poll for this long, Home Assistant is gone. Short: it polls again at once, and after a
- * reload there (a changed choice of lights) its new session waits for the old one to end.
+ * reload there (a changed choice of entities) its new session waits for the old one to end.
  */
 const GONE_MS = 2_000;
 /** An ask must start in Home Assistant within this time. */
 const START_MS = 3_000;
 /** Asks open at once per source. */
 const ASKS_MAX = 16;
-/** The largest body: 64 lights with their names. */
+/** The largest body: 64 entities with their names and units. */
 const BODY_MAX = 64 * 1024;
 
 const digest = (code: string) => createHash("sha256").update(code).digest("hex");
@@ -58,45 +60,54 @@ export function newHomeAssistant(): { conn: HomeConnection; code: string } {
 }
 
 const Session = z.string().regex(/^[0-9a-f]{32}$/);
-const Poll = z.strictObject({ session: Session });
+const Poll = z.strictObject({ session: Session, v: z.number().int().optional() });
 const envelope = { session: Session, id: z.uuid() };
 const Answer = z.union([
-  z.strictObject({ ...envelope, lights: Lights }),
+  z.strictObject({ ...envelope, entities: Entities }),
   z.strictObject({ ...envelope, state: State }),
   z.strictObject({ ...envelope, accepted: z.literal(true) }),
   z.strictObject({
     ...envelope,
-    error: z.enum(["not_shared", "unavailable", "not_dimmable", "late", "unsure", "failed"]),
+    error: z.enum([
+      "not_shared",
+      "unavailable",
+      "not_dimmable",
+      "no_value",
+      "late",
+      "unsure",
+      "failed",
+    ]),
   }),
 ]);
 type Answer = z.infer<typeof Answer>;
 type AnswerError = Extract<Answer, { error: string }>["error"];
 
-const MAYBE = "(the light may still have changed)";
+const MAYBE = "(it may still have changed)";
 /** Home Assistant's refusals in the hub's words: the component sends a code, never its own text. */
 const PROBLEMS: Record<AnswerError, [string, string]> = {
   not_shared: [
-    "Home Assistant does not share this light (or only for reading)",
+    "Home Assistant does not share this (or only for reading)",
     "choose it again under Configure, OpenShrimp, in Home Assistant",
   ],
-  unavailable: ["the light is unavailable in Home Assistant", "check the light there"],
-  not_dimmable: ["this light can't be dimmed", "leave brightness out"],
+  unavailable: ["it is unavailable in Home Assistant", "check the device there"],
+  not_dimmable: ["this can't be dimmed", "leave brightness out"],
+  no_value: ["the sensor has no number to read now", "check the sensor in Home Assistant"],
   late: ["the command reached Home Assistant too late and was not run", "try again later"],
-  unsure: [`Home Assistant did not confirm the command in time ${MAYBE}`, "read the light again"],
-  failed: [`the light's command failed in Home Assistant ${MAYBE}`, "its log says why"],
+  unsure: [`Home Assistant did not confirm the command in time ${MAYBE}`, "read it again"],
+  failed: [`the command failed in Home Assistant ${MAYBE}`, "its log says why"],
 };
 const gone = (sent: boolean, op: Op["op"]) =>
   new ConnectionProblem(
     sent && op === "set"
       ? `the link to Home Assistant broke ${MAYBE}`
       : "Home Assistant is not connected to the hub",
-    "check that it runs and the OpenShrimp integration there reports no error",
+    "check that it runs, and that its OpenShrimp integration fits this hub's version and reports no error",
   );
 
 type Op =
   | { op: "list" }
-  | { op: "read"; light: string }
-  | ({ op: "set"; light: string } & LightState);
+  | { op: "read"; entity: string }
+  | ({ op: "set"; entity: string } & HomeTarget);
 
 interface Ask {
   id: string;
@@ -135,18 +146,18 @@ export class HomeAssistantLinks {
   }
 
   readonly adapter: HomeAdapterFactory = ({ source }) => ({
-    list: async (signal): Promise<HomeLight[]> => {
+    list: async (signal) => {
       const a = await this.ask(source, { op: "list" }, signal);
-      if ("lights" in a) return a.lights;
+      if ("entities" in a) return a.entities;
       throw new Error("Home Assistant answered something else");
     },
-    read: async (light, signal): Promise<LightState> => {
-      const a = await this.ask(source, { op: "read", light }, signal);
+    read: async (entity, signal) => {
+      const a = await this.ask(source, { op: "read", entity }, signal);
       if ("state" in a) return a.state;
       throw new Error("Home Assistant answered something else");
     },
-    set: async (light, to, signal) => {
-      const a = await this.ask(source, { op: "set", light, ...to }, signal);
+    set: async (entity, to, signal) => {
+      const a = await this.ask(source, { op: "set", entity, ...to }, signal);
       if (!("accepted" in a)) throw new Error("Home Assistant answered something else");
     },
     close: () => this.end(source),
@@ -181,8 +192,14 @@ export class HomeAssistantLinks {
     if (action === "/poll") {
       const p = Poll.safeParse(body);
       if (!p.success) return reply({ error: "bad request" }, 400);
+      if (p.data.v !== HA_PROTOCOL) {
+        this.o.logRefusal(
+          `refused api home-assistant: the integration of ${name} has another version: update it and the hub`,
+        );
+        return reply({ error: "another version", v: HA_PROTOCOL }, 426);
+      }
       hold();
-      // Its lights show in the lists (the CLI, the phone) once it is there.
+      // What it shares shows in the lists (the CLI, the phone) once it is there.
       const connected = () => void connections.tools(name).catch(() => {});
       return this.poll(req, name, conn.source, p.data.session, connected);
     }

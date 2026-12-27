@@ -12,6 +12,7 @@ import {
   type Hub,
   type Log,
 } from "../hub.ts";
+import type { ToolInfo } from "../connections/tools.ts";
 import type { Json } from "./sandbox.ts";
 
 /**
@@ -68,8 +69,8 @@ export type ToolFacts =
       kind: "read" | "changes";
       setting: "runs" | "asks";
       title?: string;
-      /** A Home light's name, for the question. */
-      light?: string;
+      /** A Home entity's kind and name, for the question. */
+      entity?: ToolInfo["entity"];
       /** What is wrong with the arguments, or null (Home's strict tools): before anyone is asked. */
       check?: (args: Record<string, unknown>) => string | null;
     }
@@ -205,14 +206,14 @@ export function askSpec(
   title: string | undefined,
   args: Record<string, unknown>,
   note?: string,
-  light?: string,
+  entity?: ToolInfo["entity"],
 ): WidgetSpec {
   // The hub's question (question.ts): the tool's verb and its telling argument, the
   // connection named; the card's detail line, the arguments that make the Yes.
   const q = appAskQuestion(
     m.title,
     connection,
-    { name: tool, ...(title ? { title } : {}), light },
+    { name: tool, ...(title ? { title } : {}), entity },
     args,
     {
       headlineMax: 40,
@@ -598,7 +599,7 @@ export class AppMcp {
     app: McpRun["app"],
     connection: string,
     tool: string,
-    facts: { title?: string; light?: string },
+    facts: { title?: string; entity?: ToolInfo["entity"] },
     args: Record<string, unknown>,
   ): Promise<AskAnswer> {
     const hub = this.o.hub;
@@ -607,7 +608,7 @@ export class AppMcp {
     const owner = `app:${app.id}`;
     const deadline = this.now() + this.limits.askMs;
     const show = (note?: string) => {
-      const spec = askSpec(app.manifest, connection, tool, facts.title, args, note, facts.light);
+      const spec = askSpec(app.manifest, connection, tool, facts.title, args, note, facts.entity);
       const r = hub.show(spec, { id, owner });
       if (!r.ok)
         this.o.log(`app ${app.id}: could not show its ask for ${connection}/${tool}: ${r.error}`);

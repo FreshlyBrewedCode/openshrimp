@@ -6,7 +6,7 @@ import { connectionCommand } from "../connections/cli.ts";
 import { serve } from "../server.ts";
 import { waitFor } from "../test-kit.ts";
 import { TokenStore } from "../tokens.ts";
-import { HA_PATH, HomeAssistantLinks, newHomeAssistant } from "./home-assistant.ts";
+import { HA_PATH, HA_PROTOCOL, HomeAssistantLinks, newHomeAssistant } from "./home-assistant.ts";
 import { mintId } from "./plugin.ts";
 
 // The hub's end of the Home Assistant link, with the component's requests made by hand. The real
@@ -19,7 +19,11 @@ afterEach(async () => {
 
 type Json = Record<string, unknown>;
 const DESK = "export-desk-000001";
-const LIGHTS = [{ export: DESK, name: "Desk", dimmable: true, writable: true }];
+const DOOR = "export-door-000001";
+const ENTITIES = [
+  { export: DESK, name: "Desk", kind: "light", dimmable: true, writable: true },
+  { export: DOOR, name: "Door", kind: "binary_sensor", deviceClass: "door" },
+];
 
 async function hub(o: { allowHosts?: string[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "osh-ha-"));
@@ -70,7 +74,7 @@ function component(h: TestHub, code: string, answer: (ask: Json) => Json | null)
   const statuses: number[] = [];
   const run = async () => {
     while (!stop.signal.aborted) {
-      const r = await h.send(code, "/poll", { session }, { signal: stop.signal });
+      const r = await h.send(code, "/poll", { session, v: HA_PROTOCOL }, { signal: stop.signal });
       statuses.push(r.status);
       if (r.status !== 200) return;
       for (const ask of ((await r.json()) as { asks: Json[] }).asks) {
@@ -86,15 +90,19 @@ function component(h: TestHub, code: string, answer: (ask: Json) => Json | null)
 }
 const works = (ask: Json): Json =>
   ask.op === "list"
-    ? { lights: LIGHTS }
-    : ask.op === "read"
-      ? { state: { on: true, brightness: 40 } }
-      : { accepted: true };
+    ? { entities: ENTITIES }
+    : ask.op === "set"
+      ? { accepted: true }
+      : ask.entity === DOOR
+        ? { state: { value: false, deviceClass: "door" } }
+        : { state: { on: true, brightness: 40 } };
 
 const connected = (h: TestHub, n = 1) =>
   waitFor(() => h.log.filter((l) => l.includes("Home Assistant connected")).length >= n, "a link");
-const toolOf = async (h: TestHub, name: string, end: string) =>
-  (await h.serving.connections.tools(name)).find((t) => t.name.endsWith(end))!.name;
+const toolOf = async (h: TestHub, name: string, end: string, start = "") =>
+  (await h.serving.connections.tools(name)).find(
+    (t) => t.name.startsWith(start) && t.name.endsWith(end),
+  )!.name;
 
 describe("connection add --home-assistant", () => {
   test("shows a code once, keeps its hash only; remove revokes it; added again it is another source", async () => {
@@ -110,7 +118,7 @@ describe("connection add --home-assistant", () => {
       expect((await h.cli("add", ["other"], { homeAssistant: true, ...more })).code).toBe(1);
 
     const who = (await (await h.send(code, "")).json()) as Json;
-    expect(who).toMatchObject({ v: 1, name: "study" });
+    expect(who).toMatchObject({ v: 2, name: "study" });
     await h.cli("remove", ["study"]);
     expect((await h.send(code, "")).status).toBe(401);
     const next = await h.add("study");
@@ -127,19 +135,25 @@ describe("the link", () => {
     const ha = component(h, await h.add("study"), works);
     await connected(h);
     const c = h.serving.connections;
-    // The owner sees the lights without anyone having used them.
-    await waitFor(() => c.knownTools("study")?.length === 2, "the lights");
-    const read = await toolOf(h, "study", "_read");
+    // The owner sees the tools without anyone having used them.
+    await waitFor(() => c.knownTools("study")?.length === 3, "the tools");
+    const read = await toolOf(h, "study", "_read", "light_");
     const set = await toolOf(h, "study", "_set");
     expect((await c.callForApp("study", read, {})).structuredContent).toEqual({
       on: true,
       brightness: 40,
     });
+    const door = await toolOf(h, "study", "_read", "binary_sensor_");
+    expect((await c.callForApp("study", door, {})).structuredContent).toEqual({
+      value: false,
+      deviceClass: "door",
+      meaning: "closed",
+    });
     ha.asks.length = 0;
     const r = await c.callForApp("study", set, { on: true, brightness: 30 });
     expect(r.structuredContent).toEqual({ accepted: true });
     const plain = ha.asks.map(({ id: _i, ttlMs: _t, ...rest }) => rest);
-    expect(plain).toEqual([{ op: "list" }, { op: "set", light: DESK, on: true, brightness: 30 }]);
+    expect(plain).toEqual([{ op: "list" }, { op: "set", entity: DESK, on: true, brightness: 30 }]);
     for (const a of ha.asks) {
       expect(a.ttlMs).toBeGreaterThan(0);
       expect(a.ttlMs).toBeLessThanOrEqual(3000);
@@ -219,13 +233,21 @@ describe("the link", () => {
       {
         session,
         id,
-        lights: Array.from({ length: 65 }, () => ({ ...LIGHTS[0], export: mintId() })),
+        entities: Array.from({ length: 65 }, () => ({ ...ENTITIES[0], export: mintId() })),
       },
+      { session, id, entities: [{ ...ENTITIES[1], writable: true }] },
+      { session, id, entities: [{ ...ENTITIES[1], kind: "lock" }] },
+      { session, id, lights: [] },
+      { session, id, state: { value: "open" } },
       { session: "x", id, accepted: true },
       { session, id, accepted: true, pad: "x".repeat(70_000) },
     ])
       expect((await h.send(code, "/answer", bad)).status).toBe(400);
     expect((await h.send(code, "/poll", { session: "x" })).status).toBe(400);
+    // An integration from before (or after) this version, told so instead of half understood.
+    for (const v of [undefined, 1, 3])
+      expect((await h.send(code, "/poll", { session, v })).status).toBe(426);
+    expect(h.log.join("\n")).toContain("the integration of study has another version");
     expect((await h.send(code, "/other", {})).status).toBe(404);
     // Nobody waits for this one.
     expect((await h.send(code, "/answer", { session, id, accepted: true })).status).toBe(200);
@@ -265,7 +287,7 @@ describe("the link", () => {
       const req = new Request(`http://127.0.0.1${HA_PATH}/poll`, {
         method: "POST",
         headers: { Authorization: `Bearer ${code}` },
-        body: JSON.stringify({ session }),
+        body: JSON.stringify({ session, v: HA_PROTOCOL }),
       });
       return (await (
         await links.handle(req, `${HA_PATH}/poll`, connections, () => {})
@@ -279,7 +301,7 @@ describe("the link", () => {
     expect((await poll()).asks).toEqual([]);
     // Between two polls: the next one takes it.
     const taken = set();
-    expect((await poll()).asks).toMatchObject([{ op: "set", light: DESK, on: true }]);
+    expect((await poll()).asks).toMatchObject([{ op: "set", entity: DESK, on: true }]);
     const dropped = set();
     expect((await dropped).problem).toContain("not connected");
     expect((await poll()).asks).toEqual([]);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectionCommand } from "../connections/cli.ts";
 import { Connections } from "../connections/proxy.ts";
-import { readConnections } from "../connections/store.ts";
+import { readConnections, updateConnections } from "../connections/store.ts";
 import { MemorySecretStore, type SecretStore } from "../secrets/index.ts";
 import { HUE_PROVIDER, hueAdapter, parseAddress, parseAnswer } from "./hue.ts";
 import { HomeUpstream } from "./plugin.ts";
@@ -22,6 +22,8 @@ const BRIDGE = "001788fffe000001";
 const KEY = "test-key-0123456789-abcdefghij";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [DESK, HALL, PORCH] = [id(1), id(2), id(3)];
+const [MOTION, WARMTH, LEVEL, CONTACT] = [id(11), id(12), id(13), id(14)];
+const [HALLWAY, BALCONY] = [id(21), id(22)];
 
 /** A self-signed P-256 certificate for `cn`, as a bridge makes its own. */
 function certificate(cn: string) {
@@ -66,6 +68,7 @@ class FakeBridge {
   tls = certificate(BRIDGE);
   /** Tries to pair before the button counts as pressed. */
   early = 1;
+  /** Devices without power. */
   unreachable = new Set<string>();
   /** Takes over an answer; undefined: the usual one. */
   instead: Answer = () => undefined;
@@ -75,6 +78,15 @@ class FakeBridge {
     this.light(DESK, "Desk", 40.4),
     this.light(HALL, "Hall", 0.2),
     this.light(PORCH, "Porch", null),
+  ];
+  /** One device with a motion sensor's three resources, and a contact sensor. */
+  sensors: Record<string, any>[] = [
+    this.sensor(MOTION, "motion", { motion: { motion_report: { motion: true } } }),
+    this.sensor(WARMTH, "temperature", {
+      temperature: { temperature: 21.5, temperature_valid: true },
+    }),
+    this.sensor(LEVEL, "light_level", { light: { light_level_report: { light_level: 23980 } } }),
+    this.sensor(CONTACT, "contact", { contact_report: { state: "no_contact" } }),
   ];
   private server = this.listen(0);
 
@@ -87,6 +99,11 @@ class FakeBridge {
       on: { on: true },
       ...(brightness === null ? {} : { dimming: { brightness, min_dim_level: 0.2 } }),
     };
+  }
+
+  private sensor(sid: string, type: string, state: object) {
+    const owner = { rid: type === "contact" ? BALCONY : HALLWAY, rtype: "device" };
+    return { id: sid, type, owner, enabled: true, ...state };
   }
 
   get address() {
@@ -137,11 +154,19 @@ class FakeBridge {
     const [, kind, lid] = /^\/clip\/v2\/resource\/(\w+)(?:\/(.+))?$/.exec(path) ?? [];
     if (kind === "zigbee_connectivity")
       return ok(
-        this.lights.map((l) => ({
+        [...this.lights, ...this.sensors].map((l) => ({
           owner: l.owner,
-          status: this.unreachable.has(l.id) ? "connectivity_issue" : "connected",
+          status: this.unreachable.has(l.owner.rid) ? "connectivity_issue" : "connected",
         })),
       );
+    if (kind === "device")
+      return ok([
+        { id: HALLWAY, type: "device", metadata: { name: "Hallway sensor", archetype: "x" } },
+        { id: BALCONY, type: "device", metadata: { name: "Balcony door", archetype: "x" } },
+      ]);
+    const sensors = this.sensors.filter((x) => x.type === kind);
+    if (sensors.length && method === "GET")
+      return ok(lid ? sensors.filter((x) => x.id === lid) : sensors);
     if (kind !== "light") return new Response("", { status: 404 });
     if (!lid) return ok(this.lights);
     const light = this.lights.find((l) => l.id === lid);
@@ -217,7 +242,7 @@ describe("setting up a bridge", () => {
       address: bridge.address,
       bridge: BRIDGE,
       fingerprint: bridge.tls.fingerprint,
-      lights: [],
+      entities: [],
     });
     expect(conn.secrets).toEqual({ key: `home/hue/${conn.source}` });
     expect(await s.secrets.get(conn.secrets.key!)).toBe(KEY);
@@ -284,12 +309,133 @@ describe("setting up a bridge", () => {
   });
 });
 
-describe("shared lights", () => {
-  test("a smart plug reported as a light cannot be shared as a lamp", async () => {
-    const { bridge, cli } = await linked();
-    bridge.lights[2]!.metadata.archetype = "plug";
-    expect((await cli("lights", ["hue"])).out).not.toContain(PORCH);
-    expect((await cli("share", ["hue", PORCH], { control: true })).code).toBe(1);
+describe("what is shared", () => {
+  test("a plug is a switch: power only", async () => {
+    const { bridge, cli, tool, call } = await linked();
+    bridge.lights[2] = { ...bridge.lights[0]!, id: PORCH };
+    bridge.lights[2]!.metadata = { name: "Kettle", archetype: "plug" };
+    expect((await cli("entities", ["hue"])).out).toContain(
+      `${PORCH}  -        plug         Kettle`,
+    );
+    await cli("share", ["hue", PORCH], { control: true });
+    const set = (await tool("Set Kettle"))!;
+    expect(set).toStartWith("switch_");
+    expect(await call(set, { on: false })).toEqual({ accepted: true });
+    expect(bridge.writes.map((w) => w.body)).toEqual([{ on: { on: false } }]);
+    await call(set, { on: true });
+    // The bridge gives a brightness; a switch has none.
+    expect(await call((await tool("Read Kettle"))!)).toEqual({ on: true });
+  });
+
+  test("a light that turns into a plug, or back, has to be shared again", async () => {
+    const { bridge, cli, conn, tool, call } = await linked();
+    await cli("share", ["hue", DESK], { control: true });
+    const set = (await tool("Set Desk"))!;
+    const meta = bridge.lights[0]!.metadata;
+    meta.archetype = "plug";
+    await expect(call(set, { on: true })).rejects.toThrow("not shared");
+    expect(await tool("Read Desk")).toBeUndefined();
+    expect((await cli("entities", ["hue"])).out).toContain(
+      "-        plug         Desk (was shared as a light: share it again)",
+    );
+    const before = conn()!.settings.entities as { export: string }[];
+    await cli("share", ["hue", DESK], { control: true });
+    const after = conn()!.settings.entities as { export: string }[];
+    expect(after).toHaveLength(1);
+    expect(after[0]!.export).not.toBe(before[0]!.export);
+    const plug = (await tool("Set Desk"))!;
+    meta.archetype = "x";
+    await expect(call(plug, { on: true })).rejects.toThrow("not shared");
+    await expect(call(set, { on: true })).rejects.toThrow("not shared");
+    expect(bridge.writes).toEqual([]);
+  });
+
+  test("sensors are read with their unit and meaning, and never set", async () => {
+    const { bridge, cli, conn, tool, call, configDir } = await linked();
+    const list = (await cli("entities", ["hue"])).out;
+    expect(list).toContain(`${MOTION}  -        motion       Hallway sensor motion`);
+    expect(list).toContain(`${LEVEL}  -        light level  Hallway sensor light level`);
+    const no = await cli("share", ["hue", WARMTH], { control: true });
+    expect(no).toMatchObject({ code: 1 });
+    expect(no.out).toContain("can only be read");
+    for (const s of [MOTION, WARMTH, LEVEL, CONTACT])
+      expect((await cli("share", ["hue", s])).code).toBe(0);
+    expect(await cli("tools", ["hue"])).toMatchObject({
+      out: expect.not.stringContaining("changes things"),
+    });
+
+    const read = async (title: string) => call((await tool(title))!);
+    const motion = { value: true, deviceClass: "motion", meaning: "motion detected" };
+    expect(await read("Read Hallway sensor motion")).toEqual(motion);
+    const warmth = { value: 21.5, unit: "°C", deviceClass: "temperature" };
+    expect(await read("Read Hallway sensor temperature")).toEqual(warmth);
+    const level = { value: 249.98, unit: "lx", deviceClass: "illuminance" };
+    expect(await read("Read Hallway sensor light level")).toEqual(level);
+    const contact = { value: true, deviceClass: "opening", meaning: "open" };
+    expect(await read("Read Balcony door contact")).toEqual(contact);
+    bridge.sensors[3]!.contact_report.state = "contact";
+    expect(await read("Read Balcony door contact")).toEqual({
+      ...contact,
+      value: false,
+      meaning: "closed",
+    });
+
+    // No reading: said so, never a stale or made up one.
+    const temperature = bridge.sensors[1]!;
+    for (const change of [
+      { temperature: { temperature: 21.5, temperature_valid: false } },
+      { temperature: {} },
+      { temperature: { temperature: 21.5, temperature_valid: true }, enabled: false },
+    ]) {
+      Object.assign(temperature, change);
+      await expect(read("Read Hallway sensor temperature")).rejects.toThrow("no reading now");
+    }
+    bridge.unreachable.add(HALLWAY);
+    await expect(read("Read Hallway sensor motion")).rejects.toThrow("state is unknown");
+
+    // Neither the adapter nor the settings know a sensor that can be set.
+    const adapter = hueAdapter({
+      connection: "hue",
+      source: "x",
+      settings: conn()!.settings,
+      secret: async () => KEY,
+      log: () => {},
+    });
+    const signal = AbortSignal.timeout(1_000);
+    const [shared] = conn()!.settings.entities as Record<string, unknown>[];
+    await expect(adapter.set(shared!.export as string, { on: true }, signal)).rejects.toThrow(
+      "for reading only",
+    );
+    await updateConnections(configDir, (f) => {
+      const c = f.connections.hue as { settings: Record<string, unknown> };
+      c.settings = { ...c.settings, entities: [{ ...shared, writable: true }] };
+    });
+    await expect(tool("Read Hallway sensor motion")).rejects.toThrow("settings are damaged");
+    expect(bridge.writes).toEqual([]);
+  });
+
+  test("lights shared before there were other kinds keep their tools", async () => {
+    const { cli, conn, tool, call, configDir } = await linked();
+    await cli("share", ["hue", DESK], { control: true });
+    await cli("share", ["hue", HALL]);
+    const tools = async () => [await tool("Set Desk"), await tool("Read Hall")];
+    const now = await tools();
+    const settings = structuredClone(conn()!.settings) as any;
+    const { entities, ...at } = settings;
+    const lights = entities.map((e: any) => ({
+      export: e.export,
+      light: e.id,
+      writable: e.writable,
+    }));
+    await updateConnections(configDir, (f) => {
+      (f.connections.hue as any).settings = { ...at, lights };
+    });
+    expect(await tools()).toEqual(now);
+    expect(await call(now[0]!, { on: true })).toEqual({ accepted: true });
+    // The next change writes the new form, the exports unchanged.
+    await cli("share", ["hue", WARMTH]);
+    expect(conn()!.settings.lights).toBeUndefined();
+    expect((conn()!.settings.entities as unknown[]).slice(0, 2)).toEqual(entities);
   });
 
   test("only shared ones, with the access the owner chose", async () => {
@@ -303,8 +449,8 @@ describe("shared lights", () => {
     await cli("share", ["hue", HALL]);
     await cli("share", ["hue", PORCH], { control: true });
     const list = (await cli("lights", ["hue"])).out;
-    expect(list).toContain(`${DESK}  control  Desk`);
-    expect(list).toContain(`${HALL}  read     Hall`);
+    expect(list).toContain(`${DESK}  control  light        Desk`);
+    expect(list).toContain(`${HALL}  read     light        Hall`);
     expect(list).toContain("Porch (on and off only)");
     // Its own ids, never the bridge's.
     expect(JSON.stringify((await cli("tools", ["hue"])).out)).not.toContain(DESK);
@@ -326,7 +472,7 @@ describe("shared lights", () => {
     ]);
     // Off: no brightness, though the bridge remembers one.
     expect(await call((await tool("Read Desk"))!)).toEqual({ on: false });
-    expect(conn()!.settings.lights).toHaveLength(3);
+    expect(conn()!.settings.entities).toHaveLength(3);
   });
 
   test("a new name keeps the tools; other access, a new share or a new light gets new ones", async () => {
@@ -384,7 +530,7 @@ describe("shared lights", () => {
     expect(conn()).toBeUndefined();
   });
 
-  test("other connections have no lights to choose here", async () => {
+  test("other connections have nothing to choose here", async () => {
     const { cli } = setup();
     await cli("add", ["study"], { homeAssistant: true });
     expect((await cli("share", ["study", DESK])).out).toContain("not a Hue bridge");
@@ -429,7 +575,7 @@ describe("failures", () => {
 
   test("a light without power has no state", async () => {
     const { bridge, call, read } = await shared();
-    bridge.unreachable.add(DESK);
+    bridge.unreachable.add(`device-${DESK}`);
     await expect(call(read)).rejects.toThrow("state is unknown");
   });
 
@@ -514,8 +660,9 @@ test.skipIf(!HUESIM)("the huesim simulator", async () => {
   const again = await cli("add", ["two"], { hue, huePair: { waitMs: 20, pauseMs: 5 } });
   expect(again.out).toContain("not pressed in time");
   const lights = (await cli("lights", ["hue"])).out;
-  expect(lights).not.toContain("Tea kettle plug");
-  const [, light, name] = /^ {2}([0-9a-f-]{36}) {2}- +(\S.*)$/m.exec(lights) ?? [];
+  const found = (type: string) =>
+    new RegExp(`^ {2}([0-9a-f-]{36}) {2}- +${type} +(\\S.*)$`, "m").exec(lights)?.slice(1) ?? [];
+  const [light, name] = found("light");
   expect(light, lights).toBeDefined();
   await cli("share", ["hue", light!], { control: true });
   const set = (await tool(`Set ${name}`))!;
@@ -524,6 +671,22 @@ test.skipIf(!HUESIM)("the huesim simulator", async () => {
   expect(await call(read)).toEqual({ on: true, brightness: 30 });
   await call(set, { on: false });
   expect(await call(read)).toEqual({ on: false });
+
+  const [plug, kettle] = found("plug");
+  await cli("share", ["hue", plug!], { control: true });
+  await call((await tool(`Set ${kettle}`))!, { on: true });
+  expect(await call((await tool(`Read ${kettle}`))!)).toEqual({ on: true });
+  for (const [type, reading] of [
+    ["motion", { value: false, deviceClass: "motion", meaning: "no motion" }],
+    ["contact", { value: false, deviceClass: "opening", meaning: "closed" }],
+    ["temperature", { value: 24.5, unit: "°C", deviceClass: "temperature" }],
+    ["light level", { value: 249.98, unit: "lx", deviceClass: "illuminance" }],
+  ] as const) {
+    const [sensor, title] = found(type);
+    expect((await cli("share", ["hue", sensor!], { control: true })).code).toBe(1);
+    await cli("share", ["hue", sensor!]);
+    expect(await call((await tool(`Read ${title}`))!)).toEqual(reading);
+  }
   await cli("remove", ["hue"]);
   await expect(call(read)).rejects.toThrow("no connection");
   expect(await secrets.list()).toEqual([]);

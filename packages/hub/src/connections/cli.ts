@@ -53,7 +53,7 @@ ${HUE_HELP}  connection list                The connections, their secrets and t
 ${LOGIN_HELP}  connection remove <name>       Remove a connection (its sign-in goes; other secrets stay)
 `;
 export const CONNECTION_USAGE =
-  "usage: openshrimp connection add <name> --url <url> | --command <program> … | --home-assistant | --hue <address> | list | lights <name> | share <name> <light id> [--control] | unshare <name> <light id> | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
+  "usage: openshrimp connection add <name> --url <url> | --command <program> … | --home-assistant | --hue <address> | list | entities <name> | share <name> <id> [--control] | unshare <name> <id> | tools <name> | login|logout <name> | allow|ask <name> <tool> | remove <name>";
 
 export interface ConnectionCliOptions extends OpenOptions {
   dataDir: string;
@@ -76,7 +76,7 @@ export interface ConnectionCliOptions extends OpenOptions {
   homeAssistant?: boolean;
   /** Connect the Hue bridge at this address (home/hue-cli.ts). */
   hue?: string;
-  /** `share`: the light may also be set. */
+  /** `share`: the light or plug may also be set. */
   control?: boolean;
   /** One line from the person at the terminal; null at the end of the input. */
   ask?: (question: string) => Promise<string | null>;
@@ -163,7 +163,9 @@ async function run(
       o.out(`Its secrets stay in the store: openshrimp secret remove ${secrets.join(" | ")}`);
     return 0;
   }
-  if (action === "lights" && args.length === 1) return listHue(args[0]!, o);
+  // `lights`: its name from before there were plugs and sensors.
+  if ((action === "entities" || action === "lights") && args.length === 1)
+    return listHue(args[0]!, o);
   if ((action === "share" || action === "unshare") && args.length === 2) {
     const access = action === "unshare" ? null : o.control ? "control" : "read";
     return shareHue(args[0]!, args[1]!, access, o);
@@ -318,7 +320,7 @@ async function addHomeAssistant(name: string, o: ConnectionCliOptions): Promise<
   o.out("In Home Assistant: Settings, Devices & services, Add integration, OpenShrimp.");
   o.out("Give it this code and the hub's address: https://… of your reverse proxy, or");
   o.out(
-    `http://127.0.0.1:${o.port ?? 7970} when both run on this machine. Then choose the lights.`,
+    `http://127.0.0.1:${o.port ?? 7970} when both run on this machine. Then choose what to share.`,
   );
   return 0;
 }
@@ -390,15 +392,15 @@ async function tools(name: string, o: ConnectionCliOptions): Promise<number> {
     o.err(`openshrimp: no connection "${name}"`);
     return 1;
   }
-  if (conn.transport === "home" && conn.provider !== HUE_PROVIDER) return printLights(name, o);
+  if (conn.transport === "home" && conn.provider !== HUE_PROVIDER) return printHome(name, o);
   return fetchAndPrint(name, o, false);
 }
 
-/** A Home Assistant's lights: only the running hub reaches it, so as it last saw them. */
-function printLights(name: string, o: ConnectionCliOptions): number {
+/** What a Home Assistant shares: only the running hub reaches it, so as it last saw it. */
+function printHome(name: string, o: ConnectionCliOptions): number {
   const kept = readTools(o.dataDir, name);
   if (!kept) {
-    o.out(`${name}: no lights read yet. The running hub reads them when the assistant uses it.`);
+    o.out(`${name}: nothing read yet. The running hub reads its tools when the assistant uses it.`);
     return 0;
   }
   o.out(

@@ -795,8 +795,8 @@ export interface ToolFacts {
   name: string;
   /** The server's `title` annotation (data: used only when `titleUsable`). */
   title?: string;
-  /** A Home light's name (`ToolInfo.light`). */
-  light?: string;
+  /** A Home entity's kind and name (`ToolInfo.entity`). */
+  entity?: { kind: string; name: string };
 }
 
 /**
@@ -810,8 +810,7 @@ export function toolQuestion(
   o: QuestionOptions = {},
 ): Question {
   const args = argsOf(rawArgs);
-  if (tool.light !== undefined)
-    return lightQuestion(connection, { ...tool, light: tool.light }, args, o.headlineMax);
+  if (tool.entity) return homeQuestion(connection, tool.name, tool.entity, args, o.headlineMax);
   const source = sourceName(connection);
   const useTitle = titleUsable(tool.title);
   const fromTitle = useTitle ? parse(words(tool.title!)) : undefined;
@@ -924,23 +923,25 @@ export function toolQuestion(
 }
 
 /**
- * A light's question, with all that its Yes does in the headline: `Hue: turn on “Desk lamp” at
- * 40%?`. The light's name is the source's text, so it is quoted. Without room for both, the
+ * A Home entity's question, with all that its Yes does in the headline: `Hue: turn on “Desk lamp” at
+ * 40%?`. The device's name is the source's text, so it is quoted. Without room for both, the
  * source moves to the text and a long name keeps both ends.
  */
-function lightQuestion(
+function homeQuestion(
   connection: string,
-  tool: ToolFacts & { light: string },
+  tool: string,
+  entity: { kind: string; name: string },
   args: Record<string, unknown>,
   max: number = HEADLINE_MAX,
 ): Question {
   const source = sourceName(connection);
-  const set = tool.name.endsWith("_set");
+  const set = tool.endsWith("_set");
+  const kind = entity.kind.replaceAll("_", " ");
   const act = set ? `turn ${args.on === true ? "on" : "off"}` : "read";
   const after = typeof args.brightness === "number" ? ` at ${args.brightness}%?` : "?";
-  const { headline, text } = lightWords(
+  const { headline, text } = homeWords(
     source,
-    tool.light,
+    entity.name,
     max,
     [`${source}: ${act}`, cap(act)],
     after,
@@ -948,22 +949,22 @@ function lightQuestion(
   return {
     source,
     headline,
-    detail: [{ label: "light", value: cut(flat(tool.light), VALUE_MAX) }, ...detailOf(args)],
+    detail: [{ label: kind, value: cut(flat(entity.name), VALUE_MAX) }, ...detailOf(args)],
     text,
     server: serverLabel(source),
-    tool: set ? "set light" : "read light",
+    tool: `${set ? "set" : "read"} ${kind}`,
   };
 }
 
-/** The headline around a light's quoted name: `before` with the source, and without it. */
-function lightWords(
+/** The headline around a device's quoted name: `before` with the source, and without it. */
+function homeWords(
   source: string,
-  light: string,
+  device: string,
   max: number,
   before: [string, string],
   after: string,
 ): { headline: string; text: string } {
-  const name = flat(light).replace(QUOTE_LIKE, "'");
+  const name = flat(device).replace(QUOTE_LIKE, "'");
   const whole = `${before[0]} “${name}”${after}`;
   if (whole.length <= max) return { headline: whole, text: whole };
   const room = max - before[1].length - after.length - 3;
@@ -985,18 +986,17 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
     : `use ${cut(flat(tool.name), 30)}`;
   const long = `Let ${source} ${what} without asking from now on?`;
   const act = tool.name.endsWith("_set") ? "set" : "read";
-  const light =
-    tool.light !== undefined
-      ? lightWords(
-          source,
-          tool.light,
-          HEADLINE_MAX,
-          [`Let ${source} ${act}`, `Let me ${act}`],
-          " without asking?",
-        )
-      : undefined;
+  const home = tool.entity
+    ? homeWords(
+        source,
+        tool.entity.name,
+        HEADLINE_MAX,
+        [`Let ${source} ${act}`, `Let me ${act}`],
+        " without asking?",
+      )
+    : undefined;
   const headline =
-    light?.headline ??
+    home?.headline ??
     (long.length <= HEADLINE_MAX
       ? long
       : `${cut(`Let ${source} ${what}`, HEADLINE_MAX - 20)} without asking?`);
@@ -1008,7 +1008,7 @@ export function looseningQuestion(connection: string, tool: ToolFacts): Question
     source,
     headline,
     detail,
-    text: light?.text ?? textOf(headline, []),
+    text: home?.text ?? textOf(headline, []),
     server: serverLabel(source),
     tool: toolWords(tool),
   };

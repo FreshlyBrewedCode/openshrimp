@@ -215,7 +215,7 @@ export class AppTools {
 
   /**
    * The tools for a compose token: the app tools, then running apps' actions up to the budget.
-   * `brain`: the hub's own brain, the only caller for apps that reach a light (`usesHome`).
+   * `brain`: the hub's own brain, the only caller for apps that reach the home (`usesHome`).
    */
   tools(reserved: readonly string[], brain = false) {
     const base = APP_TOOLS.map((name) => ({

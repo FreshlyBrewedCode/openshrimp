@@ -95,7 +95,7 @@ const Stdio = z.strictObject({
   ...Common,
 });
 
-/** One source of the Home plugin's lights (home/plugin.ts): in the hub, no MCP server. */
+/** One source of the Home plugin's entities (home/plugin.ts): in the hub, no MCP server. */
 const Home = z.strictObject({
   transport: z.literal("home"),
   /** Which adapter reaches it. */

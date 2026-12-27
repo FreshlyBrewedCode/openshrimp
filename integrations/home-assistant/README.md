@@ -1,12 +1,12 @@
 # OpenShrimp for Home Assistant
 
-A custom integration that shares lights you choose with your OpenShrimp hub. The hub's assistant
-and the apps you approve there can read them and, where you allow it, switch and dim them.
+A custom integration that shares lights, switches and sensors you choose with your OpenShrimp hub.
+The hub’s assistant and approved apps can read the selected entities. You can also allow them to
+turn individual lights and switches on or off and dim compatible lights. Sensors are read-only.
 FSL-1.1-ALv2.
 
 Home Assistant calls the hub, never the other way round, and the hub gets no account for your home.
-It learns the names, power and brightness of the lights you choose, when it asks for them. Which
-light it may use is checked here for every command.
+The integration checks your selections on every request and returns current readings on demand.
 
 ## Install
 
@@ -18,8 +18,11 @@ Needs Home Assistant 2026.12 (tested with 2026.12.3).
    configuration and restart Home Assistant.
 3. Settings, Devices & services, Add integration, **OpenShrimp**. Enter the hub's address
    (`https://…`, or `http://127.0.0.1:7970` when both run on one machine) and the code.
-4. **Configure**: choose the lights the hub may read, and those of them it may also set. Nothing is
-   shared before that.
+4. Select **Configure** and choose the entities the hub may read. Under **May also control**,
+   select any of those lights and switches it may change. Nothing is shared by default.
+
+Update the hub and this integration together. Both must support version 2 of the Home Assistant
+link protocol. Existing light selections and approvals carry over.
 
 To stop, remove the integration, or run `openshrimp connection remove <name>` on the hub. Home
 Assistant stores the code in its configuration folder like other integrations' credentials, so a

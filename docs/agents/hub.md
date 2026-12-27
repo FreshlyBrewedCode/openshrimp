@@ -2907,7 +2907,7 @@ nix develop -c bun run hub connection login gmail        # scopes first, then th
 nix develop -c bun run hub connection logout gmail       # revoke at the server, remove here
 # A Home Assistant, which links itself with the code this prints once (home.md):
 nix develop -c bun run hub connection add study --home-assistant
-# A Philips Hue bridge, by its local address (then connection lights, share, unshare; home.md):
+# A Philips Hue bridge, by its local address (then connection entities, share, unshare; home.md):
 nix develop -c bun run hub connection add hue --hue 192.0.2.7
 ```
 
@@ -2917,7 +2917,7 @@ nix develop -c bun run hub connection add hue --hue 192.0.2.7
   its client and scopes: [Signing in](#signing-in-oauth)), and each tool's setting. A
   running hub reads it again before each use when it changed. A change at the hub's shell needs
   no second approval: the person at the hub's shell is the owner.
-- **Lights** are connections of transport `home`, in the hub instead of an MCP server:
+- **Lights, switches and sensors of a home** are connections of transport `home`, in the hub instead of an MCP server:
   [home.md](home.md).
 - **The tool list** is kept in the data dir (`connections/<name>.json`) and fetched again when
   older than an hour, when a name is unknown, and by `connection tools`. Each tool is **read**

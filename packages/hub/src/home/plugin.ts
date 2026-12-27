@@ -10,53 +10,95 @@ import { flat } from "../question.ts";
 import { redactSecrets, type SecretStore } from "../secrets/index.ts";
 
 /**
- * The Home plugin (ADR 0008): lights the owner exported, as tools of a connection. One source (a
- * Hue bridge, a Home Assistant) is one connection of transport `home`, so the assistant and saved
- * apps reach a light the way they reach any other connection: same grants, approvals and audit.
- * It has no automation rules.
+ * The Home plugin (ADR 0008, 0020): devices and sensors the owner exported, as tools of a
+ * connection. One source (a Hue bridge, a Home Assistant) is one connection of transport `home`,
+ * so the assistant and saved apps reach an entity the way they reach any other connection: same
+ * grants, approvals and audit. It has no automation rules.
  *
- * Each light has a read tool and, when the owner exported it for writing, a set tool. Both take
- * absolute values for that one light: no groups, no wildcards, no provider's own commands.
+ * Each entity has a read tool. A light or a switch the owner exported for writing has a set tool
+ * too, with absolute values for that one entity: no groups, no wildcards, no provider's own
+ * commands. A sensor has no way to be written, in the types or in the tools.
  *
- * Authority is never kept: every call asks the adapter for the exported lights again.
+ * Authority is never kept: every call asks the adapter for the exported entities again.
  * Guide: docs/agents/home.md.
  */
 
-/** One light the owner exported. */
-export interface HomeLight {
+export const HOME_ENTITIES_MAX = 64;
+
+const Unit = z.string().min(1).max(32);
+/** What a sensor measures, in Home Assistant's words (`temperature`, `door`). */
+const DeviceClass = z.string().regex(/^[a-z0-9_]{1,40}$/);
+const shared = {
   /**
-   * The export's opaque id (`mintId`), made when the owner exports the light. Never the
-   * provider's id, and never used again: a light exported again, or another light, gets a new
-   * one. Grants are bound to it.
+   * The export's opaque id (`mintId`), made when the owner exports the entity. Never the
+   * provider's id, and never used again: an entity exported again, or another one, gets a new
+   * one. Grants are bound to it and to the kind.
    */
-  export: string;
+  export: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
   /** The name people know it by (shown, never trusted). */
-  name: string;
-  dimmable: boolean;
-  /** The owner lets the hub set it, not only read it. */
-  writable: boolean;
-}
+  name: z.string().max(400),
+};
+/** The owner lets the hub set it, not only read it. */
+const writable = z.boolean();
 
-/** `brightness` is a whole number, 1 to 100. Off is `on: false`, never brightness 0. */
-export interface LightState {
-  on: boolean;
-  brightness?: number;
-}
+/** One entity the owner exported: its kind, and what it can do. */
+const Entity = z.discriminatedUnion("kind", [
+  z.strictObject({ ...shared, kind: z.literal("light"), dimmable: z.boolean(), writable }),
+  z.strictObject({ ...shared, kind: z.literal("switch"), writable }),
+  // Sensors have no `writable`: an answer that says so is not taken.
+  z.strictObject({
+    ...shared,
+    kind: z.literal("sensor"),
+    unit: Unit.optional(),
+    deviceClass: DeviceClass.optional(),
+  }),
+  z.strictObject({
+    ...shared,
+    kind: z.literal("binary_sensor"),
+    deviceClass: DeviceClass.optional(),
+  }),
+]);
+export type HomeEntity = z.infer<typeof Entity>;
+export type HomeKind = HomeEntity["kind"];
 
-/** One source of lights. Throw a `ConnectionProblem` for what the owner can fix. */
+export const Entities = z
+  .array(Entity)
+  .max(HOME_ENTITIES_MAX)
+  .refine((l) => new Set(l.map((x) => x.export)).size === l.length, "an export id twice");
+
+const on = z.boolean();
+/** The state of each kind. A light's `brightness` is 1 to 100; off is never brightness 0. */
+const STATES = {
+  light: z.strictObject({ on, brightness: z.number().int().min(1).max(100).optional() }),
+  switch: z.strictObject({ on }),
+  // z.number() takes finite numbers only.
+  sensor: z.strictObject({
+    value: z.number(),
+    unit: Unit.optional(),
+    deviceClass: DeviceClass.optional(),
+  }),
+  binary_sensor: z.strictObject({ value: z.boolean(), deviceClass: DeviceClass.optional() }),
+};
+export const State = z.union([STATES.light, STATES.switch, STATES.sensor, STATES.binary_sensor]);
+export type HomeState = z.infer<typeof State>;
+/** What a set asks for: an absolute target. `brightness` for a dimmable light only. */
+export type HomeTarget = z.infer<typeof STATES.light>;
+
+/** One source of entities. Throw a `ConnectionProblem` for what the owner can fix. */
 export interface HomeAdapter {
   /**
-   * The lights exported now. Called before every read and set, so it must be cheap and current:
-   * a light no longer exported is not in it, and a source that can't be reached throws.
+   * The entities exported now. Called before every read and set, so it must be cheap and current:
+   * one no longer exported is not in it, and a source that can't be reached throws.
    */
-  list(signal: AbortSignal): Promise<readonly HomeLight[]>;
-  /** The light's state from the source now, not a remembered one. */
-  read(light: string, signal: AbortSignal): Promise<LightState>;
+  list(signal: AbortSignal): Promise<readonly HomeEntity[]>;
+  /** An export's state from the source now, not a remembered one: the shape of its kind. */
+  read(id: string, signal: AbortSignal): Promise<HomeState>;
   /**
-   * Set exactly this. Resolves once the source accepted it. Without `brightness`, only the power
-   * changes. Never tries again by itself after `signal` aborts.
+   * Set exactly this, on a writable light or switch. Resolves once the source accepted it.
+   * Without `brightness`, only the power changes. Never tries again by itself after `signal`
+   * aborts.
    */
-  set(light: string, to: LightState, signal: AbortSignal): Promise<void>;
+  set(id: string, to: HomeTarget, signal: AbortSignal): Promise<void>;
   /** The connection changed or went away, or the hub stops. */
   close?(): void | Promise<void>;
 }
@@ -79,8 +121,7 @@ export type HomeProviders = Readonly<Record<string, HomeAdapterFactory>>;
 
 /** Everything one call does with the source (the list included) ends after this long. */
 export const HOME_TIMEOUT_MS = 10_000;
-export const HOME_LIGHTS_MAX = 64;
-const NAME_MAX = 40;
+const NAME_MAX = 48;
 
 /** A new opaque id, for a source or an export. */
 export const mintId = () => randomBytes(16).toString("hex");
@@ -106,10 +147,10 @@ export function homeConnection(
   };
 }
 
-const HOME_TOOL = /^light_[0-9a-f]{20}_(read|set)$/;
+const HOME_TOOL = /^(light|switch|sensor|binary_sensor)_[0-9a-f]{20}_(read|set)$/;
 
 /**
- * Whether an app's grant is for a light. By the tool's name alone, so it holds when the
+ * Whether an app's grant is for a Home entity. By the tool's name alone, so it holds when the
  * connection is gone or can't be reached.
  */
 export function isHomeGrant(grant: string): boolean {
@@ -117,75 +158,140 @@ export function isHomeGrant(grant: string): boolean {
   return g !== null && HOME_TOOL.test(g.tool);
 }
 
-export const Lights = z
-  .array(
-    z.strictObject({
-      export: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
-      name: z.string().max(400),
-      dimmable: z.boolean(),
-      writable: z.boolean(),
-    }),
-  )
-  .max(HOME_LIGHTS_MAX)
-  .refine((l) => new Set(l.map((x) => x.export)).size === l.length, "an export id twice");
-const Brightness = z.number().int().min(1).max(100);
-export const State = z.strictObject({ on: z.boolean(), brightness: Brightness.optional() });
-
-const BRIGHTNESS_SCHEMA = { type: "integer", minimum: 1, maximum: 100 };
-
 /** What is wrong with a call's arguments, or null. Checked before anyone is asked, and again after. */
 export function checkHomeArgs(tool: ToolInfo, args: Record<string, unknown>): string | null {
-  if (tool.readOnly)
-    return Object.keys(args).length ? "reading a light takes no arguments ({})" : null;
-  const r = State.safeParse(args);
+  if (tool.readOnly) return Object.keys(args).length ? "reading takes no arguments ({})" : null;
+  const r = STATES.light.safeParse(args);
   if (!r.success)
-    return 'setting a light takes only {"on": true or false, "brightness": a whole number from 1 to 100 (optional)}';
+    return 'this takes only {"on": true or false} and, for a light that can be dimmed, "brightness": a whole number from 1 to 100';
   if (r.data.brightness === undefined) return null;
   if (!r.data.on) return "brightness goes with on: true only";
   const props = tool.inputSchema.properties as Record<string, unknown>;
-  return props.brightness ? null : "this light can't be dimmed: leave brightness out";
+  return props.brightness ? null : "this can't be dimmed: leave brightness out";
 }
 
-interface LightTool {
-  light: HomeLight;
+/** What true and false mean for a binary sensor, by its device class. */
+const MEANINGS: Readonly<Record<string, readonly [yes: string, no: string]>> = {
+  battery: ["battery low", "battery normal"],
+  battery_charging: ["charging", "not charging"],
+  carbon_monoxide: ["carbon monoxide detected", "clear"],
+  cold: ["cold", "normal"],
+  connectivity: ["connected", "disconnected"],
+  door: ["open", "closed"],
+  garage_door: ["open", "closed"],
+  gas: ["gas detected", "clear"],
+  heat: ["hot", "normal"],
+  light: ["light detected", "no light"],
+  lock: ["unlocked", "locked"],
+  moisture: ["wet", "dry"],
+  motion: ["motion detected", "no motion"],
+  moving: ["moving", "not moving"],
+  occupancy: ["occupied", "not occupied"],
+  opening: ["open", "closed"],
+  plug: ["plugged in", "unplugged"],
+  power: ["power detected", "no power"],
+  presence: ["home", "away"],
+  problem: ["problem detected", "no problem"],
+  running: ["running", "not running"],
+  safety: ["unsafe", "safe"],
+  smoke: ["smoke detected", "clear"],
+  sound: ["sound detected", "no sound"],
+  tamper: ["tampering detected", "no tampering"],
+  update: ["update available", "up to date"],
+  vibration: ["vibration detected", "no vibration"],
+  window: ["open", "closed"],
+};
+const meaningsOf = (deviceClass: string | undefined) =>
+  deviceClass !== undefined && Object.hasOwn(MEANINGS, deviceClass)
+    ? MEANINGS[deviceClass]
+    : undefined;
+
+/** What a read answers: the state in its kind's shape, a binary sensor's with its meaning. */
+function answerOf(kind: HomeKind, raw: HomeState): Record<string, unknown> {
+  if (kind !== "binary_sensor") return { ...STATES[kind].parse(raw) };
+  const state = STATES.binary_sensor.parse(raw);
+  const words = meaningsOf(state.deviceClass);
+  return { ...state, ...(words ? { meaning: words[state.value ? 0 : 1] } : {}) };
+}
+
+/** What reading an entity tells, for the model that looks for it. */
+function readWords(e: HomeEntity): string {
+  if (e.kind === "light")
+    return `read whether this light is on${e.dimmable ? " and its brightness" : ""}`;
+  if (e.kind === "switch") return "read whether this switch is on";
+  const what = e.deviceClass?.replaceAll("_", " ");
+  if (e.kind === "sensor")
+    return `read this sensor's ${what ?? "value"}${e.unit ? ` in ${flat(e.unit)}` : ""}`;
+  const [yes, no] = meaningsOf(e.deviceClass) ?? ["on", "off"];
+  return `read this binary sensor${what ? ` (${what})` : ""}: true means ${yes}, false means ${no}`;
+}
+
+interface EntityTool {
+  entity: HomeEntity;
   tool: ToolInfo;
 }
 
-function toolsOf(source: string, lights: readonly HomeLight[]): LightTool[] {
-  const named = lights.map((light) => ({
-    light,
-    id: createHash("sha256").update(`${source}\0${light.export}`).digest("hex").slice(0, 20),
-    name: flat(light.name).slice(0, NAME_MAX).trim() || "Light",
+/** Public discovery data. The source's export id and raw device ids stay private. */
+function capabilitiesOf(entity: HomeEntity) {
+  if (entity.kind === "light" || entity.kind === "switch") {
+    const power = { read: true, write: entity.writable };
+    return entity.kind === "light" && entity.dimmable ? { power, brightness: power } : { power };
+  }
+  return {
+    value: {
+      read: true,
+      write: false,
+      ...(entity.deviceClass && { deviceClass: entity.deviceClass }),
+      ...(entity.kind === "sensor" && entity.unit && { unit: flat(entity.unit) }),
+    },
+  };
+}
+export type HomeCapabilities = ReturnType<typeof capabilitiesOf>;
+
+function toolsOf(source: string, entities: readonly HomeEntity[]): EntityTool[] {
+  const named = entities.map((entity) => ({
+    entity,
+    // The kind is in the tool's name: an export that changes its kind keeps no grant.
+    id: createHash("sha256").update(`${source}\0${entity.export}`).digest("hex").slice(0, 20),
+    name: flat(entity.name).slice(0, NAME_MAX).trim() || "Unnamed",
   }));
-  return named.flatMap(({ light, id, name: plain }) => {
-    // Two lights of one name: told apart, also in the question a person answers.
+  return named.flatMap(({ entity, id, name: plain }) => {
+    // Two of one name: told apart, also in the question a person answers.
     const same = named.filter((x) => x.name.toLowerCase() === plain.toLowerCase()).length > 1;
     const name = same ? `${plain} #${id.slice(0, 4)}` : plain;
+    const { kind } = entity;
+    const descriptor = { id, kind, name, capabilities: capabilitiesOf(entity) };
     const read: ToolInfo = {
-      name: `light_${id}_read`,
+      name: `${kind}_${id}_read`,
       title: `Read ${name}`,
-      description: `${name}: read whether this light is on${light.dimmable ? " and its brightness" : ""}.`,
+      description: `${name}: ${readWords(entity)}.`,
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       readOnly: true,
-      light: name,
+      entity: descriptor,
     };
+    if ((entity.kind !== "light" && entity.kind !== "switch") || !entity.writable)
+      return [{ entity, tool: read }];
+    const dims = entity.kind === "light" && entity.dimmable;
     const set: ToolInfo = {
-      name: `light_${id}_set`,
+      name: `${kind}_${id}_set`,
       title: `Set ${name}`,
-      description: `${name}: turn this light on or off${light.dimmable ? ", or on at a brightness" : ""}.`,
+      description: `${name}: turn this ${kind} on or off${dims ? ", or on at a brightness" : ""}.`,
       inputSchema: {
         type: "object",
         properties: {
           on: { type: "boolean" },
-          ...(light.dimmable ? { brightness: BRIGHTNESS_SCHEMA } : {}),
+          ...(dims ? { brightness: { type: "integer", minimum: 1, maximum: 100 } } : {}),
         },
         required: ["on"],
         additionalProperties: false,
       },
       readOnly: false,
-      light: name,
+      entity: descriptor,
     };
-    return [{ light, tool: read }, ...(light.writable ? [{ light, tool: set }] : [])];
+    return [
+      { entity, tool: read },
+      { entity, tool: set },
+    ];
   });
 }
 
@@ -222,16 +328,17 @@ export class HomeUpstream {
         const found = (await this.tools(a, s)).find((t) => t.tool.name === name);
         if (!found)
           throw new ConnectionProblem(
-            "this light is not shared with the hub any more (or only for reading)",
+            "this is not shared with the hub any more (or only for reading)",
             `share it again where ${this.name} is set up`,
           );
         const bad = checkHomeArgs(found.tool, args);
         if (bad) return { content: [{ type: "text", text: bad }], isError: true };
         s.throwIfAborted();
         let out: Record<string, unknown>;
-        if (found.tool.readOnly) out = { ...State.parse(await a.read(found.light.export, s)) };
+        if (found.tool.readOnly)
+          out = answerOf(found.entity.kind, await a.read(found.entity.export, s));
         else {
-          await a.set(found.light.export, State.parse(args), s);
+          await a.set(found.entity.export, STATES.light.parse(args), s);
           out = { accepted: true };
         }
         return { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out };
@@ -251,8 +358,8 @@ export class HomeUpstream {
     }
   }
 
-  private async tools(a: HomeAdapter, signal: AbortSignal): Promise<LightTool[]> {
-    return toolsOf(this.conn.source, Lights.parse(await a.list(signal)));
+  private async tools(a: HomeAdapter, signal: AbortSignal): Promise<EntityTool[]> {
+    return toolsOf(this.conn.source, Entities.parse(await a.list(signal)));
   }
 
   private open(): HomeAdapter {
@@ -308,7 +415,7 @@ export class HomeUpstream {
         throw new ConnectionProblem(
           this.closed.signal.aborted
             ? "the connection was changed or removed meanwhile"
-            : `it did not answer in time${changes ? " (the light may still have changed)" : ""}`,
+            : `it did not answer in time${changes ? " (it may still have changed)" : ""}`,
           "try again later",
         );
       this.log(e);

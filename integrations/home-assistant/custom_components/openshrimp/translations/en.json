@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Link an OpenShrimp hub",
-        "description": "Run `openshrimp connection add study --home-assistant` on your hub. Replace `study` with a name for this connection. Copy the code here. You choose which lights to share after linking.",
+        "description": "Run `openshrimp connection add study --home-assistant` on your hub. Replace `study` with a name for this connection. Copy the code here. You choose what to share after linking.",
         "data": { "url": "Hub address", "token": "Code" },
         "data_description": {
           "url": "Use the hub’s HTTPS address, or http://127.0.0.1:7970 if it runs on this machine.",
@@ -13,19 +13,20 @@
       },
       "reconfigure": {
         "title": "Link the hub again",
-        "description": "Your chosen lights stay. With a code of another connection, saved apps need your approval again.",
+        "description": "What you chose to share stays. With a code of another connection, saved apps need your approval again.",
         "data": { "url": "Hub address", "token": "Code" }
       },
       "reauth_confirm": {
         "title": "The hub does not know this code any more",
-        "description": "Add a connection on your hub, for example with `openshrimp connection add study --home-assistant`. Enter the new code to share your chosen lights with that connection.",
+        "description": "Add a connection on your hub, for example with `openshrimp connection add study --home-assistant`. Enter the new code to share what you chose with that connection.",
         "data": { "url": "Hub address", "token": "Code" }
       }
     },
     "error": {
       "invalid_url": "Use https://name[:port] without a path. http:// works only with a loopback address such as 127.0.0.1.",
       "invalid_auth": "The hub does not know this code.",
-      "cannot_connect": "The hub did not answer. Check the address, that the hub runs, and that it allows this name (--allow-host)."
+      "cannot_connect": "The hub did not answer. Check the address, that the hub runs, and that it allows this name (--allow-host).",
+      "wrong_version": "The hub and this integration have different versions. Update both."
     },
     "abort": {
       "already_configured": "This connection of the hub is linked already.",
@@ -37,19 +38,19 @@
   "options": {
     "step": {
       "init": {
-        "title": "Lights for the hub",
-        "description": "Choose individual lights for the assistant and approved apps. The hub asks before making changes unless you allow them in advance.",
-        "data": { "lights": "May read", "control": "May also switch and dim" },
+        "title": "Devices and sensors for the hub",
+        "description": "Choose single lights, switches and sensors for the assistant and approved apps. The hub asks before making changes unless you allow them in advance.",
+        "data": { "entities": "May read", "control": "May also control" },
         "data_description": {
-          "lights": "The light's name, power and brightness",
-          "control": "Choose from the lights above"
+          "entities": "Its name, and whether it is on, its brightness or its measured value",
+          "control": "Lights and switches from the list above. Sensors are only read."
         }
       }
     },
     "error": {
-      "changed": "A light was renamed, replaced or removed meanwhile, or can't be shared. Check the choice again.",
-      "control_not_shared": "Every light here must also be under May read.",
-      "too_many": "At most 64 lights."
+      "changed": "Something was renamed, replaced or removed meanwhile, or can't be shared. Check the choice again.",
+      "control_not_shared": "Everything here must also be under May read.",
+      "too_many": "At most 64 lights, switches and sensors."
     }
   }
 }

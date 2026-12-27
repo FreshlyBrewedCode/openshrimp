@@ -1,7 +1,7 @@
-"""Share chosen lights with an OpenShrimp hub.
+"""Share chosen lights, switches and sensors with an OpenShrimp hub.
 
-This integration calls the hub and waits for what it asks (link.py). Which lights it may
-read and set is decided here, for every single ask (lights.py).
+This integration calls the hub and waits for what it asks (link.py). What it may read and
+set is decided here, for every single ask (entities.py).
 """
 
 from homeassistant.config_entries import ConfigEntry
@@ -11,16 +11,16 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
-from .lights import prune
+from .entities import migrate, prune
 from .link import Link
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Withdraw a light the moment it leaves the registry.
+    """Withdraw an entity the moment it leaves the registry.
 
-    Home Assistant gives a light that comes back its old registry id. The owner has to choose
+    Home Assistant gives one that comes back its old registry id. The owner has to choose
     it again, so the export must not wait for its return. Also while an entry is not loaded.
     """
 
@@ -34,6 +34,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return data["action"] == "remove"
 
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, removed, event_filter=is_removal)
+    # Here and not in async_migrate_entry: a disabled entry has to be pruned too.
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        migrate(hass, entry)
     removed()
     return True
 

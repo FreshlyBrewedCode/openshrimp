@@ -201,6 +201,13 @@ export async function updateConnections<T>(
   });
 }
 
+export function checkFree(f: ConnectionsFile, name: string) {
+  if (f.connections[name])
+    throw new ConnectionsError(
+      `there is a connection "${name}" already (openshrimp connection remove ${name} first)`,
+    );
+}
+
 export function checkConnectionName(name: string): string {
   if (!NAME.test(name))
     throw new ConnectionsError(

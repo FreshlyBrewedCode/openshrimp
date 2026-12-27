@@ -2907,6 +2907,8 @@ nix develop -c bun run hub connection login gmail        # scopes first, then th
 nix develop -c bun run hub connection logout gmail       # revoke at the server, remove here
 # A Home Assistant, which links itself with the code this prints once (home.md):
 nix develop -c bun run hub connection add study --home-assistant
+# A Philips Hue bridge, by its local address (then connection lights, share, unshare; home.md):
+nix develop -c bun run hub connection add hue --hue 192.0.2.7
 ```
 
 - **The file:** `connections.json` in the config dir (0600, replaced atomically under a lock, so
